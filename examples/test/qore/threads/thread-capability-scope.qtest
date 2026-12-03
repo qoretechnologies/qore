@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - per-thread capability state of threads that start and end, and Program restrictions on threads
 
 # Copyright 2026 Qore Technologies, s.r.o.
 

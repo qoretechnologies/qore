@@ -428,6 +428,17 @@ public:
     */
     DLLEXPORT int64 getCodeFlags() const;
 
+    //! returns flags common to the variants that a caller may see
+    /** As getCodeFlags(), but a user variant that a user module does not export is excluded when the export
+        boundary of \a pgm applies to \a caller (see QoreReflectionCaller::canSeeVariant()).
+
+        @param pgm the Program where the function is defined
+        @param caller the code inspecting the function
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT int64 getCodeFlags(const QoreProgram* pgm, const class QoreReflectionCaller& caller) const;
+
 private:
     //! not implemented
     DLLLOCAL QoreExternalFunction();

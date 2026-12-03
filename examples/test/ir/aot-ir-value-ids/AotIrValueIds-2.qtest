@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - every run is a child process that sets its own execution mode
-# test-platform: macos - the AOT module loader and the IR interpreter run patched, ad hoc re-signed modules
 
 %modern
 %no-child-restrictions

@@ -162,9 +162,20 @@ public:
     //! Atomically checks capacity and reserves a stream slot.
     /** Returns @c true if a slot was reserved, @c false if the connection
         is at capacity or accepts no further requests (it is draining or
-        closed).  Callers MUST call @ref releaseStreamReservation
-        when the stream is submitted (the reservation converts to an
-        active slot inside the poll op) or abandoned.
+        closed).
+
+        The code that took a reservation owns it and releases it exactly once with
+        @ref releaseStreamReservation: after the submit of its request returns, whether the submit succeeded or
+        failed (a submitted request is counted as an active stream of the connection before the submit returns), or
+        when it abandons the request without submitting it.  No submit function releases a reservation (qore#7309):
+        - the submit succeeds: the code that took the reservation releases it after the submit returns
+        - the submit fails: the code that took the reservation releases it after the submit returns
+        - the request is abandoned before it is submitted: the code that took the reservation releases it
+        - the reservation is handed over (ex: @ref HttpClientConnectionManagerBase::finalizeAsyncConnection): the code
+          that it is handed over to releases it
+
+        The library's own callers release it with this method directly, not through the virtual
+        HttpClientConnectionManagerBase::releaseConnection(), which does the same.
 
         Compares @ref getActiveStreamCount + @ref pending_stream_count
         against @ref getMaxConcurrentStreams under @ref reserve_lock —
@@ -187,11 +198,14 @@ public:
     DLLEXPORT bool tryReserveStream(bool streaming_send = false);
 
     //! Releases a previously-reserved stream slot.
-    /** Decrements @ref pending_stream_count.  No-op if no slot is
-        currently reserved (e.g., double-release).
+    /** Decrements @ref pending_stream_count; called exactly once for each reservation, by the code that took it (see
+        @ref tryReserveStream).  A release without a reservation is an error of the caller: debug builds assert, and
+        release builds leave the count at 0.
 
-        @param streaming_send true when releasing a reservation created
-            with @ref tryReserveStream "tryReserveStream(true)"
+        @param streaming_send true when releasing a reservation created with
+            @ref tryReserveStream "tryReserveStream(true)" whose request was not given to
+            @ref submitRequestStreamingSend, which takes the streaming-send slot of the reservation whether it
+            succeeds or fails; the stream reservation is released with this flag unset after that submit
 
         @since %Qore 3.0
     */
@@ -347,6 +361,9 @@ public:
             event queue of the client that issued it; the sink is attached to the completion action of
             the request, because the connection is shared between requests
 
+        @note The submit functions release no stream reservation: the code that reserved the stream of the request
+        (@ref tryReserveStream) releases it after the submit returns, on success or failure (qore#7309)
+
         @return a newly-allocated hash with the keys described above
             (caller owns); @c nullptr on error (@a xsink is set)
 
@@ -414,6 +431,12 @@ public:
         body chunks via @ref pushSendData and signals end-of-body with pushSendData(nullptr, 0).
         If @a streaming_recv is true, the response is delivered via @a channel_out;
         otherwise a Future hash is returned in the result.
+
+        The streaming-send slot of a reservation taken with @ref tryReserveStream "tryReserveStream(true)" is taken
+        by this call whether it succeeds or fails: it becomes the active streaming-send state of the connection
+        (see @ref beginStreamingSend), or it is released.  The stream reservation stays with the caller, which
+        releases it with @ref releaseStreamReservation "releaseStreamReservation(false)" after this call returns
+        (qore#7309).
 
         @param method HTTP method
         @param path request path

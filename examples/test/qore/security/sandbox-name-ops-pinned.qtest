@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - file operations relative to directory descriptors (the *at() functions, O_NOFOLLOW)
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # The name-based file operations of sandboxed code act on the path that the sandbox file-system policy checked: a

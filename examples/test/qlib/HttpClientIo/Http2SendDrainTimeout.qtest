@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/2 client streaming requests over TLS and their flow control
 
 /*  Http2SendDrainTimeout.qtest Copyright 2026 Qore Technologies, s.r.o.
 

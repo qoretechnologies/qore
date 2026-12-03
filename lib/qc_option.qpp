@@ -145,25 +145,13 @@
 #define QORE_CONST_HAVE_STRUCT_FLOCK 0
 #endif
 
-#ifdef HAVE_OPENSSL_SHA
-#define QORE_CONST_HAVE_SHA 1
-#else
 #define QORE_CONST_HAVE_SHA 0
-#endif
 
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
 #define QORE_CONST_HAVE_SHA256 1
-#else
-#define QORE_CONST_HAVE_SHA256 0
-#endif
 
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
 #define QORE_CONST_HAVE_SHA512 1
-#else
-#define QORE_CONST_HAVE_SHA512 0
-#endif
 
-#ifdef OPENSSL_HAVE_MDC2
+#ifndef OPENSSL_NO_MDC2
 #define QORE_CONST_HAVE_MDC2 1
 #else
 #define QORE_CONST_HAVE_MDC2 0
@@ -181,11 +169,7 @@
 #define QORE_CONST_HAVE_RC5 0
 #endif
 
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-#define QORE_CONST_HAVE_DSS 1
-#else
 #define QORE_CONST_HAVE_DSS 0
-#endif
 
 #ifdef HAVE_SYMLINK
 #define QORE_CONST_HAVE_SYMLINK 1
@@ -376,10 +360,14 @@ const HAVE_SHA384 = bool(QORE_CONST_HAVE_SHA512);
 //! Indicates if the openssl library used to build the qore library supported the SHA512 algorithm and therefore if the SHA512() and SHA512_bin() functions are available
 const HAVE_SHA512 = bool(QORE_CONST_HAVE_SHA512);
 
-//! Indicates if the openssl library used to build the qore library supported the MDC2 algorithm and therefore if the MDC2() and MDC2_bin() functions are available
+//! Indicates if the openssl library used to build the qore library supported the MDC2 algorithm and therefore if the MDC2(), MDC2_bin() and MDC2_hmac() functions are available
+/** MDC2 is provided by OpenSSL's \c legacy provider; if it cannot be loaded at runtime, MDC2() and MDC2_bin()
+    throw a \c MDC2-DIGEST-ERROR exception and MDC2_hmac() a \c DIGEST-ERROR exception, as the functions of the other
+    legacy digests (ex: MD4()) do
+*/
 const HAVE_MDC2 = bool(QORE_CONST_HAVE_MDC2);
 
-//! Indicates if the openssl library used to build the qore library supported the MD2 algorithm and therefore if the MD2() and MD2_bin() functions are available
+//! Indicates if the openssl library used to build the qore library supported the MD2 algorithm and therefore if the MD2(), MD2_bin() and MD2_hmac() functions are available
 const HAVE_MD2 = bool(QORE_CONST_HAVE_MD2);
 
 //! Indicates if the openssl library used to build the qore library supported the RC5 encryption algorithm and therefore if the rc5_encrypt_cbc(), rc5_decrypt_cbc() and rc5_decrypt_cbc_to_string() functions are available
@@ -424,6 +412,15 @@ const HAVE_HTTP2 = bool(true);
     @since %Qore 3.0
 */
 const HAVE_HTTP3 = bool(true);
+
+//! Indicates if the @ref password_hashing "password hashing functions" are available (password_hash(), password_verify(), scrypt(), argon2id(), ...)
+/** The functions are built into the %Qore library and are always present; which algorithms can be used depends on
+    the OpenSSL configuration of the process and is returned by
+    @ref Qore::get_password_hash_algorithms() "get_password_hash_algorithms()".
+
+    @since %Qore 3.0
+*/
+const HAVE_PASSWORD_HASH = bool(true);
 
 //! Indicates if memory allocation tracking is available (start_alloc_tracking(), stop_alloc_tracking())
 /** This feature is only available when the %Qore library has been built with

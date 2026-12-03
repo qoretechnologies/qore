@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/1.1 and HTTP/2 over TLS connections to listeners that sandboxed code adds
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved

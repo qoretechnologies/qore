@@ -3,7 +3,6 @@
 #
 # Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - qcc compiles and links native executables and a module loaded by each execution mode
 
 %modern
 %no-child-restrictions

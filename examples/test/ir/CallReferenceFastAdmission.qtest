@@ -49,7 +49,11 @@
     in every mode, as the generic call path makes the call in the creator's class context, whose frame acts for
     restricted code in the scope (qore#7795), and the calls take the generic call path; and a reference made by class
     code while its Program restricted no lent domain takes the fast path until the Program restricts the file system
-    (Program::setParseOptions()), and the generic call path after.
+    (Program::setParseOptions()), and the generic call path after, also when the creator's class is of another Program
+    than the calling code, whose options do not change.  A reference made by the class of a Program that the host
+    sandboxes only after it made it takes the generic call path, as its class's lent-domain gate is set; when a
+    restricted Program calls the update with it, the change that its call makes is refused in every mode, as the
+    generic call path makes it in the creator's class context, whose frame acts for restricted code in the scope.
 
     CallReferenceFastAdmission/CallRefAdmissionDebugger.q attaches a debugger while loops call a static method and a
     method of an object through references: every call made after it attached must give the debugger the method's
@@ -135,14 +139,24 @@ class CallReferenceFastAdmissionTest inherits QUnit::Test {
             "scope, lent gate, not sandboxed: \"changed, the object: \\\"tenant\\\"\"\n"
             "scope, unrestricted: \"changed, the object: \\\"tenant\\\"\"\n"
             "gate closed: 1275\n"
-            "gate opened later: 1275\n";
+            "gate opened later: 1275\n"
+            "sandboxed later, cross-Program: \"changed, the object: \\\"tenant\\\"\"\n"
+            "restricted caller: \"SHARED-OBJECT-ERROR, the object: \\\"orig\\\"\"\n"
+            "restricted caller, creator not restricted: \"changed, the object: \\\"tenant\\\"\"\n"
+            "gate closed, cross-Program: 1275\n"
+            "gate opened later, cross-Program: 1275\n";
 
         #! the report of CallRefAdmissionLentScope.q in a mode that takes the fast path
         const LentScopeReport = "scope: generic\n"
             "scope, lent gate, not sandboxed: generic\n"
             "scope, unrestricted: fast\n"
             "gate closed: fast\n"
-            "gate opened later: generic\n";
+            "gate opened later: generic\n"
+            "sandboxed later, cross-Program: generic\n"
+            "restricted caller: generic\n"
+            "restricted caller, creator not restricted: generic\n"
+            "gate closed, cross-Program: fast\n"
+            "gate opened later, cross-Program: generic\n";
 
         #! the output of CallRefAdmissionDebugger.q
         const DebuggerExpected = "static warm 125250 result 5050 entries after attach 62\n"

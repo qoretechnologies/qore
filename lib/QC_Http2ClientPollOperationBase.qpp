@@ -47,6 +47,7 @@
 #include "qore/intern/PollStateCloseHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/ql_debug.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -990,6 +991,10 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                     // Just end_stream, no body
                     action->execute(output->hashRefSelf(), xsink);
                 }
+#ifdef DEBUG
+                // the end of the stream is queued for its reader and the channel is not closed yet (qore#8145)
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndClose, *self);
+#endif
                 action->complete(xsink);
             } else {
                 // Non-streaming (PromiseAction) or intermediate streaming data:

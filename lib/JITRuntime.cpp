@@ -52,6 +52,7 @@
 #include "qore/intern/QoreAsciiCompatStringHelper.h"
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/ql_debug.h"
 
 // Macro for JIT runtime functions: check xsink and throw C++ exception
 // if a Qore exception was raised. Used at return points of qore_rt_*
@@ -1886,6 +1887,35 @@ extern "C" DLLEXPORT void qore_rt_dbg_step(const AbstractStatement* statement, v
         *get_runtime_location_cache().loc_ptr = statement->loc;
     }
     tlpd->dbgStep(static_cast<const StatementBlock*>(statements_block), statement, xsink);
+}
+
+// The step event of a statement of AOT native code compiled with debugging (qcc -g) that runs while a debugger is
+// attached (qore#5567): a function that was already running when the debugger attached keeps running its native code,
+// as only a call made afterwards runs the function's debug IR (UserVariantBase::materializeAOTDebugIR()).  AOT code
+// holds no pointer of the program, so the statement is resolved from its location, as the IR interpreter resolves the
+// statements of AOT debug IR; a statement that the Program does not know has no event.  As with
+// qore_rt_dbg_step(), the flow requests of the debugger are not honored in the native frame, only an exception
+extern "C" DLLEXPORT void qore_rt_dbg_step_aot(const char* file, int64_t abs_line, ExceptionSink* xsink) {
+    ThreadLocalProgramData* tlpd = get_thread_local_program_data();
+    if (!tlpd || !tlpd->runtimeCheck() || !file) {
+        return;
+    }
+    QoreProgram* pgm = getProgram();
+    if (!pgm) {
+        return;
+    }
+    const AbstractStatement* statement = qore_program_private::get(*pgm)->getStatementFromIndex(file,
+        static_cast<int>(abs_line));
+    if (!statement) {
+        return;
+    }
+    if (statement->loc) {
+        *get_runtime_location_cache().loc_ptr = statement->loc;
+    }
+    // the block that contains the statement as the onStep block context, as far as the Program knows it
+    const StatementBlock* block = qore_program_private::get(*pgm)->getBlockFromIndex(file,
+        static_cast<int>(abs_line));
+    tlpd->dbgStep(block, statement, xsink);
 }
 
 // Synthetic block-entry debug event from JIT native code (issue #5352): mirrors the IR
@@ -6071,10 +6101,15 @@ static uint64_t qore_rt_cast_by_type_path_in_program(uint64_t inner_bits,
 template <bool Generic>
 static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_cast_by_type_path_dispatch(uint64_t inner_bits,
         const char* type_path, int64_t or_nothing, ExceptionSink* xsink, QoreProgram* pgm) {
-    if (or_nothing && type_path && *type_path == '*') {
-        return qore_rt_cast_by_type_path_in_program<Generic, true>(inner_bits, type_path, or_nothing, xsink, pgm);
-    }
-    return qore_rt_cast_by_type_path_in_program<Generic, false>(inner_bits, type_path, or_nothing, xsink, pgm);
+    // the copy or conversion of the cast can fail for lack of memory: MEMORY-ALLOCATION-ERROR, as for any error of the
+    // cast; the std::bad_alloc ended the process when it left native code (qore#8176)
+    try {
+        if (or_nothing && type_path && *type_path == '*') {
+            return qore_rt_cast_by_type_path_in_program<Generic, true>(inner_bits, type_path, or_nothing, xsink,
+                pgm);
+        }
+        return qore_rt_cast_by_type_path_in_program<Generic, false>(inner_bits, type_path, or_nothing, xsink, pgm);
+    } QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_cast_by_type_path(uint64_t inner_bits,
@@ -11399,9 +11434,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_get_object_class(uint64_t obj_bits) {
 }
 
 // Forward declaration — implementation below after instantiateFastCallParams and execJITWithDeopt
+//! \a held: the caller holds the closure's Program for the whole call (QoreNativeCallProgramPin::held()), so the
+//! entry into it takes no count of its own (ProgramThreadCountContextHelper::setHeld())
 static uint64_t execClosureDirect(const QoreClosureBase* cb, const UserVariantBase* uvb,
         int nargs, const uint64_t* args, ExceptionSink* xsink,
-        uint64_t** arg_cleanups = nullptr);
+        uint64_t** arg_cleanups = nullptr, bool held = false);
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
 // also used by the code of the calls that give the references of their arguments to the callee
@@ -11417,6 +11454,14 @@ static uint64_t execClosureDirect(const QoreClosureBase* cb, const UserVariantBa
 template <bool AUTO_PARAMS = false, bool CHECK_TIER = AUTO_PARAMS>
 static bool closureDirectArgsNeedNoBinding(const UserVariantBase* uvb,
         const uint64_t* args, int nargs, ExceptionSink* xsink) {
+#ifdef DEBUG
+    // a test learns whether the signature is read before the call holds the code's Program
+    if (uvb) {
+        if (qore_dbg_program_code_read_hook_t hook = qore_dbg_program_code_read_hook.load()) {
+            hook(uvb->pgm);
+        }
+    }
+#endif
     const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
     if (!sig || nargs != static_cast<int>(sig->numParams())) {
         return false;
@@ -11482,8 +11527,8 @@ static bool tryExecClosureNativeLeaf(const AbstractQoreNode* node,
         uint64_t** arg_cleanups, uint64_t& result_bits) {
     static constinit QoreEnvFlag disabled_env("QORE_DISABLE_IR_NATIVE_CLOSURE_LEAF_INLINE");
     const bool disabled = disabled_env.get();
-    // the leaf runs without entering the closure's Program: once that Program is being deleted, the call path refuses
-    // the call (qore#5822)
+    // the leaf runs without switching to the closure's Program: the caller holds it if it is another Program
+    // (QoreNativeCallProgramPin), and once that Program is being deleted, the call path refuses the call (qore#5822)
     if (disabled || !uvb || arg_cleanups
             || uvb->hasLazyAOTClosureIR()
             || uvb->fastCallBlocked()
@@ -11566,14 +11611,24 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_0(uint64_t ref_bits, Exceptio
     // Fast path for closures: type check + static_cast instead of dynamic_cast
     if (ntype == NT_RUNTIME_CLOSURE) {
         const QoreClosureBase* cb = static_cast<const QoreClosureBase*>(node);
-        // Check if the closure variant supports direct dispatch (has cached IR or JIT)
-        UserClosureFunction* uf = static_cast<UserClosureFunction*>(cb->getFunction());
-        assert(uf);
-        const AbstractQoreFunctionVariant* variant = uf->first();
-        const UserVariantBase* uvb = variant->getUserVariantBase();
+        // RULE: the closure's Program must be held before any read of its variant, function or Program data; keep
+        // pin.pin() first.  The hold takes the closure's Program from the closure itself (the Program that created
+        // it, which is the Program of its code unless the variant runs in another Program, which fastCallBlocked()
+        // sends to the call path, qore#7202), so that its deletion waits for the call (see QoreNativeCallProgramPin);
+        // a Program whose deletion has started refuses the hold, and the call takes the call path, which refuses it
+        QoreNativeCallProgramPin pin;
+        const UserVariantBase* uvb = nullptr;
+        if (pin.pin(cb->getProgram(), xsink)) {
+            UserClosureFunction* uf = static_cast<UserClosureFunction*>(cb->getFunction());
+            assert(uf);
+            uvb = uf->first()->getUserVariantBase();
+            assert(!uvb || uvb->fastCallBlocked() || !uvb->pgm || !cb->getProgram() || uvb->pgm == cb->getProgram());
+        }
         // a closure of a Program being deleted takes the call path, which refuses the call, before its signature,
-        // whose types can be those of the Program's classes, is read (qore#5822), and so does a closure that runs in
-        // another Program than the one that compiled it, which holds that Program first (qore#7202)
+        // whose types can be those of the Program's classes, is read (qore#5822), and so do a closure that runs in
+        // another Program than the one that compiled it, which holds that Program first (qore#7202), and a
+        // synchronized closure whose call path acquires uvb->gate (qore#8235); these checks read the variant, so they
+        // come after the hold of the closure's Program above
         if (uvb && !uvb->fastCallBlocked() && !uvb->hasLazyAOTClosureIR()
                 && (uvb->hasCachedFunction() || uvb->getCachedIR())
                 && !qore_rt_debugger_attached(uvb)
@@ -11583,7 +11638,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_0(uint64_t ref_bits, Exceptio
                     && tryExecClosureNativeLeaf(node, uvb, nullptr, 0, nullptr, leaf_result)) {
                 return leaf_result;
             }
-            return execClosureDirect(cb, uvb, 0, nullptr, xsink);
+            return execClosureDirect(cb, uvb, 0, nullptr, xsink, nullptr, pin.held());
         }
         if (*xsink) {
             return toBits(QoreValue());
@@ -11629,13 +11684,24 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_1(uint64_t ref_bits, uint64_t
     // Fast path for closures: bypass QoreListNode + dynamic_cast
     if (ntype == NT_RUNTIME_CLOSURE) {
         const QoreClosureBase* cb = static_cast<const QoreClosureBase*>(node);
-        UserClosureFunction* uf = static_cast<UserClosureFunction*>(cb->getFunction());
-        assert(uf);
-        const AbstractQoreFunctionVariant* variant = uf->first();
-        const UserVariantBase* uvb = variant->getUserVariantBase();
+        // RULE: the closure's Program must be held before any read of its variant, function or Program data; keep
+        // pin.pin() first.  The hold takes the closure's Program from the closure itself (the Program that created
+        // it, which is the Program of its code unless the variant runs in another Program, which fastCallBlocked()
+        // sends to the call path, qore#7202), so that its deletion waits for the call (see QoreNativeCallProgramPin);
+        // a Program whose deletion has started refuses the hold, and the call takes the call path, which refuses it
+        QoreNativeCallProgramPin pin;
+        const UserVariantBase* uvb = nullptr;
+        if (pin.pin(cb->getProgram(), xsink)) {
+            UserClosureFunction* uf = static_cast<UserClosureFunction*>(cb->getFunction());
+            assert(uf);
+            uvb = uf->first()->getUserVariantBase();
+            assert(!uvb || uvb->fastCallBlocked() || !uvb->pgm || !cb->getProgram() || uvb->pgm == cb->getProgram());
+        }
         // a closure of a Program being deleted takes the call path, which refuses the call, before its signature,
-        // whose types can be those of the Program's classes, is read (qore#5822), and so does a closure that runs in
-        // another Program than the one that compiled it, which holds that Program first (qore#7202)
+        // whose types can be those of the Program's classes, is read (qore#5822), and so do a closure that runs in
+        // another Program than the one that compiled it, which holds that Program first (qore#7202), and a
+        // synchronized closure whose call path acquires uvb->gate (qore#8235); these checks read the variant, so they
+        // come after the hold of the closure's Program above
         if (uvb && !uvb->fastCallBlocked() && !uvb->hasLazyAOTClosureIR()
                 && (uvb->hasCachedFunction() || uvb->getCachedIR())
                 && !qore_rt_debugger_attached(uvb)
@@ -11645,7 +11711,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_1(uint64_t ref_bits, uint64_t
                     && tryExecClosureNativeLeaf(node, uvb, &arg0_bits, 1, nullptr, leaf_result)) {
                 return leaf_result;
             }
-            return execClosureDirect(cb, uvb, 1, &arg0_bits, xsink);
+            return execClosureDirect(cb, uvb, 1, &arg0_bits, xsink, nullptr, pin.held());
         }
         if (*xsink) {
             return toBits(QoreValue());
@@ -11700,13 +11766,24 @@ static uint64_t qore_rt_call_closure_fast_impl(uint64_t ref_bits, uint64_t* args
     // Fast path for closures: bypass QoreListNode + dynamic_cast
     if (ntype == NT_RUNTIME_CLOSURE) {
         const QoreClosureBase* cb = static_cast<const QoreClosureBase*>(node);
-        UserClosureFunction* uf = static_cast<UserClosureFunction*>(cb->getFunction());
-        assert(uf);
-        const AbstractQoreFunctionVariant* variant = uf->first();
-        const UserVariantBase* uvb = variant->getUserVariantBase();
+        // RULE: the closure's Program must be held before any read of its variant, function or Program data; keep
+        // pin.pin() first.  The hold takes the closure's Program from the closure itself (the Program that created
+        // it, which is the Program of its code unless the variant runs in another Program, which fastCallBlocked()
+        // sends to the call path, qore#7202), so that its deletion waits for the call (see QoreNativeCallProgramPin);
+        // a Program whose deletion has started refuses the hold, and the call takes the call path, which refuses it
+        QoreNativeCallProgramPin pin;
+        const UserVariantBase* uvb = nullptr;
+        if (pin.pin(cb->getProgram(), xsink)) {
+            UserClosureFunction* uf = static_cast<UserClosureFunction*>(cb->getFunction());
+            assert(uf);
+            uvb = uf->first()->getUserVariantBase();
+            assert(!uvb || uvb->fastCallBlocked() || !uvb->pgm || !cb->getProgram() || uvb->pgm == cb->getProgram());
+        }
         // a closure of a Program being deleted takes the call path, which refuses the call, before its signature,
-        // whose types can be those of the Program's classes, is read (qore#5822), and so does a closure that runs in
-        // another Program than the one that compiled it, which holds that Program first (qore#7202)
+        // whose types can be those of the Program's classes, is read (qore#5822), and so do a closure that runs in
+        // another Program than the one that compiled it, which holds that Program first (qore#7202), and a
+        // synchronized closure whose call path acquires uvb->gate (qore#8235); these checks read the variant, so they
+        // come after the hold of the closure's Program above
         if (uvb && !uvb->fastCallBlocked() && !uvb->hasLazyAOTClosureIR()
                 && (uvb->hasCachedFunction() || uvb->getCachedIR())
                 && !qore_rt_debugger_attached(uvb)
@@ -11717,7 +11794,7 @@ static uint64_t qore_rt_call_closure_fast_impl(uint64_t ref_bits, uint64_t* args
                     leaf_result)) {
                 return leaf_result;
             }
-            return execClosureDirect(cb, uvb, nargs, args, xsink, arg_cleanups);
+            return execClosureDirect(cb, uvb, nargs, args, xsink, arg_cleanups, pin.held());
         }
         if (*xsink) {
             return toBits(QoreValue());
@@ -14820,6 +14897,20 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_function_direct_with_inst_consume_arg
 }
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
+//! Returns a new argument list with storage for \a nargs arguments, or nullptr with MEMORY-ALLOCATION-ERROR raised if it
+//! cannot be allocated (qore#8176)
+/** For the call helper of AOT code below: the std::bad_alloc ended the process when it left native code.  Out of line,
+    so that the helper itself has no handler
+*/
+static QORE_INTERN_NOINLINE QoreListNode* qore_rt_new_call_arg_list(int nargs, ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> l(xsink);
+    try {
+        l = new QoreListNode(autoTypeInfo);
+        qore_list_private::get(**l)->reserve(nargs);
+    } QORE_RT_CATCH_ALLOCATION_FAILURE(nullptr)
+    return l.release();
+}
+
 //! Call a function with dynamic variant resolution (no pre-resolved variant)
 /** Used when the variant could not be determined at AOT compile/load time
     (e.g., overloaded builtins like int() where the FunctionCallNode was
@@ -14832,10 +14923,13 @@ static uint64_t qore_rt_call_function_dynamic_impl(const QoreFunction* func,
     assert(func);
 
     // Build QoreListNode from the NaN-boxed args array
-    ReferenceHolder<QoreListNode> arg_list(nargs > 0 ? new QoreListNode(autoTypeInfo) : nullptr, xsink);
+    ReferenceHolder<QoreListNode> arg_list(nargs > 0 ? qore_rt_new_call_arg_list(nargs, xsink) : nullptr, xsink);
     if (nargs > 0) {
+        if (!arg_list) {
+            // the arguments are still the caller's, whose cleanup releases them
+            return toBits(QoreValue());
+        }
         qore_list_private* priv = qore_list_private::get(**arg_list);
-        priv->reserve(nargs);
         for (int i = 0; i < nargs; ++i) {
             QoreValue val = fromBits(args[i]);
             if (val.needsRef()) {
@@ -16132,6 +16226,11 @@ static bool takeExactMethodParam(const UserSignature* sig, unsigned num_params, 
 */
 static int instantiateFastCallParams(const UserSignature* sig, unsigned num_params, int nargs,
         const uint64_t* args, ExceptionSink* xsink, const QoreTypeInfo* receiver_type_info = nullptr) {
+#ifdef DEBUG
+    if (num_params) {
+        qore_aot_stack_bound_calls.fetch_add(1, std::memory_order_relaxed);
+    }
+#endif
     const arg_vec_t& defaultArgList = sig->getDefaultArgList();
     for (unsigned i = 0; i < num_params; ++i) {
         if (i < (unsigned)nargs) {
@@ -16908,8 +17007,8 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_fu
         return Admission::Miss;
     }
     // a debugger attached to the callee's Program, which is allocated (the caller's, or a module's)
-    // fastCallBlocked(): its Program is being deleted, or it runs in another Program, as the other fast paths test it
-    // (qore#5822, qore#7202)
+    // fastCallBlocked(): its Program is being deleted, it runs in another Program, or it is synchronized
+    // (qore#5822, qore#7202, qore#8235)
     if (uvb->fastCallBlocked() || qore_rt_debugger_attached(uvb)) {
         return Admission::Miss;
     }
@@ -17369,8 +17468,8 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_closure_t(c
         return QoreCallRefOutcome::Miss;
     }
     // a debugger attached to the closure's Program, which is allocated (the caller's, or a module's)
-    // the variant's fast-call blocks: its Program's deletion has started, or a closure of its code runs in another
-    // Program (qore#7202)
+    // the variant's fast-call blocks: its Program's deletion has started, a closure of its code runs in another
+    // Program, or the variant is synchronized (qore#7202, qore#8235)
     if (uvb->fastCallBlocked() || qore_rt_debugger_attached(uvb)
             || !runtime_call_context_is_plain(td, caller_pgm) || *xsink) {
         return QoreCallRefOutcome::Miss;
@@ -17908,11 +18007,13 @@ extern "C" DLLEXPORT int qore_rt_call_ref_boxed_given_v1(uint64_t ref_bits, cons
 */
 template <bool CONSUME>
 static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureBase* cb, const UserVariantBase* uvb,
-        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups) {
+        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held) {
     // a closure that runs in another Program than the one that compiled it is called through the call path, which
     // holds that Program before anything of the variant is read (UserVariantBase::FAST_CALL_BLOCK_RUNS_FOREIGN,
-    // qore#7202)
+    // qore#7202); a synchronized closure is likewise called through the call path so uvb->gate is acquired
+    // (UserVariantBase::FAST_CALL_BLOCK_SYNCHRONIZED, qore#8235)
     assert(!cb || !cb->getProgram() || !uvb->pgm || cb->getProgram() == uvb->pgm);
+    assert(!uvb->isSynchronized());
     QoreSandboxProvenanceHelper provenance(cb);
     const UserSignature* sig = uvb->getUserSignature();
     unsigned num_params = sig->numParams();
@@ -17937,8 +18038,12 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
     // Program context
     // a call that the expression of the background operator makes itself is checked; the call's frame is pushed
     // after the Program is entered; a refused call does not enter it (qore#7087)
-    ProgramThreadCountContextHelper ptcch(xsink,
-        qore_check_background_direct_entry(uvb ? uvb->pgm : exec_pgm, false, xsink) ? nullptr : exec_pgm, true);
+    QoreProgram* entry_pgm = qore_check_background_direct_entry(uvb ? uvb->pgm : exec_pgm, false, xsink)
+        ? nullptr : exec_pgm;
+    // a caller that holds the closure's Program for the whole call (the fast paths of qore_rt_call_closure_0() and
+    // others) counted the thread in it already: the entry takes no second count
+    assert(!held || !cb || cb->getProgram() == exec_pgm);
+    ProgramThreadCountContextHelper ptcch(xsink, entry_pgm, true, held);
     if (*xsink) {
         return toBits(QoreValue());
     }
@@ -18140,23 +18245,23 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
 #ifdef QORE_JIT_RUNTIME_GIVEN_ARGS_DEFS
 //! defined in JITRuntimeGivenArgs.cpp (see qore_rt_call_fast_consume_impl())
 DLLLOCAL uint64_t execClosureDirectConsume(const QoreClosureBase* cb, const UserVariantBase* uvb,
-        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups) {
-    return execClosureDirect_t<true>(cb, uvb, nargs, args, xsink, arg_cleanups);
+        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held) {
+    return execClosureDirect_t<true>(cb, uvb, nargs, args, xsink, arg_cleanups, held);
 }
 #else
 DLLLOCAL uint64_t execClosureDirectConsume(const QoreClosureBase* cb, const UserVariantBase* uvb,
-        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups);
+        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held);
 #endif
 
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 static uint64_t execClosureDirect(const QoreClosureBase* cb, const UserVariantBase* uvb,
-        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups) {
+        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held) {
     // a call that gives the references of its temporary arguments releases them in the callee's frame (issue
     // #5882)
     if (arg_cleanups) {
-        return execClosureDirectConsume(cb, uvb, nargs, args, xsink, arg_cleanups);
+        return execClosureDirectConsume(cb, uvb, nargs, args, xsink, arg_cleanups, held);
     }
-    return execClosureDirect_t<false>(cb, uvb, nargs, args, xsink, arg_cleanups);
+    return execClosureDirect_t<false>(cb, uvb, nargs, args, xsink, arg_cleanups, held);
 }
 
 static uint64_t qore_rt_call_immediate_closure_impl(const QoreClosureParseNode* cn,
@@ -18802,7 +18907,12 @@ static QoreValue qore_rt_eval_self_method_by_name(QoreObject* self, const char* 
         return QoreValue();
     }
     const qore_class_private* priv = qore_class_private::get(*self->getClass());
-    const QoreMethod* m = priv->getMethodForEval(name, self->getProgram(), class_ctx, xsink);
+    std::optional<QoreMethodDispatchEntry> dispatch_entry;
+    if (priv->mayNeedCrossProgramDispatchEntry(self->getProgram())) {
+        dispatch_entry.emplace(xsink);
+    }
+    const QoreMethod* m = priv->getMethodForEval(name, self->getProgram(), class_ctx, xsink,
+        dispatch_entry ? &*dispatch_entry : nullptr);
     if (*xsink) {
         return QoreValue();
     }
@@ -26531,9 +26641,9 @@ static bool try_dispatch_method_fast(QoreObject* o, const QoreMethod* method,
     which keeps its call path) returns false, and the caller makes it as before.  The classes are compared by
     identity, as exec() compares them (qore#7036).
 */
-static bool qore_rt_try_self_call_fast(QoreObject* self, const QoreMethod* method, const QoreClass* qc,
-        const AbstractQoreFunctionVariant* variant, uint64_t* args, uint64_t** arg_cleanups, int nargs,
-        ExceptionSink* xsink, uint64_t& result) {
+static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_self_call_fast_intern(QoreObject* self, const QoreMethod* method,
+        const QoreClass* qc, const AbstractQoreFunctionVariant* variant, uint64_t* args, uint64_t** arg_cleanups,
+        int nargs, ExceptionSink* xsink, uint64_t& result) {
     assert(self && method);
     if (!qc || !variant || method->isStatic()
             || (self->getClass() != qc && self->getClass() != method->getClass())) {
@@ -26548,6 +26658,13 @@ static bool qore_rt_try_self_call_fast(QoreObject* self, const QoreMethod* metho
 #endif
 }
 
+// documented above
+static bool qore_rt_try_self_call_fast(QoreObject* self, const QoreMethod* method, const QoreClass* qc,
+        const AbstractQoreFunctionVariant* variant, uint64_t* args, uint64_t** arg_cleanups, int nargs,
+        ExceptionSink* xsink, uint64_t& result) {
+    return qore_rt_try_self_call_fast_intern(self, method, qc, variant, args, arg_cleanups, nargs, xsink, result);
+}
+
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 //! returns the object of an unqualified call of a method of self (m()) that can take the fast method call path, or
 //! nullptr: the IR interpreter's test of its calls (issue #7267)
@@ -26559,28 +26676,18 @@ DLLLOCAL QoreObject* qore_rt_self_call_fast_object(const SelfFunctionCallNode* c
 //! with the fast method call path; returns false, having done nothing, if the call cannot take it (issue #7267)
 /** @param arg_cleanups the cleanup slots of the arguments whose references the caller gives to the call, or nullptr
 
-    Inlined explicitly into the IR interpreter, which calls it on the path of a recursion of a method that calls itself:
-    an out-of-line call puts its frame on the stack at each level (about 105 bytes per level), which GCC made when the
-    unit grew (qore#7336; tools/hot-inlining.txt, qore#6494).  The attribute is on the definition only, without
-    "inline", as the callers in another compilation unit (a build without a single compilation unit) call the external
-    definition; GCC warns that such a function "might not be inlinable", which is expected here.
+    The IR interpreter calls it on the path of a recursion of a method that calls itself.  QoreIRInterpreter.cpp is
+    compiled in a translation unit of its own (qore#7936), so it calls this function out of line, and the body of
+    qore_rt_try_self_call_fast() is inlined into it explicitly (qore_rt_try_self_call_fast_intern()): the call has one
+    frame on the stack at each level, as when the interpreter inlined this function and called
+    qore_rt_try_self_call_fast().  An out-of-line call of each puts two (about 105 bytes per level, qore#7336;
+    tools/hot-inlining.txt, qore#6494).
 */
-#if defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wattributes"
-#endif
-DLLLOCAL
-#if defined(__GNUC__)
-__attribute__((always_inline))
-#endif
-bool qore_rt_try_self_call_fast_object(QoreObject* self, const SelfFunctionCallNode* call, uint64_t* args,
+DLLLOCAL bool qore_rt_try_self_call_fast_object(QoreObject* self, const SelfFunctionCallNode* call, uint64_t* args,
         uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result) {
-    return qore_rt_try_self_call_fast(self, call->getMethod(), call->getClass(), call->getVariant(), args,
+    return qore_rt_try_self_call_fast_intern(self, call->getMethod(), call->getClass(), call->getVariant(), args,
         arg_cleanups, nargs, xsink, result);
 }
-#if defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
 #if !defined(QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT) || defined(QORE_JIT_RUNTIME_TAKE_OVER_UNIT)
@@ -27670,8 +27777,12 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
             class_ctx, rc_get_current_ref(), xsink,
             explicit_type_param_instantiation));
     }
+    std::optional<QoreMethodDispatchEntry> dispatch_entry;
+    if (object_class->mayNeedCrossProgramDispatchEntry(object->getProgram())) {
+        dispatch_entry.emplace(xsink);
+    }
     const QoreMethod* method = object_class->getMethodForEval(method_name,
-        object->getProgram(), class_ctx, xsink);
+        object->getProgram(), class_ctx, xsink, dispatch_entry ? &*dispatch_entry : nullptr);
     if (*xsink) {
         return toBits(QoreValue());
     }

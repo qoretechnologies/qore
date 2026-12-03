@@ -106,6 +106,12 @@ constexpr int64_t QORE_IR_NO_DEFERRED_ELEMENT = INT64_MIN;
     attached such a call is made by the runtime call path, which does.  The check is debug support that costs
     performance, so it is emitted only in code compiled with debugging (qcc -g).
 */
+//! Returns true while the AOT compilation of this thread links an executable statically with libqore (qcc -S)
+/** Native code then references the runtime helpers that it declares weakly otherwise strongly, as a weak reference does
+    not take an object out of the static archive (qore#5567)
+*/
+DLLLOCAL bool qore_aot_compile_static_link();
+
 enum class AOTDebuggerChecks : uint8_t {
     //! code compiled without debugging: no call checks; a debugger can miss the entry and exit of its calls
     None,
@@ -3237,13 +3243,17 @@ private:
     // Emit the in-place debug-step hook (issue #5352) at a DebugBlock (synthetic=true,
     // block-entry → dbgSyntheticBlockStep) or DebugStatement (synthetic=false,
     // per-statement → dbgStep) instruction.  Gated by an inline attached-debugger check so
-    // non-debug JIT execution pays at most one predictable not-taken branch.  No-op in AOT mode.
+    // non-debug JIT execution pays at most one predictable not-taken branch.  In AOT mode, only code compiled with
+    // debugging has a hook (emitAOTDebugStepHook(), qore#5567).
     // \a folded_host is the operation that keeps the step event \a inst (qore_ir_folded_debug_step()), whose
     // location the runtime location is when the hook runs: the hook then makes the event in the statement's location,
     // as the hook of a DebugStatement instruction does, and gives the operation its own location back if it starts on
     // another line.
     void emitDebugStepHook(llvm::Module& module, llvm::Function* llvm_func,
             const QoreIRInstruction* inst, bool synthetic, const QoreIRInstruction* folded_host = nullptr);
+    //! The step hook of a statement of AOT native code compiled with debugging (qore#5567)
+    void emitAOTDebugStepHook(llvm::Module& module, llvm::Function* llvm_func,
+            const QoreIRInstruction* inst, bool synthetic, const QoreIRInstruction* folded_host);
     //! Stores \a loc as the runtime location of the frame, without the line check of emitRuntimeLocationUpdate()
     void emitRuntimeLocationStore(const QoreProgramLocation* loc);
 

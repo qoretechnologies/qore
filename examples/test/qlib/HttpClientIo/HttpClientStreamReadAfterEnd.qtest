@@ -1,0 +1,313 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# HttpClientStreamHandle::readData() raises HTTPCLIENT-STREAM-CLOSED after the end of a streamed response, also when
+# the read is made while the end is still arriving: the I/O thread queues the end of the stream for the reader and
+# closes the stream's channel after it, and a read made in between, or one that waits on the channel when it is
+# closed, must not return NOTHING, which means a timeout (qoretechnologies/qore#8145).  The window is held open with
+# the "stream-end-close" hold point of the I/O thread and the read-wait hook of the stream handle, not with timing.
+# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 (QUIC) client streams over TLS and the closing of their channels by the I/O thread
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientStreamReadAfterEndTest
+
+#! answers every request with a short body
+class BodyHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "the body", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! an interactive stream request that sends its status and then waits for the client, which ends it
+class OpenStreamRequest inherits HttpServer::AbstractStreamRequest {
+    constructor(HttpServer::HttpListenerInterface listener, HttpServer::AbstractHttpRequestHandler handler,
+            Qore::Socket s, hash<auto> cx, hash<auto> hdr, auto body)
+            : HttpServer::AbstractStreamRequest(listener, handler, s, cx, hdr, body) {
+    }
+
+    bool wantsInteractiveStreaming() {
+        return True;
+    }
+
+    bool needsContentEncoding() {
+        return False;
+    }
+
+    private hash<HttpServer::HttpHandlerResponseInfo> getResponseHeaderMessageImpl() {
+        return <HttpServer::HttpHandlerResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "application/octet-stream"},
+        };
+    }
+
+    private nothing recvImpl(hash<auto> v) {
+    }
+
+    private auto sendImpl() {
+    }
+}
+
+class OpenStreamHandler inherits HttpServer::AbstractHttpRequestHandler {
+    constructor() : AbstractHttpRequestHandler(NOTHING, True) {
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    private HttpServer::AbstractStreamRequest getStreamRequestImpl(HttpServer::HttpListenerInterface listener,
+            Qore::Socket s, hash<auto> cx, hash<auto> hdr, *data body) {
+        return new OpenStreamRequest(listener, self, s, cx, hdr, body);
+    }
+
+    hash<HttpServer::HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(500, "unexpected non-streaming dispatch");
+    }
+}
+
+class HttpClientStreamReadAfterEndTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        string url;
+
+        #! the protocols whose streams are tested
+        const Protocols = ("h1", "h2", "h3");
+
+        #! a bound that only guards against a hang
+        const HangGuard = 20s;
+
+        #! the stream handle class with the read-wait hook
+        const HandleClass = "HttpClientIo::HttpClientStreamHandle";
+    }
+
+    constructor() : QUnit::Test("HttpClientStreamReadAfterEnd", "1.0") {
+        addTestCase("a read after the end raises HTTPCLIENT-STREAM-CLOSED before the channel is closed",
+            \readBeforeCloseTest());
+        addTestCase("a read waiting when the channel is closed after the end raises HTTPCLIENT-STREAM-CLOSED",
+            \waitingReadTest());
+        addTestCase("a read of an open stream with no data still times out with NOTHING", \openStreamTimeoutTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("s", LoggerLevel::getLevelInfo())});
+        server.setHandler("body", "/body", NOTHING, new BodyHandler());
+        server.setHandler("open", "/open", NOTHING, new OpenStreamHandler());
+        server.waitForAsyncIo();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
+            "cert": new SSLCertificate(CertPem), "key": new SSLPrivateKey(KeyPem), "enable_h3": True}).port;
+        server.waitForAsyncIo();
+        url = "https://127.0.0.1:" + port;
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private HttpClientConnectionManager manager(string protocol) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "connect_timeout": 15s,
+            "request_timeout": 30s,
+        });
+    }
+
+    #! sets the read-wait hook of the stream handles (a debug build of the library only), or removes it
+    private static setReadWaitHook(*code<nothing()> hook) {
+        call_static_method(HandleClass, "dbgSetReadWaitHook", hook);
+    }
+
+    #! skips the test case unless the test hooks are available
+    private skipWithoutHooks() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_http_hold_at() and the read-wait hook)");
+        }
+    }
+
+    #! reads the events of a stream until its end
+    /** @return the body that was read
+    */
+    private binary readToEnd(HttpClientIo::HttpClientStreamHandle st, string protocol) {
+        binary body;
+        while (True) {
+            auto d = st.readData(HangGuard);
+            if (!exists d) {
+                throw "TEST-ERROR", sprintf("%s: no event within %y", protocol, HangGuard);
+            }
+            switch (d.typeCode()) {
+                case NT_BINARY:
+                case NT_STRING:
+                    body += binary(d);
+                    break;
+                case NT_HASH:
+                    if (d.error) {
+                        throw "TEST-ERROR", sprintf("%s: stream error: %y", protocol, d.error);
+                    }
+                    if (d.end_stream) {
+                        return body;
+                    }
+                    break;
+            }
+        }
+    }
+
+    #! The end of the stream is returned, and the I/O thread is held before it closes the channel
+    /** Every read made then is after the end of the stream and must raise HTTPCLIENT-STREAM-CLOSED; the
+        channel is still open and empty, so a read that relies on the channel waits on it or finds nothing (a
+        timeout).  A read that does not know that the end was returned goes on to the channel: the read-wait hook,
+        which it calls after it found the stream not ended and before it waits on the channel, then releases the I/O
+        thread, so that the channel is closed while the read waits or just before; a read that knows it never calls
+        the hook
+
+        The hold point is armed for any client poll operation, as the test cannot reach the operation of the
+        stream: if an HTTP/3 response arrived before its request was registered, the end is dispatched by the
+        thread that registers it (this one, in startStreaming()), which is then held until the hold point gives up
+        waiting; the reads after the end are checked all the same
+    */
+    readBeforeCloseTest() {
+        skipWithoutHooks();
+        foreach string protocol in (Protocols) {
+            HttpClientConnectionManager mgr = manager(protocol);
+            on_exit delete mgr;
+
+            Counter reached(1);
+            Counter release(1);
+            # the I/O thread is released last (on_exit code runs in reverse order), and a point that was not reached
+            # is disarmed
+            on_exit call_function("dbg_http_hold_clear");
+            on_exit if (release.getCount()) {
+                release.dec();
+            }
+            call_function("dbg_http_hold_at", "stream-end-close", reached, release);
+
+            HttpClientIo::HttpClientStreamHandle st = mgr.acquireStream(url);
+            st.startStreaming("GET", "/body");
+            assertEq(binary("the body"), readToEnd(st, protocol), protocol + ": the body");
+            # the I/O thread queued the end of the stream and has not closed its channel
+            assertEq(0, reached.waitForZero(HangGuard), protocol + ": the I/O thread is held before the close");
+
+            # a read that does not wait: the channel is empty and open
+            assertThrows("HTTPCLIENT-STREAM-CLOSED", \st.readData(), 0, protocol + ": a read that does not wait");
+
+            # a read that waits: the read-wait hook lets the I/O thread close the channel
+            bool hook_ran = False;
+            setReadWaitHook(sub () {
+                hook_ran = True;
+                if (release.getCount()) {
+                    release.dec();
+                }
+            });
+            on_exit setReadWaitHook();
+            assertThrows("HTTPCLIENT-STREAM-CLOSED", \st.readData(), HangGuard, protocol + ": a read that waits");
+            setReadWaitHook();
+            # a read after the end never takes an item from the channel
+            assertFalse(hook_ran, protocol + ": the read did not wait on the channel");
+            # once the channel is closed, the reads are the same
+            release.dec();
+            assertThrows("HTTPCLIENT-STREAM-CLOSED", \st.readData(), HangGuard, protocol + ": a read after the close");
+            assertThrows("HTTPCLIENT-STREAM-CLOSED", \st.readData(), 0,
+                protocol + ": a read that does not wait after the close");
+        }
+    }
+
+    #! A read waits on the channel of the stream when another read of the stream takes the end
+    /** The waiting read found the stream not ended; it is held in the read-wait hook until the other read returned
+        the end of the stream, and the I/O thread is then let close the channel: the read waits on, or finds, a
+        channel that is closed and empty, which is the end of the stream and not a timeout
+    */
+    waitingReadTest() {
+        skipWithoutHooks();
+        foreach string protocol in (Protocols) {
+            HttpClientConnectionManager mgr = manager(protocol);
+            on_exit delete mgr;
+
+            Counter reached(1);
+            Counter release(1);
+            on_exit call_function("dbg_http_hold_clear");
+            on_exit if (release.getCount()) {
+                release.dec();
+            }
+            call_function("dbg_http_hold_at", "stream-end-close", reached, release);
+
+            # the waiting read: it is held in the hook until the other read took the end of the stream; the reading
+            # thread records its ID before it reads, so the hook knows it
+            int waiting_tid = -1;
+            Counter waiting_in_hook(1);
+            Counter let_wait(1);
+            on_exit if (let_wait.getCount()) {
+                let_wait.dec();
+            }
+            setReadWaitHook(sub () {
+                if (gettid() == waiting_tid) {
+                    waiting_in_hook.dec();
+                    # a hang guard only
+                    let_wait.waitForZero(HangGuard * 2);
+                }
+            });
+            on_exit setReadWaitHook();
+
+            HttpClientIo::HttpClientStreamHandle st = mgr.acquireStream(url);
+            st.startStreaming("GET", "/body");
+
+            Counter done(1);
+            auto waiting_result;
+            *hash<ExceptionInfo> waiting_ex;
+            background sub () {
+                on_exit done.dec();
+                waiting_tid = gettid();
+                try {
+                    waiting_result = st.readData(HangGuard);
+                } catch (hash<ExceptionInfo> ex) {
+                    waiting_ex = ex;
+                }
+            }();
+            # waits for the whole run of the reading thread, whatever happens to the assertions
+            on_exit done.waitForZero();
+            assertEq(0, waiting_in_hook.waitForZero(HangGuard), protocol + ": the waiting read is in the hook");
+
+            # the other read takes every event, including the end
+            assertEq(binary("the body"), readToEnd(st, protocol), protocol + ": the body");
+            assertEq(0, reached.waitForZero(HangGuard), protocol + ": the I/O thread is held before the close");
+
+            # the waiting read goes on to the channel, and the channel is closed
+            let_wait.dec();
+            release.dec();
+            assertEq(0, done.waitForZero(HangGuard * 2), protocol + ": the waiting read ended");
+            assertEq("HTTPCLIENT-STREAM-CLOSED", waiting_ex.err,
+                sprintf("%s: the waiting read raised the close (it returned %y)", protocol, waiting_result));
+            assertNothing(waiting_result, protocol + ": the waiting read returned nothing");
+        }
+    }
+
+    #! A read of a stream that is open and has no data returns NOTHING when its time is up, also with no wait
+    openStreamTimeoutTest() {
+        foreach string protocol in ("h2", "h3") {
+            HttpClientConnectionManager mgr = manager(protocol);
+            on_exit delete mgr;
+            HttpClientIo::HttpClientStreamHandle st = mgr.acquireStream(url);
+            st.startStreaming("POST", "/open", {"Content-Type": "application/octet-stream"}, True);
+            auto d = st.readData(HangGuard);
+            assertEq(200, d.status_code, protocol + ": the headers");
+            # the server sends nothing more until the client ends the request
+            assertNothing(st.readData(0), protocol + ": a read that does not wait finds nothing");
+            assertNothing(st.readData(1ms), protocol + ": a read that waits times out");
+            st.writesDone();
+            d = st.readData(HangGuard);
+            assertTrue(d.typeCode() == NT_HASH && d.end_stream, protocol + ": then the end of the stream");
+            assertThrows("HTTPCLIENT-STREAM-CLOSED", \st.readData(), 0, protocol + ": a read after the end");
+        }
+    }
+}

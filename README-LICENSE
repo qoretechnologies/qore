@@ -40,6 +40,31 @@ under the following license:
           http://www.boost.org/LICENSE_1_0.txt)
 */
 
+the qore library contains Openwall crypt_blowfish 1.3 source code (bcrypt password
+hashing, vendored unmodified in include/qore/intern/crypt_blowfish: crypt_blowfish.c
+and crypt_blowfish.h from https://www.openwall.com/crypt/crypt_blowfish-1.3.tar.gz,
+SHA-256 83fa01fca6996fe8d882b7f8e9ba0305a5664936100b01481ea3c6a8ce8d72fd, whose
+signature crypt_blowfish-1.3.tar.gz.sign verifies with the Openwall signing key
+0C 29 43 AE 1E CD 24 EA 6E 0C B6 EE F5 84 25 69; crypt_blowfish.c SHA-256
+d850f7aadcebfe6dc211652a459feb90aa3739409972d3a7dfa8c9349b648ec6, crypt_blowfish.h
+SHA-256 1307f3579b0e884c57aa7098be2a49304154db4b63e0a758adb1c3f3e38b600f) under the
+following terms:
+/*
+ * Written by Solar Designer <solar at openwall.com> in 1998-2014.
+ * No copyright is claimed, and the software is hereby placed in the public
+ * domain.  In case this attempt to disclaim copyright and place the software
+ * in the public domain is deemed null and void, then the software is
+ * Copyright (c) 1998-2014 Solar Designer and it is hereby released to the
+ * general public under the following terms:
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted.
+ *
+ * There's ABSOLUTELY NO WARRANTY, express or implied.
+ *
+ * The crypt_blowfish homepage is: http://www.openwall.com/crypt/
+ */
+
 the qore library contains xxHash 0.8.4 source code under the following license:
 /*
    xxHash - Fast Hash algorithm

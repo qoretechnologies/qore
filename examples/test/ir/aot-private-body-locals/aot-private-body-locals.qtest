@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - the fixture runs in separate interpreters and qcc executables
-# test-platform: macos - qcc native code generation and linking
 
 %modern
 %no-child-restrictions

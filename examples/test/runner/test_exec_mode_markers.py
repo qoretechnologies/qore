@@ -188,6 +188,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - module-domains-process-info and UtilDomains-<n> (#6954): each case loads a library module first in a
         #   restricted Program in a child process of its own, whose Programs set their own execution modes, as a
         #   loaded module is not loaded again for the next Program
+        # - module-own-options (#6874): each case loads library modules in both orders in restricted and unrestricted
+        #   Programs in a child process of its own, whose Programs set their own execution modes
         # - nested-module-parse: the module is loaded in a child process whose module path holds it (#5803, #5938)
         # - RestSchemaModuleLazyTypes-<n>: the modules are loaded and compared in child processes
         # - WebSocketProgramEnd: the server whose Program ends with an open connection is a child process; the
@@ -295,6 +297,9 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   the stack blocks that fail are the child's, and the AST child ended with an assertion before the fix
         # - openssl-missing-provider (#8222): its checks run in child processes of its own binary started without an
         #   execution mode, with no OpenSSL provider modules, as the checks are of the start of the process
+        # - LibraryMemberRefusal-<part> (#8205): its checks run in child processes of its own binary started without an
+        #   execution mode, whose restricted Programs set their own execution modes, as a module is loaded once in a
+        #   process
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
@@ -306,6 +311,10 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/classes/type-retirement-aot-parent.qtest",
                                  "examples/test/ir/AOTModuleBuiltinApiIdentity.qtest",
                                  "examples/test/qore/security/aot-cross-module-caller-mask.qtest",
+                                 "examples/test/qore/security/LibraryMemberRefusal-1.qtest",
+                                 "examples/test/qore/security/LibraryMemberRefusal-2.qtest",
+                                 "examples/test/qore/security/LibraryMemberRefusal-3.qtest",
+                                 "examples/test/qore/security/LibraryMemberRefusal-4.qtest",
                                  "examples/test/qore/misc/alloc-failure/alloc-failure.qtest",
                                  "examples/test/qore/misc/alloc-failure/frame-boundary-alloc-failure.qtest",
                                  "examples/test/qore/misc/ValgrindSuppressions-1.qtest",
@@ -362,6 +371,8 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/functions/user-functional-domains/QlibAllModulesLoad-2.qtest",
                                  "examples/test/qore/functions/user-functional-domains/qlib-restricted-callers.qtest",
                                  "examples/test/qore/functions/user-functional-domains/module-domains-process-info.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/module-own-options.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/library-aot-dependency-choice.qtest",
                                  "examples/test/qore/functions/user-functional-domains/UtilDomains-1.qtest",
                                  "examples/test/qore/functions/user-functional-domains/UtilDomains-2.qtest",
                                  "examples/test/qlib/DataProvider/TabularProfilerEncoding.qtest",

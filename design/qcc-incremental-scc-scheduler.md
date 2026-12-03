@@ -1834,7 +1834,8 @@ epoch rather than removed when a run that published nothing found none (qore#772
   tree again in the environment of the build and rebuild what that changes.  An input that the build trees name
   but that no longer exists fails the case too, as CMake takes a missing input of its configuration for a changed
   one.  The inputs are read line by line from the `CMAKE_MAKEFILE_DEPENDS` list of `Makefile.cmake` (one quoted
-  path on each line, so a path may hold a parenthesis), and with the escapes of makefiles (`\ `, `\#`, `$$`) and
+  path on each line, so a path may hold a parenthesis), and with the escapes of makefiles (`\ `, `\#`, `$$` and
+  `$(EQUALS)` for `=`, the only ones CMake writes in a makefile path; `$$` first, so `$$(EQUALS)` is `$(EQUALS)`) and
   of `build.ninja` decoded (`-outside-inputs`)
 - `examples/test/ir/AOTAggregateContractDefaults.qtest` — which of a source object's contracts a
   member initializer, a static or hashdecl default, a default argument, a base class constructor

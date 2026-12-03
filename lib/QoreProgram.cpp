@@ -2023,10 +2023,21 @@ int64 qore_program_private_base::setModuleOwnDomainsIntern(int64 n_dom, bool app
     if (!apply) {
         return QDOM_DEFAULT;
     }
-    module_trusted_dom |= n_dom;
-    // the Program's own options: the module header's restrictions are scoped options of the parsing thread, which
-    // the module's code does not have (issue #6207)
-    int64 removed = n_dom & pwo.parse_options.loadShared().getLo();
+    // the trust and the change of the options are one step with the lock of restrictions for restricted code
+    // (checkCallerParseRestrictions()), which takes the same write lock first (qore#7916)
+    std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
+    int64 removed;
+    {
+        std::lock_guard<std::mutex> po_guard(po_mutex);
+        // the restrictions locked for restricted code (the code parsed here for restricted callers, the restrictions
+        // of the Program's creator) are kept: the library's trust does not cover them, or the code parsed here before
+        // would run with it (qore#7916)
+        const int64 trusted = n_dom & ~locked_restrictions.getLo();
+        module_trusted_dom.fetch_or(trusted, std::memory_order_release);
+        // the Program's own options: the module header's restrictions are scoped options of the parsing thread,
+        // which the module's code does not have (issue #6207)
+        removed = trusted & pwo.parse_options.loadShared().getLo();
+    }
     if (!removed) {
         return QDOM_DEFAULT;
     }
@@ -4248,15 +4259,24 @@ bool qore_program_private::isEffectiveTenantModulePath(const QoreProgram* pgm, c
     return false;
 }
 
+void qore_program_private::inheritModulePathLists(QoreProgram& child, const QoreProgram* parent) {
+    inheritModulePathListsIntern(child, parent, false);
+}
+
 void qore_program_private::inheritModulePathLists(QoreProgram& child, QoreProgram& parent, bool host_dirs_only) {
+    inheritModulePathListsIntern(child, &parent, host_dirs_only);
+}
+
+void qore_program_private::inheritModulePathListsIntern(QoreProgram& child, const QoreProgram* parent,
+        bool host_dirs_only) {
     // the lists that resolve modules for the parent in this thread, so that a source module loaded as a dependency
     // of an AOT module finds its own dependencies with the AOT module's directories too
     std::vector<std::string> prepended, appended;
-    getEffectiveModulePathLists(&parent, prepended, appended);
+    getEffectiveModulePathLists(parent, prepended, appended);
     // a copy: a parse in the parent can add to it meanwhile (the lists above were copied before it: a directory is
     // marked before it is added, so every directory in them that the code added is in the copy); with the
     // directories of the scopes of AOT modules that code that is not trusted chose, which are in the lists above
-    const std::set<std::string> tenant = getEffectiveTenantModulePaths(&parent);
+    const std::set<std::string> tenant = getEffectiveTenantModulePaths(parent);
     if (host_dirs_only) {
         // library code that code that is not trusted loads never searches the directories that that code added
         // (qore#7908)
@@ -5881,13 +5901,18 @@ int QoreProgram::getWarningMask() const {
 }
 
 bool QoreProgram::existsFunction(const char* name) {
+    // the lookup of callFunction(), with the same policy (qore#8293)
+    return priv->existsFunction(name, {});
+}
+
+bool qore_program_private::existsFunction(const char* name, LexicalSemanticPolicy policy) {
     ExceptionSink xsink;
-    ProgramRuntimeParseAccessHelper pah(&xsink, this);
+    ProgramRuntimeParseAccessHelper pah(&xsink, pgm);
     if (xsink) {
         xsink.clear();
         return false;
     }
-    return qore_root_ns_private::runtimeExistsFunction(*priv->RootNS, name) ? true : false;
+    return qore_root_ns_private::runtimeExistsFunction(*RootNS, name, policy);
 }
 
 void QoreProgram::parseSetParseOptions(const QoreParseOptions& po) {

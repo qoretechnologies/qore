@@ -192,7 +192,12 @@ every fail-closed path deterministically (`testFailClosed()` in `sandbox-limits.
 ### Limitations (documented)
 
 - Native code that never reaches a cancellation point (a long regex, a sort of a huge list, a blocking third-party
-  call that is not a cancellable wait) is stopped when it returns, as with `requestInterrupt()`.
+  call that is not a cancellable wait, a password hash or KDF derivation) is stopped when it returns, as with
+  `requestInterrupt()`.  The password hashing functions and `scrypt()`, `argon2id()` and `pbkdf2()` check before they
+  start a derivation, and their parameter caps bound one (see `design/password-hashing.md`).
+- Memory that a library allocates itself for the duration of a call is charged with a `QoreSandboxMemoryReservation`
+  (QoreSandboxMemory.h), which checks it against the limit like an allocation and releases it at its end: the memory
+  that scrypt and Argon2 allocate inside OpenSSL is charged so (issue #8191).
 - Cancel callbacks (`registerCancelCallback()`, used by database drivers to cancel a running query) are registered
   per manager, and a timeout targets threads, so a timeout does not invoke them; a thread blocked in such a query
   sees the timeout when the query returns. Thread-targeted cancel callbacks would serve `cancel_thread()` as well and

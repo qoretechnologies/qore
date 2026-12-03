@@ -1,4 +1,3 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
 # Copyright 2026 Qore Technologies, s.r.o.
@@ -21,17 +20,6 @@
 # FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 # DEALINGS IN THE SOFTWARE.
 
-%modern
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
-%requires Util
-%requires FsUtil
-%requires json
-%requires ../../QoreBuildTree.qm
-
-%exec-class I18nGeneratorRecordTest
-
 #! qore-data-provider-i18n records the Qore that generated the catalogs it writes
 /** The Qore that runs the tool is replaced by a wrapper that runs the real Qore but reports the identity of a commit
     of a fixture Qore history, so that the order of two Qores is the order of two commits of that history:
@@ -42,8 +30,10 @@
           other
     @endverbatim
 */
-public class I18nGeneratorRecordTest inherits QUnit::Test {
+class I18nGeneratorRecordBase inherits QUnit::Test {
     private {
+        int part;
+
         const RecordName = ".qore-generator.json";
         const Generator = "qore-data-provider-i18n";
         const OwnerModule = "PresentationPatternOwner";
@@ -63,7 +53,8 @@ public class I18nGeneratorRecordTest inherits QUnit::Test {
         bool have_git;
     }
 
-    constructor() : Test("I18nGeneratorRecordTest", "1.0", \ARGV) {
+    constructor(string name, int part) : Test(name, "1.0", \ARGV) {
+        self.part = part;
         root = sourceRoot();
         work = make_tmp_dir("data-provider-i18n-generator-");
         on_error remove_tree(work);
@@ -72,22 +63,28 @@ public class I18nGeneratorRecordTest inherits QUnit::Test {
             makeHistory();
         }
 
-        addTestCase("a write records the Qore that ran the tool and keeps other generators' records",
+        addPartCase(1, "a write records the Qore that ran the tool and keeps other generators' records",
             \recordOnWriteTest());
-        addTestCase("every write mode records the Qore, and a dry run or a check records nothing",
+        addPartCase(1, "every write mode records the Qore, and a dry run or a check records nothing",
             \writeModesTest());
-        addTestCase("a check of stale catalogs of another Qore exits with its own code",
+        addPartCase(2, "a check of stale catalogs of another Qore exits with its own code",
             \otherQoreCheckTest());
-        addTestCase("a write over the catalogs of a newer Qore is refused", \olderQoreRefusedTest());
-        addTestCase("a write over the catalogs of an older Qore records the newer one", \newerQoreAcceptedTest());
-        addTestCase("a write over the catalogs of a Qore that cannot be ordered needs --allow-other-qore",
+        addPartCase(3, "a write over the catalogs of a newer Qore is refused", \olderQoreRefusedTest());
+        addPartCase(3, "a write over the catalogs of an older Qore records the newer one", \newerQoreAcceptedTest());
+        addPartCase(3, "a write over the catalogs of a Qore that cannot be ordered needs --allow-other-qore",
             \unorderedQoreTest());
-        addTestCase("a record that names no Qore is an error", \invalidRecordTest());
-        addTestCase("--record-qore records this Qore for current catalogs only", \recordQoreTest());
-        addTestCase("each catalog directory has its own record", \catalogDirectoryTest());
-        addTestCase("the Qore checkout is the one the tool is in, also through a relative path",
+        addPartCase(2, "a record that names no Qore is an error", \invalidRecordTest());
+        addPartCase(4, "--record-qore records this Qore for current catalogs only", \recordQoreTest());
+        addPartCase(2, "each catalog directory has its own record", \catalogDirectoryTest());
+        addPartCase(4, "the Qore checkout is the one the tool is in, also through a relative path",
             \checkoutFromToolPathTest());
         set_return_value(main());
+    }
+
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     destructor() {

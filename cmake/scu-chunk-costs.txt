@@ -263,7 +263,6 @@
 40410 QoreIRAnalysis.cpp
 11190 QoreIRBuilder.cpp
 5250 QoreIRExprRegistry.cpp
-53690 QoreIRInterpreter.cpp
 5850 QoreIRIntrinsic.cpp
 32290 QoreIRLowering.cpp
 8090 QoreIRPrinter.cpp

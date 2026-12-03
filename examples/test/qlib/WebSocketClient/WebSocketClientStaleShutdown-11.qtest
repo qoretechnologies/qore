@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - WebSocket connects whose TCP connection attempts race two address families, with a listener whose accept queue is full
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

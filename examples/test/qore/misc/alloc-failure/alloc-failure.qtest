@@ -68,6 +68,7 @@ class AllocFailureTest inherits QUnit::Test {
         addTestCase("allocations of native code that no runtime helper handles", \unhandledTest());
         addTestCase("the value stored when a list cannot grow is released", \countsTest());
         addTestCase("the values and the new hash when a hash member cannot be created", \memberCountsTest());
+        addTestCase("the setup of calls that fails for lack of memory", \callSetupTest());
         addTestCase("the argument lists of calls that fail for lack of memory", \argListsTest());
         addTestCase("the list of a map that cannot get its storage is released", \sizedListTest());
         set_return_value(main());
@@ -158,7 +159,9 @@ class AllocFailureTest inherits QUnit::Test {
                 assertEq(134, r.rc, sprintf("%s: SIGABRT: %s", name, r.out));
                 assertRegex("qore: MEMORY-ALLOCATION-ERROR: memory could not be allocated in code that cannot "
                     "fail", r.out, name);
-                assertNRegex("caught|Assertion|Segmentation", r.out, name);
+                # "caught" as a word: the terminate message of libc++abi (macOS) is "terminating due to uncaught
+                # exception of type std::bad_alloc" (qore#8203)
+                assertNRegex("\\bcaught\\b|Assertion|Segmentation", r.out, name);
             }
         }
     }
@@ -274,6 +277,38 @@ class AllocFailureTest inherits QUnit::Test {
             hash<auto> r = run(sprintf("%s %s", c.cmd, c.count ? "sized-list" : "sized-list-no-count"), True);
             assertEq(0, r.rc, sprintf("%s: the process goes on: %s", c.name, r.out));
             assertEq(expected, r.out, c.name);
+        }
+    }
+
+    #! the setup of a call that fails for lack of memory releases what the call held (qore#8071): a copy of a call
+    #! node that takes an argument list over, the argument lists of the comparison of min() and
+    #! QoreClass::getMethodList(); in the AST and IR modes, as every allocation of the calls
+    #! fails in turn, which native code (the JIT and tiered modes, qcc) reaches also in operations without a runtime
+    #! helper that handles it, where it ends the process (see unhandledTest())
+    callSetupTest() {
+        checkDebug();
+        # whether an allocation of each call fails in each mode: the IR interpreter starts a background call with a
+        # helper that runs it (do_op_background_helper()), without a copy of its call node
+        hash<string, hash<string, bool>> calls = {
+            "ast": {
+                "min": True,
+                "method-list": True,
+                "background": True,
+            },
+            "ir": {
+                "min": True,
+                "method-list": True,
+                "background": False,
+            },
+        };
+        foreach hash<auto> c in (calls.pairIterator()) {
+            string expected;
+            foreach hash<auto> call in (c.value.pairIterator()) {
+                expected += sprintf("%s: failed: %y lists: 0 balanced: True\n", call.key, call.value);
+            }
+            hash<auto> r = run(sprintf("%s call-setup", interpreter(c.key)), True);
+            assertEq(0, r.rc, sprintf("%s: the process goes on: %s", c.key, r.out));
+            assertEq(expected, r.out, c.key);
         }
     }
 

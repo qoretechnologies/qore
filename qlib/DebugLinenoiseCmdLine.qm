@@ -247,7 +247,7 @@ public namespace DebugLinenoiseCmdLine {
         }
 
         #! Sets up command-line handling with linenoise
-        public runCmdLine() {
+        public runCmdLine() [dom=TERMINAL_IO] {
             Linenoise::history_set_max_len(1000);
             Linenoise::set_callback(\getLineCompletions());
             Linenoise::set_hints_callback(\getHints());
@@ -304,6 +304,11 @@ public namespace DebugLinenoiseCmdLine {
             }
         }
 
+        #! Checks the default startup file on behalf of the caller
+        private:internal static bool startupFileExists(string path) [dom=FILESYSTEM] {
+            return is_file(path);
+        }
+
         #! Returns the files of commands that the debugger runs at its start
         /** @param opt the options of the command line: \c init_file (\c -i: a file of commands instead of the file in
             the home folder), \c no_init (\c -n: no such file), and \c execute (\c -x: files of commands that are run
@@ -313,7 +318,7 @@ public namespace DebugLinenoiseCmdLine {
             \c no_init is set, and the files of \c execute
 
             The home folder of the environment is not used for code restricted from external information (see
-            @ref sandbox_ambient_host_data)
+            @ref sandbox_ambient_host_data). Looking up the default file requires file-system access.
 
             @since DebugLinenoiseCmdLine 0.2
         */
@@ -327,7 +332,7 @@ public namespace DebugLinenoiseCmdLine {
                     foreach string k in (('HOME', 'USERPROFILE')) {
                         if (exists ENV{k}) {
                             string fn = ENV{k} + DirSep + defaultInitFileName;
-                            if (is_file(fn)) {
+                            if (startupFileExists(fn)) {
                                 push rv, fn;
                             }
                             break;
