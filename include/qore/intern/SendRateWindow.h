@@ -127,6 +127,14 @@ public:
         max_wait_charge_ms = max_charge;
     }
 
+    //! Returns the time spent waiting that the window has counted so far, in milliseconds
+    /** With @ref setMaxWaitCharge(), this is the time that was charged to the peer, which can be less than the time
+        that passed
+    */
+    int64_t getWaitedMs() const {
+        return waited_ms;
+    }
+
     //! Returns true if the check allows for progress in steps
     bool hasProgressSteps() const {
         return progress_steps;

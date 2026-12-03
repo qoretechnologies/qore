@@ -81,7 +81,7 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
 
         @throw QORE-DEBUG the server is not a %Qore debug server, or did not answer
     */
-    public hash<auto> connect() {
+    public hash<auto> connect() [dom=NETWORK] {
         connecting = True;
         on_exit connecting = False;
         sync.prepare();

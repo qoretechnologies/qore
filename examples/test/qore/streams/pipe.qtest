@@ -20,24 +20,43 @@ public class StreamPipeTest inherits QUnit::Test {
         addTestCase("PipeInputStream peek test", \peekTest());
         addTestCase("broken pipe in read", \brokenPipeRead());
         addTestCase("broken pipe in write", \brokenPipeWrite());
+        addTestCase("readWithTimeout 0 without data", \readTimeoutZeroNoData());
+        addTestCase("readWithTimeout 0 with data", \readTimeoutZeroData());
+        addTestCase("readWithTimeout positive without data", \readTimeoutPositiveNoData());
+        addTestCase("readWithTimeout positive with data", \readTimeoutPositiveData());
+        addTestCase("readWithTimeout positive with data from another thread", \readTimeoutPositiveDataThread());
+        addTestCase("readWithTimeout positive woken by close", \readTimeoutPositiveClose());
+        addTestCase("readWithTimeout negative with data from another thread", \readTimeoutNegativeDataThread());
+        addTestCase("readWithTimeout at the end of the stream", \readTimeoutEof());
+        addTestCase("readWithTimeout and the pipe's own timeout", \readTimeoutPipeTimeout());
+        addTestCase("readWithTimeout and readNonBlock errors", \readTimeoutErrors());
+        addTestCase("readWithTimeout positive cancelled", \readTimeoutCancel());
+        addTestCase("readWithTimeout positive: a write wakes a reader that waits already", \blockedWriteTest());
+        addTestCase("readWithTimeout positive: a close wakes a reader that waits already", \blockedCloseTest());
+        addTestCase("readWithTimeout positive: a cancellation wakes a reader that waits already",
+            \blockedCancelTest());
+        addTestCase("readWithTimeout with a negative timeout: a write wakes a reader that waits already", \blockedNoTimeoutTest());
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
     }
 
     finishClose() {
-        StreamPipe pipe();
+        StreamPipe pipe(True, 10s);
         string s = "";
 
-        background sub() {
-            usleep(100ms);
-            s += "X";
+        int reader = background sub() {
+            InputStream input = pipe.getInputStream();
+            if (input.read(1) == NOTHING) {
+                s += "X";
+            }
             pipe.getInputStream().finishClose();
         }();
 
         s += "A";
         pipe.getOutputStream().close();
         s += "B";
+        assertTrue(thread_join(reader, 10s));
         assertEq("AXB", s);
     }
 
@@ -193,6 +212,219 @@ public class StreamPipeTest inherits QUnit::Test {
     brokenPipeWrite() {
         OutputStream os = new StreamPipe().getOutputStream();
         assertThrows("BROKEN-PIPE-ERROR", sub() {os.write(<01>);});
+    }
+
+    # readWithTimeout() and readNonBlock() of a pipe's input stream: 0 does not wait, a positive timeout waits for
+    # data until it elapses, and a negative one waits as read() does (qore#8159)
+    readTimeoutZeroNoData() {
+        StreamPipe pipe();
+        InputStream is = pipe.getInputStream();
+        # returned at once: before the fix, both waited for data forever
+        assertEq(NOTHING, is.readWithTimeout(1, 0));
+        assertEq(NOTHING, is.readNonBlock(1));
+    }
+
+    readTimeoutZeroData() {
+        StreamPipe pipe(False);
+        InputStream is = pipe.getInputStream();
+        OutputStream os = pipe.getOutputStream();
+        os.write(<010203>);
+        assertEq(<0102>, is.readWithTimeout(2, 0));
+        assertEq(<03>, is.readNonBlock(10));
+        assertEq(NOTHING, is.readWithTimeout(10, 0));
+    }
+
+    readTimeoutPositiveNoData() {
+        StreamPipe pipe();
+        InputStream is = pipe.getInputStream();
+        date start = now_us();
+        assertEq(NOTHING, is.readWithTimeout(1, 50));
+        assertGe(50ms, now_us() - start, "the read waits for its timeout");
+    }
+
+    readTimeoutPositiveData() {
+        StreamPipe pipe(False);
+        InputStream is = pipe.getInputStream();
+        pipe.getOutputStream().write(<0a0b>);
+        date start = now_us();
+        assertEq(<0a0b>, is.readWithTimeout(10, 60000));
+        assertLt(60s, now_us() - start, "data in the pipe is read at once");
+    }
+
+    readTimeoutPositiveDataThread() {
+        StreamPipe pipe(False);
+        InputStream is = pipe.getInputStream();
+        Queue wq();
+        background sub() {
+            wq.pop();
+            pipe.getOutputStream().write(<0c>);
+        }();
+        date start = now_us();
+        wq.push(1);
+        # the data written by the other thread, whether it is written before the wait or wakes it
+        assertEq(<0c>, is.readWithTimeout(10, 60000));
+        assertLt(60s, now_us() - start, "the data ends the wait");
+    }
+
+    readTimeoutPositiveClose() {
+        StreamPipe pipe(False);
+        InputStream is = pipe.getInputStream();
+        Queue wq();
+        background sub() {
+            wq.pop();
+            pipe.getOutputStream().close();
+        }();
+        date start = now_us();
+        wq.push(1);
+        # the end of the stream ends the wait with no data
+        assertEq(NOTHING, is.readWithTimeout(10, 60000));
+        assertLt(60s, now_us() - start, "the close ends the wait");
+    }
+
+    readTimeoutNegativeDataThread() {
+        StreamPipe pipe(False);
+        InputStream is = pipe.getInputStream();
+        Queue wq();
+        background sub() {
+            wq.pop();
+            pipe.getOutputStream().write(<0d0e>);
+        }();
+        wq.push(1);
+        assertEq(<0d0e>, is.readWithTimeout(10, -1));
+    }
+
+    readTimeoutEof() {
+        StreamPipe pipe(False);
+        InputStream is = pipe.getInputStream();
+        OutputStream os = pipe.getOutputStream();
+        os.write(<0f>);
+        os.close();
+        # the data before the end of the stream is read, then no data, without waiting
+        assertEq(<0f>, is.readWithTimeout(10, 0));
+        assertEq(NOTHING, is.readWithTimeout(10, 0));
+        assertEq(NOTHING, is.readNonBlock(10));
+        date start = now_us();
+        assertEq(NOTHING, is.readWithTimeout(10, 60000));
+        assertLt(60s, now_us() - start, "the end of the stream is not waited for");
+        assertEq(NOTHING, is.readWithTimeout(10, -1));
+    }
+
+    readTimeoutPipeTimeout() {
+        # the pipe's own timeout: 10 ms
+        StreamPipe pipe(True, 10);
+        InputStream is = pipe.getInputStream();
+        # a positive timeout replaces it: no TIMEOUT-ERROR, no data after the read's own timeout
+        date start = now_us();
+        assertEq(NOTHING, is.readWithTimeout(1, 50));
+        assertGe(50ms, now_us() - start, "a positive timeout replaces the pipe's timeout");
+        assertEq(NOTHING, is.readWithTimeout(1, 0));
+        # a negative timeout waits as read() does: for the pipe's timeout
+        assertThrows("TIMEOUT-ERROR", \is.readWithTimeout(), (1, -1));
+        assertThrows("TIMEOUT-ERROR", \is.read(), 1);
+    }
+
+    readTimeoutErrors() {
+        {
+            StreamPipe pipe();
+            InputStream is = pipe.getInputStream();
+            assertThrows("INPUT-STREAM-ERROR", \is.readWithTimeout(), (0, 0));
+            assertThrows("INPUT-STREAM-ERROR", \is.readNonBlock(), 0);
+        }
+        InputStream is = new StreamPipe().getInputStream();
+        assertThrows("BROKEN-PIPE-ERROR", \is.readWithTimeout(), (1, 0));
+        assertThrows("BROKEN-PIPE-ERROR", \is.readWithTimeout(), (1, 60000));
+        assertThrows("BROKEN-PIPE-ERROR", \is.readNonBlock(), 1);
+    }
+
+    # the reader of the cases below waits for data before the other thread acts: the debug hook
+    # dbg_stream_pipe_wait_readers() returns when the reader waits, and the other thread then takes the pipe's lock only
+    # once the reader's wait has released it (qore#8159)
+    private checkHook() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_stream_pipe_wait_readers() is only available in debug builds");
+        }
+    }
+
+    # waits until a reader of a pipe waits for data
+    private static waitForReader() {
+        if (!call_function("dbg_stream_pipe_wait_readers", 1, 60s)) {
+            throw "TEST-ERROR", "no reader waits";
+        }
+    }
+
+    blockedWriteTest() {
+        checkHook();
+        StreamPipe pipe(False);
+        InputStream is = pipe.getInputStream();
+        background sub () {
+            StreamPipeTest::waitForReader();
+            pipe.getOutputStream().write(<1f>);
+        }();
+        date start = now_us();
+        assertEq(<1f>, is.readWithTimeout(10, 60000), "the write wakes the reader that waits");
+        assertLt(60s, now_us() - start, "the write ends the wait");
+    }
+
+    blockedCloseTest() {
+        checkHook();
+        StreamPipe pipe(False);
+        InputStream is = pipe.getInputStream();
+        background sub () {
+            StreamPipeTest::waitForReader();
+            pipe.getOutputStream().close();
+        }();
+        date start = now_us();
+        assertEq(NOTHING, is.readWithTimeout(10, 60000), "the close wakes the reader that waits, with no data");
+        assertLt(60s, now_us() - start, "the close ends the wait");
+    }
+
+    blockedCancelTest() {
+        checkHook();
+        Queue result();
+        int tid = background sub () {
+            try {
+                StreamPipe pipe();
+                InputStream is = pipe.getInputStream();
+                is.readWithTimeout(1, 600000);
+                result.push("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        StreamPipeTest::waitForReader();
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", result.pop(), "the cancellation wakes the reader that waits");
+    }
+
+    blockedNoTimeoutTest() {
+        checkHook();
+        StreamPipe pipe(False);
+        InputStream is = pipe.getInputStream();
+        background sub () {
+            StreamPipeTest::waitForReader();
+            pipe.getOutputStream().write(<2e>);
+        }();
+        assertEq(<2e>, is.readWithTimeout(10, -1), "the write wakes the reader that waits without a timeout");
+    }
+
+    readTimeoutCancel() {
+        Queue started();
+        Queue result();
+        int tid = background sub() {
+            try {
+                StreamPipe pipe();
+                InputStream is = pipe.getInputStream();
+                started.push(1);
+                is.readWithTimeout(1, 600000);
+                result.push("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        started.pop();
+        # the cancellation ends the wait at once, or is raised before it
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", result.pop());
     }
 
 }

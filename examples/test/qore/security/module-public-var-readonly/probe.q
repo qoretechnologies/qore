@@ -173,7 +173,7 @@ foreach string ctx in (("sandbox", "no-pc")) {
     result("reflection-" + ctx + ".state", OurVarMod::state() + ":" + OurVarMod::get_priv());
 }
 
-# a module that a Program with PO_NO_PROCESS_CONTROL loads first, whose Program then has the option as well
+# a library module that a Program with PO_NO_PROCESS_CONTROL loads first, whose Program has its own options (qore#6874)
 {
     Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
     p.parse("%requires FirstMod\n%requires reflection\n"

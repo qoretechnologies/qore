@@ -106,6 +106,12 @@ constexpr int64_t QORE_IR_NO_DEFERRED_ELEMENT = INT64_MIN;
     attached such a call is made by the runtime call path, which does.  The check is debug support that costs
     performance, so it is emitted only in code compiled with debugging (qcc -g).
 */
+//! Returns true while the AOT compilation of this thread links an executable statically with libqore (qcc -S)
+/** Native code then references the runtime helpers that it declares weakly otherwise strongly, as a weak reference does
+    not take an object out of the static archive (qore#5567)
+*/
+DLLLOCAL bool qore_aot_compile_static_link();
+
 enum class AOTDebuggerChecks : uint8_t {
     //! code compiled without debugging: no call checks; a debugger can miss the entry and exit of its calls
     None,
@@ -179,8 +185,11 @@ public:
         of slots had thousands of such registers, which made machine sinking and register allocation superlinear
         (qore#6299), where the allocas that the slots replaced were frame indexes in every block.  A copy of the GEP
         in the block of each of its users folds into a frame index and offset there.  Applies to the static allocas
-        with at least QORE_FRAME_SINK_MIN_SLOTS such GEPs (64), which leaves ordinary functions as they are; run after
-        the optimization passes, which would merge the copies back.
+        with at least QORE_FRAME_SINK_MIN_SLOTS such GEPs (16), which leaves ordinary functions as they are; run after
+        the optimization passes, which would merge the copies back.  The cost of the registers is in the number of
+        GEPs times the size of the function, so a large function with a few dozen slots has it as well: with 64, a
+        function of 4,500 instructions and 337 blocks whose frame went from 65 slots to 62 cost 29% more to compile
+        (qore#8233).
         @return the number of GEPs copied
     */
     static size_t sinkFrameSlotAddresses(llvm::Module& module);
@@ -259,6 +268,14 @@ public:
     const BatchCalleeInfo* getBatchCallee(
         const AbstractQoreFunctionVariant* variant) const;
 
+    //! Returns true when calling \a callee from the function currently being lowered crosses a Program boundary
+    //! (or either Program is unknown), so a same-Program fast entry cannot be called without entering the callee's
+    //! Program (qore#8246; #8208 extends this branch for cross-Program direct fast entries).
+    bool batchCalleeNeedsProgramEntry(const BatchCalleeInfo& callee) const {
+        QoreProgram* caller_pgm = current_ir_func ? current_ir_func->pgm : nullptr;
+        return !caller_pgm || !callee.pgm || caller_pgm != callee.pgm;
+    }
+
     //! Set fast entry mode for Approach B: parameters are passed as LLVM function
     //! arguments instead of being loaded from the thread-local variable stack.
     //! @param name the LLVM function name for the fast entry (e.g., "fname_fast")
@@ -329,6 +346,60 @@ public:
     //! skipping DIBuilder/DICompileUnit creation + finalization.
     void setEmitDebugInfo(bool v) {
         emit_debug_info = v;
+    }
+
+    //! Lowers in the size reference mode: the code that the JIT's size budget is measured on (qore#8186)
+    /** The JIT keeps a function on the IR tier when its lowered code is larger than
+        QoreJIT::getMaxJITLLVMInstructions(); that size is measured on the code that the lowering made before any
+        reduction of the size of the lowered code, so that a reduction makes the functions that it compiles cheaper
+        without making more functions compile natively (see qore_jit_reference_instruction_count() in QoreJIT.cpp).
+        Every lowering that reduces the size of the code that the JIT generates must emit the form it replaces in
+        this mode, and record the reduction otherwise (see getSizeReductions()): the step events of a debugger
+        (emitDebugStepHook()) and the release of the locals and iterators with the cleanup table below
+        getCleanupPhiBudget() (getExitPhiBudget()) do.
+    */
+    void setSizeReferenceMode(bool v) {
+        size_reference_mode = v;
+    }
+
+    //! The reductions of the size of the code that a lowering made (see setSizeReferenceMode())
+    /** A lowering that made none made the code of the size reference mode.  The step events of a debugger are made
+        smaller by a number of instructions in the bounds that they record; the release of the locals and iterators
+        with the cleanup table has no such bound.
+    */
+    struct SizeReductions {
+        //! the releases of locals or iterators with the cleanup table that the size reference mode makes inline
+        size_t table_exits = 0;
+        //! the step events of a debugger made with the step-event helper
+        size_t step_events = 0;
+        //! the fewest instructions that the step events save
+        size_t step_saved_min = 0;
+        //! the most instructions that the step events save
+        size_t step_saved_max = 0;
+        //! the bodies that the compile copied or removed after the lowerings recorded these reductions, such as the
+        //! owning fast entries that a batch makes as copies of fast entries (materializeOwnedFastEntries()): the
+        //! reductions then do not bound the difference to the code of the size reference mode, as a copy repeats
+        //! them and a removal drops them
+        size_t body_changes = 0;
+
+        //! true if a reduction was made
+        bool any() const {
+            return table_exits || step_events;
+        }
+
+        //! adds the reductions of another lowering
+        void add(const SizeReductions& r) {
+            table_exits += r.table_exits;
+            step_events += r.step_events;
+            step_saved_min += r.step_saved_min;
+            step_saved_max += r.step_saved_max;
+            body_changes += r.body_changes;
+        }
+    };
+
+    //! Returns the reductions of the size of the code that this lowering made, those of its nested lowerings included
+    const SizeReductions& getSizeReductions() const {
+        return size_reductions;
     }
 
     //! Enable deferred exception checking for code proven not to observe exceptions
@@ -441,6 +512,24 @@ private:
     // Callee AOT contexts loaded once in the logical function entry, keyed by
     // expression slot. The context mapping is immutable during an invocation.
     std::unordered_map<int32_t, llvm::Value*> aot_call_target_contexts;
+    //! the storage of the class of each admitted override of a call (#5578 step 5a-3), by base and override slot
+    //! (base << 32 | override): null at the function's entry, set by the first call that reaches the site to the class
+    //! or to a sentinel if the override is not admitted, so that the call targets are read once per invocation
+    std::unordered_map<uint64_t, llvm::AllocaInst*> aot_override_target_classes;
+    //! whether the function being lowered has a loop (a block that is a loop header), -1 if not known yet: only the
+    //! override branches of such a function read the overrides' classes once per invocation (#5578 step 5a-3); in a
+    //! function without a loop, whose calls run once per invocation, they check each override with the combined guard
+    int aot_function_has_loop = -1;
+    //! a receiver that the function holds for the whole invocation (#5578 step 5a-2): its value at the entry, and the
+    //! storage of its class as the receiver class helper gives it and of the address of its status, which the first
+    //! call that needs them fetches (the storage is cleared at the entry)
+    struct AotRetainedReceiver {
+        llvm::Value* snapshot;
+        llvm::AllocaInst* class_slot;
+        llvm::AllocaInst* status_slot;
+    };
+    //! the retained receivers of the function being lowered, by local
+    std::unordered_map<const LocalVar*, AotRetainedReceiver> aot_retained_receivers;
     // The callee AOT contexts and fast entries of the calls of other modules' functions (qore#6035), loaded once in
     // the logical function entry like aot_call_target_contexts
     std::unordered_map<int32_t, std::pair<llvm::Value*, llvm::Value*>> aot_cross_module_targets;
@@ -448,6 +537,10 @@ private:
     llvm::AllocaInst* cross_module_call_state_storage = nullptr;
     // Calls in the same activation reuse the buffer after the preceding method returns.
     llvm::AllocaInst* native_method_context_storage = nullptr;
+    // Per-function IR value definition map, lazily populated once per function when needed by AOT call-site proofs.
+    std::unordered_map<uint32_t, const QoreIRInstruction*> ir_value_defs;
+    bool ir_value_defs_built = false;
+    bool ir_value_defs_cancelled = false;
 
     // Exact-class checks for receivers in locals that the code does not write, made once in the logical function
     // entry for the value of the local there; set_local_var_value() can still replace the value (of a parameter, for
@@ -1009,25 +1102,122 @@ private:
     //! the calls of qore_rt_cleanup_run_frame() that release temporaries at the exits of the function being lowered
     std::vector<ExitCleanupCall> exit_cleanup_calls;
 
-    //! Replaces the calls of exit_cleanup_calls with the inline release of their entries, if that is cheap enough
-    /** At an exit, the call reads every entry of its table, about 18 instructions for each temporary, also at a
-        return taken before any temporary holds a value, while the inline sequence of a promoted slot folds away
-        there; but the slots that a table covers are slots of the cleanup frame, in memory, so the inline sequence
-        is a gain only when no other code reads the tables (qore#7905).  The calls are therefore emitted at the exits
-        of a function with 32 or more temporaries, which bounds the code of a function with many exits
-        (qore#5989), and replaced here, once the function is lowered, when they are the only code that reads
-        invoke_cleanup_table and exit_temp_cleanup_table (no qore_rt_cleanup_release_frame_slots() call of an
-        exception edge does), the inline sequences, one release for each entry of each call, do not exceed
-        getCleanupPhiBudget() (0 replaces them in any case), the function is no initializer (of a constant, a
-        static or global variable or a module), which runs once, and the function is optimized: a function compiled
-        without optimization (getBigFunctionThreshold()) keeps every instruction of the inline sequences, and their
-        blocks must not make it one.  The tables are then not made, and SROA promotes the slots.
+    //! an inline release of a cleanup slot: the load of its value, the store of NOTHING into it and the release
+    //! (emitCleanupSlotRelease(), emitInvokeSlotRelease()); held weakly, as code emitted later can delete them (a
+    //! block removed), in which case the handle is null
+    struct InlineSlotRelease {
+        //! the slot (an alloca of the function)
+        llvm::WeakVH slot;
+        //! the load of its value
+        llvm::WeakVH load;
+        //! the store of NOTHING into it
+        llvm::WeakVH clear;
+        //! the release of the value loaded
+        llvm::WeakVH call;
+    };
+    //! the inline releases of cleanup slots of the function being lowered (removeEmptySlotReleases())
+    std::vector<InlineSlotRelease> inline_slot_releases;
+
+    //! Removes the inline releases of cleanup slots that cannot hold a value where they are made (qore#6392)
+    /** The exits of a function, an exception exit in particular, release the temporaries of every scope that they
+        leave, each with the release of every cleanup slot that it covers (the exception exit of a try block releases
+        the same slots up to four times in a row), and a release of a slot that an earlier one emptied releases
+        NOTHING.  LLVM keeps these: the address of a slot is given to the runtime helpers that convert a value into it
+        or take a value from it (qore_rt_coerce_value_aot(), qore_rt_take_store_value(), the calls that take their
+        arguments over), so a call made after it could write it, and the release of NOTHING is a call.
+
+        This decides with a forward data flow over the CFG, for each slot of inline_slot_releases, whether it may
+        hold a value: a store of a constant NOTHING into it empties it; a store of anything else into it, and a call
+        of one of the runtime helpers that write it only while they run (given the slot, or an array of the
+        function that holds its address and that only those helpers are given), can put a value in it; so can every
+        instruction that uses the cleanup frame other than the helpers that only release slots (the runtime helpers
+        that write slots by their indexes, as in gateExitCleanupCalls()).  A slot with any other use of its address
+        is left alone.  A release of a slot that no path can have put a value in since it was emptied is removed.
+
+        QORE_IR_OPT_STATS prints what it did (empty-slot-release).
+        @return the number of releases removed
+    */
+    size_t removeEmptySlotReleases(llvm::Function* llvm_func);
+    //! the tables of the calls of exit_cleanup_calls that release only the entries of their run whose slots may hold a
+    //! value (gateExitCleanupCalls()), made by finalizeCleanupFrame() with the other tables
+    std::vector<CleanupFrameTable> exit_cleanup_subtables;
+
+    //! Decides the form of the calls of exit_cleanup_calls once the function is lowered: gated, or replaced with the
+    //! inline release of their entries
+    /** The calls are emitted at the exits of a function with 32 or more temporaries, which bounds the code of a
+        function with many exits (qore#5989).  At an exit, a call reads every entry of its table, about 8
+        instructions for an empty slot, also at a return taken before any temporary holds a value; the inline
+        sequence of a promoted slot folds away there (qore#7905), but it makes the slots SSA values merged at every
+        exit, with a call site for each release, whose register allocation makes the compile time grow with exits x
+        temporaries (qore#8197).  So by default (getExitCleanupInlineCap() is 0) the calls stay and
+        gateExitCleanupCalls() removes, guards and narrows them (kept=gated), as it does for the calls that a
+        function keeps for their releases (budget, big-fn).
+
+        The calls are replaced with the inline sequences only when their releases are at most
+        getExitCleanupInlineCap(), they are the only code that reads invoke_cleanup_table and
+        exit_temp_cleanup_table (no qore_rt_cleanup_release_frame_slots() call of an exception edge does), the
+        inline sequences do not exceed getCleanupPhiBudget() (0: no limit), the function is no initializer (of a
+        constant, a static or global variable or a module), which runs once, and the function is optimized: a
+        function compiled without optimization (getBigFunctionThreshold()) keeps every instruction of the inline
+        sequences, and their blocks must not make it one.  The tables are then not made, and SROA promotes the
+        slots.
 
         QORE_IR_OPT_STATS prints the choice for each function (temp-exit-cleanup), with the reason that a function
-        keeps the calls: budget, init, other-reads, optnone, big-fn (the inline sequences would make it optnone),
-        slot (a slot that is no entry-block alloca of the function) or cancelled.
+        keeps the calls: gated, budget, init, other-reads, optnone, big-fn (the inline sequences would make it
+        optnone), slot (a slot that is no entry-block alloca of the function) or cancelled, and what the gating did
+        (gated, removed, flagged, narrowed, frame-writes) or why it did not (gate-fail).
     */
     void inlineExitCleanupCalls(llvm::Module& module, llvm::Function* llvm_func);
+
+    //! The result of gateExitCleanupCalls()
+    struct ExitCleanupGating {
+        //! true if the calls were gated; false if they stay as they are
+        bool gated = false;
+        //! the calls removed: no temporary of the function can hold a value at their exits
+        size_t removed = 0;
+        //! the calls made conditional on the flag that a temporary has held a value
+        size_t flagged = 0;
+        //! the calls that stay (with or without the flag) that release only the entries of their run whose slots
+        //! may hold a value, with a table of their own (exit_cleanup_subtables)
+        size_t narrowed = 0;
+        //! the instructions that use the cleanup frame other than the calls (the runtime helpers that read and write
+        //! its slots by their indexes), each of which can put a value in every slot
+        size_t frame_writes = 0;
+        //! why the calls stay as they are, if they do: other-reads (other code reads the tables), init (an
+        //! initializer), optnone, local (an entry without a slot), address-used (the address of a slot in a
+        //! constant expression) or cancelled
+        const char* fail = nullptr;
+    };
+
+    //! Removes or guards the calls of \a calls whose exits no temporary may hold a value at (qore#8197)
+    /** A call of qore_rt_cleanup_run_frame() reads every entry of its table, also at an exit taken before any
+        temporary of the function held a value (an early return, ex: AbstractHttpRequestHandler::authenticateRequest()
+        on its hot path), while the inline release of the slots that #7905 put in its place makes them SSA values
+        merged at every exit, whose register allocation is what the compile time of a large function grows with.
+        This keeps the calls and the slots in memory, and decides for each call with a forward data flow over the
+        CFG, for each slot of the two tables, of whether it may hold a value (on some path) and must (on every path):
+        a store of a constant NOTHING into a slot empties it, and any other instruction that uses its address can put
+        a value in it (a store of anything else into it, or any other use of its address: anything written through
+        it is written after that instruction, so a store of NOTHING empties only a slot whose address escaped
+        nowhere), as can every instruction that uses the cleanup frame other than the calls, in every slot (the
+        runtime helpers that write slots by their indexes).  A call where none of the slots of the entries that it releases may
+        hold a value is removed; a call where one must stays; the others run only if an i8 flag, cleared at the entry
+        and set by each instruction that can put a value in a slot, is set.  A call that stays releases only the
+        entries of its run whose slots may hold a value there, in their order, with a table of their own
+        (exit_cleanup_subtables), when they are fewer: the call reads every entry of its table, about 8 instructions
+        for an empty slot.
+
+        The calls stay as they are (gated is false) when the address of a slot is in a constant expression, an entry
+        of a table has no slot, or the analysis is cancelled; no call is flagged when their two blocks each would make
+        the function one compiled without optimization (getBigFunctionThreshold()).
+        @param big_fn_threshold the threshold of getBigFunctionThreshold(), or 0 if none
+    */
+    ExitCleanupGating gateExitCleanupCalls(llvm::Function* llvm_func, const std::vector<ExitCleanupCall>& calls,
+        size_t big_fn_threshold);
+
+    //! Returns the most inline releases of the calls of a function that inlineExitCleanupCalls() puts in their place
+    //! instead of gating them (QORE_JIT_EXIT_CLEANUP_INLINE_CAP; 0, the default, gates every call)
+    static size_t getExitCleanupInlineCap();
 
     //! Returns the number of LLVM blocks from which a function is compiled without optimization
     //! (QORE_AOT_BIG_FN_THRESHOLD, which qcc sets from --big-fn-threshold), or 0 if none is
@@ -1528,6 +1718,17 @@ private:
     // This avoids creating temporary strong references from weak member
     // dereferences that would keep objects alive for the function lifetime.
     std::unordered_set<uint32_t> dot_eval_only_bases;
+    //! The hard comparisons (EqHard, NeHard) whose right operand is a member of self that they alone read, by the
+    //! result of the comparison: the read and the comparison are made in one call (see findComparedMemberReads())
+    std::unordered_map<uint32_t, const QoreIRSelfMemberInstruction*> fused_self_member_compares;
+    //! The LoadSelfMember results of fused_self_member_compares, which are not read where they are defined
+    std::unordered_set<uint32_t> fused_self_member_loads;
+    //! The LoadSelfMember results that are the value of an earlier read of the same member of self in the same
+    //! block, with a reference of their own, by result: the earlier read's result (see findComparedMemberReads())
+    std::unordered_map<uint32_t, uint32_t> shared_self_member_loads;
+    //! The constant-key reads of members of hashes in locals that only a comparison uses, which can read a hashdecl
+    //! member without a reference (see findComparedMemberReads())
+    std::unordered_set<uint32_t> compared_hash_member_reads;
     //! The values read from a local's storage (LoadLocal and StoreLocal results) that a later write to the local can
     //! release while they still have a use (see qore_ir_find_local_reads_overwritten_before_use()): a value read
     //! from the local cache is borrowed from it, so each of these takes a reference of its own, released as a
@@ -2046,6 +2247,33 @@ private:
     llvm::Value* emitFallbackResultToFastReturnKind(llvm::Module& module, const BatchCalleeInfo& callee_info,
             llvm::Value* fallback_result);
 
+    //! Emits the call of a static method of the Program through its fast entry (qore#5697) while no debugger is
+    //! attached to any Program, and through the runtime, which reports the call to a debugger, while one is
+    /** The fast entry has no debugger hooks, so a call made through it in code that was already running when a
+        debugger attached would give the debugger no events for the call or its callee's statements.
+
+        @param module the module that the call is emitted into
+        @param llvm_func the function that the call is emitted into
+        @param callee_info the fast entry of the static method (jitStaticMethodFastEntry())
+        @param method the static method
+        @param variant the variant of the static method
+        @param raw_args the arguments as the call's code has them
+        @param raw_arg_ids the IR value IDs of \a raw_args
+        @param boxed_args the boxed arguments, where the call's code has boxed them (a null element is boxed from
+        the raw argument when the call goes through the runtime)
+        @param arg_cleanups the cleanups of the temporary arguments that the call gives, if \a has_arg_cleanups
+        @param has_arg_cleanups true if the call gives temporary arguments to the callee
+        @param nargs the number of arguments
+        @param error set to the error message if the call cannot be emitted
+
+        @return the result in the return ABI of the fast entry, or nullptr if there is an error
+    */
+    llvm::Value* emitJitDebuggerGuardedStaticCall(llvm::Module& module, llvm::Function* llvm_func,
+            const BatchCalleeInfo& callee_info, const QoreMethod* method,
+            const AbstractQoreFunctionVariant* variant, const std::vector<llvm::Value*>& raw_args,
+            const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args,
+            llvm::Value* arg_cleanups, bool has_arg_cleanups, int nargs, std::string& error);
+
     // Emit an imported pure scalar leaf body. Returns nullptr when the summary
     // is absent, disabled, or not valid for the supplied native arguments.
     llvm::Value* emitAOTScalarLeaf(const BatchCalleeInfo& info,
@@ -2175,6 +2403,34 @@ private:
             const std::vector<uint32_t>& raw_arg_ids,
             const std::vector<llvm::Value*>& boxed_args,
             llvm::Module& module);
+
+    //! Returns true if a local holds its entry value for the whole invocation, so that no other object can be given
+    //! the address of that value while the function runs (the condition of qore#7631; design rule 3 of #5578)
+    bool isRetainedReceiverLocal(const LocalVar* local) const;
+
+    //! Collects the locals whose entry values a receiver can be: its value is the load of such a local or a PHI of
+    //! such loads (at most 16 values and 4 locals); returns false if it can be anything else
+    bool collectRetainedReceiverOwners(uint32_t value_id, std::vector<const LocalVar*>& owners) const;
+
+    //! Emits the class of the receiver of a call whose overrides the code calls inline (#5578 step 5a-2)
+    /** For a receiver that is the entry value of a retained local (collectRetainedReceiverOwners()), its class from
+        the receiver class helper is fetched once per invocation, and its status is read at each call and compared
+        with OS_OK; a receiver that is another value, or whose status is not OS_OK, takes the helper.  Returns nullptr
+        if the receiver has no retained owner.
+    */
+    llvm::Value* emitRetainedOverrideReceiverClass(uint32_t value_id, llvm::Value* value,
+        llvm::FunctionCallee receiver_helper, llvm::Module& module, llvm::Function* llvm_func);
+
+    //! Emits the publication of the native entry of the method whose normal body is being lowered (#5578 step 5a-4)
+    /** For a method of one int parameter returning int (or of one float parameter returning float) with a
+        context-independent fast entry in this module (its body uses neither self nor argv): the body's first call
+        passes the entry to qore_rt_bind_method_int_unary_v1() (qore_rt_bind_method_float_unary_v1()) (weak), which
+        publishes it in the body's context for the calls of the method that the runtime makes; a flag of
+        the image, set after the first call, keeps the later calls from calling the helper again (an image loaded into
+        a second Program publishes the entry in the first Program's context only: the second keeps the normal body)
+    */
+    void emitNativeMethodBinding(llvm::Module& module, llvm::Function* llvm_func);
+
     bool fastEntryNativeArgsNeedNothingGuard(const BatchCalleeInfo& info,
             const std::vector<uint32_t>& raw_arg_ids) const;
     llvm::Constant* getNothingReturnValue() const;
@@ -2262,6 +2518,12 @@ private:
     // Controls whether DWARF is emitted (-g / --strip-debug-info).
     // Default true to match existing behavior; qcc flag flips it.
     bool emit_debug_info = true;
+    //! true when lowering the code that the JIT's size budget is measured on (see setSizeReferenceMode())
+    bool size_reference_mode = false;
+    //! the reductions of the size of the code that the lowering made (see getSizeReductions())
+    SizeReductions size_reductions;
+    //! true if the size reference mode would keep the inline release of \a count entries at \a edges exit edges
+    bool referenceKeepsInlineExit(size_t count, size_t edges) const;
     // Owned DIBuilder for single-function-per-module case
     std::unique_ptr<llvm::DIBuilder> di_builder;
     // Shared DIBuilder/CU for multi-function-per-module case (AOT/batch)
@@ -2616,6 +2878,14 @@ private:
     /** Overridable with QORE_JIT_CLEANUP_PHI_BUDGET; 0 disables the array form.
     */
     static size_t getCleanupPhiBudget();
+
+    //! The PHI-operand budget of the exits above which the locals and iterators are released with the tables of the
+    //! cleanup frame (prepareBoxedExitCleanupArray(), prepareIteratorCleanupArray())
+    /** getCleanupPhiBudget() in AOT code, where QORE_JIT_CLEANUP_PHI_BUDGET is set and in the size reference mode
+        (setSizeReferenceMode()); otherwise 192 in the JIT, whose compile time the PHIs dominate long before the 4096
+        of getCleanupPhiBudget() (qore#8186)
+    */
+    size_t getExitPhiBudget() const;
 
     //! Tracked-local count at which the temp-boundary reload-chain flush switches
     //! from inline branches to runtime helper calls.
@@ -3142,13 +3412,17 @@ private:
     // Emit the in-place debug-step hook (issue #5352) at a DebugBlock (synthetic=true,
     // block-entry → dbgSyntheticBlockStep) or DebugStatement (synthetic=false,
     // per-statement → dbgStep) instruction.  Gated by an inline attached-debugger check so
-    // non-debug JIT execution pays at most one predictable not-taken branch.  No-op in AOT mode.
+    // non-debug JIT execution pays at most one predictable not-taken branch.  In AOT mode, only code compiled with
+    // debugging has a hook (emitAOTDebugStepHook(), qore#5567).
     // \a folded_host is the operation that keeps the step event \a inst (qore_ir_folded_debug_step()), whose
     // location the runtime location is when the hook runs: the hook then makes the event in the statement's location,
     // as the hook of a DebugStatement instruction does, and gives the operation its own location back if it starts on
     // another line.
     void emitDebugStepHook(llvm::Module& module, llvm::Function* llvm_func,
             const QoreIRInstruction* inst, bool synthetic, const QoreIRInstruction* folded_host = nullptr);
+    //! The step hook of a statement of AOT native code compiled with debugging (qore#5567)
+    void emitAOTDebugStepHook(llvm::Module& module, llvm::Function* llvm_func,
+            const QoreIRInstruction* inst, bool synthetic, const QoreIRInstruction* folded_host);
     //! Stores \a loc as the runtime location of the frame, without the line check of emitRuntimeLocationUpdate()
     void emitRuntimeLocationStore(const QoreProgramLocation* loc);
 
@@ -3286,8 +3560,8 @@ private:
         The function being lowered runs in that context when it is a plain function, as each call path into its body
         establishes it; methods, closures (which run in the context they were created in) and top-level code can run
         with an object or a class.  The callee of a closure runs in the caller's context, as it was created there; AOT
-        code calls the fast entries of methods with the context that they establish, and JIT batches take no method
-        callees.
+        code calls the fast entries of methods with the context that they establish, and JIT batches take the static
+        methods of their Program, which run in the context of their class (qore#5697).
     */
     bool nativeCallNeedsFunctionContext(const AbstractQoreFunctionVariant* callee) const;
     //! Emits the switch to the context of a plain function for a direct call of its fast entry
@@ -3296,7 +3570,23 @@ private:
         @return the call of the switch, which the caller removes if the call is replaced by a summary of the body
         that does not observe the context
     */
-    llvm::CallInst* emitPushNativeFunctionContext(llvm::Module& module, llvm::Function* llvm_func);
+    llvm::CallInst* emitPushNativeFunctionContext(llvm::Module& module, llvm::Function* llvm_func,
+            const qore_class_private* cls = nullptr);
+    //! Returns the batch callee that JIT code calls through its fast entry for a call of a static method, or nullptr
+    //! if the call is made through the runtime (qore#5697)
+    /** The call takes the fast entry only if the method is a user static method of a batch callee with a fast entry
+        whose arguments need no binding (qore_ir_fast_entry_args_need_no_binding(): the types of the arguments are
+        accepted unchecked by the parameters, so that neither a conversion, nor the widening of a container, nor a
+        check of a type, nor the marking of a real reference that the binding makes is skipped) and need no check for
+        NOTHING (fastEntryNativeArgsNeedNothingGuard()); every other call is made through the runtime, which binds the
+        arguments.
+        @param inst the call instruction, whose operands from \a arg_start are the arguments
+        @param variant the variant of the static method that the call resolves to
+        @param expr the expression of the call
+        @param call_gives_args true if the call gives temporary arguments to the callee (callGivesArgs())
+    */
+    const BatchCalleeInfo* jitStaticMethodFastEntry(const QoreIRInstruction* inst, int arg_start, int nargs,
+            const AbstractQoreFunctionVariant* variant, const QoreValue& expr, bool call_gives_args) const;
     //! Emits the restoration of the context replaced by emitPushNativeFunctionContext()
     void emitPopNativeFunctionContext(llvm::Module& module);
 
@@ -3491,6 +3781,37 @@ private:
         @return false if the analysis was cancelled
     */
     bool findNativeLocalReads(const QoreIRFunction& func);
+
+    //! Finds the reads of members that are made only for a comparison (qore#8233)
+    /** Fills two sets, for the values that only one comparison of the same block uses:
+
+        - fused_self_member_compares and fused_self_member_loads: a hard comparison (EqHard, NeHard) whose right
+          operand is a LoadSelfMember (not the invoke of a try block) that immediately precedes it: the read is made by
+          the comparison, at the same place, with qore_rt_self_member_cached_hard_eq(), which compares an identical
+          value under the object's read lock without taking a reference to it.  Nothing runs between the read and the
+          comparison, so the order of evaluation, the exceptions, the debugger's statements and what a concurrent
+          writer can observe are unchanged.
+        - compared_hash_member_reads: a HashKeyAccess (not an invoke) of a LoadLocal of a local that only this
+          frame can write (no reference, closure, weak or reference-flag local), used only by a comparison that
+          does not consume its operands (EqHard, NeHard, EqAny, NeAny, EqInt, NeInt), with only instructions between
+          them that run no Qore code and write no local: LoadLocal, constants, the fused member read of the
+          comparison itself and the read of the restriction epoch.  The local therefore holds the hash, and the hash
+          its member, until the comparison, so the HashKeyAccess lowering can read a hashdecl member by its slot
+          without a reference (qore_rt_hashdecl_member_peek_slot()) when the member's type admits no list or hash.
+
+        It also fills shared_self_member_loads: a LoadSelfMember (not an invoke) of a member that an earlier one of
+        the same block reads, read the same way (both for a call or neither), with only instructions between them
+        that run no Qore code, raise nothing and write nothing (LoadLocal, constants, the read of the restriction
+        epoch, ToBool, Not, comparisons of values that are no objects' members and the reads of
+        compared_hash_member_reads), takes the earlier value with a reference of its own: no other code of the thread
+        can change the member between the two reads, and a concurrent writer can be seen to write before both or
+        after both, as for two reads with nothing between them.  A shared read is not fused.
+
+        QORE_DISABLE_COMPARED_MEMBER_READS=1 disables all three.
+
+        @return false if the analysis was cancelled
+    */
+    bool findComparedMemberReads(const QoreIRFunction& func);
 
 #ifndef NDEBUG
     //! Asserts that every read in native_local_reads that was lowered has its native value

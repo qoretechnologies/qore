@@ -187,7 +187,7 @@ public class TallyRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Tally API key for authentication",
                     "type": "string",
                     "desc": "The Tally API key used for authentication; sent as the `Authorization: Bearer` "

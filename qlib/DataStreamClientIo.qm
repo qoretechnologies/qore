@@ -1868,7 +1868,7 @@ public class DataStreamConnectionIo inherits ConnectionProvider::AbstractConnect
                     "default_value": "auto",
                 },
                 "max_message_size": <ConnectionOptionInfo>{
-                    "display_name": "Max Message Size",
+                    "display_name": "Max message size",
                     "short_desc": "Maximum Connect frame payload size",
                     "desc": "Maximum message size in bytes for Connect mode (0 = no limit)",
                     "type": "int",

@@ -1,0 +1,680 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Http3ResetStreamAlone.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#8113: an HTTP/3 stream whose client side was still open (an extended CONNECT tunnel, or a request started
+    with body_streaming = True) and that the server reset with RESET_STREAM alone (without STOP_SENDING), with
+    H3_NO_ERROR or with an error code, was never ended for its reader: ngtcp2 closes a stream only when both of its
+    directions are closed, and the client's data and FIN after the reset were not sent, so the reader waited until
+    the stream was cancelled or the connection failed, and the stream's records were kept until then.  The client now
+    resets its own side of such a stream, so that the stream closes: the reader gets QUIC-STREAM-RESET, and the
+    stream's records are released.  A reset after the server's FIN, and a request ended with trailers, stay clean.
+
+    Also fixed with it: the reader got the error code of a STOP_SENDING that the server sent before the RESET_STREAM
+    (ngtcp2 reports the first error code of a stream) instead of that of the reset; trailers sent after the server
+    stopped reading the request failed with QUIC-HTTP3-ERROR (nghttp3: ERR_STREAM_NOT_FOUND) instead of reporting
+    the reset; and the server refused its own sends on a stream after the client's RESET_STREAM(H3_NO_ERROR) that
+    answered the server's STOP_SENDING, which ended a streaming response to a request whose handler had returned.
+
+    The server resets the stream with Socket::cancelQuicStream() (RESET_STREAM and STOP_SENDING); the debug hooks
+    dbg_quic_next_cancel_resets_send_no_error() and dbg_quic_next_cancel_resets_send_only() make it send RESET_STREAM
+    alone, with H3_NO_ERROR or with the cancel's error code (H3_REQUEST_CANCELLED).  They and the stream records
+    (dbg_socket_stream_records()) are only available in a library-debug build: other builds skip the cases of those
+    reset modes, and run the other cases without the checks of the stream records.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires ServerSentEventHandler
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class Http3ResetStreamAloneTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! The ways in which the server resets a stream
+/** - \c "control": RESET_STREAM and STOP_SENDING (Socket::cancelQuicStream())
+    - \c "no-error": RESET_STREAM(H3_NO_ERROR) alone
+    - \c "code": RESET_STREAM(H3_REQUEST_CANCELLED) alone
+*/
+const ResetModes = ("control", "no-error", "code");
+
+#! Resets a stream of the server in one of ResetModes
+/** @param sock the server socket
+    @param session_id the QUIC session of the stream
+    @param stream_id the stream
+    @param mode one of ResetModes
+*/
+sub reset_server_stream(Socket sock, int session_id, int stream_id, string mode) {
+    if (mode == "control") {
+        sock.cancelQuicStream(session_id, stream_id);
+        return;
+    }
+    # the test cases of the other modes are skipped without library debugging (Http3ResetStreamAloneTest::
+    # requireResetMode())
+    if (!Option::HAVE_LIBRARY_DEBUGGING) {
+        throw "TEST-ERROR", sprintf("reset mode %y requires a library-debug build", mode);
+    }
+    switch (mode) {
+        case "no-error":
+            call_function("dbg_quic_next_cancel_resets_send_no_error", True);
+            break;
+        case "code":
+            call_function("dbg_quic_next_cancel_resets_send_only", True);
+            break;
+        default:
+            throw "TEST-ERROR", sprintf("unknown reset mode %y", mode);
+    }
+    on_exit {
+        call_function("dbg_quic_next_cancel_resets_send_no_error", False);
+        call_function("dbg_quic_next_cancel_resets_send_only", False);
+    }
+    sock.cancelQuicStream(session_id, stream_id);
+}
+
+#! A WebSocket connection of the server that resets its stream when the client sends "reset:<mode>"
+class TunnelConnection inherits WebSocketConnection {
+    private {
+        TunnelHandler tunnel_handler;
+        string conn_id;
+    }
+
+    constructor(TunnelHandler handler, string cid) : WebSocketConnection(handler) {
+        tunnel_handler = handler;
+        conn_id = cid;
+    }
+
+    gotMessage(string msg) {
+        if (msg =~ /^reset:/) {
+            tunnel_handler.resetStream(conn_id, msg.substr(6));
+        }
+    }
+}
+
+#! Accepts WebSocket connections over HTTP/3 and resets their streams on request
+class TunnelHandler inherits WebSocketHandler {
+    private {
+        #! the server socket and the HTTP/3 session and stream of each connection, by connection ID
+        hash<string, hash<auto>> streams;
+        Mutex streams_lock();
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new TunnelConnection(self, cid);
+    }
+
+    bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {
+        {
+            AutoLock al(streams_lock);
+            streams{cx.id.toString()} = {
+                "sock": sock,
+                "session_id": cx."header-info".session_id,
+                "stream_id": cx."header-info".stream_id,
+            };
+        }
+        return WebSocketHandler::startImpl(lid, cx, hdr, sock);
+    }
+
+    #! Resets the HTTP/3 stream of the connection in one of ResetModes
+    resetStream(string cid, string mode) {
+        hash<auto> st;
+        {
+            AutoLock al(streams_lock);
+            st = remove streams{cid};
+        }
+        reset_server_stream(st.sock, st.session_id, st.stream_id, mode);
+    }
+}
+
+#! Hands the test each SSE response stream that the server sets up over HTTP/3
+class PushHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        #! receives {sock, session_id, stream_id, wake} for each stream
+        Queue streams();
+    }
+
+    constructor() : ServerSentEventHandler::ServerSentEventHandler({"data": "none", "heartbeat": 0}) {
+    }
+
+    #! the request is dispatched with its headers, while the client's side of the stream is open
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    HttpServerAsyncIo::Http3SseStream setupAsyncSseConnectionHttp3(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid, int session_id, int stream_id, *code<nothing()> wake_callback) {
+        HttpServerAsyncIo::Http3SseStream rv = ServerSentEventHandler::setupAsyncSseConnectionHttp3(sock, cx, hdr,
+            cid, session_id, stream_id, wake_callback);
+        streams.push({"sock": sock, "session_id": session_id, "stream_id": stream_id, "wake": wake_callback});
+        return rv;
+    }
+}
+
+public class Http3ResetStreamAloneTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        TunnelHandler tunnel_handler();
+        PushHandler push_handler();
+        int port;
+    }
+
+    constructor() : Test("Http3ResetStreamAloneTest", "1.0") {
+        foreach string mode in (ResetModes) {
+            addTestCase("h3 CONNECT (read): a reset (" + mode + ") ends the tunnel with QUIC-STREAM-RESET",
+                \tunnelReadTest(), mode);
+            addTestCase("h3 CONNECT (WebSocketClient): a reset (" + mode + ") ends the connection with "
+                "QUIC-STREAM-RESET", \tunnelWebSocketTest(), mode);
+            addTestCase("h3 body_streaming: a reset (" + mode + ") ends the response with QUIC-STREAM-RESET",
+                \bodyStreamingResetTest(), mode);
+            addTestCase("h3 body_streaming: a reset (" + mode + ") after the FIN leaves the response complete",
+                \bodyStreamingResetAfterFinTest(), mode);
+        }
+        addTestCase("h3 body_streaming: a request ended with trailers and a complete response end cleanly",
+            \bodyStreamingTrailersTest());
+        addTestCase("h3 body_streaming: the server's response goes on after the client answered its STOP_SENDING",
+            \bodyStreamingAfterStopAnswerTest());
+        addTestCase("h3 body_streaming: trailers after the server stopped reading the request with an error report "
+            "the reset", \bodyStreamingTrailersAfterStopTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("h3-reset-stream-alone", LoggerLevel::getLevelInfo());
+        if (m_options.verbose > 2) {
+            logger.addAppender(new StdoutAppender());
+        }
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": True,
+        });
+        server.setHandler("ws", "^ws", NOTHING, tunnel_handler);
+        server.setHandler("push", "^push", NOTHING, push_handler);
+        server.waitForAsyncIo();
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    #! Skips the test case when its reset mode needs the QUIC debug hooks, which only a library-debug build has
+    private requireResetMode(string mode) {
+        if (mode != "control" && !Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip(sprintf("reset mode %y requires a library-debug build for the QUIC debug hooks", mode));
+        }
+    }
+
+    #! Returns the client's records of the session's streams; only called with library debugging
+    private hash<auto> streamRecords(hash<auto> s) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            throw "TEST-ERROR", "the stream records require a library-debug build";
+        }
+        return call_function("dbg_socket_stream_records", s.sock, s.session_id);
+    }
+
+    private HttpClientConnectionManager getManager() {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+    }
+
+    #! Returns the socket and QUIC session of the stream's connection
+    private hash<auto> getSession(HttpClientStreamHandle stream) {
+        HttpClientConnection conn = stream.getConnection();
+        return {
+            "sock": conn.getSocket(),
+            "session_id": cast<Http3ClientConnection>(conn).getSessionId(),
+        };
+    }
+
+    #! Checks that the client's session holds no record of a stream, except the reset record of a stream handle
+    /** @param s the socket and session of the connection
+        @param what describes the check
+        @param resets the number of reset records expected: the session keeps the record of a reset until the stream
+        handle is deleted, so that a send on the stream reports the reset
+        (Http3ClientPollOperationBase::releaseStream())
+
+        open_bidi_streams counts the streams that ngtcp2 has not closed: a stream that the server reset with
+        RESET_STREAM alone was never closed before the fix; without library debugging, the records cannot be read
+        and nothing is checked
+    */
+    private checkReleased(hash<auto> s, string what, int resets = 0) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        hash<auto> rec = streamRecords(s);
+        foreach string key in (("streams", "open_bidi_streams", "released_open_streams", "stop_sending_streams",
+                "completed_streams", "body_data", "streaming_body_data")) {
+            assertEq(0, rec{key}, sprintf("%s: the session has no %s record", what, key));
+        }
+        assertEq(resets, rec.peer_reset_streams, sprintf("%s: the session has %d reset records", what, resets));
+    }
+
+    #! Reads the stream until its end and returns the error that ends it, if any
+    /** @return a hash with \c body (the data read) and \c err (the error item, if any)
+    */
+    private hash<auto> readToEnd(HttpClientStreamHandle stream) {
+        string body = "";
+        while (True) {
+            auto d = stream.readData(HangGuard);
+            if (!exists d) {
+                throw "TEST-HANG", "the stream was not ended within the hang guard";
+            }
+            switch (d.typeCode()) {
+                case NT_BINARY:
+                    body += d.toString();
+                    continue;
+                case NT_STRING:
+                    body += d;
+                    continue;
+                case NT_HASH:
+                    if (d.error) {
+                        return {"body": body, "err": d.error};
+                    }
+                    if (d.end_stream) {
+                        if (d.body) {
+                            body += d.body.typeCode() == NT_BINARY ? d.body.toString() : d.body;
+                        }
+                        return {"body": body};
+                    }
+                    # the response headers
+                    continue;
+            }
+        }
+    }
+
+    #! Checks the error that ends a stream that the server reset before its FIN
+    private checkResetError(*hash<auto> err, string mode) {
+        assertEq("QUIC-STREAM-RESET", err.err, "the reader gets the reset of the stream");
+        switch (mode) {
+            case "no-error":
+                assertRegex("before the end of the response", err.desc);
+                break;
+            case "code":
+            case "control":
+                # H3_REQUEST_CANCELLED
+                assertRegex("0x10c", err.desc);
+                break;
+        }
+    }
+
+    #! Checks a stream that the server reset before its FIN, after its reader got the reset
+    /** The stream is closed, the client's FIN after the reset reports the reset as every send does, and the
+        session's records of the stream are released with the stream handle
+    */
+    private checkClosedAfterReset(HttpClientStreamHandle stream, hash<auto> s, string mode) {
+        checkReleased(s, "after the reset", 1);
+        *string err;
+        try {
+            stream.writesDone();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        if (mode == "no-error") {
+            assertNothing(err, "a FIN after a reset without an error is a no-op");
+        } else {
+            assertEq("QUIC-STREAM-RESET", err, "a FIN after a reset with an error code reports the reset");
+        }
+        checkReleased(s, "after the FIN", 1);
+        delete stream;
+        checkReleased(s, "after the stream handle is deleted");
+    }
+
+    #! Starts a raw extended CONNECT tunnel to the WebSocket handler; the server accepts it
+    private HttpClientStreamHandle startTunnel(HttpClientConnectionManager mgr) {
+        HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d/", port));
+        stream.startStreaming("CONNECT", "/ws", {
+            ":protocol": "websocket",
+            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+            "Sec-WebSocket-Version": "13",
+        }, True);
+        auto rh = stream.readData(HangGuard);
+        assertEq(200, rh.status_code, "the server accepts the tunnel");
+        return stream;
+    }
+
+    tunnelReadTest(string mode) {
+        requireResetMode(mode);
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = startTunnel(mgr);
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        hash<auto> s = getSession(stream);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(1, streamRecords(s).streams, "the tunnel is recorded");
+        }
+
+        # the server resets the stream when it gets this message (client frames are masked)
+        stream.sendData(ws_encode_message("reset:" + mode, WSOP_Text, True));
+        # without the fix, the reader of a tunnel reset by RESET_STREAM alone waited for the hang guard
+        hash<auto> r = readToEnd(stream);
+        checkResetError(r.err, mode);
+        checkClosedAfterReset(stream, s, mode);
+    }
+
+    tunnelWebSocketTest(string mode) {
+        requireResetMode(mode);
+        Queue closed();
+        *WebSocketClient wsc;
+        wsc = new WebSocketClient(sub (*data msg) {
+            if (!exists msg) {
+                closed.push({"code": wsc.getCloseCode(), "reason": wsc.getCloseReason()});
+            }
+        }, {
+            "url": sprintf("wss://127.0.0.1:%d/ws", port),
+            "http_version": "3.0",
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+        });
+        on_exit {
+            try {
+                wsc.disconnect();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        wsc.connect();
+        assertTrue(wsc.isHttp3(), "the connection uses HTTP/3");
+        wsc.send("reset:" + mode);
+        # without the fix, the connection of a tunnel reset by RESET_STREAM alone stayed open
+        hash<auto> c = closed.get(HangGuard);
+        assertEq(WSCC_AbnormalClosure, c.code, "the connection is lost");
+        assertRegex("^QUIC-STREAM-RESET: ", c.reason, "the close reports the reset of the stream");
+    }
+
+    #! Starts a request with body_streaming = True to the SSE handler, which sends an event
+    /** @return a hash with the client's \c stream and the server's stream \c st
+    */
+    private hash<auto> startBodyStreaming(HttpClientConnectionManager mgr) {
+        HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d/", port));
+        stream.startStreaming("POST", "/push", {"Accept": MimeTypeSse}, True);
+        hash<auto> st = push_handler.streams.get(HangGuard);
+        st.sock.submitQuicStreamData(st.session_id, st.stream_id, "data: a\n\n", False);
+        st.wake();
+        # the response headers and the event
+        string body = "";
+        while (body != "data: a\n\n") {
+            auto d = stream.readData(HangGuard);
+            if (!exists d) {
+                throw "TEST-HANG", "the event did not arrive within the hang guard";
+            }
+            if (d.typeCode() == NT_HASH) {
+                assertFalse(d.error || d.end_stream, sprintf("the stream is not ended: %y", d));
+                if (d.status_code) {
+                    assertEq(200, d.status_code);
+                }
+                continue;
+            }
+            body += d.typeCode() == NT_BINARY ? d.toString() : d;
+        }
+        return {"stream": stream, "st": st};
+    }
+
+    bodyStreamingResetTest(string mode) {
+        requireResetMode(mode);
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        hash<auto> b = startBodyStreaming(mgr);
+        HttpClientStreamHandle stream = b.stream;
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        hash<auto> s = getSession(stream);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(1, streamRecords(s).streams, "the stream is recorded");
+        }
+
+        reset_server_stream(b.st.sock, b.st.session_id, b.st.stream_id, mode);
+        b.st.wake();
+        # without the fix, the reader of a stream reset by RESET_STREAM alone waited for the hang guard
+        hash<auto> r = readToEnd(stream);
+        checkResetError(r.err, mode);
+        checkClosedAfterReset(stream, s, mode);
+    }
+
+    bodyStreamingResetAfterFinTest(string mode) {
+        requireResetMode(mode);
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        hash<auto> b = startBodyStreaming(mgr);
+        HttpClientStreamHandle stream = b.stream;
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        hash<auto> s = getSession(stream);
+
+        # the server ends its response, and the client reads the end before the server resets the stream
+        b.st.sock.submitQuicStreamData(b.st.session_id, b.st.stream_id, "data: b\n\n", True);
+        b.st.wake();
+        hash<auto> r = readToEnd(stream);
+        assertNothing(r.err, "the response is complete");
+        assertEq("data: b\n\n", r.body);
+        try {
+            reset_server_stream(b.st.sock, b.st.session_id, b.st.stream_id, mode);
+        } catch (hash<ExceptionInfo> ex) {
+            # the server may have released a stream whose response was sent completely and acknowledged
+            assertEq("QUIC-ERROR", ex.err, sprintf("unexpected error: %s: %s", ex.err, ex.desc));
+        }
+        b.st.wake();
+        # the client has processed the reset, if the server sent one, when a later response on the connection arrives
+        syncRequest(mgr, s);
+
+        # the client ends its request; the reset is reported, if it arrived and had an error code: the stream was
+        # closed then; a reset is not sent when the peer has acknowledged everything that was sent on the stream
+        *string err;
+        try {
+            stream.writesDone();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        if (exists err) {
+            assertTrue(mode != "no-error", "a FIN after a reset without an error is a no-op");
+            assertEq("QUIC-STREAM-RESET", err, "a FIN after a reset with an error code reports the reset");
+        }
+        syncRequest(mgr, s);
+        # the session keeps a reset record, if the reset arrived, until the stream handle is deleted
+        delete stream;
+        checkReleased(s, "after the FIN of the request");
+    }
+
+    #! Makes a request on the connection and returns when its response has arrived
+    /** What the server sent on the connection before the response has been processed by the client then
+    */
+    private syncRequest(HttpClientConnectionManager mgr, hash<auto> s) {
+        hash<auto> resp = mgr.request(sprintf("https://127.0.0.1:%d/", port), "GET", "/none");
+        # no handler serves the path
+        assertEq(501, resp.status_code);
+        assertEq(1, mgr.getStats().total_connections, "the request used the same connection");
+    }
+
+    bodyStreamingTrailersTest() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        hash<auto> b = startBodyStreaming(mgr);
+        HttpClientStreamHandle stream = b.stream;
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        hash<auto> s = getSession(stream);
+
+        # the server ends its response, and the client then ends its request with trailers
+        b.st.sock.submitQuicStreamData(b.st.session_id, b.st.stream_id, "data: b\n\n", True);
+        b.st.wake();
+        hash<auto> r = readToEnd(stream);
+        assertNothing(r.err, "the response is complete");
+        assertEq("data: b\n\n", r.body);
+        stream.setTrailers({"x-check": "1"});
+        try {
+            stream.writesDone();
+        } catch (hash<ExceptionInfo> ex) {
+            # the server may stop reading a request that it answered completely (STOP_SENDING(H3_NO_ERROR), RFC 9114
+            # section 4.1.2) before the trailers are sent
+            assertEq("HTTPCLIENT-STREAM-CLOSED", ex.err, sprintf("unexpected error: %s: %s", ex.err, ex.desc));
+        }
+        syncRequest(mgr, s);
+        # the server may stop reading a request that it answered completely (STOP_SENDING(H3_NO_ERROR), RFC 9114
+        # section 4.1.2), which the session records until the stream handle is deleted
+        delete stream;
+        checkReleased(s, "after the stream handle is deleted");
+    }
+
+    bodyStreamingTrailersAfterStopTest() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        hash<auto> b = startBodyStreaming(mgr);
+        HttpClientStreamHandle stream = b.stream;
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        hash<auto> s = getSession(stream);
+
+        # the server ends its response, and then stops reading the request with an error (STOP_SENDING with
+        # H3_REQUEST_CANCELLED, Socket::resetQuicStream()), which the client has processed when a later response on
+        # the connection arrives
+        b.st.sock.submitQuicStreamData(b.st.session_id, b.st.stream_id, "data: b\n\n", True);
+        b.st.wake();
+        hash<auto> r = readToEnd(stream);
+        assertNothing(r.err, "the response is complete");
+        b.st.sock.resetQuicStream(b.st.session_id, b.st.stream_id);
+        b.st.wake();
+        syncRequest(mgr, s);
+
+        # the trailers report the reset, as data does; without the fix, the trailers failed with QUIC-HTTP3-ERROR
+        # (nghttp3_conn_submit_trailers(): ERR_STREAM_NOT_FOUND) once the stream had closed
+        stream.setTrailers({"x-check": "1"});
+        *hash<ExceptionInfo> err;
+        try {
+            stream.writesDone();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        # the server can also stop reading the request without an error when its response is complete (RFC 9114
+        # section 4.1.2); a second STOP_SENDING is not reported, so the trailers report the first
+        if (err.err == "HTTPCLIENT-STREAM-CLOSED") {
+            assertRegex("closed by the server", err.desc, "the trailers report the close of the stream");
+        } else {
+            assertEq("QUIC-STREAM-RESET", err.err, "the trailers report the reset of the stream");
+            assertRegex("error code 268", err.desc);
+        }
+        delete stream;
+        checkReleased(s, "after the stream handle is deleted");
+    }
+
+    #! the server goes on sending its response after the client's RESET_STREAM(H3_NO_ERROR) that answers the server's
+    #! STOP_SENDING
+    /** The handler of the request returns before the client ends the request, so the server stops reading it
+        (STOP_SENDING(H3_NO_ERROR), RFC 9114 section 4.1.2), and the client answers with RESET_STREAM(H3_NO_ERROR):
+        that closes only the client's half of the stream.  Before the fix, the server refused its own sends on the
+        stream after the answer (QUIC-STREAM-CLOSED), and the client got no more data.
+    */
+    bodyStreamingAfterStopAnswerTest() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        hash<auto> b = startBodyStreaming(mgr);
+        HttpClientStreamHandle stream = b.stream;
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        hash<auto> s = getSession(stream);
+
+        # the server's STOP_SENDING, sent when the handler returned, and the client's answer have been processed when
+        # the responses of two later requests on the connection have arrived: the first one's response follows the
+        # STOP_SENDING, the second one's request follows the client's answer
+        syncRequest(mgr, s);
+        syncRequest(mgr, s);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(1, streamRecords(s).peer_reset_streams, "the client got the server's STOP_SENDING");
+        }
+
+        # the server's response goes on
+        b.st.sock.submitQuicStreamData(b.st.session_id, b.st.stream_id, "data: b\n\n", False);
+        b.st.wake();
+        string body = "";
+        while (body != "data: b\n\n") {
+            auto d = stream.readData(HangGuard);
+            if (!exists d) {
+                throw "TEST-HANG", "the data did not arrive within the hang guard";
+            }
+            if (d.typeCode() == NT_HASH) {
+                assertFalse(True, sprintf("the stream is not ended: %y", d));
+                break;
+            }
+            body += d.typeCode() == NT_BINARY ? d.toString() : d;
+        }
+        assertEq("data: b\n\n", body, "the server's response goes on after the client's answer");
+
+        # and ends cleanly
+        b.st.sock.submitQuicStreamData(b.st.session_id, b.st.stream_id, NOTHING, True);
+        b.st.wake();
+        hash<auto> r = readToEnd(stream);
+        assertNothing(r.err, "the response is complete");
+        syncRequest(mgr, s);
+        delete stream;
+        checkReleased(s, "after the stream handle is deleted");
+    }
+}

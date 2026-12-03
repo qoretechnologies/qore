@@ -58,7 +58,8 @@ static qore_cancel_scope* cancel_scope_create(const QoreListNode* args, int64 ti
     every other request (an external request made with @ref Qore::cancel_thread() "cancel_thread()", the request of
     another scope, a sandbox limit, a %Program interrupt) stays pending and is raised at the next cancellation point.
 
-    The exception's \c arg is a @ref Qore::ThreadCancelInfo "ThreadCancelInfo" hash whose \c source is \c "scope"
+    The exception's \c arg is a hash with the keys of a @ref Qore::ThreadCancelInfo "ThreadCancelInfo" hash (an
+    untyped hash; see @ref cancel_scopes) whose \c source is \c "scope"
     and whose \c scope_id is the scope's ID; @ref Qore::Thread::CancellationScope::isOwn() "isOwn()" tells the code
     that owns the scope its own request from any other.
 

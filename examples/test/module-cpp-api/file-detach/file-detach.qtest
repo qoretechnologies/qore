@@ -18,7 +18,9 @@
 #! Tests QoreFile::detachFd() from a module's C++ code
 /** A detach hands the File's descriptor to the caller: the File is left closed and without a descriptor, so it never
     closes the descriptor the caller now owns, neither in File::close() nor when it is destroyed.  Special files
-    (stdin, stdout, stderr) are never detached.
+    (stdin, stdout, stderr) are never detached.  For code that the rule of the standard I/O objects restricts, a File
+    whose descriptor shares the open file description of a standard stream is not detached either: the detach returns
+    -1 and leaves the File unchanged (qore#8347).
 
     Each case takes the detached descriptor back with cpp_api_fd_write_and_close() before making any assertion, so
     that a failing assertion leaves no descriptor open.  That function writes to and closes the descriptor only if it
@@ -33,6 +35,8 @@ class FileDetachFdTest inherits QUnit::Test {
         addTestCase("a File that is not open has nothing to detach", \testNotOpen());
         addTestCase("special files are not detached", \testSpecialFiles());
         addTestCase("only a File can be detached", \testNotAFile());
+        addTestCase("a File that shares a standard stream is not detached for restricted code",
+            \testStandardStreamShare());
         set_return_value(main());
     }
 
@@ -159,6 +163,69 @@ class FileDetachFdTest inherits QUnit::Test {
 
     testNotAFile() {
         assertThrows("OBJECT-INCOMPATIBLE", \cpp_api_file_detach_fd(), new Queue());
+    }
+
+    testStandardStreamShare() {
+        foreach string ctx in (("restricting", "isolation")) {
+            Program p = sandboxed(ctx);
+
+            # a File that shares the open file description of stderr
+            File g();
+            g.open2("/dev/null", O_RDONLY);
+            g.redirect(stderr);
+            int gfd = g.getPollableDescriptor();
+            hash<auto> refused = p.callFunction("detach", g);
+            bool still_open = g.isOpen();
+            int still_fd = g.getPollableDescriptor();
+            # the code that the rule allows detaches it
+            hash<auto> allowed = cpp_api_file_detach_fd(g);
+            hash<auto> w = cpp_api_fd_write_and_close(allowed.fd, "/dev/stderr", "");
+            # a descriptor that the refused detach handed over all the same is closed before the assertions
+            *hash<auto> wrongly_detached;
+            if (refused.fd >= 0) {
+                wrongly_detached = cpp_api_fd_write_and_close(refused.fd, "/dev/stderr", "");
+            }
+
+            assertEq({"fd": -1, "is_open": True, "get_fd": gfd, "second_fd": -1}, refused,
+                ctx + ": the detach is refused and the File keeps its descriptor");
+            assertTrue(still_open, ctx + ": the File is still open");
+            assertEq(gfd, still_fd, ctx + ": the File still has its descriptor");
+            assertEq({"fd": gfd, "is_open": False, "get_fd": -1, "second_fd": -1}, allowed,
+                ctx + ": code that the rule allows detaches the descriptor");
+            assertNothing(wrongly_detached, ctx + ": no descriptor was handed over to the restricted code");
+            assertTrue(w.same_file, ctx + ": the detached descriptor shares stderr's file");
+            assertEq(0, w.close_rc, ctx + ": the caller closes the detached descriptor");
+
+            # a File that shares nothing is detached for the same code
+            TmpFile tmp("qore-file-detach-");
+            int tfd = tmp.file.getPollableDescriptor();
+            hash<auto> h = p.callFunction("detach", tmp.file);
+            w = cpp_api_fd_write_and_close(h.fd, tmp.path, "f");
+            assertEq({"fd": tfd, "is_open": False, "get_fd": -1, "second_fd": -1}, h,
+                ctx + ": a File that shares no standard stream is detached");
+            assertEq(0, w.close_rc, ctx + ": the caller closes the descriptor detached from it");
+
+            # the standard I/O objects keep their descriptors, as for any caller
+            assertEq({"fd": 2, "is_open": True, "get_fd": 2, "second_fd": 2}, p.callFunction("detach", stderr),
+                ctx + ": stderr returns its descriptor and keeps it");
+        }
+    }
+
+    #! returns a Program that the rule of the standard I/O objects restricts, which detaches the descriptor of a File
+    /** @param ctx \c "restricting": a manager that restricts; \c "isolation": a manager with an isolation domain
+    */
+    private Program sandboxed(string ctx) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        if (ctx == "isolation") {
+            sm.setNetworkDefaultPolicy(True);
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain("file-detach-8347");
+        }
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.parse("hash<auto> sub detach(File f) { return cpp_api_file_detach_fd(f); }", "detach-" + ctx);
+        return p;
     }
 
     #! takes the events in the queue and returns their codes

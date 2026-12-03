@@ -550,6 +550,15 @@ public:
         nsl.getGlobalVars(h);
     }
 
+    //! adds the thread_local variables of the namespace and its subnamespaces with their namespace-qualified names
+    //! (qore#2685)
+    DLLLOCAL void getThreadVars(std::vector<std::pair<std::string, Var*>>& vars) const {
+        std::string path;
+        getPath(path);
+        var_list.getThreadVars(path, vars);
+        nsl.getThreadVars(vars);
+    }
+
     DLLLOCAL void clearConstants(QoreListNode& l);
     DLLLOCAL void clearData(ExceptionSink* xsink);
     DLLLOCAL void deleteData(ExceptionSink* xsink);
@@ -1879,11 +1888,6 @@ protected:
         return 0;
     }
 
-    DLLLOCAL bool runtimeExistsFunctionIntern(const char* name) {
-        RuntimeNamespaceReadLocker rnl(*this);
-        return fmap.find(name) != fmap.end();
-    }
-
     DLLLOCAL const QoreClass* runtimeFindClassIntern(const char* name, const qore_ns_private*& ns) const {
         return runtimeFindClassIntern(name, ns, qore_get_native_semantic_policy());
     }
@@ -3054,6 +3058,12 @@ public:
         return rv;
     }
 
+    //! returns the thread_local variables of the Program with their namespace-qualified names (qore#2685)
+    DLLLOCAL void getThreadVars(std::vector<std::pair<std::string, Var*>>& vars) const {
+        RuntimeNamespaceReadLocker rnl(*this);
+        qore_ns_private::getThreadVars(vars);
+    }
+
     DLLLOCAL void commitModule(QoreModuleContext& qmc) {
         for (unsigned j = 0; j < qmc.mcnl.size(); ++j) {
             ModuleContextNamespaceCommit& mc = qmc.mcnl[j];
@@ -3385,8 +3395,10 @@ public:
         return rns.rpriv->runtimeFindFunctionEntryIntern(name, policy);
     }
 
-    DLLLOCAL static bool runtimeExistsFunction(RootQoreNamespace& rns, const char* name) {
-        return rns.rpriv->runtimeExistsFunctionIntern(name);
+    //! Returns true if runtimeFindFunctionEntry() finds a function: the lookup of the call methods (qore#8293)
+    DLLLOCAL static bool runtimeExistsFunction(RootQoreNamespace& rns, const char* name,
+            LexicalSemanticPolicy policy) {
+        return runtimeFindFunctionEntry(rns, name, policy) != nullptr;
     }
 
     DLLLOCAL static void addConstant(qore_root_ns_private& rns, qore_ns_private& ns, const char* cname,

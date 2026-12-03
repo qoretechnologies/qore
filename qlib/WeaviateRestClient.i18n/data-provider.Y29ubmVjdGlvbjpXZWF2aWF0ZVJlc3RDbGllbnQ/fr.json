@@ -16,7 +16,7 @@
           "message": "Jetons Bearer facultatifs. Les serveurs Weaviate locaux n’ont pas besoin d’authentification."
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

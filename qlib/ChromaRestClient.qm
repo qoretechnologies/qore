@@ -137,7 +137,7 @@ public class ChromaRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {"http": "chroma", "https": "chromas"},
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Optional Bearer token (Chroma Cloud / proxied)",
                     "type": "string",
                     "desc": "Optional Bearer token.  Local Chroma servers do not require "

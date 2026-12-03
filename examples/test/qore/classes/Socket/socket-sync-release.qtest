@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - socket receives that wait on the async I/O controller's event loop
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

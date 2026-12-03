@@ -1,0 +1,676 @@
+/* -*- mode: c++; indent-tabs-mode: nil -*- */
+/** @file ql_cppapiuser_callctx.qpp Qore-language drivers for the tests of QoreCallContext (qore#8158) */
+/*
+    Qore Programming Language
+
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+#include "cppapiuser-module.h"
+#include <qore/QoreSandboxManager.h>
+#include <qore/QoreCallContext.h>
+
+#include <atomic>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <stdexcept>
+#include <system_error>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+// the contexts captured with cc_capture() and the other cc_* functions, by handle
+static std::mutex cc_lock;
+static std::map<int64, QoreCallContext> cc_contexts;
+static int64 cc_next = 0;
+
+// stores a context and returns its handle
+static int64 cc_add(QoreCallContext&& ctx) {
+    std::lock_guard<std::mutex> lock(cc_lock);
+    int64 h = ++cc_next;
+    cc_contexts.emplace(h, std::move(ctx));
+    return h;
+}
+
+// sets rv to the context with the given handle (a reference to the same capture), or raises an exception
+static bool cc_get(int64 h, QoreCallContext& rv, ExceptionSink* xsink) {
+    std::lock_guard<std::mutex> lock(cc_lock);
+    auto i = cc_contexts.find(h);
+    if (i == cc_contexts.end()) {
+        xsink->raiseException("CC-TEST-ERROR", "unknown call context handle " QLLD, h);
+        return false;
+    }
+    rv = i->second;
+    return true;
+}
+
+void cppapiuser_callctx_module_delete() {
+    // the captures are released before the library is torn down
+    std::map<int64, QoreCallContext> contexts;
+    {
+        std::lock_guard<std::mutex> lock(cc_lock);
+        contexts.swap(cc_contexts);
+    }
+}
+
+// returns the state of the current thread that the context of a call decides, as native code sees it
+static QoreHashNode* cc_probe_intern(const QoreStringNode* path, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    QoreProgram* pgm = getProgram();
+    rv->setKeyValue("pgm", QoreValue(pgm ? static_cast<int64>(pgm->getProgramId()) : static_cast<int64>(0)), xsink);
+    {
+        qore_program_id_t caller_id;
+        rv->setKeyValue("caller", QoreValue(qore_get_caller_program_id(caller_id) ? static_cast<int64>(-1)
+            : static_cast<int64>(caller_id)), xsink);
+    }
+    rv->setKeyValue("locale", qore_caller_restricts_domain(QDOM_LOCALE_CONTROL), xsink);
+    rv->setKeyValue("thread", qore_caller_restricts_domain(QDOM_THREAD_CONTROL), xsink);
+    if (path) {
+        ExceptionSink check_xsink;
+        {
+            QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+            if (smh) {
+                smh->checkFilesystemAccess(path->c_str(), QSEC_READ, &check_xsink);
+            }
+        }
+        if (check_xsink) {
+            QoreValue err = check_xsink.getExceptionErr();
+            rv->setKeyValue("fs", err.getType() == NT_STRING ? err.refSelf() : QoreValue(new QoreStringNode("?")),
+                xsink);
+            check_xsink.clear();
+        } else {
+            rv->setKeyValue("fs", new QoreStringNode("allowed"), xsink);
+        }
+    }
+    // a context captured here: what the code that runs here would hand to another worker
+    QoreCallContext here;
+    rv->setKeyValue("app", QoreValue(static_cast<int64>(here.getApplicationId())), xsink);
+    rv->setKeyValue("restricted", here.restricted(), xsink);
+    return rv.release();
+}
+
+// runs a function on a new foreign thread registered with QoreForeignThreadHelper, as the worker thread of a module;
+// the exceptions of the function are raised in xsink
+template <typename F>
+static QoreValue cc_on_foreign_thread(F f, ExceptionSink* xsink) {
+    QoreValue rv;
+    // the exceptions of the thread are handed over in a sink managed outside of Qore, as they leave the thread
+    ExceptionSink thread_xsink;
+    thread_xsink.markExternallyManaged();
+    bool registered = false;
+    std::thread worker;
+    try {
+        worker = std::thread([&f, &rv, &thread_xsink, &registered] () {
+            QoreForeignThreadHelper qfth;
+            if (!qfth) {
+                return;
+            }
+            registered = true;
+            ExceptionSink txsink;
+            rv = f(&txsink);
+            if (txsink) {
+                rv.discard(&txsink);
+                rv = QoreValue();
+                thread_xsink.assimilate(txsink);
+            }
+            });
+    } catch (const std::exception& e) {
+        xsink->raiseException("CC-TEST-ERROR", "the thread could not be started: %s", e.what());
+        return QoreValue();
+    }
+    worker.join();
+    if (!registered) {
+        xsink->raiseException("CC-TEST-ERROR", "the thread could not be registered");
+        return QoreValue();
+    }
+    if (thread_xsink) {
+        xsink->assimilate(thread_xsink);
+        return QoreValue();
+    }
+    return rv;
+}
+
+// applies the context with QoreCallContextHelper, and returns the probe of the thread in it with the probes before and
+// after it
+static QoreValue cc_helper_probe_intern(const QoreCallContext& ctx, const QoreStringNode* path, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("before", cc_probe_intern(path, xsink), xsink);
+    {
+        QoreCallContextHelper cch(ctx, xsink);
+        if (!cch) {
+            return QoreValue();
+        }
+        rv->setKeyValue("in", cc_probe_intern(path, xsink), xsink);
+    }
+    rv->setKeyValue("after", cc_probe_intern(path, xsink), xsink);
+    return rv.release();
+}
+
+// applies a context inside another, and returns the probes; the error of the inner one, if refused, is returned
+static QoreValue cc_nested_intern(const QoreCallContext& outer, const QoreCallContext& inner,
+        const QoreStringNode* path, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("before", cc_probe_intern(path, xsink), xsink);
+    {
+        QoreCallContextHelper outer_cch(outer, xsink);
+        if (!outer_cch) {
+            return QoreValue();
+        }
+        rv->setKeyValue("outer", cc_probe_intern(path, xsink), xsink);
+        {
+            ExceptionSink inner_xsink;
+            QoreCallContextHelper inner_cch(inner, &inner_xsink);
+            if (inner_cch) {
+                rv->setKeyValue("inner", cc_probe_intern(path, xsink), xsink);
+            } else {
+                QoreValue err = inner_xsink.getExceptionErr();
+                rv->setKeyValue("inner_error", err.refSelf(), xsink);
+                inner_xsink.clear();
+            }
+        }
+        rv->setKeyValue("outer_after", cc_probe_intern(path, xsink), xsink);
+    }
+    rv->setKeyValue("after", cc_probe_intern(path, xsink), xsink);
+    return rv.release();
+}
+
+// raises a C++ exception and a Qore exception in the scope of a helper, and returns the probes after each
+static QoreValue cc_throw_intern(const QoreCallContext& ctx, const QoreStringNode* path, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("before", cc_probe_intern(path, xsink), xsink);
+    // a C++ exception unwinds the helper
+    try {
+        QoreCallContextHelper cch(ctx, xsink);
+        if (!cch) {
+            return QoreValue();
+        }
+        throw std::runtime_error("the work fails");
+    } catch (const std::runtime_error& e) {
+        rv->setKeyValue("cpp_error", new QoreStringNode(e.what()), xsink);
+    }
+    rv->setKeyValue("after_cpp", cc_probe_intern(path, xsink), xsink);
+    // a Qore exception raised in the scope is still in the sink when the helper restores the context
+    {
+        ExceptionSink work_xsink;
+        {
+            QoreCallContextHelper cch(ctx, &work_xsink);
+            if (!cch) {
+                xsink->assimilate(work_xsink);
+                return QoreValue();
+            }
+            work_xsink.raiseException("TEST-ERROR", "the work fails");
+        }
+        QoreValue err = work_xsink.getExceptionErr();
+        rv->setKeyValue("qore_error", err.refSelf(), xsink);
+        work_xsink.clear();
+    }
+    rv->setKeyValue("after_qore", cc_probe_intern(path, xsink), xsink);
+    return rv.release();
+}
+
+/** @defgroup cppapiuser_callctx_functions cppapiuser Call Context Test Functions
+    Drivers that let examples/test/module-cpp-api/call-context/cpp-call-context.qtest exercise QoreCallContext and
+    QoreCallContextHelper from Qore-language code (qore#8158).
+*/
+///@{
+namespace Qore::CppApiTest;
+
+//! Captures the context of the current call with QoreCallContext; returns a handle for it
+/** No functional domain: capturing grants nothing (as get_call_context())
+
+    @return the handle of the context, for the other cc_* functions; release it with cc_free()
+*/
+int cc_capture() {
+    return cc_add(QoreCallContext());
+}
+
+//! Captures a context on a thread that is not known to %Qore; returns a handle for the (empty) context
+int cc_capture_unregistered() {
+    // made and released on a thread that Qore does not know: it captures nothing
+    std::optional<QoreCallContext> ctx;
+    try {
+        std::thread t([&ctx] () {
+            ctx.emplace();
+        });
+        t.join();
+    } catch (const std::exception& e) {
+        return xsink->raiseException("CC-TEST-ERROR", "the thread could not be started: %s", e.what());
+    }
+    return cc_add(std::move(*ctx));
+}
+
+//! Captures a context on a foreign thread registered with %Qore, which runs in no Program; returns its handle
+int cc_capture_foreign() {
+    std::optional<QoreCallContext> ctx;
+    cc_on_foreign_thread([&ctx] (ExceptionSink*) {
+        ctx.emplace();
+        return QoreValue();
+    }, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return cc_add(std::move(*ctx));
+}
+
+//! Copies a context with the QoreCallContext copy constructor; returns a handle for the copy
+int cc_copy(int h) {
+    QoreCallContext ctx(nullptr);
+    if (!cc_get(h, ctx, xsink)) {
+        return QoreValue();
+    }
+    QoreCallContext copy(ctx);
+    return cc_add(std::move(copy));
+}
+
+//! Moves a context with the QoreCallContext move constructor; returns a handle for the new object
+/** The object of the handle given stays, empty
+*/
+int cc_move(int h) {
+    std::unique_lock<std::mutex> lock(cc_lock);
+    auto i = cc_contexts.find(h);
+    if (i == cc_contexts.end()) {
+        lock.unlock();
+        return xsink->raiseException("CC-TEST-ERROR", "unknown call context handle " QLLD, h);
+    }
+    QoreCallContext moved(std::move(i->second));
+    lock.unlock();
+    return cc_add(std::move(moved));
+}
+
+//! Assigns the context of a handle to another with the copy or the move assignment operator
+/** @param dst the handle assigned to
+    @param src the handle assigned from; empty after a move
+    @param move use the move assignment operator if @ref True
+*/
+nothing cc_assign(int dst, int src, bool move = False) {
+    std::lock_guard<std::mutex> lock(cc_lock);
+    auto d = cc_contexts.find(dst);
+    auto s = cc_contexts.find(src);
+    if (d == cc_contexts.end() || s == cc_contexts.end()) {
+        return xsink->raiseException("CC-TEST-ERROR", "unknown call context handle");
+    }
+    if (move) {
+        d->second = std::move(s->second);
+    } else {
+        d->second = s->second;
+    }
+    return QoreValue();
+}
+
+//! Assigns a context to itself with the copy and the move assignment operators; returns QoreCallContext::isValid()
+bool cc_self_assign(int h) {
+    std::lock_guard<std::mutex> lock(cc_lock);
+    auto i = cc_contexts.find(h);
+    if (i == cc_contexts.end()) {
+        return xsink->raiseException("CC-TEST-ERROR", "unknown call context handle");
+    }
+    QoreCallContext& c = i->second;
+    QoreCallContext& alias = c;
+    c = alias;
+    c = std::move(alias);
+    return c.isValid();
+}
+
+//! Releases a context
+nothing cc_free(int h) {
+    QoreCallContext ctx(nullptr);
+    {
+        std::lock_guard<std::mutex> lock(cc_lock);
+        auto i = cc_contexts.find(h);
+        if (i == cc_contexts.end()) {
+            return xsink->raiseException("CC-TEST-ERROR", "unknown call context handle " QLLD, h);
+        }
+        // released after the lock
+        ctx = std::move(i->second);
+        cc_contexts.erase(i);
+    }
+    return QoreValue();
+}
+
+//! Returns QoreCallContext::isValid()
+bool cc_valid(int h) {
+    QoreCallContext ctx(nullptr);
+    return cc_get(h, ctx, xsink) ? ctx.isValid() : false;
+}
+
+//! Returns QoreCallContext::restricted()
+bool cc_restricted(int h) {
+    QoreCallContext ctx(nullptr);
+    return cc_get(h, ctx, xsink) ? ctx.restricted() : false;
+}
+
+//! Returns QoreCallContext::getApplicationId(), or @ref nothing for 0
+*int cc_application_id(int h) {
+    QoreCallContext ctx(nullptr);
+    if (!cc_get(h, ctx, xsink)) {
+        return QoreValue();
+    }
+    qore_program_id_t id = ctx.getApplicationId();
+    return id ? QoreValue(static_cast<int64>(id)) : QoreValue();
+}
+
+//! Returns the state of the current thread that a call context decides, as native code sees it
+/** @param path a path to check for read access against the sandbox policy of the thread
+
+    @return a hash with \c pgm (the ID of the current Program, 0 for none), \c caller (the ID of the caller Program,
+    -1 if unknown), \c locale and \c thread (whether the
+    calling code is restricted from the domain), \c fs (\c "allowed" or the error of the check of \a path), \c app and
+    \c restricted (of a context captured here)
+*/
+hash<auto> cc_probe(*string path) {
+    return cc_probe_intern(path, xsink);
+}
+
+//! Applies a context with QoreCallContextHelper on the current thread and returns the probes before, in and after it
+/** @throw CALL-CONTEXT-ERROR, PERMISSION-DENIED the context was refused
+*/
+hash<auto> cc_helper_probe(int h, *string path) {
+    QoreCallContext ctx(nullptr);
+    if (!cc_get(h, ctx, xsink)) {
+        return QoreValue();
+    }
+    return cc_helper_probe_intern(ctx, path, xsink);
+}
+
+//! As cc_helper_probe(), on a new foreign thread registered with %Qore (the worker thread of a module)
+hash<auto> cc_worker_helper_probe(int h, *string path) {
+    QoreCallContext ctx(nullptr);
+    if (!cc_get(h, ctx, xsink)) {
+        return QoreValue();
+    }
+    return cc_on_foreign_thread([&ctx, path] (ExceptionSink* txsink) {
+        return cc_helper_probe_intern(ctx, path, txsink);
+    }, xsink);
+}
+
+//! Applies a context on a foreign thread whose current Program is the calling code's, set without an entry
+/** The thread sets the Program of the calling code as its current Program with QoreProgramContextHelper, which does
+    not enter it, and applies the context there with QoreCallContextHelper
+
+    @return a hash: \c pending (qore_program_thread_entry_pending() before the helper) and the probes \c before,
+    \c in and \c after, or the error of a refusal as \c error
+*/
+hash<auto> cc_worker_pending_entry_probe(int h, *string path) {
+    QoreCallContext ctx(nullptr);
+    if (!cc_get(h, ctx, xsink)) {
+        return QoreValue();
+    }
+    // the Program of the calling code, which stays alive during the call
+    QoreProgram* pgm = getProgram();
+    return cc_on_foreign_thread([&ctx, pgm, path] (ExceptionSink* txsink) -> QoreValue {
+        QoreProgramContextHelper pch(pgm);
+        bool pending = qore_program_thread_entry_pending(pgm);
+        ExceptionSink probe_xsink;
+        QoreValue probe = cc_helper_probe_intern(ctx, path, &probe_xsink);
+        ReferenceHolder<QoreHashNode> rv(probe.isNothing() ? new QoreHashNode(autoTypeInfo)
+            : probe.get<QoreHashNode>(), txsink);
+        rv->setKeyValue("pending", pending, txsink);
+        if (probe_xsink) {
+            QoreValue err = probe_xsink.getExceptionErr();
+            rv->setKeyValue("error", err.refSelf(), txsink);
+            probe_xsink.clear();
+        }
+        return rv.release();
+    }, xsink);
+}
+
+//! Applies a context with a helper whose ExceptionSink already holds an exception, on a foreign thread
+/** @return a hash: \c applied (the helper's bool operator), \c pgm (the Program in the context), \c err (the error
+    of the first exception in the sink afterwards) and \c more (true if the sink holds another one)
+*/
+hash<auto> cc_helper_stale_sink(int h) {
+    QoreCallContext ctx(nullptr);
+    if (!cc_get(h, ctx, xsink)) {
+        return QoreValue();
+    }
+    return cc_on_foreign_thread([&ctx] (ExceptionSink* txsink) -> QoreValue {
+        ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), txsink);
+        ExceptionSink work_xsink;
+        work_xsink.raiseException("STALE-ERROR", "an exception of the caller");
+        {
+            QoreCallContextHelper cch(ctx, &work_xsink);
+            rv->setKeyValue("applied", static_cast<bool>(cch), txsink);
+            QoreProgram* pgm = getProgram();
+            rv->setKeyValue("pgm", QoreValue(pgm ? static_cast<int64>(pgm->getProgramId()) : static_cast<int64>(0)),
+                txsink);
+        }
+        QoreValue err = work_xsink.getExceptionErr();
+        rv->setKeyValue("err", err.refSelf(), txsink);
+        // the first exception is consumed: any other is one that the helper raised
+        ReferenceHolder<QoreHashNode> info(work_xsink.getExceptionInfo(), txsink);
+        rv->setKeyValue("more", static_cast<bool>(work_xsink), txsink);
+        work_xsink.clear();
+        return rv.release();
+    }, xsink);
+}
+
+//! Applies a context on a thread that is not known to %Qore, with the helper and with run()
+/** @return \c "refused" if neither applied the context nor raised an exception there, else what happened
+*/
+string cc_apply_unregistered(int h, code c) {
+    QoreCallContext ctx(nullptr);
+    if (!cc_get(h, ctx, xsink)) {
+        return QoreValue();
+    }
+    std::string rv;
+    std::thread t;
+    try {
+        t = std::thread([&ctx, &rv, c] () {
+            // no exception can be raised on this thread: the sink must stay empty
+            ExceptionSink txsink;
+            txsink.markExternallyManaged();
+            bool applied;
+            {
+                QoreCallContextHelper cch(ctx, &txsink);
+                applied = static_cast<bool>(cch);
+            }
+            QoreValue v = ctx.run(c, nullptr, &txsink);
+            if (applied) {
+                rv = "applied";
+            } else if (txsink) {
+                rv = "exception";
+            } else if (!v.isNothing()) {
+                rv = "ran";
+            } else {
+                rv = "refused";
+            }
+            });
+    } catch (const std::exception& e) {
+        return xsink->raiseException("CC-TEST-ERROR", "the thread could not be started: %s", e.what());
+    }
+    t.join();
+    return new QoreStringNode(rv);
+}
+
+//! Runs code in a context with QoreCallContext::run() on the current thread
+/** @param h the handle of the context
+    @param c the code to run
+    @param ... the arguments of the code
+
+    @return the value that the code returns
+*/
+auto cc_run(int h, code c, ...) [dom=THREAD_CONTROL] {
+    QoreCallContext ctx(nullptr);
+    if (!cc_get(h, ctx, xsink)) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreListNode> vargs(num_args(args) > 2 ? args->copyListFrom(2) : nullptr, xsink);
+    return ctx.run(c, *vargs, xsink);
+}
+
+//! As cc_run(), on a new foreign thread registered with %Qore (the worker thread of a module)
+/** @param h the handle of the context
+    @param c the code to run
+    @param ... the arguments of the code
+
+    @return the value that the code returns
+*/
+auto cc_worker_run(int h, code c, ...) [dom=THREAD_CONTROL] {
+    QoreCallContext ctx(nullptr);
+    if (!cc_get(h, ctx, xsink)) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreListNode> vargs(num_args(args) > 2 ? args->copyListFrom(2) : nullptr, xsink);
+    const QoreListNode* a = *vargs;
+    return cc_on_foreign_thread([&ctx, c, a] (ExceptionSink* txsink) {
+        return ctx.run(c, a, txsink);
+    }, xsink);
+}
+
+//! Runs QoreCallContext::run() with no code; returns the error raised
+string cc_run_null(int h) {
+    QoreCallContext ctx(nullptr);
+    if (!cc_get(h, ctx, xsink)) {
+        return QoreValue();
+    }
+    ExceptionSink run_xsink;
+    ctx.run(nullptr, nullptr, &run_xsink).discard(&run_xsink);
+    QoreValue err = run_xsink.getExceptionErr();
+    QoreStringNode* rv = new QoreStringNode(err.getType() == NT_STRING ? err.get<const QoreStringNode>()->c_str()
+        : "none");
+    run_xsink.clear();
+    return rv;
+}
+
+//! Applies one context inside another and returns the probes before, in and after each
+/** @param outer the handle of the outer context
+    @param inner the handle of the inner context; its error is returned as \c inner_error if refused
+    @param path a path for the probes
+    @param worker on a new foreign thread if @ref True, else on the current thread
+*/
+hash<auto> cc_nested(int outer, int inner, *string path, bool worker = False) {
+    QoreCallContext o(nullptr), i(nullptr);
+    if (!cc_get(outer, o, xsink) || !cc_get(inner, i, xsink)) {
+        return QoreValue();
+    }
+    if (!worker) {
+        return cc_nested_intern(o, i, path, xsink);
+    }
+    return cc_on_foreign_thread([&o, &i, path] (ExceptionSink* txsink) {
+        return cc_nested_intern(o, i, path, txsink);
+    }, xsink);
+}
+
+//! Raises a C++ and a %Qore exception in the scope of a helper and returns the probes after each
+/** @param h the handle of the context
+    @param path a path for the probes
+    @param worker on a new foreign thread if @ref True, else on the current thread
+*/
+hash<auto> cc_throw(int h, *string path, bool worker = False) {
+    QoreCallContext ctx(nullptr);
+    if (!cc_get(h, ctx, xsink)) {
+        return QoreValue();
+    }
+    if (!worker) {
+        return cc_throw_intern(ctx, path, xsink);
+    }
+    return cc_on_foreign_thread([&ctx, path] (ExceptionSink* txsink) {
+        return cc_throw_intern(ctx, path, txsink);
+    }, xsink);
+}
+
+//! Copies a context, applies the copies and releases them on many foreign threads at the same time
+/** @param h the handle of the context
+    @param threads the number of threads
+    @param rounds the rounds of each thread
+    @param path a path for the probes
+
+    @return the list of the errors found: a probe in the context that differs from the first one, or an exception
+*/
+list<string> cc_concurrent(int h, int threads, int rounds, string path) {
+    QoreCallContext ctx(nullptr);
+    if (!cc_get(h, ctx, xsink)) {
+        return QoreValue();
+    }
+    std::mutex err_lock;
+    std::vector<std::string> errors;
+    auto add_error = [&err_lock, &errors] (std::string e) {
+        std::lock_guard<std::mutex> lock(err_lock);
+        errors.push_back(std::move(e));
+    };
+    // the expected probe, from one application
+    ReferenceHolder<QoreHashNode> expected(nullptr, xsink);
+    {
+        ReferenceHolder<QoreHashNode> first(cc_on_foreign_thread([&ctx, path] (ExceptionSink* txsink) {
+            return cc_helper_probe_intern(ctx, path, txsink);
+        }, xsink).get<QoreHashNode>(), xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        expected = first->getKeyValue("in").get<QoreHashNode>()->hashRefSelf();
+    }
+    std::vector<std::thread> workers;
+    // the threads started are joined however the function is left
+    struct Joiner {
+        std::vector<std::thread>& workers;
+        ~Joiner() {
+            for (std::thread& w : workers) {
+                if (w.joinable()) {
+                    w.join();
+                }
+            }
+        }
+    } joiner{workers};
+    for (int64 t = 0; t < threads; ++t) {
+        try {
+            workers.emplace_back([&ctx, &expected, &add_error, path, rounds, t] () {
+                QoreForeignThreadHelper qfth;
+                if (!qfth) {
+                    add_error("a thread could not be registered");
+                    return;
+                }
+                for (int64 r = 0; r < rounds; ++r) {
+                    QoreCallContext copy(ctx);
+                    ExceptionSink txsink;
+                    {
+                        ReferenceHolder<QoreHashNode> p(cc_helper_probe_intern(copy, path, &txsink)
+                            .get<QoreHashNode>(), &txsink);
+                        if (p && !p->getKeyValue("in").get<QoreHashNode>()->is_equal_hard(*expected, &txsink)) {
+                            add_error("thread " + std::to_string(t) + " round " + std::to_string(r)
+                                + ": the probe differs");
+                        }
+                    }
+                    if (txsink) {
+                        QoreValue e = txsink.getExceptionErr();
+                        add_error("thread " + std::to_string(t) + " round " + std::to_string(r) + ": "
+                            + (e.getType() == NT_STRING ? e.get<const QoreStringNode>()->c_str() : "?"));
+                        txsink.clear();
+                    }
+                }
+            });
+        } catch (const std::exception& e) {
+            add_error(std::string("a thread could not be started: ") + e.what());
+            break;
+        }
+    }
+    for (std::thread& w : workers) {
+        w.join();
+    }
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), xsink);
+    for (const std::string& e : errors) {
+        rv->push(new QoreStringNode(e), xsink);
+    }
+    return rv.release();
+}
+
+///@}

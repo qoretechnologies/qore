@@ -32,7 +32,7 @@
           "message": "Votre jeton API Shippo utilisé pour l'authentification.\n\n**Pour obtenir votre jeton API :**\n1. Connectez-vous à https://apps.goshippo.com/\n2. Accédez à **Paramètres > API**\n3. Copiez votre **Jeton de production** pour une utilisation en production\n4. Utilisez le **Jeton de test** pour le développement ou les tests\n\n**Format du jeton :** `shippo_live_xxxxx` ou `shippo_test_xxxxx`\n\n**Remarque :** Utilisez soit le jeton API, soit l'authentification OAuth2 – pas les deux simultanément."
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Jeton API"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

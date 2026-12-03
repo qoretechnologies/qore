@@ -124,6 +124,9 @@ public:
 
     DLLLOCAL void getGlobalVars(const std::string& path, QoreHashNode& h) const;
 
+    //! adds the thread_local variables of the list with their namespace-qualified names (qore#2685)
+    DLLLOCAL void getThreadVars(const std::string& path, std::vector<std::pair<std::string, Var*>>& vars) const;
+
     DLLLOCAL int parseInit();
     DLLLOCAL void reset();
 };

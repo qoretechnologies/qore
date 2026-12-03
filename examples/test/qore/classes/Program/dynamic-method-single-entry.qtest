@@ -1,0 +1,1020 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%allow-debugger
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires reflection
+%requires FsUtil
+
+%exec-class DynamicMethodSingleEntryTest
+
+public class DynamicMethodSingleEntryTest inherits QUnit::Test {
+    constructor() : Test("DynamicMethodSingleEntryTest", "1.0") {
+        addTestCase("dynamic cross-Program method call enters target Program once", \singleEntryTest());
+        addTestCase("dynamic cross-Program call with args, static, inherited, missing, private", \dispatchVariantsTest());
+        addTestCase("dynamic cross-Program call into module-lifetime class", \moduleLifetimeTest());
+        addTestCase("dynamic cross-Program call respects parse-locked, deleted, and throwing args", \parseLockedDeletedAndExceptionsTest());
+        addTestCase("dynamic cross-Program call preserves sandbox and lent-object capabilities", \sandboxCapabilityTest());
+        addTestCase("inaccessible method error uses caller Program context", \inaccessibleMethodContextTest());
+        addTestCase("isolation-refused lookup in a trusted build leaves no Program entry", \isolationRefusedLookupTest());
+        addTestCase("no pending Program entry or held thread count leaks into called methods",
+            \unadoptedPendingEntryTest());
+        set_return_value(main());
+    }
+
+    private hash<auto> getEntryStats(Program p) {
+%ifdef QoreDebug
+        return dbg_get_program_entry_stats(ProgramControl::resolveProgramId(p.getProgramId()));
+%else
+        return {"entries": -1, "exits": -1, "context_switches": -1};
+%endif
+    }
+
+    private hash<auto> getEntryStatsByControl(ProgramControl pc) {
+%ifdef QoreDebug
+        return dbg_get_program_entry_stats(pc);
+%else
+        return {"entries": -1, "exits": -1, "context_switches": -1};
+%endif
+    }
+
+    private assertStatsDelta(Program p, hash<auto> before, int exp_entries, int exp_exits, int exp_switches,
+            string msg) {
+%ifdef QoreDebug
+        hash<auto> after = getEntryStats(p);
+        assertEq(exp_entries, after.entries - before.entries, msg + " (entries)");
+        assertEq(exp_exits, after.exits - before.exits, msg + " (exits)");
+        assertEq(exp_switches, after.context_switches - before.context_switches, msg + " (context_switches)");
+%endif
+    }
+
+    private assertBalancedEntries(Program p, string msg) {
+%ifdef QoreDebug
+        hash<auto> s = getEntryStats(p);
+        assertEq(s.entries, s.exits, msg + " (entries == exits)");
+%endif
+    }
+
+    private auto callGet(auto o) {
+        return o.get();
+    }
+
+    private auto callAddLiteral(auto o) {
+        return o.add(5);
+    }
+
+    private auto callAddVar(auto o, int d) {
+        return o.add(d);
+    }
+
+    private auto callAddWithFn(auto o, code fn) {
+        return o.add(fn());
+    }
+
+    private auto callSmLiteral(auto o) {
+        return o.sm(9);
+    }
+
+    private auto callOwnLiteral(auto o) {
+        return o.ownMethod(11);
+    }
+
+    private auto callBaseLiteral(auto o) {
+        return o.baseMethod(6);
+    }
+
+    private int runPolymorphicLoop(list<auto> objs, int iters) {
+        int sum = 0;
+        for (int i = 0; i < iters; ++i) {
+            auto o = objs[i % 2];
+            sum += o.get();
+        }
+        return sum;
+    }
+
+    singleEntryTest() {
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p.parse("
+            public class Target {
+                private {
+                    int v;
+                }
+                constructor(int x) {
+                    v = x;
+                }
+                int get() {
+                    return v;
+                }
+                int add(int d) {
+                    return v + d;
+                }
+                static int sm(int x) {
+                    return x * 2;
+                }
+                private int priv() {
+                    return 99;
+                }
+            }
+            public Target sub make_target(int x) {
+                return new Target(x);
+            }
+        ", "target");
+
+        auto obj = p.callFunction("make_target", 40);
+        auto named_cr = \obj.add();
+
+        # Warm up (so JIT/IR caches and first-entry thread init are settled)
+        assertEq(40, callGet(obj));
+        assertEq(45, callAddLiteral(obj));
+        assertEq(42, callAddVar(obj, 2));
+        assertEq(48, named_cr(d: 8));
+        assertEq(18, callSmLiteral(obj));
+
+%ifdef QoreDebug
+        # 1. Dynamic 0-arg method call on untyped object
+        hash<auto> before = getEntryStats(p);
+        assertEq(40, callGet(obj));
+        assertStatsDelta(p, before, 1, 1, 1, "untyped 0-arg dynamic cross-Program method call");
+
+        # 2. Dynamic method call with literal argument (all 4 modes incl. AST)
+        before = getEntryStats(p);
+        assertEq(45, callAddLiteral(obj));
+        assertStatsDelta(p, before, 1, 1, 1, "untyped dynamic cross-Program method call with literal arg");
+
+        # 3. Dynamic method call with variable argument (all 4 modes incl. AST)
+        before = getEntryStats(p);
+        assertEq(47, callAddVar(obj, 7));
+        assertStatsDelta(p, before, 1, 1, 1, "untyped dynamic cross-Program method call with var arg");
+
+        # 4. Dynamic method call reference with named argument (RunTimeObjectMethodReferenceNode::dispatchNamed)
+        before = getEntryStats(p);
+        assertEq(51, named_cr(d: 11));
+        assertStatsDelta(p, before, 1, 1, 1, "object method call reference with named arg");
+
+        # 5. Dynamic static method call on untyped object (all 4 modes incl. AST)
+        before = getEntryStats(p);
+        assertEq(18, callSmLiteral(obj));
+        assertStatsDelta(p, before, 1, 1, 1, "untyped dynamic cross-Program static method call");
+
+        # 6. Polymorphic loop (defeats monomorphic inline cache so lookup runs every iteration)
+        Program p2(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p2.parse("
+            public class Target2 {
+                int get() { return 100; }
+            }
+            public Target2 sub make_target2() { return new Target2(); }
+        ", "target2");
+        auto obj2 = p2.callFunction("make_target2");
+        list<auto> objs = (obj, obj2);
+        # Warm up the polymorphic call site
+        assertEq(140, runPolymorphicLoop(objs, 2));
+
+        hash<auto> b1 = getEntryStats(p);
+        hash<auto> b2 = getEntryStats(p2);
+        assertEq(1400, runPolymorphicLoop(objs, 20));
+        assertStatsDelta(p, b1, 10, 10, 10, "polymorphic dynamic calls into Program 1");
+        assertStatsDelta(p2, b2, 10, 10, 10, "polymorphic dynamic calls into Program 2");
+
+        # 8. Call via call_object_method()
+        before = getEntryStats(p);
+        assertEq(43, call_object_method(obj, "add", 3));
+        assertStatsDelta(p, before, 1, 1, 1, "call_object_method()");
+
+        # 9. Nested call into the same Program inside a side-effecting argument expression:
+        # inner call switches context once, outer call switches context once (2 switches total, no stolen pending entry);
+        # in compiled modes, the permanent CheckCallTarget pre-check (for classes in other non-module Programs where
+        # runtimeMethodLookupIsStable() is false) adds 1 non-switching lookup entry before evaluating args; in AST mode,
+        # the lookup entry is released before side-effecting args and re-entered at the call, giving the exact same
+        # 3 entries, 3 exits, 2 context switches across all 4 modes.
+        auto arg_fn = int sub() { return obj.add(2); };
+        assertEq(82, callAddWithFn(obj, arg_fn));
+        before = getEntryStats(p);
+        assertEq(82, callAddWithFn(obj, arg_fn));
+        assertStatsDelta(p, before, 3, 3, 2,
+            "nested cross-Program call in side-effecting argument expression");
+%endif
+
+        # 9b. Closure-captured variable and reference local variable arguments (must not assert/crash in AST mode
+        # and must release pending entry cleanly before evaluating a reference lvalue):
+        {
+            int captured = 13;
+            code call_with_captured = int sub() { return obj.add(captured); };
+            assertEq(53, call_with_captured());
+            assertBalancedEntries(p, "after closure-captured arg call");
+
+            hash<auto> h = {"k": 14};
+            reference<auto> r = \h.k;
+            assertEq(54, obj.add(r));
+            assertBalancedEntries(p, "after reference local arg call");
+        }
+    }
+
+    dispatchVariantsTest() {
+        # Base class in p_base, derived class in p_sub inheriting from p_base
+        Program p_base(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p_base.parse("
+            public class Base {
+                public int baseMethod(int x) {
+                    return x + 10;
+                }
+                public int overridden() {
+                    return 1;
+                }
+                public int namedOp(int d = 1) {
+                    return d + 100;
+                }
+            }
+            public int sub call_named_via_base(Base b, int x) {
+                return b.namedOp(d: x);
+            }
+            public hash<auto> sub make_sub_pgm() {
+                Program p_sub(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_INHERIT_USER_CLASSES);
+                p_sub.importClass('Base');
+                p_sub.parse('
+                    public class Sub inherits Base {
+                        private {
+                            code cb = int sub(int x) { return x * 3; };
+                        }
+                        constructor() {
+                        }
+                        public int overridden() {
+                            return 2;
+                        }
+                        public int namedOp(int d = 1) {
+                            return d + 200;
+                        }
+                        public int ownMethod(int x) {
+                            return x + 1;
+                        }
+                        private int secret() {
+                            return 7;
+                        }
+                        public code getCb() {
+                            return cb;
+                        }
+                        public int methodGate(string m, ...) {
+                            return m.size();
+                        }
+                    }
+                    public Sub sub make_sub() {
+                        return new Sub();
+                    }
+                ', 'sub');
+                return {
+                    'pgm': p_sub,
+                    'obj': p_sub.callFunction('make_sub'),
+                };
+            }
+        ", "base");
+
+        hash<auto> res = p_base.callFunction("make_sub_pgm");
+        Program p_sub = res.pgm;
+        auto sub_obj = res.obj;
+        assertEq(15, sub_obj.baseMethod(5));
+        assertEq(2, sub_obj.overridden());
+        assertEq(11, sub_obj.ownMethod(10));
+        # Pseudo-method fallback on cross-Program object
+        assertEq("Sub", sub_obj.className());
+        # methodGate fallback on cross-Program object
+        assertEq(5, sub_obj.hello());
+        # Private method raises METHOD-IS-PRIVATE without context switch into p_sub
+        hash<auto> before_priv = getEntryStats(p_sub);
+        assertThrows("METHOD-IS-PRIVATE", sub() { sub_obj.secret(); });
+        assertStatsDelta(p_sub, before_priv, 1, 1, 0, "private method lookup does not switch context");
+        # Explicit constructor/destructor call raises ILLEGAL-EXPLICIT-METHOD-CALL without context switch
+        hash<auto> before_ctor = getEntryStats(p_sub);
+        assertThrows("ILLEGAL-EXPLICIT-METHOD-CALL", sub() { sub_obj.constructor(); });
+        assertStatsDelta(p_sub, before_ctor, 1, 1, 0, "constructor lookup does not switch context");
+
+        # AST expression argument that makes a nested call into the same Program
+        auto arg_fn = int sub() { return sub_obj.ownMethod(4); };
+        assertEq(6, sub_obj.ownMethod(arg_fn()));
+
+%ifdef QoreDebug
+        # Warm up call sites so one-time call-target check / inline-cache eligibility checks are settled
+        assertEq(12, callOwnLiteral(sub_obj));
+        assertEq(16, callBaseLiteral(sub_obj));
+
+        hash<auto> b_sub = getEntryStats(p_sub);
+        assertEq(12, callOwnLiteral(sub_obj));
+        assertStatsDelta(p_sub, b_sub, 1, 1, 1, "own method enters p_sub once");
+
+        # Named method call through typed Base reference resolved dynamically to Sub::namedOp in p_sub
+        assertEq(209, p_base.callFunction("call_named_via_base", sub_obj, 9));
+        b_sub = getEntryStats(p_sub);
+        assertEq(209, p_base.callFunction("call_named_via_base", sub_obj, 9));
+        assertStatsDelta(p_sub, b_sub, 1, 1, 1, "typed-Base dynamic named override enters p_sub once");
+
+        hash<auto> b_base = getEntryStats(p_base);
+        b_sub = getEntryStats(p_sub);
+        assertEq(16, callBaseLiteral(sub_obj));
+        # Lookup enters p_sub once (no context switch); call enters p_base once (different Program)
+        assertStatsDelta(p_sub, b_sub, 1, 1, 0, "inherited method lookup enters p_sub once without switching context");
+        assertStatsDelta(p_base, b_base, 1, 1, 1, "inherited method call enters p_base once");
+%endif
+    }
+
+    moduleLifetimeTest() {
+        # Exercise the lock-free module_uncounted entry + adoption path with a real user module
+        TmpDir tmp("qore-8207-mod-");
+        string mod_name = "SingleEntryMod8207";
+        string mod_file = tmp.path + "/" + mod_name + ".qm";
+        {
+            File f();
+            f.open2(mod_file, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(
+                "module " + mod_name + " {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"test module for qore#8207\";\n"
+                "    author = \"test\";\n"
+                "    url = \"https://qore.org\";\n"
+                "    license = \"MIT\";\n"
+                "}\n"
+                "public namespace " + mod_name + " {\n"
+                "    public class ModTarget {\n"
+                "        private { int v; }\n"
+                "        constructor(int x) { v = x; }\n"
+                "        public int get() { return v; }\n"
+                "        public int add(int d) { return v + d; }\n"
+                "    }\n"
+                "    public ModTarget sub make_mod_target(int x) { return new ModTarget(x); }\n"
+                "}\n"
+            );
+        }
+
+        hash<string, bool> before_ids;
+        foreach ProgramControl pc in (ProgramControl::getAllPrograms()) {
+            before_ids{pc.getProgramId()} = True;
+        }
+
+        Program loader(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        loader.parse(sprintf(
+            "%%append-module-path %y\n"
+            "%%requires %s\n"
+            "public auto sub get_mod_obj() { return %s::make_mod_target(30); }\n",
+            tmp.path, mod_name, mod_name), "mod_loader");
+        auto mod_obj = loader.callFunction("get_mod_obj");
+
+        # Warm up
+        assertEq(30, callGet(mod_obj));
+        assertEq(35, callAddLiteral(mod_obj));
+        assertEq(37, callAddVar(mod_obj, 7));
+
+%ifdef QoreDebug
+        *ProgramControl mod_pc;
+        int loader_id = loader.getProgramId();
+        foreach ProgramControl pc in (ProgramControl::getAllPrograms()) {
+            int pid = pc.getProgramId();
+            if (!before_ids{pid} && pid != loader_id) {
+                mod_pc = pc;
+                break;
+            }
+        }
+        assertTrue(exists mod_pc, "found module ProgramControl for " + mod_name);
+
+        hash<auto> before = getEntryStatsByControl(mod_pc);
+        assertEq(30, callGet(mod_obj));
+        hash<auto> after = getEntryStatsByControl(mod_pc);
+        assertEq(1, after.entries - before.entries, "module-lifetime 0-arg call enters once");
+        assertEq(1, after.exits - before.exits, "module-lifetime 0-arg call exits once");
+        assertEq(1, after.context_switches - before.context_switches, "module-lifetime 0-arg call switches once");
+
+        before = getEntryStatsByControl(mod_pc);
+        assertEq(37, callAddVar(mod_obj, 7));
+        after = getEntryStatsByControl(mod_pc);
+        assertEq(1, after.entries - before.entries, "module-lifetime var-arg call enters once");
+        assertEq(1, after.exits - before.exits, "module-lifetime var-arg call exits once");
+        assertEq(1, after.context_switches - before.context_switches, "module-lifetime var-arg call switches once");
+
+        auto mod_arg_fn = int sub() { return mod_obj.add(2); };
+        assertEq(62, callAddWithFn(mod_obj, mod_arg_fn));
+        before = getEntryStatsByControl(mod_pc);
+        assertEq(62, callAddWithFn(mod_obj, mod_arg_fn));
+        after = getEntryStatsByControl(mod_pc);
+        bool is_ast = (new Program(PO_MODERN).getExecMode() == EM_AST);
+        # Compiled modes cache CheckCallTarget for module-lifetime classes (2 entries); AST releases the lookup entry
+        # before side-effecting args and re-enters at the call (3 entries); both switch context exactly twice.
+        assertEq(is_ast ? 3 : 2, after.entries - before.entries, "module-lifetime nested call entries");
+        assertEq(is_ast ? 3 : 2, after.exits - before.exits, "module-lifetime nested call exits");
+        assertEq(2, after.context_switches - before.context_switches, "module-lifetime nested call switches twice");
+%endif
+    }
+
+    parseLockedDeletedAndExceptionsTest() {
+        # 1. Deleted Program must still fail deterministically with PROGRAM-ERROR
+        Program p_del(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p_del.parse("
+            public class Ephemeral {
+                int ping() { return 1; }
+                int add(int d) { return 1 + d; }
+            }
+            public Ephemeral sub make_ephemeral() { return new Ephemeral(); }
+        ", "ephemeral");
+        auto e = p_del.callFunction("make_ephemeral");
+        assertEq(1, e.ping());
+        delete p_del;
+        assertThrows("PROGRAM-ERROR", sub() { e.ping(); });
+
+        # 2. Parse-pending Program must still refuse runtime method execution with PROGRAM-ERROR
+        Program p_parse(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_ALLOW_REPARSE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p_parse.parse("
+            public class Live {
+                int val() { return 7; }
+                int add(int d) { return 7 + d; }
+            }
+            public Live sub make_live() { return new Live(); }
+        ", "live");
+        auto lv = p_parse.callFunction("make_live");
+        assertEq(7, lv.val());
+        p_parse.parsePending("int sub extra() { return 1; }", "pending");
+        {
+            on_exit p_parse.parseRollback();
+            assertThrows("PROGRAM-ERROR", sub() { lv.val(); });
+        }
+        assertBalancedEntries(p_parse, "after parsePending rejection");
+
+        # 3. Argument expression that starts parsePending on target Program: because AST releases the lookup entry
+        # before side-effecting arguments (matching IR/JIT/tiered), parsePending succeeds and the outer call then
+        # refuses with PROGRAM-ERROR in ALL 4 execution modes.
+        auto start_parse_arg = int sub() {
+            p_parse.parsePending("int sub extra2() { return 2; }", "pending2");
+            return 3;
+        };
+        try {
+            assertThrows("PROGRAM-ERROR", sub() { callAddWithFn(lv, start_parse_arg); });
+        } catch (hash<ExceptionInfo> ex) {
+            p_parse.parseRollback();
+            rethrow;
+        }
+        p_parse.parseRollback();
+        assertBalancedEntries(p_parse, "after arg-triggered parsePending rejection");
+
+        # 3a. Cross-thread parsePending during argument evaluation must also succeed (no spurious PARSE-ERROR)
+        # and cause the outer call to raise PROGRAM-ERROR in all 4 modes.  Bounded wait ensures a regression
+        # fails promptly rather than hanging until test timeout.
+        {
+            Mutex m();
+            Condition c();
+            Counter bg_done(0);
+            bool parsed_done = False;
+            bool timed_out = False;
+            *hash<ExceptionInfo> bg_ex;
+            auto cross_parse_arg = int sub() {
+                bg_done.inc();
+                try {
+                    background sub() {
+                        on_exit bg_done.dec();
+                        try {
+                            p_parse.parsePending("int sub extra3() { return 3; }", "pending3");
+                        } catch (hash<ExceptionInfo> ex) {
+                            bg_ex = ex;
+                        }
+                        AutoLock al(m);
+                        parsed_done = True;
+                        c.signal();
+                    }();
+                } catch () {
+                    bg_done.dec();
+                    rethrow;
+                }
+                int deadline = clock_getmillis() + 30000;
+                AutoLock al(m);
+                while (!parsed_done) {
+                    int rem = deadline - clock_getmillis();
+                    if (rem <= 0) {
+                        break;
+                    }
+                    c.wait(m, rem);
+                }
+                timed_out = !parsed_done;
+                return 4;
+            };
+            try {
+                assertThrows("PROGRAM-ERROR", sub() { callAddWithFn(lv, cross_parse_arg); });
+            } catch (hash<ExceptionInfo> ex) {
+                bg_done.waitForZero();
+                p_parse.parseRollback();
+                rethrow;
+            }
+            bg_done.waitForZero();
+            assertFalse(timed_out, "cross-thread parsePending during arg evaluation did not time out");
+            assertTrue(parsed_done, "cross-thread parsePending during arg evaluation completed without deadlock");
+            assertNothing(bg_ex, "cross-thread parsePending during arg evaluation must not fail");
+            p_parse.parseRollback();
+            assertBalancedEntries(p_parse, "after cross-thread arg parsePending rejection");
+        }
+
+        # 3b. Same-thread argument expression that deletes target Program AND calls another object of that Program:
+        # must NOT defer delete or execute code in the deleted Program; nested o2.ping() must raise PROGRAM-ERROR
+        # in all 4 modes.
+        Program p_arg_del(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p_arg_del.parse("
+            public class ArgDelTarget {
+                public { static bool ping_ran = False; }
+                int add(int d) { return 10 + d; }
+                int ping() { ping_ran = True; return 7; }
+                static bool didPingRun() { return ping_ran; }
+            }
+            public list<auto> sub make_pair() { return (new ArgDelTarget(), new ArgDelTarget()); }
+        ", "arg_del");
+        list<auto> pair = p_arg_del.callFunction("make_pair");
+        auto ad1 = pair[0];
+        auto ad2 = pair[1];
+        assertEq(11, ad1.add(1));
+        bool nested_refused = False;
+        auto del_and_ping_arg = int sub() {
+            delete p_arg_del;
+            try {
+                ad2.ping();
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "PROGRAM-ERROR") {
+                    nested_refused = True;
+                }
+                rethrow;
+            }
+            return 5;
+        };
+        assertThrows("PROGRAM-ERROR", sub() { callAddWithFn(ad1, del_and_ping_arg); });
+        assertTrue(nested_refused, "nested call on sibling object of deleted Program during arg eval must fail with PROGRAM-ERROR");
+        assertThrows("PROGRAM-ERROR", sub() { ad1.add(1); });
+
+        # 3c. Cross-thread delete from argument expression (bounded Condition wait, no sleep):
+        # arg() spawns another thread to delete p_xdel and waits up to 30 s for delete to finish; must NOT
+        # deadlock (proves lookup entry is NOT held across side-effecting args), must fail promptly on a
+        # regression instead of hanging until timeout, and outer call must raise PROGRAM-ERROR.
+        {
+            Program p_xdel(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+            p_xdel.parse("
+                public class XDelTarget {
+                    int add(int d) { return 20 + d; }
+                }
+                public XDelTarget sub make_xdel() { return new XDelTarget(); }
+            ", "xdel");
+            auto xd = p_xdel.callFunction("make_xdel");
+            assertEq(21, xd.add(1));
+
+            Mutex m();
+            Condition c();
+            Counter bg_done(0);
+            bool deleted_done = False;
+            bool timed_out = False;
+            *hash<ExceptionInfo> del_ex;
+            auto xdel_arg = int sub() {
+                bg_done.inc();
+                try {
+                    background sub() {
+                        on_exit bg_done.dec();
+                        try {
+                            delete p_xdel;
+                        } catch (hash<ExceptionInfo> ex) {
+                            del_ex = ex;
+                        }
+                        AutoLock al(m);
+                        deleted_done = True;
+                        c.signal();
+                    }();
+                } catch () {
+                    bg_done.dec();
+                    rethrow;
+                }
+                int deadline = clock_getmillis() + 30000;
+                AutoLock al(m);
+                while (!deleted_done) {
+                    int rem = deadline - clock_getmillis();
+                    if (rem <= 0) {
+                        break;
+                    }
+                    c.wait(m, rem);
+                }
+                timed_out = !deleted_done;
+                return 9;
+            };
+            {
+                on_exit bg_done.waitForZero();
+                assertThrows("PROGRAM-ERROR", sub() { callAddWithFn(xd, xdel_arg); });
+            }
+            assertFalse(timed_out, "cross-thread delete during arg evaluation did not time out");
+            assertTrue(deleted_done, "cross-thread delete during arg evaluation completed without deadlock");
+            assertNothing(del_ex, "cross-thread delete during arg evaluation raised no exception");
+        }
+
+        # 3d. Thread spawned from an argument expression + p.getThreadList() must not show caller inside target
+        # during argument evaluation.
+        {
+            Program p_tl(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+            p_tl.parse("
+                public class TLTarget {
+                    int add(int d) { return 30 + d; }
+                }
+                public TLTarget sub make_tl() { return new TLTarget(); }
+            ", "tl");
+            auto tl = p_tl.callFunction("make_tl");
+            int caller_tid = gettid();
+            bool caller_in_target_during_arg = True;
+            int bg_val = 0;
+            auto spawn_arg = int sub() {
+                list<int> tids = p_tl.getThreadList();
+                caller_in_target_during_arg = inlist(caller_tid, tids);
+                Counter done(1);
+                background sub() {
+                    on_exit done.dec();
+                    bg_val = tl.add(3);
+                }();
+                done.waitForZero();
+                return bg_val;
+            };
+            assertEq(63, callAddWithFn(tl, spawn_arg));
+            assertFalse(caller_in_target_during_arg,
+                "caller TID must not appear in target Program's getThreadList() during side-effecting arg eval");
+            assertBalancedEntries(p_tl, "after arg-spawned thread call");
+        }
+
+%ifdef QoreDebug
+        # 3e. Deterministic cross-thread delete mid-call using dbg_hold_source_program_call
+        # (dbg_source_program_taken hook): the caller thread holds a source-Program reference before
+        # entering p_mid, so delete p_mid completes teardown while the caller is held; resuming the
+        # caller must deterministically raise PROGRAM-ERROR (qore#8207).
+        {
+            Program p_mid(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+            p_mid.parse("
+                public class MidTarget {
+                    int get() { return 55; }
+                }
+                public MidTarget sub make_mid() { return new MidTarget(); }
+            ", "mid");
+            auto mid_obj = p_mid.callFunction("make_mid");
+            assertEq(55, callGet(mid_obj));
+
+            dbg_hold_source_program_call(p_mid);
+            Counter call_done(1);
+            *int call_res;
+            *hash<ExceptionInfo> call_ex;
+            background sub() {
+                on_exit call_done.dec();
+                try {
+                    call_res = callGet(mid_obj);
+                } catch (hash<ExceptionInfo> ex) {
+                    call_ex = ex;
+                }
+            }();
+
+            hash<auto> held = dbg_wait_source_program_call_held(30000);
+            bool released = False;
+            on_exit if (held.held && !released) {
+                dbg_continue_source_program_call(30000);
+            }
+            assertTrue(held.held, "3e: thread reached dbg_source_program_taken hold");
+            assertTrue(held.referenced, "3e: held thread holds source-Program reference");
+
+            Counter del_done(1);
+            background sub() {
+                on_exit del_done.dec();
+                delete p_mid;
+            }();
+            # Wait for delete p_mid to complete teardown BEFORE releasing the held caller thread
+            assertEq(0, del_done.waitForZero(30000), "3e: delete p_mid completed while caller was held");
+            released = True;
+            assertTrue(dbg_continue_source_program_call(30000), "3e: released dbg_source_program_taken hold");
+            assertEq(0, call_done.waitForZero(30000), "3e: caller thread finished");
+            assertTrue(exists call_ex, "3e: resumed call into deleted Program raised an exception");
+            assertEq("PROGRAM-ERROR", call_ex.err, "3e: resumed call raised PROGRAM-ERROR");
+            assertFalse(dbg_has_pending_program_entry(), "3e: no pending entry left after PROGRAM-ERROR");
+        }
+%endif
+
+        # 4. Exceptions between lookup and call (RUNTIME-OVERLOAD-ERROR and throwing arg expression)
+        # must release any pending Program entry so entries == exits and delete p completes cleanly
+        Program p_exc(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p_exc.parse("
+            public class StrictTarget {
+                int add(int d) { return d + 1; }
+            }
+            public StrictTarget sub make_strict() { return new StrictTarget(); }
+        ", "strict_target");
+        auto st = p_exc.callFunction("make_strict");
+        assertEq(2, st.add(1));
+
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub() { st.add("not-an-int"); });
+        assertBalancedEntries(p_exc, "after RUNTIME-OVERLOAD-ERROR");
+
+        auto throw_arg = int sub() { throw "ARG-ERROR", "boom"; };
+        assertThrows("ARG-ERROR", sub() { st.add(throw_arg()); });
+        assertBalancedEntries(p_exc, "after throwing argument expression");
+
+        # Deleting p_exc must not deadlock (proves no leaked thread count)
+        delete p_exc;
+        assertThrows("PROGRAM-ERROR", sub() { st.add(1); });
+    }
+
+    sandboxCapabilityTest() {
+        # Use runtime-discriminating checks: call_function("is_dir", "/") enforces PO_NO_FILESYSTEM at RUN TIME
+        # (raising INVALID-FUNCTION-ACCESS in a PO_NO_FILESYSTEM Program vs returning True in a trusted Program),
+        # and get_parse_options() reads the CURRENT runtime Program's parse options.
+        Program host(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        host.parse("
+            public class Capability {
+                public bool checkRootRuntime() {
+                    return call_function('is_dir', '/');
+                }
+                public int getHostPo() {
+                    return get_parse_options() & PO_NO_FILESYSTEM;
+                }
+            }
+            public Capability sub make_cap() {
+                return new Capability();
+            }
+        ", "host");
+        auto cap = host.callFunction("make_cap");
+
+        # Direction 1: PO_NO_FILESYSTEM sandboxed caller -> trusted host lent object
+        Program sandbox(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_FILESYSTEM);
+        sandbox.parse("
+            public hash<auto> sub run_cap(auto c) {
+                return {
+                    'self_po': get_parse_options() & PO_NO_FILESYSTEM,
+                    'host_po': c.getHostPo(),
+                    'ok': c.checkRootRuntime(),
+                };
+            }
+            public bool sub direct_runtime_fs() {
+                return call_function('is_dir', '/');
+            }
+        ", "sandbox");
+        assertThrows("INVALID-FUNCTION-ACCESS", sub() { sandbox.callFunction("direct_runtime_fs"); });
+        hash<auto> r = sandbox.callFunction("run_cap", cap);
+        assertEq(PO_NO_FILESYSTEM, r.self_po, "sandbox caller has PO_NO_FILESYSTEM at run time");
+        assertEq(0, r.host_po, "lent host object runs in host Program without PO_NO_FILESYSTEM");
+        assertTrue(r.ok, "lent host object call_function('is_dir', '/') succeeds at run time");
+
+%ifdef QoreDebug
+        hash<auto> before = getEntryStats(host);
+        assertTrue(sandbox.callFunction("run_cap", cap).ok);
+        assertStatsDelta(host, before, 2, 2, 2, "two lent capability calls enter host Program once each");
+%endif
+
+        # Direction 2: trusted caller -> PO_NO_FILESYSTEM sandboxed target object (proves runtime restriction
+        # is enforced in the target Program and NOT bypassed by the trusted caller's context)
+        Program restricted(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_FILESYSTEM);
+        restricted.parse("
+            public class RestrictedTarget {
+                public bool tryFsRuntime() {
+                    return call_function('is_dir', '/');
+                }
+                public int getTargetPo() {
+                    return get_parse_options() & PO_NO_FILESYSTEM;
+                }
+            }
+            public RestrictedTarget sub make_restricted() {
+                return new RestrictedTarget();
+            }
+        ", "restricted");
+        auto robj = restricted.callFunction("make_restricted");
+        assertEq(PO_NO_FILESYSTEM, robj.getTargetPo(), "sandboxed target object sees PO_NO_FILESYSTEM at run time");
+        assertThrows("INVALID-FUNCTION-ACCESS", sub() { robj.tryFsRuntime(); });
+        assertBalancedEntries(restricted, "after runtime INVALID-FUNCTION-ACCESS in sandboxed target");
+    }
+
+    inaccessibleMethodContextTest() {
+        # qore#7626: when a cross-Program private method is inaccessible, the error must be raised in the
+        # caller's Program context (not the target's) so memberDiagnosticName() reflects caller's classes,
+        # and no context switch into the target Program occurs.
+        Program p_target(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p_target.parse("
+            public namespace TargetNs {
+                public class Dup {
+                    private int hidden() { return 1; }
+                }
+            }
+            public TargetNs::Dup sub make_dup() { return new TargetNs::Dup(); }
+        ", "target_ctx");
+        auto dup_obj = p_target.callFunction("make_dup");
+
+        Program p_caller(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p_caller.parse("
+            public class Dup {}
+            public int sub call_hidden(auto o) {
+                return o.hidden();
+            }
+        ", "caller_ctx");
+
+        hash<auto> before = getEntryStats(p_target);
+        assertThrows("METHOD-IS-PRIVATE", "TargetNs::Dup::hidden", sub() {
+            p_caller.callFunction("call_hidden", dup_obj);
+        });
+        assertStatsDelta(p_target, before, 1, 1, 0, "inaccessible cross-Program method does not switch context");
+    }
+
+    #! a Program of a tenant of the given isolation domain
+    private static Program isolationTenant(string domain) {
+        SandboxManager m();
+        m.setUncontrolledApiPolicy(True);
+        m.setIsolationDomain(domain);
+        Program p(PO_MODERN);
+        p.setSandboxManager(m);
+        p.parse("
+            class Maker {
+                string make() { return \"made\"; }
+                static string smake() { return \"smade\"; }
+            }
+            class Gated {
+                auto methodGate(string m) { return \"gate \" + m; }
+            }
+            class Holder {
+                public { code size = int sub () { return 42; }; }
+            }
+            object sub mk_maker() { return new Maker(); }
+            object sub mk_gated() { return new Gated(); }
+            object sub mk_holder() { return new Holder(); }
+            auto sub call(code c, *softlist<auto> args) { return call_function_args(c, args); }
+        ", "tenant-" + domain);
+        return p;
+    }
+
+    isolationRefusedLookupTest() {
+%ifdef QoreDebug
+        # qore#8174 + qore#8207: in a trusted build that sandboxed code of isolation domain "a" called, a call by
+        # name on an object of a Program of domain "b" enters b only for the lookup, without context; a refused
+        # lookup and a pseudo-method call both leave b with as many exits as entries, no context switch, and no
+        # pending lookup entry on the thread, on the first (uncached) call of each call site and on the warm ones
+        Program a = isolationTenant("a");
+        Program b = isolationTenant("b");
+        hash<string, object> objs = {
+            "maker": b.callFunction("mk_maker"),
+            "gated": b.callFunction("mk_gated"),
+            "holder": b.callFunction("mk_holder"),
+        };
+        # runs the call site in the build; returns the result or the error, and whether a lookup entry is pending
+        code build = SandboxManager::createTrustedBuildCall(hash<auto> sub (code f, object o) {
+            hash<auto> rv;
+            try {
+                rv.value = f(o);
+            } catch (hash<ExceptionInfo> ex) {
+                rv.err = ex.err;
+            }
+            rv.pending = dbg_has_pending_program_entry();
+            return rv;
+        });
+
+        # case: (call site, object, expected error or value)
+        list<list<auto>> cases = (
+            ("method", auto sub (object o) { return o.make(); }, "maker", "SANDBOX-ISOLATION-ERROR"),
+            ("static method", auto sub (object o) { return o.smake(); }, "maker", "SANDBOX-ISOLATION-ERROR"),
+            ("call_object_method", auto sub (object o) { return call_object_method(o, "make"); }, "maker",
+                "SANDBOX-ISOLATION-ERROR"),
+            ("methodGate", auto sub (object o) { return o.nosuch(); }, "gated", "SANDBOX-ISOLATION-ERROR"),
+            ("missing method", auto sub (object o) { return o.nosuch(); }, "maker", "SANDBOX-ISOLATION-ERROR"),
+            ("member with code", auto sub (object o) { return o.size(); }, "holder", "SANDBOX-ISOLATION-ERROR"),
+            ("pseudo-method", auto sub (object o) { return o.className(); }, "maker", NOTHING, "Maker"),
+            ("pseudo-method on methodGate class", auto sub (object o) { return o.className(); }, "gated", NOTHING,
+                "Gated"),
+        );
+        foreach list<auto> c in (cases) {
+            for (int i = 0; i < 3; ++i) {
+                string msg = sprintf("%s (call %d)", c[0], i + 1);
+                hash<auto> before = getEntryStats(b);
+                hash<auto> rv = a.callFunction("call", build, (c[1], objs{c[2]}));
+                if (c[3]) {
+                    assertEq(c[3], rv.err, msg + ": refused");
+                } else {
+                    assertEq(NOTHING, rv.err, msg + ": no error");
+                    assertEq(c[4], rv.value, msg + ": value");
+                }
+                assertFalse(rv.pending, msg + ": no pending lookup entry in the build");
+                assertFalse(dbg_has_pending_program_entry(), msg + ": no pending lookup entry after the build");
+                hash<auto> after = getEntryStats(b);
+                int entries = after.entries - before.entries;
+                assertEq(entries, after.exits - before.exits, msg + ": entries == exits");
+                assertEq(0, after.context_switches - before.context_switches, msg + ": no context switch");
+                # the lookup entered the Program of the object's class once (a compiled call site may check the
+                # target before the lookup)
+                assertTrue(entries >= 1, msg + ": the lookup entered the Program (" + entries + ")");
+            }
+        }
+        assertBalancedEntries(b, "b after all isolation cases");
+%else
+        testSkip("requires a debug build");
+%endif
+    }
+
+    unadoptedPendingEntryTest() {
+        # Verify that no pending lookup Program entry or held thread count leaks into called code:
+        # 1. Own user method (entry adopted -> not pending inside body)
+        # 2. Inherited user method in a different Program (p_sub lookup entry released before Base runs ->
+        #    not pending and caller TID not in p_sub.getThreadList() while Base::probe() runs)
+        # 3. Inherited builtin method on a subclass in p_sub (Program::callFunction -> not pending and caller TID
+        #    not in p_sub.getThreadList() while the called code runs)
+        int caller_tid = gettid();
+
+        Program p_base(PO_MODERN);
+        p_base.parse("
+            public class ProbeBase {
+                public hash<auto> baseProbe(Program p_sub, int tid) {
+                    return {
+%ifdef QoreDebug
+                        'pending': dbg_has_pending_program_entry(),
+%else
+                        'pending': False,
+%endif
+                        'in_sub': inlist(tid, p_sub.getThreadList()),
+                    };
+                }
+            }
+            public hash<auto> sub make_probe_sub() {
+                Program p_sub(PO_MODERN | PO_NO_INHERIT_USER_CLASSES);
+                p_sub.importClass('ProbeBase');
+                p_sub.parse('
+                    public class ProbeSub inherits ProbeBase {
+                        public bool ownProbe() {
+%ifdef QoreDebug
+                            return dbg_has_pending_program_entry();
+%else
+                            return False;
+%endif
+                        }
+                    }
+                    public ProbeSub sub mk() { return new ProbeSub(); }
+                ', 'probe_sub');
+                return {'pgm': p_sub, 'obj': p_sub.callFunction('mk')};
+            }
+        ", "probe_base");
+        hash<auto> sub_res = p_base.callFunction("make_probe_sub");
+        Program p_sub = sub_res.pgm;
+        auto sub_obj = sub_res.obj;
+
+        # Warm up and verify both uncached and warm calls
+        for (int i = 0; i < 3; ++i) {
+            assertFalse(sub_obj.ownProbe(), sprintf("own method call %d: no pending entry inside body", i + 1));
+            hash<auto> r = sub_obj.baseProbe(p_sub, caller_tid);
+            assertFalse(r.pending, sprintf("inherited method call %d: no pending entry inside Base", i + 1));
+            assertFalse(r.in_sub, sprintf("inherited method call %d: p_sub holds no thread count during Base", i + 1));
+        }
+%ifdef QoreDebug
+        # Fail-first check: force getMethodForEval() to keep p_sub's lookup entry as pending across the
+        # call to ProbeBase::baseProbe() (whose Program context is p_base != p_sub), so the pending entry
+        # is unadopted at the hand-off point; it must be released before baseProbe() executes (fails on
+        # base cd720af41c where both r.pending and r.in_sub are True).
+        on_exit dbg_force_keep_next_pending_program_entry(False);
+        for (int i = 0; i < 3; ++i) {
+            dbg_force_keep_next_pending_program_entry(True);
+            hash<auto> r = sub_obj.baseProbe(p_sub, caller_tid);
+            assertFalse(r.pending, sprintf("forced-unadopted call %d: pending entry released before body", i + 1));
+            assertFalse(r.in_sub, sprintf("forced-unadopted call %d: p_sub thread list empty during body", i + 1));
+        }
+        assertFalse(dbg_has_pending_program_entry(), "no pending entry after forced-unadopted calls");
+%endif
+        assertBalancedEntries(p_sub, "after own and inherited probe calls");
+        assertBalancedEntries(p_base, "after inherited probe calls");
+
+        # Exercise mayNeedCrossProgramDispatchEntry()'s nsProgramDiffers(cur) branch:
+        # a builtin class imported into p_ns's namespace (spgm == nullptr, released_spgm_id == 0,
+        # ns->getProgram() == p_ns != cur), looked up via Class::forName(p_ns, ...) and instantiated
+        # in the current Program (obj_pgm == cur).
+        {
+            Program p_ns(PO_MODERN);
+            p_ns.parse("namespace NsProbe {}\n", "ns_differs");
+            p_ns.importClass("Counter", "NsProbe::RemoteCounter");
+            Class remote_counter_cls = Class::forName(p_ns, "NsProbe::RemoteCounter");
+            auto obj_in_cur = remote_counter_cls.newObject(3);
+            assertEq(3, obj_in_cur.getCount(), "nsProgramDiffers: initial getCount()");
+            obj_in_cur.dec();
+            assertEq(2, obj_in_cur.getCount(), "nsProgramDiffers: getCount() after dec()");
+            assertBalancedEntries(p_ns, "after nsProgramDiffers dynamic method calls");
+        }
+
+        # Builtin method inherited by a subclass in p_b: calling Program::callFunction() on a SubPgm object
+        Program p_b(PO_MODERN);
+        p_b.parse("
+            public class SubPgm inherits Program {
+                constructor() : Program(PO_MODERN) {
+                    parse('
+                        public hash<auto> sub innerProbe(Program owner, int tid) {
+                            return {
+%ifdef QoreDebug
+                                \"pending\": dbg_has_pending_program_entry(),
+%else
+                                \"pending\": False,
+%endif
+                                \"in_owner\": inlist(tid, owner.getThreadList()),
+                            };
+                        }
+                    ', 'inner');
+                }
+            }
+            public SubPgm sub mk_sub_pgm() { return new SubPgm(); }
+        ", "sub_pgm");
+        auto sp = p_b.callFunction("mk_sub_pgm");
+        for (int i = 0; i < 3; ++i) {
+            hash<auto> r = sp.callFunction("innerProbe", p_b, caller_tid);
+            assertFalse(r.pending, sprintf("builtin method call %d: no pending entry inside called code", i + 1));
+            assertFalse(r.in_owner, sprintf("builtin method call %d: p_b holds no thread count during call", i + 1));
+        }
+        assertBalancedEntries(p_b, "after inherited builtin method calls");
+%ifdef QoreDebug
+        assertFalse(dbg_has_pending_program_entry(), "no pending entry after all probe calls");
+%endif
+    }
+}

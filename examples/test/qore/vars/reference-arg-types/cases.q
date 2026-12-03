@@ -463,14 +463,65 @@ int sub stack_chain(reference<hash<auto>> r, int d) {
     return stack_chain(\r, d + 1);
 }
 
+# as stack_rec(), but each call first runs statements in nested blocks that reach deeper into the stack than the next
+# call does before its own nested blocks, so that the stack limit is always reached at the entry of a statement that
+# other statements follow, in its block and in the blocks around it, and not in the call; where the limit is reached
+# in stack_rec() depends on where the stack starts, which varies with the environment and the address space layout
+# of the process, and the statements left in the blocks raised the exception again in the AST interpreter in some
+# processes (qore#8171)
+int sub stack_stmt(reference<hash<auto>> r, int d) {
+    int x = 0;
+    if (d >= 0) {
+        if (d >= 0) {
+            if (d >= 0) {
+                if (d >= 0) {
+                    if (d >= 0) {
+                        if (d >= 0) {
+                            if (d >= 0) {
+                                if (d >= 0) {
+                                    if (d >= 0) {
+                                        if (d >= 0) {
+                                            if (d >= 0) {
+                                                if (d >= 0) {
+                                                    x = 1;
+                                                    x = 2;
+                                                }
+                                                x = 1;
+                                            }
+                                            x = 1;
+                                        }
+                                        x = 1;
+                                    }
+                                    x = 1;
+                                }
+                                x = 1;
+                            }
+                            x = 1;
+                        }
+                        x = 1;
+                    }
+                    x = 1;
+                }
+                x = 1;
+            }
+            x = 1;
+        }
+        x = 1;
+    }
+    hash<auto> h = {"d": d + x};
+    return stack_stmt(\h, d + 1);
+}
+
 sub stack_cases() {
-    foreach string name in (("stack-limit", "stack-limit-chain")) {
+    foreach string name in (("stack-limit", "stack-limit-chain", "stack-limit-statement")) {
         try {
             hash<auto> h = {};
             if (name == "stack-limit") {
                 stack_rec(\h, 0);
-            } else {
+            } else if (name == "stack-limit-chain") {
                 stack_chain(\h, 0);
+            } else {
+                stack_stmt(\h, 0);
             }
             printf("%s => no exception\n", name);
         } catch (hash<ExceptionInfo> ex) {

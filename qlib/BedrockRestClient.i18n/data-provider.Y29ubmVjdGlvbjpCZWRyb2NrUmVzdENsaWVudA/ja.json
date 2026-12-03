@@ -16,7 +16,7 @@
           "message": "対象ロールに外部 ID が必要な場合、AWS STS に送信される外部 ID。"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.display_name": {
-          "source": "STS External ID",
+          "source": "STS external ID",
           "message": "STS 外部ID"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.short_desc": {
@@ -28,7 +28,7 @@
           "message": "明示的な資格情報用のAWSアクセスキーID。`aws_secret` とこのフィールドを空のままにすると、AWS環境、ECSタスクロール、またはIMDSv2の資格情報チェーンを使用します。"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2tleWlk.display_name": {
-          "source": "AWS Access Key ID",
+          "source": "AWS access key ID",
           "message": "AWSアクセスキーID"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2tleWlk.short_desc": {
@@ -280,7 +280,7 @@
           "message": "基本資格情報を解決した後に仮想するAWSロールARN。生成された一時資格情報がBedrockリクエストに署名します。"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfYXJu.display_name": {
-          "source": "STS Role ARN",
+          "source": "STS role ARN",
           "message": "STSロールARN"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfYXJu.short_desc": {
@@ -292,7 +292,7 @@
           "message": "`aws_role_arn` を設定した場合、AWS STSに送信されるセッション名。"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfc2Vzc2lvbl9uYW1l.display_name": {
-          "source": "STS Role Session Name",
+          "source": "STS role session name",
           "message": "STS ロールセッション名"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfc2Vzc2lvbl9uYW1l.short_desc": {
@@ -304,7 +304,7 @@
           "message": "`aws_keyid` とペアになるAWSシークレットアクセスキー。両方のフィールドを空のままにすると、標準のAWS資格情報チェーンを使用します。"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3NlY3JldA.display_name": {
-          "source": "AWS Secret Access Key",
+          "source": "AWS secret access key",
           "message": "AWSシークレットアクセスキー"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3NlY3JldA.short_desc": {
@@ -316,7 +316,7 @@
           "message": "一時的なアクセスキー資格情報と共に提供されるAWSセッショントークン。"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3Rva2Vu.display_name": {
-          "source": "AWS Session Token",
+          "source": "AWS session token",
           "message": "AWS セッショントークン"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3Rva2Vu.short_desc": {

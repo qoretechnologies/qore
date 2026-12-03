@@ -16,7 +16,7 @@
           "message": "Voliteľný Bearer token. Lokálne servery Chroma nepotrebuju overenie totožnosti; poskytnite len pre hostované Chroma Cloud alebo nasadenia s reverzným proxy."
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

@@ -1,0 +1,196 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#8092, qore#8043: a socket deleted after an operation's step had asked to wait for it, and before the I/O
+    thread registered the wait, made the registration raise OBJECT-ALREADY-DELETED, which was left pending and then
+    logged as "discarding an exception left pending by a Phase 3 cache update or result delivery"; the operation was
+    not registered, and as no event could come for it, it never completed.  It now ends with SOCKET-CLOSED, as an
+    operation whose socket is deleted while it waits does.
+
+    The socket's destructor gives up the socket's private data, then closes the socket on the I/O thread of the
+    operation and waits for it: the I/O thread registers the wait in between.  The test pauses the I/O thread before
+    the registration with a test hook, deletes the socket in a thread of its own, and ends the pause once the close
+    waits for the I/O thread; it synchronizes on the operation's step and on the hook, never on time, and timeouts only
+    bound a failing run.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires AsyncSocketIo
+
+%exec-class DeletedSocketWaitRegistrationTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! Waits for its socket to become readable
+/** Implemented in %Qore, so that its steps run on a callback worker, whose results the I/O thread registers as
+    commands
+*/
+class WaitReadableOp inherits Qore::AbstractPollOperation {
+    public {
+        #! receives "step" for each step
+        Queue steps();
+    }
+
+    private {
+        *Socket sock;
+    }
+
+    constructor(Socket sock) {
+        self.sock = sock;
+    }
+
+    string getGoal() {
+        return "wait-readable";
+    }
+
+    string getState() {
+        return "waiting";
+    }
+
+    bool goalReached() {
+        return False;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        steps.push("step");
+        return <SocketPollInfo>{"events": SOCK_POLLIN, "socket": sock};
+    }
+
+    abort() {
+    }
+}
+
+#! Keeps every message that is logged
+class MessageLog inherits LoggerAppenderWithLayout {
+    private {
+        list<string> msgs = ();
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("message-log", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    #! Returns the messages that match the given pattern
+    list<string> matching(string pattern) {
+        AutoLock al(lck);
+        return select msgs, regex($1, pattern);
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        AutoLock al(lck);
+        push msgs, string(params);
+    }
+}
+
+class DeletedSocketWaitRegistrationTest inherits QUnit::Test {
+    constructor() : QUnit::Test("async I/O: a socket deleted before the wait of its operation is registered", "1.0",
+            \ARGV) {
+        addTestCase("another thread deletes the socket after the step of an operation asked to wait for it",
+            \deletedSocketTest());
+        set_return_value(main());
+    }
+
+    #! An operation whose socket is deleted before the I/O thread registers its wait for it ends with SOCKET-CLOSED
+    /** The test deletes the socket while the I/O thread waits before the registration
+        (dbg_async_io_pause_wait_registration(), debug builds of the library only)
+    */
+    deletedSocketTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_async_io_pause_wait_registration() is only registered in a library-debug build");
+        }
+        MessageLog mlog();
+        Logger logger("deleted-socket-wait-registration", LoggerLevel::getLevelInfo());
+        logger.addAppender(mlog);
+        # the errors of the I/O threads are logged by the controller's logger
+        *LoggerInterface prev_logger = AsyncIoController::getLogger();
+        AsyncIoController::setLogger(logger);
+        on_exit AsyncIoController::setLogger(prev_logger);
+
+        AsyncSocketIoController ctl(logger);
+        ctl.start();
+        on_exit delete ctl;
+
+        Socket server();
+        server.bind("localhost:0");
+        server.listen();
+        on_exit server.close();
+
+        # a connected socket with nothing to read, so that a wait for it is registered and lasts
+        Socket client();
+        client.connect("localhost:" + server.getSocketInfo().port, HangTimeout);
+        on_exit client.close();
+        Socket accepted = server.accept(HangTimeout);
+        string owner = sprintf("deleted-socket-wait-%s", accepted.uniqueHash());
+
+        WaitReadableOp op(accepted);
+        # the I/O thread pauses before it registers the wait that the operation's step asks for
+        call_function("dbg_async_io_pause_wait_registration", owner);
+        # the pause ends also if the test fails, so that the I/O thread does not wait until the process exits
+        on_exit call_function("dbg_async_io_pause_wait_registration");
+        # submitted with the socket, so that the close of the socket goes to the operation's I/O thread
+        Queue q = ctl.submit(<SocketPollOperationInfo>{
+            "sock": accepted,
+            "spop": op,
+            "key": owner,
+            "owner": owner,
+            "to": -1,
+        });
+        assertEq("step", op.steps.get(HangTimeout), "the operation's step ran");
+        assertTrue(call_function("dbg_async_io_wait_wait_registration_paused", HangTimeout),
+            "the I/O thread waits before it registers the wait");
+        # the socket is deleted in a thread of its own: its destructor waits for the paused I/O thread
+        Counter deleted(1);
+        background sub () {
+            on_exit deleted.dec();
+            delete accepted;
+        }();
+        assertTrue(call_function("dbg_async_io_wait_wait_registration_close", HangTimeout),
+            "the destructor of the socket waits for the I/O thread");
+        assertTrue(call_function("dbg_async_io_pause_wait_registration"), "the registration waited");
+        assertEq(0, deleted.waitForZero(HangTimeout), "the socket is deleted");
+
+        # the operation ends with the deletion of its socket, as no event can come for the deleted socket
+        *hash<auto> result;
+        *string timeout_err;
+        try {
+            result = q.get(HangTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            # the operation never ended (qore#8043); checked after the log, which shows why
+            timeout_err = sprintf("%s: %s", ex.err, ex.desc);
+        }
+        # the registration left no exception pending
+        assertEq((), mlog.matching("discarding an exception|ALREADY-DELETED"), "no exception is left pending");
+        assertNothing(timeout_err, "the operation ends");
+        assertEq("SOCKET-CLOSED", result.ex.err, "the operation ends because its socket was deleted");
+    }
+}

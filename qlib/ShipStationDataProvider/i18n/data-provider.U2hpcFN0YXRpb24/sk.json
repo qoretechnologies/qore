@@ -359,10 +359,6 @@
           "source": "Filter by order status",
           "message": "Filtrovať podľa stavu objednávky"
         },
-        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJTdGF0dXM.desc": {
-          "source": "Filter orders by their status",
-          "message": "Filtrovať objednávky podľa ich stavu"
-        },
         "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJTdGF0dXM.allowed-value.c3RyaW5nOmF3YWl0aW5nX3BheW1lbnQ.desc": {
           "source": "Awaiting payment",
           "message": "Čaká na platbu"
@@ -385,15 +381,11 @@
         },
         "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c3RvcmVJZA.display_name": {
           "source": "Store",
-          "message": "Uložiť"
+          "message": "Obchod"
         },
         "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c3RvcmVJZA.short_desc": {
           "source": "Filter by store",
           "message": "Filtrovať podľa obchodu"
-        },
-        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c3RvcmVJZA.desc": {
-          "source": "Filter orders by the store they originated from",
-          "message": "Filtrovať objednávky podľa obchodu, z ktorého pochádzajú"
         },
         "app.U2hpcFN0YXRpb24.action.Z2V0LW9yZGVy.display_name": {
           "source": "Get order",
@@ -3171,17 +3163,9 @@
           "source": "Retrieve a list of shipments from ShipStation with optional filtering by date, carrier, tracking number, and more.",
           "message": "Získať zoznam zásielok zo služby ShipStation s voliteľným filtrovaním podľa dátumu, prepravcu, sledovacieho čísla a ďalších parametrov."
         },
-        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y2FycmllckNvZGU.display_name": {
-          "source": "Carrier",
-          "message": "Prepravca"
-        },
         "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y2FycmllckNvZGU.short_desc": {
           "source": "Filter by carrier",
           "message": "Filtrovať podľa prepravcu"
-        },
-        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y2FycmllckNvZGU.desc": {
-          "source": "Filter shipments by carrier",
-          "message": "Filtrovať zásielky podľa prepravcu"
         },
         "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.display_name": {
           "source": "List fulfillments",
@@ -4310,6 +4294,874 @@
         "app.U2hpcFN0YXRpb24.action.aXRlbS1zaGlwLW5vdGlmeQ.option.c3RvcmVfaWQ.desc": {
           "source": "Optionally filter events to a specific store",
           "message": "Voliteľne filtrovať udalosti podľa konkrétneho obchodu"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJOdW1iZXI.display_name": {
+          "source": "Order Number",
+          "message": "Číslo objednávky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c3RvcmVJZA.display_name": {
+          "source": "Store",
+          "message": "Obchod"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c3RvcmVJZA.short_desc": {
+          "source": "Filter by store",
+          "message": "Filtrovať podľa obchodu"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.dGFnSWQ.display_name": {
+          "source": "Tag",
+          "message": "Značka"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c2t1.display_name": {
+          "source": "SKU",
+          "message": "SKU"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Názov"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.dGFnSWQ.display_name": {
+          "source": "Tag",
+          "message": "Značka"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.b3JkZXJOdW1iZXI.display_name": {
+          "source": "Order Number",
+          "message": "Číslo objednávky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.b3JkZXJJZA.display_name": {
+          "source": "Order ID",
+          "message": "ID objednávky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y2FycmllckNvZGU.display_name": {
+          "source": "Carrier Code",
+          "message": "Kód dopravcu"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c2VydmljZUNvZGU.display_name": {
+          "source": "Service Code",
+          "message": "Kód služby"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.dHJhY2tpbmdOdW1iZXI.display_name": {
+          "source": "Tracking Number",
+          "message": "Číslo sledovania"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c3RvcmVJZA.display_name": {
+          "source": "Store",
+          "message": "Obchod"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c3RvcmVJZA.short_desc": {
+          "source": "Filter by store",
+          "message": "Filtrovať podľa obchodu"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.b3JkZXJJZA.display_name": {
+          "source": "Order ID",
+          "message": "ID objednávky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.b3JkZXJOdW1iZXI.display_name": {
+          "source": "Order Number",
+          "message": "Číslo objednávky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.dHJhY2tpbmdOdW1iZXI.display_name": {
+          "source": "Tracking Number",
+          "message": "Číslo sledovania"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJTdGF0dXM.desc": {
+          "source": "Filter orders by status",
+          "message": "Filtrovať objednávky podľa stavu"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJTdGF0dXM.allowed-value.c3RyaW5nOnBlbmRpbmdfZnVsZmlsbG1lbnQ.desc": {
+          "source": "Pending fulfillment",
+          "message": "Čaká na vybavenie"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.Y3VzdG9tZXJOYW1l.display_name": {
+          "source": "Customer Name",
+          "message": "Meno zákazníka"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.Y3VzdG9tZXJOYW1l.short_desc": {
+          "source": "Filter by customer name",
+          "message": "Filtrovať podľa mena zákazníka"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.Y3VzdG9tZXJOYW1l.desc": {
+          "source": "Filter orders by customer name (partial match)",
+          "message": "Filtrovať objednávky podľa mena zákazníka (čiastočná zhoda)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJOdW1iZXI.short_desc": {
+          "source": "Filter by order number",
+          "message": "Filtrovať podľa čísla objednávky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJOdW1iZXI.desc": {
+          "source": "Filter orders by order number (starts with search)",
+          "message": "Vyhľadať objednávky, ktorých číslo sa začína zadaným textom"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c3RvcmVJZA.desc": {
+          "source": "Filter orders by store ID",
+          "message": "Filtrovať objednávky podľa ID obchodu"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJEYXRlU3RhcnQ.display_name": {
+          "source": "Order Date Start",
+          "message": "Dátum objednávky od"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJEYXRlU3RhcnQ.short_desc": {
+          "source": "Start of order date range",
+          "message": "Začiatok obdobia objednania"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJEYXRlU3RhcnQ.desc": {
+          "source": "Filter orders placed on or after this date",
+          "message": "Zobraziť objednávky zadané v tento deň alebo neskôr"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJEYXRlRW5k.display_name": {
+          "source": "Order Date End",
+          "message": "Dátum objednávky do"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJEYXRlRW5k.short_desc": {
+          "source": "End of order date range",
+          "message": "Koniec obdobia objednania"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJEYXRlRW5k.desc": {
+          "source": "Filter orders placed on or before this date",
+          "message": "Zobraziť objednávky zadané v tento deň alebo skôr"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.bW9kaWZ5RGF0ZVN0YXJ0.display_name": {
+          "source": "Modify Date Start",
+          "message": "Dátum zmeny od"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.bW9kaWZ5RGF0ZVN0YXJ0.short_desc": {
+          "source": "Start of modify date range",
+          "message": "Začiatok obdobia zmien"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.bW9kaWZ5RGF0ZVN0YXJ0.desc": {
+          "source": "Filter orders modified on or after this date",
+          "message": "Zobraziť objednávky zmenené v tento deň alebo neskôr"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.bW9kaWZ5RGF0ZUVuZA.display_name": {
+          "source": "Modify Date End",
+          "message": "Dátum zmeny do"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.bW9kaWZ5RGF0ZUVuZA.short_desc": {
+          "source": "End of modify date range",
+          "message": "Koniec obdobia zmien"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.bW9kaWZ5RGF0ZUVuZA.desc": {
+          "source": "Filter orders modified on or before this date",
+          "message": "Zobraziť objednávky zmenené v tento deň alebo skôr"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydEJ5.display_name": {
+          "source": "Sort By",
+          "message": "Zoradiť podľa"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydEJ5.short_desc": {
+          "source": "Field to sort by",
+          "message": "Pole na zoradenie"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydEJ5.desc": {
+          "source": "Sort results by this field",
+          "message": "Zoradiť výsledky podľa tohto poľa"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydEJ5.allowed-value.c3RyaW5nOk9yZGVyRGF0ZQ.desc": {
+          "source": "Sort by order date",
+          "message": "Zoradiť podľa dátumu objednávky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydEJ5.allowed-value.c3RyaW5nOk1vZGlmeURhdGU.desc": {
+          "source": "Sort by modify date",
+          "message": "Zoradiť podľa dátumu zmeny"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydEJ5.allowed-value.c3RyaW5nOkNyZWF0ZURhdGU.desc": {
+          "source": "Sort by create date",
+          "message": "Zoradiť podľa dátumu vytvorenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydERpcg.display_name": {
+          "source": "Sort Direction",
+          "message": "Smer zoradenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydERpcg.short_desc": {
+          "source": "Sort direction",
+          "message": "Smer zoradenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydERpcg.desc": {
+          "source": "Sort direction (ASC or DESC)",
+          "message": "Smer zoradenia (ASC alebo DESC)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydERpcg.allowed-value.c3RyaW5nOkFTQw.desc": {
+          "source": "Ascending",
+          "message": "Vzostupne"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydERpcg.allowed-value.c3RyaW5nOkRFU0M.desc": {
+          "source": "Descending",
+          "message": "Zostupne"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.cGFnZQ.display_name": {
+          "source": "Page",
+          "message": "Stránka"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.cGFnZQ.short_desc": {
+          "source": "Page number",
+          "message": "Číslo stránky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.cGFnZQ.desc": {
+          "source": "Page number for pagination (starting at 1)",
+          "message": "Číslo stránky pre stránkovanie (začína od 1)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.cGFnZVNpemU.display_name": {
+          "source": "Page Size",
+          "message": "Veľkosť stránky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.cGFnZVNpemU.short_desc": {
+          "source": "Results per page",
+          "message": "Výsledkov na stránku"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.cGFnZVNpemU.desc": {
+          "source": "Number of results per page (max 500)",
+          "message": "Počet výsledkov na stránku (najviac 500)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c3RvcmVJZA.desc": {
+          "source": "Filter customers by store ID",
+          "message": "Filtrovať zákazníkov podľa ID obchodu"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c3RhdGVDb2Rl.display_name": {
+          "source": "State Code",
+          "message": "Kód štátu"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c3RhdGVDb2Rl.short_desc": {
+          "source": "Filter by state",
+          "message": "Filtrovať podľa štátu alebo provincie"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c3RhdGVDb2Rl.desc": {
+          "source": "Filter customers by state/province code",
+          "message": "Filtrovať zákazníkov podľa kódu štátu alebo provincie"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.Y291bnRyeUNvZGU.display_name": {
+          "source": "Country Code",
+          "message": "Kód krajiny"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.Y291bnRyeUNvZGU.short_desc": {
+          "source": "Filter by country",
+          "message": "Filtrovať podľa krajiny"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.Y291bnRyeUNvZGU.desc": {
+          "source": "Filter customers by two-letter country code",
+          "message": "Filtrovať zákazníkov podľa dvojpísmenového kódu krajiny"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.bWFya2V0cGxhY2VJZA.display_name": {
+          "source": "Marketplace ID",
+          "message": "ID trhoviska"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.bWFya2V0cGxhY2VJZA.short_desc": {
+          "source": "Filter by marketplace",
+          "message": "Filtrovať podľa trhoviska"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.bWFya2V0cGxhY2VJZA.desc": {
+          "source": "Filter customers by marketplace ID",
+          "message": "Filtrovať zákazníkov podľa ID trhoviska"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.dGFnSWQ.short_desc": {
+          "source": "Filter by tag",
+          "message": "Filtrovať podľa štítka"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.dGFnSWQ.desc": {
+          "source": "Filter customers by tag ID",
+          "message": "Filtrovať zákazníkov podľa ID značky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydEJ5.display_name": {
+          "source": "Sort By",
+          "message": "Zoradiť podľa"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydEJ5.short_desc": {
+          "source": "Field to sort by",
+          "message": "Pole na zoradenie"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydEJ5.desc": {
+          "source": "Sort results by this field",
+          "message": "Zoradiť výsledky podľa tohto poľa"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydEJ5.allowed-value.c3RyaW5nOk5hbWU.desc": {
+          "source": "Sort by customer name",
+          "message": "Zoradiť podľa mena zákazníka"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydEJ5.allowed-value.c3RyaW5nOkNyZWF0ZURhdGU.desc": {
+          "source": "Sort by create date",
+          "message": "Zoradiť podľa dátumu vytvorenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydEJ5.allowed-value.c3RyaW5nOk1vZGlmeURhdGU.desc": {
+          "source": "Sort by modify date",
+          "message": "Zoradiť podľa dátumu zmeny"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydERpcg.display_name": {
+          "source": "Sort Direction",
+          "message": "Smer zoradenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydERpcg.short_desc": {
+          "source": "Sort direction",
+          "message": "Smer zoradenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydERpcg.desc": {
+          "source": "Sort direction (ASC or DESC)",
+          "message": "Smer zoradenia (ASC alebo DESC)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydERpcg.allowed-value.c3RyaW5nOkFTQw.desc": {
+          "source": "Ascending",
+          "message": "Vzostupne"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydERpcg.allowed-value.c3RyaW5nOkRFU0M.desc": {
+          "source": "Descending",
+          "message": "Zostupne"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.cGFnZQ.display_name": {
+          "source": "Page",
+          "message": "Stránka"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.cGFnZQ.short_desc": {
+          "source": "Page number",
+          "message": "Číslo stránky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.cGFnZQ.desc": {
+          "source": "Page number for pagination (starting at 1)",
+          "message": "Číslo stránky pre stránkovanie (začína od 1)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.cGFnZVNpemU.display_name": {
+          "source": "Page Size",
+          "message": "Veľkosť stránky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.cGFnZVNpemU.short_desc": {
+          "source": "Results per page",
+          "message": "Výsledkov na stránku"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.cGFnZVNpemU.desc": {
+          "source": "Number of results per page (max 500)",
+          "message": "Počet výsledkov na stránku (najviac 500)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c2t1.short_desc": {
+          "source": "Filter by SKU",
+          "message": "Filtrovať podľa SKU"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c2t1.desc": {
+          "source": "Filter products by SKU (starts with search)",
+          "message": "Vyhľadať produkty, ktorých SKU sa začína zadaným textom"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.bmFtZQ.short_desc": {
+          "source": "Filter by name",
+          "message": "Filtrovať podľa názvu"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.bmFtZQ.desc": {
+          "source": "Filter products by name (partial match)",
+          "message": "Filtrovať produkty podľa názvu (čiastočná zhoda)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cHJvZHVjdENhdGVnb3J5SWQ.display_name": {
+          "source": "Category ID",
+          "message": "ID kategórie"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cHJvZHVjdENhdGVnb3J5SWQ.short_desc": {
+          "source": "Filter by category",
+          "message": "Filtrovať podľa kategórie"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cHJvZHVjdENhdGVnb3J5SWQ.desc": {
+          "source": "Filter products by category ID",
+          "message": "Filtrovať produkty podľa ID kategórie"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cHJvZHVjdFR5cGVJZA.display_name": {
+          "source": "Product Type ID",
+          "message": "ID typu produktu"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cHJvZHVjdFR5cGVJZA.short_desc": {
+          "source": "Filter by product type",
+          "message": "Filtrovať podľa typu produktu"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cHJvZHVjdFR5cGVJZA.desc": {
+          "source": "Filter products by product type ID",
+          "message": "Filtrovať produkty podľa ID typu produktu"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.dGFnSWQ.short_desc": {
+          "source": "Filter by tag",
+          "message": "Filtrovať podľa štítka"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.dGFnSWQ.desc": {
+          "source": "Filter products by tag ID",
+          "message": "Filtrovať produkty podľa ID značky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.aW5jbHVkZUluYWN0aXZl.display_name": {
+          "source": "Include Inactive",
+          "message": "Zahrnúť neaktívne produkty"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.aW5jbHVkZUluYWN0aXZl.short_desc": {
+          "source": "Include inactive products",
+          "message": "Zahrnúť neaktívne produkty"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.aW5jbHVkZUluYWN0aXZl.desc": {
+          "source": "Include inactive products in results",
+          "message": "Zahrnúť do výsledkov neaktívne produkty"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydEJ5.display_name": {
+          "source": "Sort By",
+          "message": "Zoradiť podľa"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydEJ5.short_desc": {
+          "source": "Field to sort by",
+          "message": "Pole na zoradenie"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydEJ5.desc": {
+          "source": "Sort results by this field",
+          "message": "Zoradiť výsledky podľa tohto poľa"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydEJ5.allowed-value.c3RyaW5nOlNLVQ.desc": {
+          "source": "Sort by SKU",
+          "message": "Zoradiť podľa SKU"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydEJ5.allowed-value.c3RyaW5nOk1vZGlmeURhdGU.desc": {
+          "source": "Sort by modify date",
+          "message": "Zoradiť podľa dátumu zmeny"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydEJ5.allowed-value.c3RyaW5nOkNyZWF0ZURhdGU.desc": {
+          "source": "Sort by create date",
+          "message": "Zoradiť podľa dátumu vytvorenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydERpcg.display_name": {
+          "source": "Sort Direction",
+          "message": "Smer zoradenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydERpcg.short_desc": {
+          "source": "Sort direction",
+          "message": "Smer zoradenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydERpcg.desc": {
+          "source": "Sort direction (ASC or DESC)",
+          "message": "Smer zoradenia (ASC alebo DESC)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydERpcg.allowed-value.c3RyaW5nOkFTQw.desc": {
+          "source": "Ascending",
+          "message": "Vzostupne"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydERpcg.allowed-value.c3RyaW5nOkRFU0M.desc": {
+          "source": "Descending",
+          "message": "Zostupne"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cGFnZQ.display_name": {
+          "source": "Page",
+          "message": "Stránka"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cGFnZQ.short_desc": {
+          "source": "Page number",
+          "message": "Číslo stránky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cGFnZQ.desc": {
+          "source": "Page number for pagination (starting at 1)",
+          "message": "Číslo stránky pre stránkovanie (začína od 1)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cGFnZVNpemU.display_name": {
+          "source": "Page Size",
+          "message": "Veľkosť stránky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cGFnZVNpemU.short_desc": {
+          "source": "Results per page",
+          "message": "Výsledkov na stránku"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cGFnZVNpemU.desc": {
+          "source": "Number of results per page (max 500)",
+          "message": "Počet výsledkov na stránku (najviac 500)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cmVjaXBpZW50TmFtZQ.display_name": {
+          "source": "Recipient Name",
+          "message": "Meno príjemcu"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cmVjaXBpZW50TmFtZQ.short_desc": {
+          "source": "Filter by recipient name",
+          "message": "Filtrovať podľa mena príjemcu"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cmVjaXBpZW50TmFtZQ.desc": {
+          "source": "Filter shipments by recipient name (partial match)",
+          "message": "Filtrovať zásielky podľa mena príjemcu (čiastočná zhoda)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cmVjaXBpZW50Q291bnRyeUNvZGU.display_name": {
+          "source": "Country Code",
+          "message": "Kód krajiny"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cmVjaXBpZW50Q291bnRyeUNvZGU.short_desc": {
+          "source": "Filter by country",
+          "message": "Filtrovať podľa krajiny"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cmVjaXBpZW50Q291bnRyeUNvZGU.desc": {
+          "source": "Filter shipments by two-letter country code",
+          "message": "Filtrovať zásielky podľa dvojpísmenového kódu krajiny"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.b3JkZXJOdW1iZXI.short_desc": {
+          "source": "Filter by order number",
+          "message": "Filtrovať podľa čísla objednávky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.b3JkZXJOdW1iZXI.desc": {
+          "source": "Filter shipments by order number",
+          "message": "Filtrovať zásielky podľa čísla objednávky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.b3JkZXJJZA.short_desc": {
+          "source": "Filter by order ID",
+          "message": "Filtrovať podľa ID objednávky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.b3JkZXJJZA.desc": {
+          "source": "Filter shipments by order ID",
+          "message": "Filtrovať zásielky podľa ID objednávky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y2FycmllckNvZGU.desc": {
+          "source": "Filter shipments by carrier code",
+          "message": "Filtrovať zásielky podľa kódu prepravcu"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c2VydmljZUNvZGU.short_desc": {
+          "source": "Filter by service",
+          "message": "Filtrovať podľa služby"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c2VydmljZUNvZGU.desc": {
+          "source": "Filter shipments by service code",
+          "message": "Filtrovať zásielky podľa kódu služby"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.dHJhY2tpbmdOdW1iZXI.short_desc": {
+          "source": "Filter by tracking number",
+          "message": "Filtrovať podľa sledovacieho čísla"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.dHJhY2tpbmdOdW1iZXI.desc": {
+          "source": "Filter shipments by tracking number (partial match)",
+          "message": "Filtrovať zásielky podľa sledovacieho čísla (čiastočná zhoda)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c2hpcERhdGVTdGFydA.display_name": {
+          "source": "Ship Date Start",
+          "message": "Dátum odoslania od"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c2hpcERhdGVTdGFydA.short_desc": {
+          "source": "Start of ship date range",
+          "message": "Začiatok obdobia odoslania"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c2hpcERhdGVTdGFydA.desc": {
+          "source": "Filter shipments shipped on or after this date",
+          "message": "Zobraziť zásielky odoslané v tento deň alebo neskôr"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c2hpcERhdGVFbmQ.display_name": {
+          "source": "Ship Date End",
+          "message": "Dátum odoslania do"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c2hpcERhdGVFbmQ.short_desc": {
+          "source": "End of ship date range",
+          "message": "Koniec obdobia odoslania"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c2hpcERhdGVFbmQ.desc": {
+          "source": "Filter shipments shipped on or before this date",
+          "message": "Zobraziť zásielky odoslané v tento deň alebo skôr"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y3JlYXRlRGF0ZVN0YXJ0.display_name": {
+          "source": "Create Date Start",
+          "message": "Dátum vytvorenia od"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y3JlYXRlRGF0ZVN0YXJ0.short_desc": {
+          "source": "Start of create date range",
+          "message": "Začiatok obdobia vytvorenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y3JlYXRlRGF0ZVN0YXJ0.desc": {
+          "source": "Filter shipments created on or after this date",
+          "message": "Zobraziť zásielky vytvorené v tento deň alebo neskôr"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y3JlYXRlRGF0ZUVuZA.display_name": {
+          "source": "Create Date End",
+          "message": "Dátum vytvorenia do"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y3JlYXRlRGF0ZUVuZA.short_desc": {
+          "source": "End of create date range",
+          "message": "Koniec obdobia vytvorenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y3JlYXRlRGF0ZUVuZA.desc": {
+          "source": "Filter shipments created on or before this date",
+          "message": "Zobraziť zásielky vytvorené v tento deň alebo skôr"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.dm9pZERhdGVTdGFydA.display_name": {
+          "source": "Void Date Start",
+          "message": "Dátum zrušenia od"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.dm9pZERhdGVTdGFydA.short_desc": {
+          "source": "Start of void date range",
+          "message": "Začiatok obdobia zrušenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.dm9pZERhdGVTdGFydA.desc": {
+          "source": "Filter voided shipments on or after this date",
+          "message": "Zobraziť zásielky zrušené v tento deň alebo neskôr"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.dm9pZERhdGVFbmQ.display_name": {
+          "source": "Void Date End",
+          "message": "Dátum zrušenia do"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.dm9pZERhdGVFbmQ.short_desc": {
+          "source": "End of void date range",
+          "message": "Koniec obdobia zrušenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.dm9pZERhdGVFbmQ.desc": {
+          "source": "Filter voided shipments on or before this date",
+          "message": "Zobraziť zásielky zrušené v tento deň alebo skôr"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c3RvcmVJZA.desc": {
+          "source": "Filter shipments by store ID",
+          "message": "Filtrovať zásielky podľa ID obchodu"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.aW5jbHVkZVNoaXBtZW50SXRlbXM.display_name": {
+          "source": "Include Items",
+          "message": "Zahrnúť položky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.aW5jbHVkZVNoaXBtZW50SXRlbXM.short_desc": {
+          "source": "Include shipment items",
+          "message": "Zahrnúť položky zásielky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.aW5jbHVkZVNoaXBtZW50SXRlbXM.desc": {
+          "source": "Include shipment items in the response",
+          "message": "Zahrnúť do odpovede položky zásielky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydEJ5.display_name": {
+          "source": "Sort By",
+          "message": "Zoradiť podľa"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydEJ5.short_desc": {
+          "source": "Field to sort by",
+          "message": "Pole na zoradenie"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydEJ5.desc": {
+          "source": "Sort results by this field",
+          "message": "Zoradiť výsledky podľa tohto poľa"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydEJ5.allowed-value.c3RyaW5nOlNoaXBEYXRl.desc": {
+          "source": "Sort by ship date",
+          "message": "Zoradiť podľa dátumu odoslania"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydEJ5.allowed-value.c3RyaW5nOkNyZWF0ZURhdGU.desc": {
+          "source": "Sort by create date",
+          "message": "Zoradiť podľa dátumu vytvorenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydERpcg.display_name": {
+          "source": "Sort Direction",
+          "message": "Smer zoradenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydERpcg.short_desc": {
+          "source": "Sort direction",
+          "message": "Smer zoradenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydERpcg.desc": {
+          "source": "Sort direction (ASC or DESC)",
+          "message": "Smer zoradenia (ASC alebo DESC)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydERpcg.allowed-value.c3RyaW5nOkFTQw.desc": {
+          "source": "Ascending",
+          "message": "Vzostupne"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydERpcg.allowed-value.c3RyaW5nOkRFU0M.desc": {
+          "source": "Descending",
+          "message": "Zostupne"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cGFnZQ.display_name": {
+          "source": "Page",
+          "message": "Stránka"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cGFnZQ.short_desc": {
+          "source": "Page number",
+          "message": "Číslo stránky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cGFnZQ.desc": {
+          "source": "Page number for pagination (starting at 1)",
+          "message": "Číslo stránky pre stránkovanie (začína od 1)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cGFnZVNpemU.display_name": {
+          "source": "Page Size",
+          "message": "Veľkosť stránky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cGFnZVNpemU.short_desc": {
+          "source": "Results per page",
+          "message": "Výsledkov na stránku"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cGFnZVNpemU.desc": {
+          "source": "Number of results per page (max 500)",
+          "message": "Počet výsledkov na stránku (najviac 500)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.ZnVsZmlsbG1lbnRJZA.display_name": {
+          "source": "Fulfillment ID",
+          "message": "ID vybavenia objednávky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.ZnVsZmlsbG1lbnRJZA.short_desc": {
+          "source": "Filter by fulfillment ID",
+          "message": "Filtrovať podľa ID vybavenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.ZnVsZmlsbG1lbnRJZA.desc": {
+          "source": "Filter by specific fulfillment ID",
+          "message": "Filtrovať podľa ID konkrétneho vybavenia objednávky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.b3JkZXJJZA.short_desc": {
+          "source": "Filter by order ID",
+          "message": "Filtrovať podľa ID objednávky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.b3JkZXJJZA.desc": {
+          "source": "Filter fulfillments by order ID",
+          "message": "Filtrovať vybavenia podľa ID objednávky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.b3JkZXJOdW1iZXI.short_desc": {
+          "source": "Filter by order number",
+          "message": "Filtrovať podľa čísla objednávky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.b3JkZXJOdW1iZXI.desc": {
+          "source": "Filter fulfillments by order number",
+          "message": "Filtrovať vybavenia podľa čísla objednávky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.dHJhY2tpbmdOdW1iZXI.short_desc": {
+          "source": "Filter by tracking number",
+          "message": "Filtrovať podľa sledovacieho čísla"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.dHJhY2tpbmdOdW1iZXI.desc": {
+          "source": "Filter fulfillments by tracking number",
+          "message": "Filtrovať vybavenia podľa sledovacieho čísla"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.cmVjaXBpZW50TmFtZQ.display_name": {
+          "source": "Recipient Name",
+          "message": "Meno príjemcu"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.cmVjaXBpZW50TmFtZQ.short_desc": {
+          "source": "Filter by recipient name",
+          "message": "Filtrovať podľa mena príjemcu"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.cmVjaXBpZW50TmFtZQ.desc": {
+          "source": "Filter fulfillments by recipient name (partial match)",
+          "message": "Filtrovať vybavenia podľa mena príjemcu (čiastočná zhoda)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.Y3JlYXRlRGF0ZVN0YXJ0.display_name": {
+          "source": "Create Date Start",
+          "message": "Dátum vytvorenia od"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.Y3JlYXRlRGF0ZVN0YXJ0.short_desc": {
+          "source": "Start of create date range",
+          "message": "Začiatok obdobia vytvorenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.Y3JlYXRlRGF0ZVN0YXJ0.desc": {
+          "source": "Filter fulfillments created on or after this date",
+          "message": "Zobraziť vybavenia vytvorené v tento deň alebo neskôr"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.Y3JlYXRlRGF0ZUVuZA.display_name": {
+          "source": "Create Date End",
+          "message": "Dátum vytvorenia do"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.Y3JlYXRlRGF0ZUVuZA.short_desc": {
+          "source": "End of create date range",
+          "message": "Koniec obdobia vytvorenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.Y3JlYXRlRGF0ZUVuZA.desc": {
+          "source": "Filter fulfillments created on or before this date",
+          "message": "Zobraziť vybavenia vytvorené v tento deň alebo skôr"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c2hpcERhdGVTdGFydA.display_name": {
+          "source": "Ship Date Start",
+          "message": "Dátum odoslania od"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c2hpcERhdGVTdGFydA.short_desc": {
+          "source": "Start of ship date range",
+          "message": "Začiatok obdobia odoslania"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c2hpcERhdGVTdGFydA.desc": {
+          "source": "Filter fulfillments shipped on or after this date",
+          "message": "Zobraziť vybavenia odoslané v tento deň alebo neskôr"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c2hpcERhdGVFbmQ.display_name": {
+          "source": "Ship Date End",
+          "message": "Dátum odoslania do"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c2hpcERhdGVFbmQ.short_desc": {
+          "source": "End of ship date range",
+          "message": "Koniec obdobia odoslania"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c2hpcERhdGVFbmQ.desc": {
+          "source": "Filter fulfillments shipped on or before this date",
+          "message": "Zobraziť vybavenia odoslané v tento deň alebo skôr"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydEJ5.display_name": {
+          "source": "Sort By",
+          "message": "Zoradiť podľa"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydEJ5.short_desc": {
+          "source": "Field to sort by",
+          "message": "Pole na zoradenie"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydEJ5.desc": {
+          "source": "Sort results by this field",
+          "message": "Zoradiť výsledky podľa tohto poľa"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydEJ5.allowed-value.c3RyaW5nOlNoaXBEYXRl.desc": {
+          "source": "Sort by ship date",
+          "message": "Zoradiť podľa dátumu odoslania"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydEJ5.allowed-value.c3RyaW5nOkNyZWF0ZURhdGU.desc": {
+          "source": "Sort by create date",
+          "message": "Zoradiť podľa dátumu vytvorenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydERpcg.display_name": {
+          "source": "Sort Direction",
+          "message": "Smer zoradenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydERpcg.short_desc": {
+          "source": "Sort direction",
+          "message": "Smer zoradenia"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydERpcg.desc": {
+          "source": "Sort direction (ASC or DESC)",
+          "message": "Smer zoradenia (ASC alebo DESC)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydERpcg.allowed-value.c3RyaW5nOkFTQw.desc": {
+          "source": "Ascending",
+          "message": "Vzostupne"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydERpcg.allowed-value.c3RyaW5nOkRFU0M.desc": {
+          "source": "Descending",
+          "message": "Zostupne"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.cGFnZQ.display_name": {
+          "source": "Page",
+          "message": "Stránka"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.cGFnZQ.short_desc": {
+          "source": "Page number",
+          "message": "Číslo stránky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.cGFnZQ.desc": {
+          "source": "Page number for pagination (starting at 1)",
+          "message": "Číslo stránky pre stránkovanie (začína od 1)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.cGFnZVNpemU.display_name": {
+          "source": "Page Size",
+          "message": "Veľkosť stránky"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.cGFnZVNpemU.short_desc": {
+          "source": "Results per page",
+          "message": "Výsledkov na stránku"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.cGFnZVNpemU.desc": {
+          "source": "Number of results per page (max 500)",
+          "message": "Počet výsledkov na stránku (najviac 500)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zdG9yZXM.option.c2hvd0luYWN0aXZl.display_name": {
+          "source": "Show Inactive",
+          "message": "Zobraziť neaktívne obchody"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zdG9yZXM.option.c2hvd0luYWN0aXZl.short_desc": {
+          "source": "Include inactive stores",
+          "message": "Zahrnúť neaktívne obchody"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zdG9yZXM.option.c2hvd0luYWN0aXZl.desc": {
+          "source": "Include inactive/deactivated stores in results",
+          "message": "Zahrnúť do výsledkov neaktívne alebo deaktivované obchody"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zdG9yZXM.option.bWFya2V0cGxhY2VJZA.display_name": {
+          "source": "Marketplace ID",
+          "message": "ID trhoviska"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zdG9yZXM.option.bWFya2V0cGxhY2VJZA.short_desc": {
+          "source": "Filter by marketplace",
+          "message": "Filtrovať podľa trhoviska"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zdG9yZXM.option.bWFya2V0cGxhY2VJZA.desc": {
+          "source": "Filter stores by marketplace ID",
+          "message": "Filtrovať obchody podľa ID trhoviska"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC11c2Vycw.option.c2hvd0luYWN0aXZl.display_name": {
+          "source": "Show Inactive",
+          "message": "Zobraziť neaktívnych používateľov"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC11c2Vycw.option.c2hvd0luYWN0aXZl.short_desc": {
+          "source": "Include inactive users",
+          "message": "Zahrnúť neaktívnych používateľov"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC11c2Vycw.option.c2hvd0luYWN0aXZl.desc": {
+          "source": "Include inactive users in results",
+          "message": "Zahrnúť do výsledkov neaktívnych používateľov"
         }
       }
     }

@@ -920,6 +920,20 @@ public:
     */
     DLLLOCAL void releaseStream(int32_t stream_id);
 
+    //! Returns a description of the state of a stream, for the error of a request whose wait timed out (qore#7826)
+    /** Built only when it is called (no state is kept for it): the stream's state in nghttp2 and whether each side
+        has ended it, the request body handed to nghttp2, the response received, a reset and its error code, and the
+        flow-control windows of the stream and of the connection.
+
+        @param stream_id the HTTP/2 stream ID
+
+        @return the description, on one line
+    */
+    DLLLOCAL std::string describeStream(int32_t stream_id) const;
+
+    //! Returns a description of the state of the session and of each of its streams, on one line each (qore#7826)
+    DLLLOCAL std::string describeState() const;
+
     //! Remove stream from map (cleanup after handler finishes)
     /** Also releases the records of the stream; see releaseStream()
 
@@ -968,12 +982,16 @@ public:
     */
     DLLLOCAL void setStreamStreaming(int32_t stream_id);
 
-    //! Returns true if there's a CONNECT stream with headers ready and not yet dispatched
-    /** Lightweight check to avoid calling takeHeadersReadyStreamCopy() unconditionally,
-        which marks the stream as dispatched and would break non-CONNECT response processing.
+    //! Atomically finds a CONNECT stream whose headers are ready and not yet dispatched, copies it, and marks it
+    //! dispatched
+    /** As takeHeadersReadyStreamCopy(), but only for a CONNECT stream (an RFC 8441 tunnel of a client): another
+        stream marked dispatched would no longer be completed by markStreamComplete(), so that its response would never
+        be delivered (issue #8105)
+
+        @return a copy of the stream info (with empty body), or nullptr if no such stream exists
         @since %Qore 3.0
     */
-    DLLLOCAL bool hasHeadersReadyConnectStream();
+    DLLLOCAL std::unique_ptr<Http2StreamInfo> takeHeadersReadyConnectStreamCopy();
 
     //! Check if any streaming client streams have body data available
     /** Used by client multiplex to deliver intermediate body data for streaming streams.
@@ -999,18 +1017,39 @@ public:
         Caller invariant: drain pending body data via takeStreamData()/hasStreamingData()
         first; this method only signals end-of-stream once @c body is empty so the body /
         end-marker order is preserved on the wire to the consumer.
+        A stream that the peer reset (RST_STREAM, also with NO_ERROR before END_STREAM) or that a GOAWAY excluded
+        ends with the error that getStreamEndError() gives (issue #8105).
+
         @param stream_id [out] set to the stream ID whose end-of-stream is pending, if found
         @param trailers_out [out] set to a heap-allocated copy of the trailers hash, or nullptr
             if no trailers were sent
+        @param err [out] set to the error code of a stream that did not end with END_STREAM, cleared otherwise
+        @param desc [out] set to the description of the error, if any
         @return true if a stream with pending end-of-stream was found and marked
         @since %Qore 3.0
     */
-    DLLLOCAL bool takeStreamingEndStream(int32_t& stream_id, QoreHashNode** trailers_out);
+    DLLLOCAL bool takeStreamingEndStream(int32_t& stream_id, QoreHashNode** trailers_out, std::string& err,
+            std::string& desc);
+
+    //! Returns the error of a stream that ended without its END_STREAM: reset by the peer, or excluded by a GOAWAY
+    /** A stream closed with RST_STREAM(NO_ERROR) before its END_STREAM is reset as well: RST_STREAM(NO_ERROR) leaves
+        a response complete only after END_STREAM (RFC 9113 section 8.1).
+
+        @param stream the stream, whose end (END_STREAM or its close) has been received
+        @param err [out] \c HTTP2-STREAM-REFUSED for a stream that the peer did not process (REFUSED_STREAM, also as
+        given by a GOAWAY), \c HTTP2-STREAM-RESET for a stream that the peer reset
+        @param desc [out] the description of the error
+
+        @return true if the stream ended with an error, false if it ended with END_STREAM (or is still open)
+
+        @since %Qore 3.0
+    */
+    DLLLOCAL static bool getStreamEndError(const Http2StreamInfo& stream, std::string& err, std::string& desc);
 
     //! Take a copy of a non-CONNECT streaming stream whose headers are ready but have not yet
     //! been dispatched via a headers-only event.  Marks the original stream
     //! @c headers_streamed=true atomically so the next call skips it.
-    /** The CONNECT path dispatches headers separately via takeHeadersReadyStreamCopy() (which
+    /** The CONNECT path dispatches headers separately via takeHeadersReadyConnectStreamCopy() (which
         sets @c dispatched=true); non-CONNECT streaming streams need the same headers-first
         ordering so callers that rely on the header callback (e.g. ds_get_recv, per-chunk
         body decoders in send_internal_conn_mgr) see status_code + content-type before the
@@ -1023,6 +1062,31 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL std::unique_ptr<Http2StreamInfo> takeStreamingHeadersReadyCopy();
+
+    //! Takes what a streaming stream or an extended CONNECT tunnel that is closing has received and not delivered yet
+    /** Called by the client's stream completion callback for a stream that the peer reset (or that a GOAWAY excluded):
+        the close of the stream in the read that received it comes before the read pass delivers the header
+        (takeStreamingHeadersReadyCopy(), takeHeadersReadyConnectStreamCopy()) and the data (takeStreamData())
+        received with it.  The record of a non-CONNECT stream is removed then (qore#8130); that of a client's CONNECT
+        tunnel is kept, but the read pass would deliver its header and data after its error, which ends the tunnel's
+        action, so that they were lost, and its end a second time (qore#8139).
+
+        The header of a CONNECT tunnel is marked dispatched when it is taken, as by
+        takeHeadersReadyConnectStreamCopy(), and its end emitted, as by takeStreamingEndStream(): the caller queues
+        the error that ends the tunnel after what is taken here, so the read pass delivers nothing more for it.
+
+        Serialized with the other uses of the stream's record by the session mutex @c m.
+
+        @param stream_id the stream
+        @param headers set to a copy of the stream's record (status code and headers, without the body) if its
+        header has not been delivered (the record is marked @c headers_streamed, or @c dispatched for a CONNECT
+        tunnel), else left empty
+        @param body receives the data that has not been delivered; the record's body is left empty
+
+        @return true if a streaming stream or a CONNECT tunnel with that ID was found
+    */
+    DLLLOCAL bool takeStreamingUndelivered(int32_t stream_id, std::unique_ptr<Http2StreamInfo>& headers,
+            std::vector<char>& body);
 
     //! Callback type for stream completion notification (HTTP/2 client multiplexing)
     /** Callback arguments:
@@ -1600,6 +1664,9 @@ private:
     //! the bodies that a check of a handler thread found below the connection's minimum rate, which the I/O thread
     //! ends (ending one can end the connection)
     std::vector<int32_t> rate_ended_bodies;
+    //! the error that ends the connection, found when a body could not be ended outside the connection's operation;
+    //! raised by the next check of the bounds in the connection's operation (qore#7280)
+    std::string deferred_bound_error;
 #ifdef DEBUG
     //! Debug-only: true while the session's writes to the socket are held (dbgHoldWrites())
     std::atomic<bool> dbg_hold_writes{false};
@@ -1675,7 +1742,8 @@ private:
     DLLLOCAL void resetBoundBody(int32_t stream_id);
     //! Removes the bodies whose END_STREAM frame has been written to the socket; called under m (qore#7653)
     DLLLOCAL void updateBoundBodiesWritten();
-    //! Sets has_active_input_streams_ for the pumped and the bounded bodies; called under m
+    //! Sets has_active_input_streams_ for the pumped and the bounded bodies and for a pending deferred_bound_error,
+    //! so that the connection's operation processes its bodies and so raises that error; called under m (qore#7280)
     DLLLOCAL void updateActiveInputStreams();
     //! Ends a body that a bound ended (qore#7653)
     /** A body whose END_STREAM frame has not been serialized has its stream reset and its buffered data released; it
@@ -1764,9 +1832,56 @@ public:
         bool& verdict);
 
     //! Returns the time in milliseconds after which the bounds of the pumped bodies must be checked, or -1
-    /** A connection with a body waiting for its client is checked without a socket event (qore#7280)
+    /** A connection with a body waiting for its client is checked without a socket event (qore#7280).  While a
+        deferred_bound_error is pending, 0 is returned, so that the connection's operation raises it at its next poll.
+
+        A connection operation that polls already when the error is recorded (as when HttpServer runs a streaming poll
+        operation on a handler thread while the connection's reader operation is registered) is not woken for it: it
+        raises the error at its next pass, which comes at the end of the timeout that it got from here at its last pass
+        (at most one check interval of the minimum rate if a bounded body was waiting then; none if no body was bounded
+        or waiting then), at the next socket event, or at its own timeout, whichever is first.
     */
     DLLLOCAL int getInputStreamPollTimeoutMs() const;
+
+    //! Returns true if the bounds of the connection's response bodies are set (setInputStreamSendBound())
+    /** A response that a streaming poll operation sends is bounded by the connection's minimum rate only then
+        (qore#7280)
+    */
+    DLLLOCAL bool hasInputStreamSendBound() const {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        return pump_bound_set;
+    }
+
+    //! Returns the connection's minimum rate in bytes per second, or 0 if it has none (qore#7280)
+    DLLLOCAL int64_t getSendMinRate() const {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        return pump_send_rate.enabled() ? pump_send_rate.getMinRate() : 0;
+    }
+
+    //! Returns the interval in milliseconds at which a send that waits for the client checks the connection's minimum
+    //! rate, or -1 if the connection has no minimum rate (qore#7280)
+    DLLLOCAL int getSendRateCheckIntervalMs() const {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        return pump_send_rate.enabled() ? static_cast<int>(pump_send_rate.getCheckIntervalMs()) : -1;
+    }
+
+    //! Ends the bodies that a verdict of a send's check ended whose end is not in the connection's send buffer yet
+    /** For a streaming poll operation on the I/O thread, whose verdict would otherwise wait for the connection's next
+        operation: their streams are reset and their data released.  A body whose end (END_STREAM or RST_STREAM) is
+        already in the send buffer can only be ended with the connection; it is left for the connection's operation,
+        whose check of the bounds ends the connection with HTTP2-SEND-BOUND-ERROR, as is a body whose RST_STREAM
+        cannot be submitted.  No error is raised here (qore#7280)
+    */
+    DLLLOCAL void endRateEndedBodiesWithoutBufferedEnd();
+
+    //! Ends the wait of a send that waited for the client without a verdict, as when its stream closes (qore#7280)
+    /** For a send that ends otherwise than by a check: the low credit of a connection that was below the rate is found
+        by the next check of another wait
+    */
+    DLLLOCAL void endStreamSendRateWait(int32_t stream_id) {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        endSendRateWaitUnlocked(stream_id);
+    }
 
     //! Returns true if a pass of processStreamInputStreams() can make progress without a socket event (qore#7435)
     /** A stream whose send buffer is full waits for the peer's credit, which arrives as a frame (a read event); one

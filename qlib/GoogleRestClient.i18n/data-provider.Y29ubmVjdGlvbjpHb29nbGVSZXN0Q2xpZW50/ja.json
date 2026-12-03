@@ -88,7 +88,7 @@
           "message": "使用中の Google API に応じて API プロファイルを設定します。このオプションは、まだ設定されていない REST オプションを設定します (`oauth2_scopes`, `ping_body`, `ping_headers`, および `ping_method`); 有効な値:\n- `none`: オプション未設定 (デフォルト)\n- `calendar`: Google カレンダー API 用のオプションを設定"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.display_name": {
-          "source": "API Profile",
+          "source": "API profile",
           "message": "API プロファイル"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.short_desc": {

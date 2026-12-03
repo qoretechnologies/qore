@@ -16,7 +16,7 @@
           "message": "La versión del protocolo JSON-RPC que se debe utilizar (\"1.0\", \"1.1\" o \"2.0\")"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.option.dmVyc2lvbg.display_name": {
-          "source": "JSON-RPC Version",
+          "source": "JSON-RPC version",
           "message": "Versión JSON-RPC"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.option.dmVyc2lvbg.short_desc": {

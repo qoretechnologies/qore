@@ -16,7 +16,7 @@
           "message": "Ключ API Freshsales, що використовується для автентифікації за допомогою токенів.\n\n**Щоб отримати свій ключ API:**\n1. Увійдіть у свій обліковий запис Freshsales\n2. Натисніть на свою фотографію профілю у верхньому правому куті\n3. Перейдіть до **Налаштувань** > **Налаштування API**\n4. Скопіюйте свій ключ API\n\nЛіміт швидкості: 1 000 запитів API на годину на обліковий запис"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Домен вашого облікового запису Freshsales.\n\nВи можете надати:\n- Лише піддомен (наприклад, `mycompany`)\n- Повний домен (наприклад, `mycompany-org.myfreshworks.com`)\n- Повну URL-адресу (наприклад, `https://mycompany-org.myfreshworks.com/crm/sales`)\n\nПіддомен або домен витягується автоматично"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.ZG9tYWlu.display_name": {
-          "source": "Freshsales Domain",
+          "source": "Freshsales domain",
           "message": "Домен Freshsales"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.ZG9tYWlu.short_desc": {

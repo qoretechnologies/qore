@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - all checks run in workers with explicit execution modes or as qcc executables and modules
-# test-platform: macos - AOT code generation, module loading and linking of code compiled with and without qcc -g
 
 %modern
 %no-child-restrictions

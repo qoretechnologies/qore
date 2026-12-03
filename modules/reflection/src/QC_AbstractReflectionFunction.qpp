@@ -3,7 +3,7 @@
 /*
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -355,11 +355,16 @@ int i = f.getCodeFlags();
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the function or method has been destroyed
 
+    @note user functions and methods return the code flags common to their variants since %Qore 3.0; for a user
+    function in a user module, unexported variants are excluded when the module's export boundary applies to the
+    caller, as in @ref getVariants() and @ref numVariants() (whereas @ref getDomain() inspects all variants)
+
     @see getCodeFlagList()
 
     @since %Qore 0.9.5
 */
-int AbstractReflectionFunction::getCodeFlags() [flags=CONSTANT] {
+int AbstractReflectionFunction::getCodeFlags() [flags=RET_VALUE_ONLY] {
+    QoreReflectionCaller caller;
     // get read access to program object
     QoreExternalProgramContextHelper tch(xsink, f->pgm);
     if (*xsink) {
@@ -367,7 +372,7 @@ int AbstractReflectionFunction::getCodeFlags() [flags=CONSTANT] {
     }
 
     // the function ptr must be valid
-    return f->f->getCodeFlags();
+    return f->f->getCodeFlags(f->pgm, caller);
 }
 
 //! returns a list of strings of code flags common to all variants for this function
@@ -392,11 +397,16 @@ list<string> l = f.getCodeFlagList();
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the function or method has been destroyed
 
+    @note user functions and methods return the code flags common to their variants since %Qore 3.0; for a user
+    function in a user module, unexported variants are excluded when the module's export boundary applies to the
+    caller, as in @ref getVariants() and @ref numVariants() (whereas @ref getDomainStringList() inspects all variants)
+
     @see getCodeFlags()
 
     @since %Qore 0.9.5
 */
 list<string> AbstractReflectionFunction::getCodeFlagList() [flags=RET_VALUE_ONLY] {
+    QoreReflectionCaller caller;
     // get read access to program object
     QoreExternalProgramContextHelper tch(xsink, f->pgm);
     if (*xsink) {
@@ -404,7 +414,7 @@ list<string> AbstractReflectionFunction::getCodeFlagList() [flags=RET_VALUE_ONLY
     }
 
     // the function ptr must be valid
-    return get_code_flag_list(f->f->getCodeFlags());
+    return get_code_flag_list(f->f->getCodeFlags(f->pgm, caller));
 }
 
 //! returns the functional domain common to all variants for this function as a bitfield of @ref functional_domain_constants
@@ -418,7 +428,7 @@ int i = f.getDomain();
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the function or method has been destroyed
 
     @note user functions return the functional domains that all their variants declare with an attribute list (see
-    @ref function_domains) since %Qore 3.0
+    @ref function_domains), evaluated under the defining @ref Qore::Program "Program"'s parse options, since %Qore 3.0
 
     @since %Qore 0.9.5
 */
@@ -444,7 +454,7 @@ list<string> l = f.getDomainStringList();
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the function or method has been destroyed
 
     @note user functions return the functional domains that all their variants declare with an attribute list (see
-    @ref function_domains) since %Qore 3.0
+    @ref function_domains), evaluated under the defining @ref Qore::Program "Program"'s parse options, since %Qore 3.0
 
     @since %Qore 0.9.5
 */

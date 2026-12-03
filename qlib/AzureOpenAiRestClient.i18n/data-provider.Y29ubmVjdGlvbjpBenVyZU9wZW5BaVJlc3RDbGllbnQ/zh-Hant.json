@@ -16,7 +16,7 @@
           "message": "Azure 資源的金鑰 1 或金鑰 2，位於金鑰與端點頁面。任一金鑰皆可使用。"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Entra 應用程式的應用程式（用戶端）ID。請為其指派存取此 Azure OpenAI 資源的權限。"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfY2xpZW50X2lk.display_name": {
-          "source": "Entra Client ID",
+          "source": "Entra client ID",
           "message": "Entra 用戶端 ID"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfY2xpZW50X2lk.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Entra 應用程式的用戶端密碼值，而非密碼識別碼。"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfY2xpZW50X3NlY3JldA.display_name": {
-          "source": "Entra Client Secret",
+          "source": "Entra client secret",
           "message": "Entra 用戶端密碼"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfY2xpZW50X3NlY3JldA.short_desc": {
@@ -56,7 +56,7 @@
           "message": "用於 LLM 提供者及舊版部署 URL 的 API 版本。v1 操作不需要 API 版本。請使用支援的日期或預覽版本。"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfYXBpX3ZlcnNpb24.display_name": {
-          "source": "Legacy API Version",
+          "source": "Legacy API version",
           "message": "舊版 API 版本"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfYXBpX3ZlcnNpb24.short_desc": {
@@ -104,7 +104,7 @@
           "message": "LLM 提供者使用的部署。在 Azure Foundry 入口網站中，開啟「模型與端點」，並複製部署名稱。動作可選擇其他部署。"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfZGVwbG95bWVudA.display_name": {
-          "source": "Default Model Deployment",
+          "source": "Default model deployment",
           "message": "預設模型部署"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfZGVwbG95bWVudA.short_desc": {
@@ -116,7 +116,7 @@
           "message": "留空以自動選擇此端點的權杖範圍。Foundry 專案使用 `https://ai.azure.com/.default`；Azure OpenAI 資源使用 `https://cognitiveservices.azure.com/.default`。"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfZW50cmFfc2NvcGU.display_name": {
-          "source": "Entra Scope",
+          "source": "Entra scope",
           "message": "Entra 權限範圍"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfZW50cmFfc2NvcGU.short_desc": {
@@ -128,7 +128,7 @@
           "message": "留空以使用主機的系統指派身分。若使用使用者指派身分，請提供其用戶端 ID。主機必須提供 Azure 指派身分存取權。"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfbWFuYWdlZF9pZGVudGl0eV9jbGllbnRfaWQ.display_name": {
-          "source": "Managed Identity Client ID",
+          "source": "Managed identity client ID",
           "message": "管理身分識別用戶端 ID"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfbWFuYWdlZF9pZGVudGl0eV9jbGllbnRfaWQ.short_desc": {
@@ -140,7 +140,7 @@
           "message": "用於驗證的 Entra 應用程式之租用戶 ID 或網域。"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfdGVuYW50X2lk.display_name": {
-          "source": "Entra Tenant ID",
+          "source": "Entra tenant ID",
           "message": "Entra 租用戶 ID"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfdGVuYW50X2lk.short_desc": {

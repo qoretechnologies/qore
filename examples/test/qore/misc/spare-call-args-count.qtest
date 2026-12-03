@@ -1,0 +1,189 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SpareCallArgsCountTest
+
+#! The empty argument lists that a thread keeps for the calls matched at run time are not counted as live lists by
+#! dbg_live_list_count() (qore#8056): neither the small spare lists nor the larger one that a call of more than LIST_PAD
+#! (15) arguments takes, when it is kept, replaced by a larger one, or released at the thread's end
+class SpareCallArgsCountTest inherits QUnit::Test {
+    public {
+        #! the numbers of arguments of the calls: a small spare list's, and two larger lists
+        const NArgs = (2, 20, 40);
+    }
+
+    private {
+        #! the Program whose calls are matched at run time
+        Program p;
+    }
+
+    constructor() : QUnit::Test("spare call argument lists are not counted", "1.0", \ARGV) {
+        addTestCase("the first call of each size", \firstCallTest());
+        addTestCase("a list with larger storage replaces the larger spare list", \replaceTest());
+        addTestCase("a list without larger storage does not replace the larger spare list", \notReplacedTest());
+        addTestCase("a thread's spare lists are released at its end", \threadEndTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        p = new Program(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
+        string code;
+        foreach int n in (NArgs) {
+            code += SpareCallArgsCountTest::functions(n);
+        }
+        # a call of 40 arguments whose function makes a call of 20 arguments, and the reverse
+        code += SpareCallArgsCountTest::nested(40, 20) + SpareCallArgsCountTest::nested(20, 40);
+        p.parse(code, "spare-call-args");
+    }
+
+    #! returns the code of a function of \a n int parameters with a second variant that differs in the type of the
+    #! first one, so that a call of it with untyped arguments is matched at run time, and of a function that calls it
+    static string functions(int n) {
+        string rest = join("", map sprintf(", int a%d", $1), xrange(1, n));
+        string args = join(", ", map sprintf("l[%d]", $1), xrange(n));
+        return sprintf("int sub f%d(int a0%s) { return a0; }\nint sub f%d(string a0%s) { return 0; }\n"
+            "int sub call%d(list<auto> l) { return f%d(%s); }\n", n, rest, n, rest, n, n, args);
+    }
+
+    #! returns the code of a function of \a n int parameters (with a second variant, as by functions()) that makes a
+    #! call of \a inner arguments matched at run time while its own argument list is in use, and of a function that
+    #! calls it
+    static string nested(int n, int inner) {
+        string rest = join("", map sprintf(", int a%d", $1), xrange(1, n));
+        string args = join(", ", map sprintf("l[%d]", $1), xrange(n));
+        string inner_args = join(", ", map sprintf("v[%d]", $1), xrange(inner));
+        return sprintf("int sub g%d_%d(int a0%s) { list<auto> v = map 1, xrange(%d); return f%d(%s); }\n"
+            "int sub g%d_%d(string a0%s) { return 0; }\n"
+            "int sub nest%d_%d(list<auto> l) { return g%d_%d(%s); }\n", n, inner, rest, inner, inner, inner_args,
+            n, inner, rest, n, inner, n, inner, args);
+    }
+
+    #! makes a call of \a n arguments whose function makes a call of \a inner arguments
+    private int nestedCall(int n, int inner) {
+        return p.callFunction(sprintf("nest%d_%d", n, inner), map 1, xrange(n));
+    }
+
+    #! makes a call of \a n arguments
+    private int call(int n) {
+        return p.callFunction("call" + n, map 1, xrange(n));
+    }
+
+    #! runs \a c in a new thread and returns its result; this thread makes no calls meanwhile
+    private auto inThread(code c) {
+        Queue q();
+        background sub () {
+            try {
+                q.push({"result": c()});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"error": ex});
+            }
+        }();
+        hash<auto> h = q.get();
+        # the thread's data, with its spare lists, is released before it is joined: the next count is exact
+        call_function("dbg_wait_thread_counter_at_most", 0, 30000);
+        if (h.error) {
+            throw h.error.err, h.error.desc, h.error.arg;
+        }
+        return h.result;
+    }
+
+    #! the first call of each size in a thread keeps its list as a spare list, which is not counted
+    firstCallTest() {
+        checkDebug();
+        foreach int n in (NArgs) {
+            # n is captured for the thread
+            int nargs = n;
+            hash<auto> r = inThread(hash<auto> sub () {
+                # the call of callFunction() itself takes a small list: one is made spare first
+                call(2);
+                int before = live_lists();
+                int rv = call(nargs);
+                int after = live_lists();
+                # again, with the spare lists taken and kept again
+                call(nargs);
+                return {"before": before, "after": after, "again": live_lists(), "rv": rv};
+            });
+            assertEq(1, r.rv, sprintf("%d args: the call's result", nargs));
+            assertEq(r.before, r.after, sprintf("%d args: the list kept for the next call is not counted", nargs));
+            assertEq(r.before, r.again, sprintf("%d args: the list reused is not counted", nargs));
+        }
+    }
+
+    #! a call of 40 arguments takes the larger spare list (kept by a call of 20 arguments), and the call of 20
+    #! arguments that its function makes takes a new list, which it keeps as the larger spare list; the list of the
+    #! call of 40 arguments, with the larger storage, then replaces it, and the list replaced is freed
+    replaceTest() {
+        checkDebug();
+        hash<auto> r = inThread(hash<auto> sub () {
+            call(2);
+            call(20);
+            int before = live_lists();
+            int rv = nestedCall(40, 20);
+            int replaced = live_lists();
+            # a call of fewer arguments reuses the larger spare list
+            call(20);
+            int smaller = live_lists();
+            return {"before": before, "replaced": replaced, "smaller": smaller, "rv": rv};
+        });
+        assertEq(1, r.rv, "the nested call's result");
+        assertEq(r.before, r.replaced, "the list with the larger storage replaces the larger spare list");
+        assertEq(r.before, r.smaller, "a call of fewer arguments reuses the larger spare list");
+    }
+
+    #! a call of 20 arguments takes the larger spare list (with storage for 40 arguments), and the call of 40
+    #! arguments that its function makes takes a new list, which it keeps; the list of the call of 20 arguments, whose
+    #! storage is not larger, is freed when it returns
+    notReplacedTest() {
+        checkDebug();
+        hash<auto> r = inThread(hash<auto> sub () {
+            call(2);
+            call(40);
+            int before = live_lists();
+            int rv = nestedCall(20, 40);
+            int after = live_lists();
+            return {"before": before, "after": after, "rv": rv};
+        });
+        assertEq(1, r.rv, "the nested call's result");
+        assertEq(r.before, r.after, "the list whose storage is not larger is freed");
+    }
+
+    #! a thread that ends releases its spare lists, which were not counted: the count is as before the thread
+    threadEndTest() {
+        checkDebug();
+        # this thread's spare lists are made before the count is read, and the threads of the other cases are gone
+        call(2);
+        assertTrue(call_function("dbg_wait_thread_counter_at_most", 0, 30000), "no other thread runs");
+        int before = live_lists();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            foreach int n in (NArgs) {
+                call(n);
+            }
+        }();
+        done.waitForZero();
+        # the thread's data, with its spare lists, is released before it is joined and leaves the count of threads
+        assertTrue(call_function("dbg_wait_thread_counter_at_most", 0, 30000), "the thread is joined");
+        # read in a statement of its own: the AST interpreter makes the argument list of a call before it evaluates
+        # the arguments, and that list would be counted
+        int after = live_lists();
+        assertEq(before, after, "the thread's spare lists are released at its end");
+    }
+
+    #! the number of lists that exist, without the spare lists of threads (a debug build's count)
+    static int live_lists() {
+        return call_function("dbg_live_list_count");
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test needs a debug build of the library");
+        }
+    }
+}

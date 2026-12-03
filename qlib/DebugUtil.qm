@@ -538,7 +538,8 @@ string text = AbstractDebugControl::formatValue({"a": NOTHING, "b": NULL}); # {a
                 case NT_LIST:
                     return "[" + ((map AbstractDebugControl::formatValue($1), val) ?? ()).join(", ") + "]";
                 case NT_HASH:
-                    return "{" + ((map sprintf("%s: %s", $1.key, AbstractDebugControl::formatValue($1.value)),
+                    return "{" + ((map sprintf("%s: %s", AbstractDebugControl::formatKey($1.key),
+                        AbstractDebugControl::formatValue($1.value)),
                         val.pairIterator()) ?? ()).join(", ") + "}";
             }
             return sprintf("%y", val);
@@ -556,11 +557,12 @@ string text = AbstractDebugControl::formatValue({"a": NOTHING, "b": NULL}); # {a
                         break;
                     }
                     foreach hash<auto> i in (val.pairIterator()) {
+                        string key = AbstractDebugControl::formatKey(i.key);
                         if (AbstractDebugControl::isNonEmptyContainer(i.value)) {
-                            push rv, i.key + ":";
+                            push rv, key + ":";
                             rv += map "  " + $1, AbstractDebugControl::formatTree(i.value);
                         } else {
-                            push rv, sprintf("%s: %s", i.key, AbstractDebugControl::formatValue(i.value));
+                            push rv, sprintf("%s: %s", key, AbstractDebugControl::formatValue(i.value));
                         }
                     }
                     return rv;
@@ -638,6 +640,15 @@ string text = AbstractDebugControl::formatValue({"a": NOTHING, "b": NULL}); # {a
                 rv += sprintf("\n  - %s", suggestion);
             }
             return rv;
+        }
+
+        #! Returns a hash key as the \c "%y" and \c "%Y" formats write it: quoted and escaped if it has a character
+        #! that they escape other than a quote or a backslash, or if it starts with a double quote, as it is otherwise
+        private static string formatKey(string key) {
+            string quoted = sprintf("%y", key);
+            # the key in quotes with only its backslashes and double quotes escaped
+            string plain = "\"" + replace(replace(key, "\\", "\\\\"), "\"", "\\\"") + "\"";
+            return (quoted == plain && key !~ /^"/) ? key : quoted;
         }
 
         #! Returns True if the value is a hash or a list with elements
@@ -907,7 +918,7 @@ on_exit capture.stop();
         /** @return @ref True if the output is captured, @ref False if it is already captured or if stdout and
             stderr cannot be duplicated on this platform
         */
-        bool start() {
+        bool start() [dom=PROCESS_CONTROL,TERMINAL_IO] {
             if (PlatformOS == "Windows" || m_forwarders) {
                 return False;
             }
@@ -937,17 +948,17 @@ on_exit capture.stop();
         }
 
         #! Returns the original stdout while the output is captured, otherwise stdout
-        File getStdout() {
+        File getStdout() [dom=TERMINAL_IO] {
             return m_savedStdout ?? stdout;
         }
 
         #! Returns the original stderr while the output is captured, otherwise stderr
-        File getStderr() {
+        File getStderr() [dom=TERMINAL_IO] {
             return m_savedStderr ?? stderr;
         }
 
         #! Restores stdout and stderr, after the output written before has been passed to the callback
-        stop() {
+        stop() [dom=PROCESS_CONTROL,TERMINAL_IO] {
             if (!m_forwarders) {
                 return;
             }
@@ -963,7 +974,7 @@ on_exit capture.stop();
         #! Calls the flush callback for each pipe after the output written before has been passed to the callback
         /** @return @ref True if the marks were written, @ref False if the output is not captured
         */
-        bool flush() {
+        bool flush() [dom=TERMINAL_IO] {
             if (!m_forwarders) {
                 return False;
             }
@@ -972,7 +983,7 @@ on_exit capture.stop();
         }
 
         #! Returns when the output written before has been passed to the output callback
-        flushAndWait() {
+        flushAndWait() [dom=TERMINAL_IO] {
             if (!m_forwarders) {
                 return;
             }

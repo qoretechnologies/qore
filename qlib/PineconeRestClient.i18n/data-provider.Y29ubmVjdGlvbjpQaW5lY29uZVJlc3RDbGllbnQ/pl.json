@@ -24,7 +24,7 @@
           "message": "Tajny klucz wydany podczas tworzenia lub rotacji konta usługi."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9zZWNyZXQ.display_name": {
-          "source": "Client Secret",
+          "source": "Client secret",
           "message": "Tajny klucz klienta"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2dyYW50X3R5cGU.allowed_values.c3RyaW5nOmNsaWVudF9jcmVkZW50aWFscw.display_name": {
@@ -48,7 +48,7 @@
           "message": "Klucz API Pinecone, wysyłany w nagłówku `Api-Key` (NIE `Authorization: Bearer`).\n\nUtwórz go w [konsoli Pinecone](https://app.pinecone.io/) w sekcji **Klucze API**. Klucz należy do jednego projektu i ma własne uprawnienia, więc klucz mający dostęp do odczytu może nie mieć uprawnień do tworzenia lub usuwania indeksu."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

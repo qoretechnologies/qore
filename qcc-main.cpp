@@ -311,6 +311,11 @@ static void append_qcc_link_flags(std::string& cmd, const std::vector<std::strin
         cmd += " -L" + shell_quote(dir);
     }
     cmd += " -lqore";
+#ifdef __linux__
+    // the linker does not check the undefined symbols of libqore's dependencies (see
+    // appendAOTExecutableLinkOptions() in QoreAOT.cpp); those of the executable's own objects are still errors
+    cmd += " -Wl,--allow-shlib-undefined";
+#endif
     if (QoreAOT::shouldEmitLinkRPath()) {
         for (const auto& dir : lib_dirs) {
             cmd += " -Xlinker -rpath -Xlinker " + shell_quote(dir);
@@ -373,8 +378,15 @@ static bool has_qo_extension(const char* path) {
     follow whether the library supports signal handling, as it did when qcc started the signal handling thread.
     The host main() that qcc generates for an executable initializes the library with signal handling.
 */
+// --without-module=NAME: the modules made unavailable for the compile, so that a %try-module request for one fails,
+// as on a system without it: the artifact is the optional-module variant of a module (qore#7005)
+static std::vector<std::string> without_modules;
 static void qcc_init_qore() {
     qore_aot_set_compiler_process();
+    // before any module is loaded (qore#7005)
+    if (!without_modules.empty()) {
+        qore_aot_set_unavailable_modules(without_modules);
+    }
     qore_init(QL_GPL, "UTF-8", true, QLO_DISABLE_SIGNAL_HANDLING);
 }
 
@@ -1272,6 +1284,13 @@ static void print_usage(const char* prog) {
            "                         runtime paths (e.g. `--define=NO_ORACLE` excludes\n"
            "                         the oracle-only block in QorusOracleDatasourcePool.qc).\n"
            "                         Repeatable; applied in declaration order.\n");
+    printf("      --without-module=NAME  Make module NAME unavailable for the compile: a\n"
+           "                         %%try-module request for it fails, as on a system\n"
+           "                         without it, and the artifact records it among its\n"
+           "                         unavailable optional modules.  For the optional-module\n"
+           "                         variant <module>.without-<name>.qmod of an AOT module,\n"
+           "                         which the module loader uses when the module cannot be\n"
+           "                         loaded.  Repeatable.\n");
     printf("      --depfile=FILE     Emit Make-format dependency file at FILE after a\n"
            "                         successful compile.  Lists the output, a colon, and\n"
            "                         every source the parser opens (the target source\n"
@@ -1585,6 +1604,7 @@ static struct option long_options[] = {
     {"diag-format",       required_argument, nullptr, 0x12c},
     {"code-frames",       no_argument,       nullptr, 0x12d},
     {"check-module-sources", no_argument, nullptr, 0x12e},
+    {"without-module",    required_argument, nullptr, 0x12f},
     {"from-objects",      no_argument,       nullptr, 'F'},
     {"archive",           no_argument,       nullptr, 'a'},
     {"entry",             required_argument, nullptr, 'e'},
@@ -1696,6 +1716,9 @@ static int parse_options_cmdline(int argc, char** argv) {
                 break;
             case 0x12e:  // --check-module-sources
                 check_module_sources = true;
+                break;
+            case 0x12f:  // --without-module
+                without_modules.emplace_back(optarg);
                 break;
             case 0x106:  // --dump-symbols
                 dump_symbols = true;
@@ -8263,14 +8286,18 @@ static bool build_qcc_manifest_content(const QCCBuildManifest& manifest,
     write_json_file_bool_field(f, "strict_call_relocations", strict_call_relocations, 4);
     write_json_file_bool_field(f, "script_aggregate_native_registers",
         script_aggregate_native_registers, 4);
+    // the depfile options change only the depfile: a manifest without one records their defaults, so that the
+    // manifest that a batch writes for its fused script aggregate is the one that the standalone aggregate compile of
+    // the build expects, whose command has no depfile (qore#8175)
+    const bool has_depfile = !manifest.depfile.empty();
     write_json_file_bool_field(f, "depfile_qo_input_content_stamps",
-        depfile_qo_input_content_stamps, 4);
+        has_depfile && depfile_qo_input_content_stamps, 4);
     write_json_file_bool_field(f, "depfile_compile_contract_stamps",
-        depfile_compile_contract_stamps, 4);
+        has_depfile && depfile_compile_contract_stamps, 4);
     write_json_file_bool_field(f, "depfile_declaration_contract_stamps",
-        depfile_declaration_contract_stamps, 4);
+        has_depfile && depfile_declaration_contract_stamps, 4);
     write_json_file_string_field(f, "depfile_module_deps",
-        depfile_module_deps_mode_name(), 4);
+        has_depfile ? depfile_module_deps_mode_name() : "source", 4);
     write_json_file_string_field(f, "aggregate_symbol", manifest.aggregate_symbol, 4, "");
     fputs("  },\n", f);
 
@@ -8349,6 +8376,18 @@ static bool build_qcc_manifest_content(const QCCBuildManifest& manifest,
         json_file_string(f, parse_option_flags[i]);
     }
     fputs("],\n", f);
+    // the modules made unavailable for the compile, only if any, so that the manifests of the other compiles stay as
+    // they were (qore#7005)
+    if (!without_modules.empty()) {
+        fprintf(f, "  \"without_modules\": [");
+        for (size_t i = 0; i < without_modules.size(); ++i) {
+            if (i) {
+                fputs(", ", f);
+            }
+            json_file_string(f, without_modules[i]);
+        }
+        fputs("],\n", f);
+    }
     fprintf(f, "  \"load_modules\": [");
     for (size_t i = 0; i < load_modules.size(); ++i) {
         if (i) {
@@ -8752,19 +8791,22 @@ static void cleanup_qcc_temp_dir(const std::string& temp_dir) {
     rmdir(temp_dir.c_str());
 }
 
-//! Mirror QoreAOT.cpp's scriptBatchSourceId() for batch `.qo` output names.
+//! The batch `.qo` output name of a source: libqore's batch compile names it with the same identity
+//! (qore_aot_script_source_id(), bounded so that it fits in a file name whatever the length of the path).
 static bool get_batch_object_path(const std::string& source_path,
         const std::string& output_dir, std::string& object_path,
         std::string& error) {
-    char* resolved = realpath(source_path.c_str(), nullptr);
+    std::unique_ptr<char, decltype(&free)> resolved(realpath(source_path.c_str(), nullptr), &free);
     if (!resolved) {
         error = "cannot resolve source file '" + source_path + "': "
             + strerror(errno);
         return false;
     }
-    std::string canon = resolved;
-    free(resolved);
-    object_path = output_dir + "/" + sanitize_c_identifier(canon) + ".qo";
+    std::string source_id;
+    if (!qore_aot_script_source_id(resolved.get(), source_id, error)) {
+        return false;
+    }
+    object_path = output_dir + "/" + source_id + ".qo";
     return true;
 }
 
@@ -10708,6 +10750,30 @@ int main(int argc, char** argv) {
             opt_level, target_triple, include_source,
             load_modules, stub_files, parse_defines,
             parse_option_flags, &compiled_count, false);
+        // the object names are derived while the library is still initialized: a long source path is named with
+        // a SHA-256 digest (qore_aot_script_source_id()), and qore_cleanup() unloads the OpenSSL providers
+        std::vector<std::string> object_paths;
+        if (ok) {
+            object_paths.reserve(target_files.size());
+            for (const auto& source : target_files) {
+                std::string object_path;
+                if (!get_batch_object_path(source, temp_dir, object_path, error)) {
+                    qore_cleanup();
+                    fprintf(stderr,
+                        "error: multi-source executable object collection failed "
+                        "for output '%s' and source '%s': %s\n",
+                        output_path, source.c_str(), error.c_str());
+                    if (save_temps) {
+                        fprintf(stderr, "qcc: temporary files saved in '%s'\n",
+                            temp_dir.c_str());
+                    } else {
+                        cleanup_qcc_temp_dir(temp_dir);
+                    }
+                    return 1;
+                }
+                object_paths.push_back(std::move(object_path));
+            }
+        }
         qore_cleanup();
         if (!ok) {
             fprintf(stderr,
@@ -10723,29 +10789,14 @@ int main(int argc, char** argv) {
             return 1;
         }
 
-        std::vector<std::string> object_paths;
-        object_paths.reserve(target_files.size());
-        for (const auto& source : target_files) {
-            std::string object_path;
-            if (!get_batch_object_path(source, temp_dir, object_path, error)) {
-                fprintf(stderr,
-                    "error: multi-source executable object collection failed "
-                    "for output '%s' and source '%s': %s\n",
-                    output_path, source.c_str(), error.c_str());
-                if (save_temps) {
-                    fprintf(stderr, "qcc: temporary files saved in '%s'\n",
-                        temp_dir.c_str());
-                } else {
-                    cleanup_qcc_temp_dir(temp_dir);
-                }
-                return 1;
-            }
+        for (size_t i = 0; i < object_paths.size(); ++i) {
+            const std::string& object_path = object_paths[i];
             if (!is_file(object_path)) {
                 fprintf(stderr,
                     "error: multi-source executable object collection failed "
                     "for output '%s': expected temporary object '%s' for "
                     "source '%s' was not generated\n",
-                    output_path, object_path.c_str(), source.c_str());
+                    output_path, object_path.c_str(), target_files[i].c_str());
                 if (save_temps) {
                     fprintf(stderr, "qcc: temporary files saved in '%s'\n",
                         temp_dir.c_str());
@@ -10754,7 +10805,6 @@ int main(int argc, char** argv) {
                 }
                 return 1;
             }
-            object_paths.push_back(std::move(object_path));
         }
 
         std::string glue_path = join_path(temp_dir, "qcc-main.cpp");
@@ -11436,7 +11486,10 @@ int main(int argc, char** argv) {
             manifest.output = batch_script_aggregate_output;
             manifest.index_json = write_index_json_path
                 ? write_index_json_path : "";
-            manifest.depfile = depfile_path ? depfile_path : "";
+            // the manifest describes the standalone script aggregate compile of the build, which adopts the fused
+            // output when the manifest is current: that compile has no depfile, so the manifest names none (the
+            // batch's depfile describes the whole group, and its inputs and options are not the aggregate's) and
+            // records the inputs that the standalone compile records (qore#8175)
             manifest.aggregate_symbol = batch_script_aggregate_symbol;
             manifest.inputs = batch_sources;
             manifest.extra_inputs = batch_script_aggregate_manifest_inputs;

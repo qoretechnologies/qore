@@ -16,7 +16,7 @@
           "message": "Ключ API Kit, що використовується для автентифікації через заголовок `X-Kit-Api-Key`.\n\n**Щоб отримати свій ключ API:**\n1. Увійдіть до свого облікового запису Kit\n2. Перейдіть до **Налаштувань** > **Розробник**\n3. Створіть новий ключ API версії 4\n\nЛіміт швидкості: 120 запитів за 60 секунд із автентифікацією за ключем API"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

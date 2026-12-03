@@ -16,7 +16,7 @@
           "message": "El modelo de chat de Ollama utilizado por los clientes de LLM cuando se selecciona esta conexión para chat.\n\nLos modelos de chat forman una familia separada de los modelos de incorporación y no son intercambiables.\n\nOllama sirve los modelos que se hayan descargado en el host objetivo, por lo que esta opción no tiene un valor predeterminado; configúrelo con un modelo que el host proporcione"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Modelo de chat"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Token Bearer opcional. Las implementaciones locales de Ollama no requieren autenticación; úselo solo para despliegues hospedados en Ollama Cloud o mediante proxy inverso."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

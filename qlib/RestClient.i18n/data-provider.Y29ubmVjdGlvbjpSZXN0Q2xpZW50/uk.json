@@ -92,7 +92,7 @@
           "message": "Встановлює HTTP-метод для користувацьких дій оновлення токена"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.Y3VzdG9tX3Rva2VuX21ldGhvZA.display_name": {
-          "source": "Custom Token Refresh Method",
+          "source": "Custom token refresh method",
           "message": "Користувацький метод оновлення токена"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.Y3VzdG9tX3Rva2VuX21ldGhvZA.short_desc": {
@@ -108,7 +108,7 @@
           "message": "Встановлює метод автентифікації для користувацьких дій оновлення токена"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.Y3VzdG9tX3Rva2VuX2F1dGg.display_name": {
-          "source": "Custom Token Refresh Auth Method",
+          "source": "Custom token refresh auth method",
           "message": "Користувацький метод автентифікації оновлення токена"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.Y3VzdG9tX3Rva2VuX2F1dGg.short_desc": {
@@ -128,7 +128,7 @@
           "message": "Вказує розташування нового токена у відповіді"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.Y3VzdG9tX3Rva2VuX2xvY2F0aW9u.display_name": {
-          "source": "Custom Token Refresh Location",
+          "source": "Custom token refresh location",
           "message": "Розташування оновлення користувацького токена"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.Y3VzdG9tX3Rva2VuX2xvY2F0aW9u.short_desc": {
@@ -140,7 +140,7 @@
           "message": "Встановлює шлях URI для запиту користувацьких дій оновлення токена"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.Y3VzdG9tX3Rva2VuX3BhdGg.display_name": {
-          "source": "Custom Token Refresh URI Path",
+          "source": "Custom token refresh URI path",
           "message": "Шлях URI оновлення користувацького токена"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.Y3VzdG9tX3Rva2VuX3BhdGg.short_desc": {
@@ -152,7 +152,7 @@
           "message": "Якщо встановлено, несеріалізовані відповіді повертатимуться як є; це корисно під час виконання REST-подібних запитів, які повертають HTML або файлові дані"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.YWxsb3dfYW55X3Jlc3BvbnNl.display_name": {
-          "source": "Allow Any Response?",
+          "source": "Allow any response?",
           "message": "Дозволити будь-яку відповідь?"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.YWxsb3dfYW55X3Jlc3BvbnNl.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Встановлює спосіб серіалізації даних у запитах"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "Серіалізація даних"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.ZGF0YQ.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Встановлює необов’язковий хеш заголовків, які надсилаються з кожним запитом, ці заголовки також можна перезаписати у викликах методів запиту"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.aGVhZGVycw.display_name": {
-          "source": "HTTP Headers",
+          "source": "HTTP headers",
           "message": "Заголовки HTTP"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.aGVhZGVycw.short_desc": {
@@ -220,7 +220,7 @@
           "message": "Чи слід автоматично оновлювати токени OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2F1dG9fcmVmcmVzaA.display_name": {
-          "source": "OAuth2 Auto Refresh",
+          "source": "OAuth2 auto refresh",
           "message": "Автооновлення OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2F1dG9fcmVmcmVzaA.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Необов'язкові аргументи для запитів автентифікації для типу надання доступу `authorization_code`; ігнорується, якщо встановлено параметр `token`. Зверніть увагу, що тип надання доступу `authorization_code` вимагає зовнішньої авторизації користувача для отримання токена доступу. Надавайте незакодовані ключі та значення; під час створення URL-адреси згоди ключі та значення, зокрема списки дозволів, кодуються для URL рівно один раз"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2F1dGhfYXJncw.display_name": {
-          "source": "OAuth2 Authorization Args",
+          "source": "OAuth2 authorization args",
           "message": "Аргументи авторизації OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2F1dGhfYXJncw.short_desc": {
@@ -244,7 +244,7 @@
           "message": "URL-адреса авторизації OAuth2 для типу надання доступу `authorization_code`; ігнорується, якщо встановлено параметр `token`. Зверніть увагу, що тип надання доступу `authorization_code` вимагає зовнішньої авторизації користувача для отримання токена доступу"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2F1dGhfdXJs.display_name": {
-          "source": "OAuth2 Auth URL",
+          "source": "OAuth2 auth URL",
           "message": "URL авторизації OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2F1dGhfdXJs.short_desc": {
@@ -256,7 +256,7 @@
           "message": "Альтернативна URL-адреса токена, яка використовуватиметься для обгортання виклику отримання токена; якщо її встановлено, вона має пріоритет над `oauth2_token_url`"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2FsdF90b2tlbl91cmw.display_name": {
-          "source": "OAuth2 Alternate Token URL",
+          "source": "OAuth2 alternate token URL",
           "message": "Альтернативна URL-адреса токена OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2FsdF90b2tlbl91cmw.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Substitute URL for token requests to alternate server"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2FsdF91cmxfc3Vic3Q.display_name": {
-          "source": "OAuth2 Alternate URL Substitution Info",
+          "source": "OAuth2 alternate URL substitution info",
           "message": "Інформація підстановки альтернативної URL-адреси OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2FsdF91cmxfc3Vic3Q.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Це підказка зовнішнім програмам, які обробляють запити OAuth2, щодо зовнішньої конфігурації для конфігурації OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2FwcA.display_name": {
-          "source": "OAuth2 Application",
+          "source": "OAuth2 application",
           "message": "Програма OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2FwcA.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Ідентифікатор клієнта OAuth2; ігнорується під час входу, якщо встановлено параметр `token` (але може використовуватися під час оновлення токенів)"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2NsaWVudF9pZA.display_name": {
-          "source": "OAuth2 Client ID",
+          "source": "OAuth2 client ID",
           "message": "Ідентифікатор клієнта OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2NsaWVudF9pZA.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Встановлює секретний ключ клієнта OAuth2; ігнорується під час входу, якщо встановлено параметр `token` (але може використовуватися під час оновлення токенів)"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2NsaWVudF9zZWNyZXQ.display_name": {
-          "source": "OAuth2 Client Secret",
+          "source": "OAuth2 client secret",
           "message": "Секретний ключ клієнта OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2NsaWVudF9zZWNyZXQ.short_desc": {
@@ -336,7 +336,7 @@
           "message": "Тип надання доступу OAuth2; ігнорується для входів, якщо встановлено параметр `token`"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2dyYW50X3R5cGU.display_name": {
-          "source": "OAuth2 Grant Type",
+          "source": "OAuth2 grant type",
           "message": "Тип надання доступу OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2dyYW50X3R5cGU.short_desc": {
@@ -372,7 +372,7 @@
           "message": "Згідно зі специфікацією OAuth2 (RFC 6749), параметр state має повертатися сервером авторизації. Деякі провайдери (як-от Trello) не передають параметр state наскрізно. Встановіть значення False, щоб вбудувати state у redirect_uri як обхідний шлях для несумісних провайдерів. За замовчуванням: True (поведінка відповідно до специфікації)."
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3JlZGlyZWN0X3Bhc3N0aHJvdWdoX3N0YXRl.display_name": {
-          "source": "OAuth2 Redirect Passthrough State?",
+          "source": "OAuth2 redirect passthrough state?",
           "message": "Наскрізна передача state перенаправлення OAuth2?"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3JlZGlyZWN0X3Bhc3N0aHJvdWdoX3N0YXRl.short_desc": {
@@ -384,7 +384,7 @@
           "message": "URL-адреса перенаправлення OAuth2 для типу надання доступу `authorization_code`; ігнорується, якщо встановлено параметр `token`. Зверніть увагу, що тип надання доступу `authorization_code` вимагає зовнішньої авторизації користувача для отримання токена доступу; спеціальне значення `auto` (за замовчуванням) призначене для інтерпретації серверами, які реалізують обробку клієнтів коду авторизації OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3JlZGlyZWN0X3VybA.display_name": {
-          "source": "OAuth2 Redirect URL",
+          "source": "OAuth2 redirect URL",
           "message": "URL-адреса перенаправлення OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3JlZGlyZWN0X3VybA.short_desc": {
@@ -396,7 +396,7 @@
           "message": "Встановлює токен оновлення OAuth2, якщо є (доповнює параметр `token`)"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3JlZnJlc2hfdG9rZW4.display_name": {
-          "source": "OAuth2 Refresh Token",
+          "source": "OAuth2 refresh token",
           "message": "Токен оновлення OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3JlZnJlc2hfdG9rZW4.short_desc": {
@@ -408,7 +408,7 @@
           "message": "Символ-розділювач для областей видимості OAuth2 в аргументах URI"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Njb3BlX3NlcGFyYXRvcl9jaGFy.display_name": {
-          "source": "OAuth2 Scope Separator",
+          "source": "OAuth2 scope separator",
           "message": "Розділювач областей видимості OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Njb3BlX3NlcGFyYXRvcl9jaGFy.short_desc": {
@@ -420,7 +420,7 @@
           "message": "Список рядків областей видимості OAuth2 для запиту; ігнорується, якщо встановлено параметр `token`"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Njb3Blcw.display_name": {
-          "source": "OAuth2 Scopes",
+          "source": "OAuth2 scopes",
           "message": "Області видимості OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Njb3Blcw.short_desc": {
@@ -432,7 +432,7 @@
           "message": "Use client secret only for token requests"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX2F1dGhfc2VjcmV0X29ubHk.display_name": {
-          "source": "OAuth2 Token Auth Client Secret Only?",
+          "source": "OAuth2 token auth client secret only?",
           "message": "Автентифікація токена OAuth2 лише з секретом клієнта?"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX2F1dGhfc2VjcmV0X29ubHk.short_desc": {
@@ -444,7 +444,7 @@
           "message": "Необов'язкові додаткові аргументи для запитів на оновлення токена; якщо цей параметр встановлено разом із `oauth2_alt_token_url`, то значення `oauth2_token_url` також буде додано до цього під час виконання запиту до `oauth2_alt_token_url`"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX2FyZ3M.display_name": {
-          "source": "OAuth2 Token Refresh Args",
+          "source": "OAuth2 token refresh args",
           "message": "Аргументи оновлення токена OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX2FyZ3M.short_desc": {
@@ -456,7 +456,7 @@
           "message": "Дата закінчення терміну дії токена"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX2V4cGlyeQ.display_name": {
-          "source": "OAuth2 Token Expiry Date",
+          "source": "OAuth2 token expiry date",
           "message": "Дата закінчення терміну дії токена OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX2V4cGlyeQ.short_desc": {
@@ -468,7 +468,7 @@
           "message": "Очікувана кількість хвилин, протягом яких токен залишатиметься дійсним до необхідності його оновлення. Цей параметр використовується, лише якщо з'єднання має токен оновлення, а сервер не вказує час життя токена у відповідях"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX2V4cGlyeV9oaW50.display_name": {
-          "source": "OAuth2 Token Lifetime Hint in Minutes",
+          "source": "OAuth2 token lifetime hint in minutes",
           "message": "Підказка щодо часу життя токена OAuth2 у хвилинах"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX2V4cGlyeV9oaW50.short_desc": {
@@ -480,7 +480,7 @@
           "message": "URL-адреса токена для потоків OAuth2; ігнорується для входів, якщо встановлено параметр `token`"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX3VybA.display_name": {
-          "source": "OAuth2 Token URL",
+          "source": "OAuth2 token URL",
           "message": "URL токена OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX3VybA.short_desc": {
@@ -492,7 +492,7 @@
           "message": "Використовувати базову автентифікацію з ідентифікатором та секретом клієнта під час виконання запитів на отримання токена"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.display_name": {
-          "source": "OAuth2 Token Use Basic Auth?",
+          "source": "OAuth2 token use Basic auth?",
           "message": "Використовувати базову автентифікацію для токена OAuth2?"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.short_desc": {
@@ -504,7 +504,7 @@
           "message": "Встановлює розташування схеми OpenApi 3 для перевірки повідомлень; обробляється з `FileLocationHandler::getTextFileFromLocation()` (наприклад: `file:///path/to/swagger-schema.json`); конфліктує з `swagger` та `validator`"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b3BlbmFwaTM.display_name": {
-          "source": "OpenApi 3 Schema",
+          "source": "OpenAPI 3 schema",
           "message": "Схема OpenApi 3"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b3BlbmFwaTM.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Встановлює алгоритм стиснення для відправки повідомлень"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.c2VuZF9lbmNvZGluZw.display_name": {
-          "source": "Send Compression",
+          "source": "Send compression",
           "message": "Стиснення під час надсилання"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.c2VuZF9lbmNvZGluZw.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Встановлює розташування схеми Swagger для перевірки повідомлень; обробляється з `FileLocationHandler::getTextFileFromLocation()` (наприклад: `file:///path/to/swagger-schema.json`); конфліктує з `openapi3` та `validator`"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.c3dhZ2dlcg.display_name": {
-          "source": "Swagger Schema",
+          "source": "Swagger schema",
           "message": "Схема Swagger"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.c3dhZ2dlcg.short_desc": {
@@ -556,7 +556,7 @@
           "message": "У разі використання валідатора REST можна перекрити базовий шлях у схемі цим параметром (діє для будь-якого валідатора REST; не тільки для валідаторів Swagger)"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.c3dhZ2dlcl9iYXNlX3BhdGg.display_name": {
-          "source": "Override Schema Base Path",
+          "source": "Override schema base path",
           "message": "Перекрити базовий шлях схеми"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.c3dhZ2dlcl9iYXNlX3BhdGg.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Спробуйте проаналізувати недійсні схеми Swagger; ця опція не рекомендується; вона не проаналізує всі погані схеми Swagger; схеми слід виправляти замість встановлення цієї опції"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.c3dhZ2dlcl9sYXhfcGFyc2luZw.display_name": {
-          "source": "Swagger Lax Parsing",
+          "source": "Swagger lax parsing",
           "message": "Гнучкий аналіз Swagger"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.c3dhZ2dlcl9sYXhfcGFyc2luZw.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Тіло повідомлення для надсилання під час виконання розширеної операції ping; ігнорується, якщо один із параметрів `ping_method` або `ping_path` не встановлено, або якщо `ping_method` має значення `GET`"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cGluZ19ib2R5.display_name": {
-          "source": "Ping Body",
+          "source": "Ping body",
           "message": "Тіло Ping"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cGluZ19ib2R5.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Будь-які HTTP-заголовки для надсилання під час виконання розширеної операції ping; ігнорується, якщо один із параметрів `ping_method` або `ping_path` не встановлено"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cGluZ19oZWFkZXJz.display_name": {
-          "source": "Ping Headers",
+          "source": "Ping headers",
           "message": "Заголовки Ping"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cGluZ19oZWFkZXJz.short_desc": {
@@ -616,7 +616,7 @@
           "message": "HTTP-метод для використання під час розширеного ping; цей параметр та `ping_path` мають бути встановлені для виконання HTTP-запиту в рамках операції ping через опитування сокета; має бути дійсним ім'ям HTTP-методу"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cGluZ19tZXRob2Q.display_name": {
-          "source": "Ping Method",
+          "source": "Ping method",
           "message": "Метод Ping"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cGluZ19tZXRob2Q.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Шлях URI для використання під час розширеного ping; цей параметр та `ping_method` мають бути встановлені для виконання HTTP-запиту в рамках операції ping через опитування сокета. Якщо значення цього параметра починається із символу `/`, воно замінює будь-який шлях підключення для клієнта REST, інакше значення додається до шляху підключення для клієнта REST."
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cGluZ19wYXRo.display_name": {
-          "source": "Ping Path",
+          "source": "Ping path",
           "message": "Шлях Ping"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cGluZ19wYXRo.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Хеш для перевірки всіх десеріалізованих тіл від сервера на наявність помилок автентифікації"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cmVzdF9ib2R5X2F1dGhfZXJyb3JfY2hlY2s.display_name": {
-          "source": "REST Body Auth Error Check",
+          "source": "REST body auth error check",
           "message": "Перевірка помилок автентифікації в тілі REST"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cmVzdF9ib2R5X2F1dGhfZXJyb3JfY2hlY2s.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Будь-який токен авторизації для використання підключення; передаватиметься як `Authorization: Bearer ...` (за умови, що `token_type` має значення `Bearer`) у заголовках запиту; цей параметр не можна використовувати разом із параметрами імені користувача та пароля або інформацією про автентифікацію в URL-адресі; якщо цей параметр встановлено, більшість параметрів OAuth2 для входу ігнорується"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Токен авторизації"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Ім'я HTTP-заголовка, де `token` надсилатиметься як ключ API; цей параметр несумісний із параметрами OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.dG9rZW5fYXBpX2tleV9oZWFkZXI.display_name": {
-          "source": "API Key Header",
+          "source": "API key header",
           "message": "Заголовок ключа API"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.dG9rZW5fYXBpX2tleV9oZWFkZXI.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Тип `token` для використання в заголовку `Authorization`; ігнорується, якщо параметр `token` не встановлено"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.dG9rZW5fdHlwZQ.display_name": {
-          "source": "Authorization Token Type",
+          "source": "Authorization token type",
           "message": "Тип токена авторизації"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.dG9rZW5fdHlwZQ.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Встановлює об'єкт `AbstractRestSchemaValidator` для валідації REST-повідомлень; конфліктує з `openapi3` та `swagger`"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.dmFsaWRhdG9y.display_name": {
-          "source": "Schema Validator",
+          "source": "Schema validator",
           "message": "Валідатор схем"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.dmFsaWRhdG9y.short_desc": {

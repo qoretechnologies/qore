@@ -16,7 +16,7 @@
           "message": "Přístupový token API Bitly používaný pro ověření pomocí nosného tokenu.\n\n**Jak získat svůj přístupový token:**\n1. Přihlaste se do svého účtu Bitly\n2. Přejděte na **Nastavení** > **Nastavení pro vývojáře** > **API**\n3. Vytvořte nový přístupový token\n\nOmezení rychlosti: 5 paralelních připojení, hodinové a měsíční limity závislé na plánu"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Access Token",
+          "source": "API access token",
           "message": "Přístupový token API"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

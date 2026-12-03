@@ -34,6 +34,10 @@
 #ifndef _QORE_QORERWLOCK_H
 #define _QORE_QORERWLOCK_H
 
+#include <cassert>
+
+#include <qore/common.h>
+
 class qore_var_rwlock_priv;
 
 //! provides a read-write lock that always prefers readers

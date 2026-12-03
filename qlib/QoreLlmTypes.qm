@@ -22,7 +22,7 @@
     DEALINGS IN THE SOFTWARE.
 */
 
-%requires qore >= 2.0
+%requires qore >= 3.0
 %modern
 %allow-weak-references
 
@@ -2145,10 +2145,11 @@ public class LlmAsyncExecutor {
 
 #! A simple @ref LlmAsyncExecutor with a fixed number of worker threads
 /** The tasks run in the order they are handed over, each in the first free worker.  The workers are threads of the
-    code that creates the executor, which count against the thread limit of its sandbox; each task also runs with the
-    sandbox of the code that hands it over (see @ref Qore::SandboxManager::bindCall() "SandboxManager::bindCall()"),
-    so that a task handed over by sandboxed code keeps that sandbox's restrictions.  An exception raised by a task is
-    ignored, so that it cannot stop a worker; the tasks of an asynchronous operation handle their own errors.
+    code that creates the executor and count against the thread limit of its sandbox. Each task runs in the
+    @ref Qore::CallContext "call context" captured by @ref execute(). Its callbacks keep the submitting call's
+    restrictions and sandbox, and timers it creates belong to the submitting application. An exception raised by a
+    task is ignored so the worker can take the next task. The tasks of an asynchronous operation handle their own
+    errors.
 
     @par Example
     @code{.py}
@@ -2197,7 +2198,7 @@ public class LlmThreadPoolExecutor inherits LlmAsyncExecutor {
         @throw LLM-ASYNC-EXECUTOR-ERROR the executor has been shut down
     */
     execute(code<nothing()> task) {
-        state.push(task);
+        state.push(get_call_context(), task);
     }
 
     #! Returns the number of worker threads
@@ -3332,14 +3333,12 @@ class LlmThreadPoolState {
         }
     }
 
-    push(code<nothing()> task) {
+    push(CallContext ctx, code<nothing()> task) {
         AutoLock al(m);
         if (stopped) {
             throw "LLM-ASYNC-EXECUTOR-ERROR", "the executor has been shut down";
         }
-        # the task runs with the sandbox of the code that hands it over, besides that of the worker, which is the
-        # sandbox of the code that created the executor (qore#7497)
-        tasks.push(SandboxManager::bindCall(task));
+        tasks.push({"ctx": ctx, "task": task});
     }
 
     int getThreadCount() {
@@ -3382,12 +3381,12 @@ class LlmThreadPoolState {
             state.running.dec();
         }
         while (True) {
-            auto task = state.tasks.get();
-            if (!exists task) {
+            *hash<auto> work = state.tasks.get();
+            if (!exists work) {
                 break;
             }
             try {
-                task();
+                with_call_context(work.ctx, work.task);
             } catch (hash<ExceptionInfo> ex) {
                 # a task handles its own errors; one that does not cannot stop the worker
             }

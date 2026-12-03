@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - QUIC connections over UDP sockets, closed without notice and made again on the same port
 
 /*  RestClientH3ServerRestart.qtest Copyright 2026 Qore Technologies, s.r.o.
 

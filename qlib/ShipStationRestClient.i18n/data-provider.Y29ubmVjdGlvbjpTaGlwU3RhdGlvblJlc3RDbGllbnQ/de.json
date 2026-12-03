@@ -24,7 +24,7 @@
           "message": "Der ShipStation **V1**-API-Schlüssel, der als Benutzername für HTTP Basic Auth verwendet wird.\n\n**So erhalten Sie Ihre V1-API-Zugangsdaten:**\n1. Melden Sie sich bei ShipStation unter https://app.shipstation.com an\n2. Klicken Sie auf das Zahnrad-Symbol (Einstellungen) in der rechten oberen Ecke\n3. Gehen Sie zu **Konto > API-Einstellungen**\n4. Klicken Sie auf „API-Schlüssel generieren“, falls Sie noch keine besitzen\n5. Kopieren Sie Ihren API-Schlüssel\n\n**Wichtig:** Dies muss ein V1-API-Schlüssel sein (Teil eines API-Schlüssel + API-Geheimnis-Paares). ShipStation V2-API-Schlüssel (einzelner Token) sind mit dieser Integration nicht kompatibel. V1-API-Schlüssel sind auf ShipStation Gold, Scale oder höheren Abonnements verfügbar."
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Das ShipStation **V1**-API-Geheimnis, das als Passwort für HTTP Basic Auth verwendet wird.\n\n**So erhalten Sie Ihre V1-API-Zugangsdaten:**\n1. Melden Sie sich bei ShipStation unter https://app.shipstation.com an\n2. Klicken Sie auf das Zahnrad-Symbol (Einstellungen) in der rechten oberen Ecke\n3. Gehen Sie zu **Konto > API-Einstellungen**\n4. Ihr API-Geheimnis wird neben Ihrem API-Schlüssel angezeigt\n\n**Hinweis:** Das API-Geheimnis wird nur einmal angezeigt, wenn es generiert wird. Falls Sie es verlieren, müssen Sie neue Zugangsdaten generieren."
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX3NlY3JldA.display_name": {
-          "source": "API Secret",
+          "source": "API secret",
           "message": "API-Geheimnis"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX3NlY3JldA.short_desc": {

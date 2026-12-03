@@ -80,7 +80,7 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
             },
             "options": {
                 "readonly": <ConnectionOptionInfo>{
-                    "display_name": "Read-Only",
+                    "display_name": "Read-only",
                     "short_desc": "Makes the connection and its data providers read-only",
                     "type": "bool",
                     "desc": "Does not mark the connection as down if the filesystem location is read only, and makes "

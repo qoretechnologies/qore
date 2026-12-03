@@ -16,7 +16,7 @@
           "message": "Úsek verze rozhraní API kompatibilního s OpenAI používaný pro směrování `/v1/*`. Ve výchozím stavu je `v1`; SGLang momentálně poskytuje pouze `v1`, ale tato volba umožňuje kompatibilitu s budoucností."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "OpenAI-Compatible API Version",
+          "source": "OpenAI-compatible API version",
           "message": "Verze rozhraní API kompatibilního s OpenAI"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Volitelný klíč API pro nasazení SGLang, která vyžadují ověření; odesílán jako hlavička `Authorization: Bearer`. Místní nasazení pro inferenci obvykle klíč nepotřebují."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Název modelu poskytovaného cílovou instancí SGLang; SGLang poskytuje právě jeden model na server, takže je zde připojen. Používá se kódem klienta (např. přes `getModel()`) k vyplnění pole `model` v těle požadavků kompatibilních s OpenAI."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.bW9kZWw.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "Název modelu"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.bW9kZWw.short_desc": {

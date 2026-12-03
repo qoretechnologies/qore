@@ -16,7 +16,7 @@
           "message": "Délai d'attente de connexion en millisecondes (par défaut : 30 secondes)"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Délai d'expiration de connexion"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Encodage des caractères utilisé pour décoder et encoder les charges utiles HL7"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Payload Encoding",
+          "source": "Payload encoding",
           "message": "Encodage des charges utiles"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.ZW5jb2Rpbmc.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Rejette les trames MLLP entrantes dont la taille dépasse ce nombre d'octets"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.bWF4X2ZyYW1lX3NpemU.display_name": {
-          "source": "Maximum Frame Size",
+          "source": "Maximum frame size",
           "message": "Taille maximale de trame"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.bWF4X2ZyYW1lX3NpemU.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Le délai d'attente de lecture/écriture du socket en millisecondes (par défaut : 30 secondes)"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.dGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "Délai d'expiration d'E/S"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.dGltZW91dA.short_desc": {

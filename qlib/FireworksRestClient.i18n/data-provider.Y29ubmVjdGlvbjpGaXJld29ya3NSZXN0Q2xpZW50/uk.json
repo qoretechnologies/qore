@@ -16,7 +16,7 @@
           "message": "Модель чату Fireworks, яка використовується клієнтами LLM, коли це з’єднання вибрано для чату.\n\nМоделі чату — це окрема родина від моделей векторизації і не можуть використовуватися взаємозамінно.\n\nПриклади значень: `accounts/fireworks/models/gpt-oss-120b` (за замовчуванням)"
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Модель чату"
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -32,7 +32,7 @@
           "message": "Версія API, яку потрібно використовувати."
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Ключ API Fireworks AI, що використовується для автентифікації через Bearer.\n\nОтримайте свій ключ API на [панелі керування Fireworks](https://fireworks.ai/account/api-keys)."
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

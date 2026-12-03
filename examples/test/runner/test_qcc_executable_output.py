@@ -196,7 +196,7 @@ ALLOWED = {
         "reads only the result lines of the output (a regex filter of its lines) and the exit status",
     ("examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary.qc", '(plain_exit ? " --plain-exit" : "")'):
         "runHeldCompileFixture(): finds and a multiline regex match of lines of the output, and the exit status",
-    ("examples/test/qore/threads/frame-check-stack.qtest",
+    ("examples/test/qore/threads/FrameCheckStack.qc",
         'backquote((map quote($1), args).join(" ") + " 2>&1", \\status)'):
         "compiles the C++ fixture with the C++ compiler (the command in args): its exit status only",
     ("examples/test/ir/AOTCrossModuleFastCall.qtest", '" QORE_AOT_TRACE_LINK_RELOCS=1") + " 2>&1")'):

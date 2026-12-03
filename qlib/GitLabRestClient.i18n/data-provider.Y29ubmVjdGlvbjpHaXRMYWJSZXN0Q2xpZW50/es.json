@@ -16,7 +16,7 @@
           "message": "La URL base de la instalación de GitLab contra la que funciona esta conexión, por ejemplo `https://gitlab.com` o `https://gitlab.example.com`.\n\nEsta es la opción definitoria de la conexión: la URL objetivo y ambos puntos finales de OAuth2 se derivan de ella, y una URL almacenada que no coincida con esta se ignora en lugar de permitirse que determine a dónde van las solicitudes.\n\nUn host sin prefijo recibe `https`."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.display_name": {
-          "source": "GitLab Hostname",
+          "source": "GitLab hostname",
           "message": "Nombre de host de GitLab"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Un token de acceso de GitLab, enviado como token portador.\n\n**Para obtener uno:**\n1. Inicie sesión en la instancia de GitLab a la que apunta esta conexión\n2. Vaya a **Configuración del usuario > Tokens de acceso** (o a **Configuración > Tokens de acceso** de un proyecto o grupo)\n3. Cree un token con el ámbito `api`, o `read_api` para uso de solo lectura\n\nDeje este campo vacío para usar el flujo OAuth2 en su lugar."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "Token de acceso"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

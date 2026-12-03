@@ -16,7 +16,7 @@
           "message": "選擇性 Bearer 權杖。本地 Chroma 伺服器不需要驗證；僅在主機式 Chroma Cloud 或反向代理部署時提供。"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

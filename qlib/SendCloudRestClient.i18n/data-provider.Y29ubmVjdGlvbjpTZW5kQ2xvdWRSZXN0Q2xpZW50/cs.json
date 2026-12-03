@@ -24,7 +24,7 @@
           "message": "Tajný **API klíč SendCloud** používaný jako heslo pro ověření HTTP Basic Auth.\n\n**Jak získat přihlašovací údaje:**\n1. Přihlaste se do [Sendcloud Panelu](https://panel.sendcloud.sc)\n2. Přejděte na **Nastavení > Integrace**\n3. Klikněte na **+ Přidat integraci** a vyberte **Sendcloud API**\n4. Po vytvoření integrace zkopírujte **veřejný klíč** a **tajný klíč**, které se zobrazí na stránce s podrobnostmi integrace\n\nTuto hodnotu uložte bezpečně; je viditelná pouze na stránce s podrobnostmi integrace."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.c2VjcmV0X2tleQ.display_name": {
-          "source": "Secret Key",
+          "source": "Secret key",
           "message": "Tajný klíč"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.c2VjcmV0X2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Veřejný **API klíč SendCloud** používaný jako uživatelské jméno pro ověření HTTP Basic Auth.\n\n**Jak získat přihlašovací údaje:**\n1. Přihlaste se do [Sendcloud Panelu](https://panel.sendcloud.sc)\n2. Přejděte na **Nastavení > Integrace**\n3. Klikněte na **+ Přidat integraci** a vyberte **Sendcloud API**\n4. Po vytvoření integrace zkopírujte **veřejný klíč** a **tajný klíč**, které se zobrazí na stránce s podrobnostmi integrace\n\nOba klíče, veřejný i tajný, jsou vyžadovány pro ověření každého požadavku."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.cHVibGljX2tleQ.display_name": {
-          "source": "Public Key",
+          "source": "Public key",
           "message": "Veřejný klíč"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.cHVibGljX2tleQ.short_desc": {
@@ -56,7 +56,7 @@
           "message": "Verze SendCloud API použitá v základním URL.\n\n- `v2` — **stabilní**; tato verze je jediná, která je v tomto integrálu aktuálně zapojena.\n- `v3` — vyhrazena pro budoucí aktualizaci a **zatím není implementována**; její výběr způsobí selhání požadavků s chybou `SENDCLOUD-UNSUPPORTED-VERSION`."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.dmVyc2lvbg.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.dmVyc2lvbg.short_desc": {

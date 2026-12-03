@@ -221,7 +221,7 @@ public class SystemeIoRestConnection inherits RestClient::RestConnection {
             "required_options": "apikey",
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Systeme.io API key for authentication",
                     "type": "string",
                     "desc": "The Systeme.io API key used for authentication via the "

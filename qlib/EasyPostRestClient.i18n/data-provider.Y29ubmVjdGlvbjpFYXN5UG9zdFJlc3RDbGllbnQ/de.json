@@ -24,7 +24,7 @@
           "message": "Ihr EasyPost-API-Schlüssel. Test-Schlüssel haben das Präfix `EZTK...` und liefern nur simuliertes Etikett-/Tracker-Daten; Produktions-Schlüssel haben das Präfix `EZAK...` und belasten das Konto für echte Sendungen. Holen Sie sich einen Schlüssel unter https://www.easypost.com/account/api-keys."
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

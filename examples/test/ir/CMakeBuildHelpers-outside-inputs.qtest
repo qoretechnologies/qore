@@ -1,0 +1,201 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the times of the files of a CMake build moved back with the system touch command after a build
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestFileTime.qm
+%requires ./CMakeBuildHelpersTestBase.qm
+
+%exec-class CMakeOutsideInputsTest
+
+#! The files outside a case that its builds read, which the builds of a case that move its files back must not find
+#! newer than the case (qore#8152)
+/** With a build tool that compares whole seconds, runBuild() moves the files of a case back after each build, so the
+    case falls behind the files outside it that its builds read; one that is newer than the case would make the next
+    build run what depends on it (a configuration of the build tree in the environment of the build, a rule), so
+    runBuild() fails the case instead.  This test moves the files back with every build tool (it gives a reason for
+    every one), so that the check runs wherever it runs.
+*/
+class CMakeOutsideInputsTest inherits CMakeBuildHelpersTestBase::CMakeBuildTest {
+    constructor() : CMakeBuildTest("CMakeOutsideInputsTest", "1.0", \ARGV) {
+        addTestCase("the files outside a case that its build trees name as inputs", \testOutsideBuildInputs());
+        addTestCase("old files outside a case pass the builds that move its files back", \testOldOutsideInputs());
+        addTestCase("a newer input of the configuration outside a case fails the build",
+            \testNewerOutsideInput(), "outside.cmake");
+        addTestCase("a newer input of a rule outside a case fails the build", \testNewerOutsideInput(), "input.txt");
+        addTestCase("a deleted input of the configuration outside a case fails the build",
+            \testDeletedOutsideInput(), "outside.cmake");
+        addTestCase("a deleted input of a rule outside a case fails the build", \testDeletedOutsideInput(),
+            "input.txt");
+        addTestCase("outside inputs whose paths hold a parenthesis, a hash sign, a space and an equals sign",
+            \testSpecialOutsidePaths(), "a) b#c=d");
+        addTestCase("outside inputs whose paths hold the makefile escape of an equals sign and an equals sign",
+            \testSpecialOutsidePaths(), "e$(EQUALS)f=g");
+        set_return_value(main());
+    }
+
+    #! Moves the files of every case back after each build, whatever the build tool
+    private *string subSecondChangeProblem(*string generator, *string make_program) {
+        return "the test moves the files of its cases back with every build tool";
+    }
+
+    #! The project of a case in \a root, which includes \c outside.cmake and copies \c input.txt from \a outside_dir
+    /** The files outside the case are dated an hour back, before every file of the case.  The rule copies the input
+        with a script of the case, so that its command does not name the path outside the case: CMake writes a
+        literal \c $(EQUALS) of a command argument unescaped, which make expands to \c = and which Ninja rejects (CMake
+        3.31 and 4.5), but escapes it in the prerequisites of the rule
+
+        @return the build directory, configured
+    */
+    private string configureCase(string root, string outside_dir) {
+        string src_dir = root + "/src";
+        string build_dir = root + "/build";
+        mkdir(src_dir);
+        write(outside_dir + "/outside.cmake", "set(OUTSIDE_INPUT \"" + outside_dir + "/input.txt\")\n");
+        write(outside_dir + "/input.txt", "first\n");
+        TestFileTime::set_file_times(now_us() - 1h, (outside_dir + "/outside.cmake", outside_dir + "/input.txt"));
+        write(src_dir + "/copy-input.cmake", sprintf(
+"include(\"%s/outside.cmake\")
+file(READ \"${OUTSIDE_INPUT}\" content)
+file(WRITE \"${OUTPUT}\" \"${content}\")
+", outside_dir));
+        write(src_dir + "/CMakeLists.txt", sprintf(
+"cmake_minimum_required(VERSION 3.16)
+project(qore_outside_inputs NONE)
+include(\"%s/outside.cmake\")
+add_custom_command(OUTPUT \"${CMAKE_BINARY_DIR}/output.txt\"
+    COMMAND \"${CMAKE_COMMAND}\" \"-DOUTPUT=${CMAKE_BINARY_DIR}/output.txt\" -P \"${CMAKE_SOURCE_DIR}/copy-input.cmake\"
+    DEPENDS \"${OUTSIDE_INPUT}\" \"${CMAKE_SOURCE_DIR}/local.txt\" \"${CMAKE_SOURCE_DIR}/copy-input.cmake\"
+    VERBATIM)
+add_custom_target(outside-inputs ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\")
+", outside_dir));
+        write(src_dir + "/local.txt", "a file of the case\n");
+        string configure = run(sprintf("cmake -S %s -B %s", shellQuote(src_dir), shellQuote(build_dir)));
+        if (!is_file(build_dir + "/CMakeCache.txt")) {
+            throw "CONFIGURE-ERROR", sprintf("cannot configure the project of the case: %s", configure);
+        }
+        return build_dir;
+    }
+
+    #! The inputs of the configuration and of the rules outside the case are named, and no file of the case is
+    testOutsideBuildInputs() {
+        TmpDir tmp("qore-cmake-outside-inputs-", NOTHING, cmakeTmpBase());
+        TmpDir outside("qore-cmake-outside-files-", NOTHING, cmakeTmpBase());
+        string build_dir = configureCase(tmp.path, outside.path);
+        string build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq("first\n", read(build_dir + "/output.txt"), "the case builds: " + build);
+
+        list<string> inputs = outsideBuildInputs(tmp.path);
+        assertTrue(inputs.contains(outside.path + "/outside.cmake"),
+            "an input of the configuration outside the case is named: " + inputs.join(", "));
+        assertTrue(inputs.contains(outside.path + "/input.txt"),
+            "an input of a rule outside the case is named: " + inputs.join(", "));
+        list<string> in_case = map $1, inputs, $1.startsWith(tmp.path + "/")
+            || $1.startsWith(realpath(tmp.path) + "/");
+        assertEq((), in_case, "no file of the case is named");
+        list<string> not_files = map $1, inputs, !is_file($1);
+        assertEq((), not_files, "only files are named");
+        assertEq(sort(inputs), inputs, "the inputs are sorted");
+        # a project without a build tree has none
+        TmpDir empty("qore-cmake-outside-none-", NOTHING, cmakeTmpBase());
+        assertEq((), outsideBuildInputs(empty.path), "a directory without a build tree has no inputs");
+    }
+
+    #! Files outside the case older than it pass any number of builds that move the files of the case back
+    testOldOutsideInputs() {
+        TmpDir tmp("qore-cmake-outside-old-", NOTHING, cmakeTmpBase());
+        TmpDir outside("qore-cmake-outside-files-", NOTHING, cmakeTmpBase());
+        string build_dir = configureCase(tmp.path, outside.path);
+        for (int i = 1; i <= 5; ++i) {
+            runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        }
+        assertEq(5, timeShifts(tmp.path), "each build moved the files of the case back");
+        assertEq("first\n", read(build_dir + "/output.txt"));
+        # a change inside the case is seen
+        touchFile(tmp.path + "/src/local.txt");
+        write(build_dir + "/output.txt", "overwritten\n");
+        TestFileTime::set_file_times(fileTime(tmp.path + "/src/CMakeLists.txt"), build_dir + "/output.txt");
+        string build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq("first\n", read(build_dir + "/output.txt"), "a changed input inside the case reruns the rule: " + build);
+    }
+
+    #! A file outside the case that its builds read, changed after the case started, fails the next build that moves
+    #! the files of the case back, which names it
+    testNewerOutsideInput(string name) {
+        TmpDir tmp("qore-cmake-outside-newer-", NOTHING, cmakeTmpBase());
+        TmpDir outside("qore-cmake-outside-files-", NOTHING, cmakeTmpBase());
+        string build_dir = configureCase(tmp.path, outside.path);
+        string cmd = sprintf("cmake --build %s", shellQuote(build_dir));
+        runBuild(tmp.path, cmd);
+        runBuild(tmp.path, cmd);
+        # changed now, as a checkout of the Qore under test changes its CMake helpers while the test runs
+        string path = outside.path + "/" + name;
+        write(path, read(path) + "# changed\n");
+        assertThrows("SHIFT-FILE-TIMES-ERROR", "^" + quoteRegex(sprintf("%y, which the builds of the case read", path)),
+            \runBuild(), (tmp.path, cmd));
+    }
+
+    #! A file outside the case that its builds read, deleted after the case started, fails the next build that moves
+    #! the files of the case back, which names it
+    /** CMake takes a missing input of its configuration for a changed one and configures the build tree again, and
+        the build tool takes a missing input of a rule for a newer one (or stops without a rule to make it), so the
+        build would run steps for the deleted file rather than for the change of the case
+    */
+    testDeletedOutsideInput(string name) {
+        TmpDir tmp("qore-cmake-outside-deleted-", NOTHING, cmakeTmpBase());
+        TmpDir outside("qore-cmake-outside-files-", NOTHING, cmakeTmpBase());
+        string build_dir = configureCase(tmp.path, outside.path);
+        string cmd = sprintf("cmake --build %s", shellQuote(build_dir));
+        runBuild(tmp.path, cmd);
+        runBuild(tmp.path, cmd);
+        string path = outside.path + "/" + name;
+        assertTrue(outsideBuildInputs(tmp.path).contains(path), "the file is an outside input before it is deleted");
+        unlink(path);
+        assertFalse(is_file(path));
+        assertThrows("SHIFT-FILE-TIMES-ERROR", "^" + quoteRegex(sprintf("%y, which the builds of the case read, no "
+            "longer exists", path)), \runBuild(), (tmp.path, cmd));
+        # a file that its build trees name stays an input when it is gone
+        assertTrue(outsideBuildInputs(tmp.path).contains(path), "a deleted outside input is still named");
+    }
+
+    #! The inputs outside the case are read from the build trees whatever their paths hold
+    /** The directory \a name of the inputs holds a parenthesis (which ends the CMAKE_MAKEFILE_DEPENDS list of a
+        Makefile.cmake only on a line of its own), a hash sign (which a makefile escapes), a space (which a makefile and
+        build.ninja escape) and an equals sign (which a makefile writes as \c $(EQUALS)), or a literal \c $(EQUALS)
+        (which a makefile writes as \c $$(EQUALS), so its \c $$ must be decoded before \c $(EQUALS))
+    */
+    testSpecialOutsidePaths(string name) {
+        TmpDir tmp("qore-cmake-outside-special-", NOTHING, cmakeTmpBase());
+        TmpDir outside("qore-cmake-outside-files-", NOTHING, cmakeTmpBase());
+        string outside_dir = outside.path + "/" + name;
+        mkdir(outside_dir);
+        string build_dir = configureCase(tmp.path, outside_dir);
+        string cmd = sprintf("cmake --build %s", shellQuote(build_dir));
+        string build = runBuild(tmp.path, cmd);
+        assertEq("first\n", read(build_dir + "/output.txt"), "the case builds: " + build);
+
+        list<string> inputs = outsideBuildInputs(tmp.path);
+        assertTrue(inputs.contains(outside_dir + "/outside.cmake"),
+            "an input of the configuration outside the case is named: " + inputs.join(", "));
+        assertTrue(inputs.contains(outside_dir + "/input.txt"),
+            "an input of a rule outside the case is named: " + inputs.join(", "));
+        list<string> not_files = map $1, inputs, !is_file($1);
+        assertEq((), not_files, "only files are named");
+
+        runBuild(tmp.path, cmd);
+        string path = outside_dir + "/input.txt";
+        write(path, read(path) + "# changed\n");
+        assertThrows("SHIFT-FILE-TIMES-ERROR", "^" + quoteRegex(sprintf("%y, which the builds of the case read", path)),
+            \runBuild(), (tmp.path, cmd));
+    }
+
+    #! Returns \a str with the characters that a regular expression gives a meaning quoted
+    private static string quoteRegex(string str) {
+        return regex_subst(str, "([\\\\^$.|?*+()\\[\\]{}])", "\\\\$1", RE_Global);
+    }
+}

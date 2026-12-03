@@ -24,7 +24,7 @@
           "message": "인증에 사용되는 PDF.co API 키입니다.\n\n[PDF.co 대시보드](https://app.pdf.co/)에서 API 키를 획득하세요."
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

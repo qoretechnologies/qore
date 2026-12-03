@@ -16,7 +16,7 @@
           "message": "Ustawia token odświeżania Haltian, jeśli istnieje (dopełnia opcję `token`)"
         },
         "connection.RW1wYXRoaWNCdWlsZGluZ0RhdGFQcm92aWRlcg.scheme.RW1wYXRoaWNCdWlsZGluZ1Jlc3RDb25uZWN0aW9u.option.cmVmcmVzaF90b2tlbg.display_name": {
-          "source": "Refresh Token",
+          "source": "Refresh token",
           "message": "Token odświeżający"
         },
         "connection.RW1wYXRoaWNCdWlsZGluZ0RhdGFQcm92aWRlcg.scheme.RW1wYXRoaWNCdWlsZGluZ1Jlc3RDb25uZWN0aW9u.option.cmVmcmVzaF90b2tlbg.short_desc": {

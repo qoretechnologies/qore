@@ -1049,7 +1049,7 @@ public:
             if (mi->access > Public && class_ctx) {
                 if constexpr (SW == SW_CHECK) {
                     // a load and a branch while no code in the process is sandboxed
-                    if (qore_sandboxed_code_active()
+                    if (qore_owner_rules_active(class_ctx)
                             && checkSandboxedMemberWrite(mem, class_ctx, xsink)) {
                         return -1;
                     }
@@ -1126,18 +1126,40 @@ public:
     //! Returns true if the code of class \a class_ctx may not write the non-public members of the object (qore#6842)
     /** The code of a class that sandboxed code declared (qore_class_private::isSandboxedCode()) may write a non-public
         member of an object that is not of that class or of a subclass of it only if its sandbox created the object
-        (qore_sandbox_current_code_created()).  Looks up the sandboxes of the thread: must be called without the
-        object's lock
+        (qore_sandbox_current_code_created()); the code of a class that code restricted from a lent domain declared
+        never writes one of an object with lent state (lentStateDeniedIntern(), qore#8007).  Looks up the sandboxes
+        of the thread: must be called without the object's lock
 
         @param class_ctx the class of the writing code, or nullptr (no access to non-public members)
     */
     DLLLOCAL bool sandboxedWriterDenied(const qore_class_private* class_ctx) const {
-        return class_ctx && qore_sandboxed_code_active()
+        return class_ctx && qore_owner_rules_active(class_ctx)
             && sandboxedWriterDeniedIntern(*class_ctx);
     }
 
     //! see sandboxedWriterDenied()
     DLLLOCAL bool sandboxedWriterDeniedIntern(const qore_class_private& class_ctx) const;
+
+    //! Returns true if the code of class \a class_ctx, which sandboxed code did not declare, may not use the
+    //! non-public members and methods of the object, which has lent state (qore#8007)
+    /** The owner rule of sandboxed code (sandboxedWriterDeniedIntern()) for an object with lent state (lent_state: an
+        object that trusted code lent, what its methods create, and copies of them): the code of a class that code
+        restricted from a domain that the object is lent for declared (by the parse options of its Program: the file
+        system, the network or external information) does not use the non-public members and methods of the object
+        through inheritance, unless the object is of that class or of a subclass of it (the restricted code's own
+        object).  A builtin class and a class of trusted code are not restricted; the class of a Program that has
+        released it is judged by the options that the Program had then.  Takes no lock but the class's data lock
+        (qore_class_private::dataLock()), so it can be called with the object's lock held
+
+        @param class_ctx the class of the code, which sandboxed code did not declare
+    */
+    DLLLOCAL bool lentStateDeniedIntern(const qore_class_private& class_ctx) const;
+
+    //! Returns true if the object has lent state and lentStateDeniedIntern() refuses the code of class \a class_ctx
+    //! its non-public members and methods (qore#8007)
+    DLLLOCAL bool lentStateDenied(const qore_class_private& class_ctx) const {
+        return lent_state && lentStateDeniedIntern(class_ctx);
+    }
 
     //! Raises \c SANDBOX-OBJECT-ACCESS-ERROR for a write of a non-public member that the sandboxed write rule refuses
     DLLLOCAL void raiseSandboxedMemberWriteError(const char* mem, const qore_class_private* class_ctx,
@@ -1146,7 +1168,9 @@ public:
     //! Returns true if the code of class \a class_ctx may not read the non-public members of the object (qore#7033)
     /** The rule of writes (sandboxedWriterDenied()) applies to reads as well: the code of a class that sandboxed code
         declared reads a non-public member of an object that is not of that class or of a subclass of it only if its
-        sandbox created the object.  Looks up the sandboxes of the thread: must be called without the object's lock
+        sandbox created the object, and the code of a class that code restricted from a lent domain declared never
+        reads one of an object with lent state (qore#8007).  Looks up the sandboxes of the thread: must be called
+        without the object's lock
 
         @param class_ctx the class of the reading code, or nullptr (no access to non-public members)
     */
@@ -1167,7 +1191,7 @@ public:
     */
     DLLLOCAL int checkSandboxedMemberRead(const char* mem, const qore_class_private* lookup_ctx,
             const qore_class_private* reader_ctx, ExceptionSink* xsink) const {
-        if (!reader_ctx || !qore_sandboxed_code_active()) {
+        if (!reader_ctx || !qore_owner_rules_active(reader_ctx)) {
             return 0;
         }
         return checkSandboxedMemberReadIntern(mem, lookup_ctx, *reader_ctx, xsink);
@@ -1182,8 +1206,12 @@ public:
     /** The code of a class that sandboxed code declared cannot call a non-public method of an object that its sandbox
         did not create, with the exemptions of the sandboxed write and read rules (sandboxedWriterDenied()): calling a
         method of an object is a read or a change of its state that the method's class does not offer to every caller.
-        A call of a public method, and one while no code in the process is sandboxed, costs a compare and a load and
-        a branch; must be called before the call switches to the method's class context
+        The code of a class that code restricted from a lent domain declared cannot call one of an object with lent
+        state that is not of its class or of a subclass of it (lentStateDeniedIntern(), qore#8007).  A call of a
+        public method, and one while no code in the process is sandboxed or restricted from a lent domain, costs a
+        compare and a load and a branch; while no code is sandboxed, a call of a non-public method by the code of a
+        class whose source Program never restricted a lent domain is not checked further either
+        (qore_sandboxed_code_active()).  Must be called before the call switches to the method's class context
 
         @param obj the object of the call
         @param access the access of the method variant called
@@ -1193,7 +1221,9 @@ public:
     */
     DLLLOCAL static int checkSandboxedMethodCall(const QoreObject* obj, ClassAccess access, const char* mname,
             ExceptionSink* xsink) {
-        if (!qore_sandboxed_code_active() || access <= Public || !obj) {
+        // the process-wide gate first, then the class context's (qore_sandboxed_code_active()) for a non-public method
+        if (!__builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0) || access <= Public || !obj
+                || !qore_owner_rules_active_for_context()) {
             return 0;
         }
         return checkSandboxedMethodCallIntern(*obj, mname, xsink);
@@ -1217,7 +1247,8 @@ public:
         reads the public members only of an object that is not of its class or of a subclass of it
     */
     DLLLOCAL const qore_class_private* getWholeObjectReadContextHeld(const qore_class_private* class_ctx) const {
-        return class_ctx && qore_sandboxed_code_active() && heldReaderDeniedIntern(*class_ctx) ? nullptr : class_ctx;
+        return class_ctx && qore_owner_rules_active(class_ctx) && heldReaderDeniedIntern(*class_ctx) ? nullptr
+            : class_ctx;
     }
 
     //! see getWholeObjectReadContextHeld()
@@ -1230,7 +1261,7 @@ public:
         without the object's lock
     */
     DLLLOCAL bool callerReadsNonPublicMembers() const {
-        return !qore_sandboxed_code_active() || callerReadsNonPublicMembersIntern();
+        return !qore_sandbox_owner_rules_active() || callerReadsNonPublicMembersIntern();
     }
 
     //! see callerReadsNonPublicMembers()
@@ -1325,6 +1356,21 @@ public:
     DLLLOCAL QoreValue getReferencedMemberNoMethodResolvedPrehashed(
             const char* mem, size_t hash,
             const qore_class_private* member_class_ctx,
+            ExceptionSink* xsink) const;
+
+    //! Reads the member as getReferencedMemberNoMethodResolvedPrehashed() does for a comparison with the value of
+    //! the bits \a bits (qore#8233)
+    /** The value is compared under the read lock without a reference, so that the comparison needs no reference of
+        its own when the value is identical to the other one: the same bits, not a float (whose NaN compares unequal
+        to itself) and not a value that a read evaluates (a weak reference or a reference); any other value is given
+        to the caller with a reference in \a value, as getReferencedMemberNoMethodResolvedPrehashed() gives it, also
+        the value of an accessor member
+
+        @return 1 if the member holds the value of \a bits (\a value is not set), 0 if \a value holds the member's
+        value with a reference, -1 if an exception was raised (the deleted object)
+    */
+    DLLLOCAL int compareMemberBitsResolvedPrehashed(const char* mem, size_t hash,
+            const qore_class_private* member_class_ctx, uint64_t bits, QoreValue& value,
             ExceptionSink* xsink) const;
 
     DLLLOCAL int getLValueResolved(const char* key,
@@ -1759,6 +1805,27 @@ public:
 
     //! the part of checkFastCallEntry() for an object that is not OS_OK
     DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD static int checkFastCallEntrySlow(int st);
+
+    //! Returns true if a call of a method of the object from \a caller_pgm that enters another Program must take the
+    //! generic call path
+    /** Such a call of a capability (\c capability_origin) from code that can be restricted marks the context that it
+        enters as a grant (ProgramThreadCountContextHelper::set()), whose frame snapshots the runtime parse options
+        override of the call (the restrictions of a sandboxed caller): the generic call path (CodeEvaluationHelper)
+        sets the override before the frame, but the fast method paths of the JIT runtime and the IR interpreter set it
+        after they have entered the Program, so the override's new generation would count the caller's restrictions
+        inside the frame, and the method would lend nothing (fails closed).  These paths therefore leave such calls to
+        the generic path (qore#7052, qore#5719).  In a process where no Program ever had a restriction, nothing is
+        lent (qore_program_restrictions_seen), calls within a Program never read the flag, and the calls that need no
+        frame (the host's own calls, calls from module code: qore_lent_method_fast_call_needs_frame(), out of line)
+        keep the fast paths.  The test of the calling code is made before the Program is entered, as set() makes it
+        after the entry; if the entry made a frame needed that this test did not find, the call would only fail
+        closed.
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE static bool fastMethodCallMayEnterCapability(const QoreObject* obj,
+            const QoreProgram* caller_pgm) {
+        return qore_program_restrictions_seen.load(std::memory_order_relaxed) && obj->priv->capability_origin
+            && qore_lent_method_fast_call_needs_frame(caller_pgm);
+    }
 
     //! takes a reference to the object for a call that runs without one if the object has been deleted
     /** For a call of a closure created in a method: the closure keeps its object through a weak reference, and a

@@ -47,6 +47,7 @@
 #include "qore/intern/PollStateCloseHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/ql_debug.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -600,10 +601,12 @@ void Http2ClientPollOperationPriv::startSslUpgrade(ExceptionSink* xsink) {
         qore_socket_object_private(sock_obj).setSslTargetHostForAsyncPoll(target_host.c_str());
     }
     sock_obj->ref();
+    ReferenceHolder<QoreSocketObject> sock_ref(sock_obj, xsink);
     // through an HTTPS proxy, the TLS connection to the target server is carried by the TLS connection to the proxy
     SocketPollOperationBase* op = qore_http_client_ssl_upgrade(xsink, sock_obj,
         proxy_ssl ? SslUpgradeMode::Layered : SslUpgradeMode::Normal,
         *client_cert, *client_pk, credential_connection_id);
+    sock_ref.release();
     if (*xsink) {
         op->deref(xsink);
         return;
@@ -614,8 +617,10 @@ void Http2ClientPollOperationPriv::startSslUpgrade(ExceptionSink* xsink) {
 void Http2ClientPollOperationPriv::startProxySslUpgrade(ExceptionSink* xsink) {
     printd(5, "Http2ClientPollOperationPriv::startProxySslUpgrade()\n");
     sock_obj->ref();
+    ReferenceHolder<QoreSocketObject> sock_ref(sock_obj, xsink);
     SocketPollOperationBase* op = new SocketUpgradeClientSslPollOperation(xsink, sock_obj, false,
         SslUpgradeMode::Proxy);
+    sock_ref.release();
     if (*xsink) {
         op->deref(xsink);
         return;
@@ -955,7 +960,16 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
         const bool streaming_consumer = action && action->isStreaming();
 
         if (action) {
-            if (is_end && action->isStreaming()) {
+            if (output->getKeyValue("err").getType() == NT_STRING) {
+                // a stream that failed (reset by the peer, refused, or canceled because its response body exceeded
+                // the maximum response body size) fails the request instead of resolving it with the error hash as
+                // if it were a response; a streaming consumer gets the error instead of the end of the stream, so
+                // that a stream that the peer reset is not taken for a complete one (issue #8101): an SSE or AWS
+                // event-stream Queue gets an error item and then NOTHING, a channel the error hash
+                QoreStringValueHelper err(output->getKeyValue("err"));
+                QoreStringValueHelper desc(output->getKeyValue("desc"));
+                action->executeError(err->c_str(), desc->c_str(), xsink);
+            } else if (is_end && action->isStreaming()) {
                 // Streaming (ChannelAction) with end_stream: split body + end marker
                 // for readData() consumer, then close the channel
                 QoreValue body_val = output->getKeyValue("body");
@@ -981,14 +995,11 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                     // Just end_stream, no body
                     action->execute(output->hashRefSelf(), xsink);
                 }
+#ifdef DEBUG
+                // the end of the stream is queued for its reader and the channel is not closed yet (qore#8145)
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndClose, *self);
+#endif
                 action->complete(xsink);
-            } else if (!action->isStreaming() && output->getKeyValue("err").getType() == NT_STRING) {
-                // a stream that failed (reset by the peer, or canceled because its response body exceeded the
-                // maximum response body size) fails the request instead of resolving it with the error hash as
-                // if it were a response
-                QoreStringValueHelper err(output->getKeyValue("err"));
-                QoreStringValueHelper desc(output->getKeyValue("desc"));
-                action->executeError(err->c_str(), desc->c_str(), xsink);
             } else {
                 // Non-streaming (PromiseAction) or intermediate streaming data:
                 // send complete output to action
@@ -1776,6 +1787,12 @@ void Http2ClientPollOperationPriv::dbgReleaseDrainStreamEnd() {
 }
 #endif
 
+bool Http2ClientPollOperationPriv::hasStreamAction(int32_t stream_id) const {
+    std::string sid = std::to_string(stream_id);
+    AutoLocker al(stream_lock);
+    return stream_actions.find(sid) != stream_actions.end();
+}
+
 void Http2ClientPollOperationPriv::drainStreamQueuesLocked(std::vector<StreamQueueInfo>& released,
         ExceptionSink* xsink) {
     // Apply pending registrations from app threads (under sq_lock briefly)
@@ -1924,6 +1941,16 @@ void Http2ClientPollOperationPriv::drainStreamQueuesLocked(std::vector<StreamQue
         if (stream_end != qore_socket_object_private::Http2StreamEnd::Open) {
             if (stream_end == qore_socket_object_private::Http2StreamEnd::ConnectionClosed) {
                 pushStreamFailureMarker(info, xsink);
+            } else if (info.frame_state) {
+                // the queue of a frame state gets the end of the stream from the frame state, which the stream's
+                // action ends: with NOTHING, or with the error of a stream that the peer reset and then NOTHING; the
+                // registration only notifies the stream's listener, so it adds no second end (issue #8105); it is
+                // kept until the end has been dispatched to the action, which can follow in a later pass (the
+                // stream's last data and its end are dispatched after the stream has closed), so that the listener
+                // is notified of it
+                if (hasStreamAction(stream_id)) {
+                    continue;
+                }
             } else {
                 // Push NOTHING sentinel so the handler thread knows the stream is done; it is pushed even if the
                 // queue is full, after the stream's data; a queue that refuses it ends the registration all the
@@ -3172,6 +3199,14 @@ nothing Http2ClientPollOperationBase::sendStreamData(int stream_id, data data,
     the Queue has no room for are kept until the connection is closed (or, for a CONNECT stream, until the stream
     is reset)
 
+    @note The Queue gets the stream's data and then one end item: \c NOTHING when the stream has ended, or a hash
+    with \c error and \c end_stream set when the connection fails (also for the registrations that
+    clearStreamQueues() ends).  \c NOTHING is pushed for a stream that the server ended with \c END_STREAM, and also
+    for one that it reset with \c RST_STREAM or that a \c GOAWAY excluded: the Queue does not tell them apart; the
+    stream's response (or the stream handle's \c readData()) gives the error of a reset or refused stream.  A Queue
+    that a frame state decodes the stream into (installFrameState()) gets the end of the stream from the frame state
+    instead, which tells a reset stream from a complete one: the registration then adds no \c NOTHING of its own.
+
     @since %Qore 3.0
 */
 nothing Http2ClientPollOperationBase::registerStreamQueue(int stream_id,
@@ -3239,6 +3274,16 @@ int Http2ClientPollOperationBase::markFrameStateCloseSent(int stream_id) [flags=
     complete() and executeError(), and the install itself drains any items
     already buffered in the channel into the decoder before publishing the
     frame state.  No caller-side pre-swap residual is needed.
+
+    The end of the stream is pushed to @a message_queue once, after the messages received before it: \c NOTHING
+    alone for a stream that the server ended with \c END_STREAM (also when it then resets the stream with
+    \c RST_STREAM(NO_ERROR), RFC 9113 section 8.1); for a stream that ended otherwise, an untyped hash with the keys
+    \c err and \c desc (\c HTTP2-STREAM-RESET: the server reset the stream before \c END_STREAM, whatever the error
+    code, or with an error code other than \c NO_ERROR before the end of the stream was delivered;
+    \c HTTP2-STREAM-REFUSED: the server refused it, also with a \c GOAWAY frame whose last stream ID
+    excludes it; or an error of the connection) and then \c NOTHING.  A registration of the same Queue for the stream
+    (registerStreamQueue()) adds no end of its own; when the connection fails, it adds a hash with \c error and
+    \c end_stream set.
 
     @param stream_id the H2 stream ID returned by submitRequestStreaming()
     @param message_queue the Queue that will receive typed frame hashes

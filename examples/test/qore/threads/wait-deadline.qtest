@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - timed lock, queue and counter waits woken by cancellation wakeups that deliver nothing
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

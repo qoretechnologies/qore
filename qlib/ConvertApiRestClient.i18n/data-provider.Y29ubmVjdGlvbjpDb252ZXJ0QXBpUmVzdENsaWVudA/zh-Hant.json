@@ -24,7 +24,7 @@
           "message": "1. 在 https://www.convertapi.com/a 註冊或登入\n2. 開啟帳戶的 **Authentication** 頁面\n3. 複製 API 金鑰（或建立新的金鑰），並貼到 **API 金鑰** 欄位\n\n**注意：** 每次轉換都會消耗轉換額度；請在 ConvertAPI 帳戶中查看剩餘餘額。"
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API 金鑰"
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

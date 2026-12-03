@@ -1,0 +1,23 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread stack limits and the stack checks of AOT-compiled frames
+# test-exec-mode: children - every check runs a fixture that sets its own execution mode
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%include FrameCheckStack.qc
+
+%exec-class FrameCheckStackPart2
+
+#! Checks AOT frames in foreign threads
+class FrameCheckStackPart2 inherits FrameCheckStackBase {
+    constructor() : FrameCheckStackBase("FrameCheckStackPart2", 2) {
+    }
+}

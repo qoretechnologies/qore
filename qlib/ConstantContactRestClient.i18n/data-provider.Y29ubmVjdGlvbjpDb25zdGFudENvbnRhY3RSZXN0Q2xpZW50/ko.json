@@ -16,7 +16,7 @@
           "message": "Bearer 토큰 인증을 위한 OAuth2 대체 방법으로 사용되는 Constant Contact API 키 또는 액세스 토큰"
         },
         "connection.Q29uc3RhbnRDb250YWN0UmVzdENsaWVudA.scheme.Q29uc3RhbnRDb250YWN0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key / Access Token",
+          "source": "API key / access token",
           "message": "API 키 / 액세스 토큰"
         },
         "connection.Q29uc3RhbnRDb250YWN0UmVzdENsaWVudA.scheme.Q29uc3RhbnRDb250YWN0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

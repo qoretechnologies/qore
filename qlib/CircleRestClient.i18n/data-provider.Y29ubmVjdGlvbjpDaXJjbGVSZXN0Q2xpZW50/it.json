@@ -24,7 +24,7 @@
           "message": "Il token API di Circle utilizzato per l'autenticazione con Bearer token.\n\n**Per ottenere il tuo token API:**\n1. Accedi alla tua community di Circle come amministratore\n2. Clicca sul nome della tua community nell'angolo in alto a sinistra\n3. Seleziona **Sviluppatore** > **Token**\n4. Clicca su **Crea Token** e seleziona **Admin V2**\n\n**Nota:** L'accesso all'API richiede un piano Business o superiore.\n\nLimite di velocità: 2.000 richieste ogni 5 minuti per IP"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Token API"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

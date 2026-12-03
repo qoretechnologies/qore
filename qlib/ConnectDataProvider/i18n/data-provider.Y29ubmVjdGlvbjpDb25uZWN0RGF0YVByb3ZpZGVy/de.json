@@ -52,7 +52,7 @@
           "message": "Alle Server-TLS-Zertifikate ohne Prüfung akzeptieren (nur zum Testen; Standard: True)"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.display_name": {
-          "source": "Accept All Certs",
+          "source": "Accept all certs",
           "message": "Alle Zertifikate akzeptieren"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.short_desc": {
@@ -140,7 +140,7 @@
           "message": "Automatische Dienstentdeckung über Connect-Reflection aktivieren (Standard: True)"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.dXNlX2Rpc2NvdmVyeQ.display_name": {
-          "source": "Use Discovery",
+          "source": "Use discovery",
           "message": "Entdeckung verwenden"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.dXNlX2Rpc2NvdmVyeQ.short_desc": {

@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
-# test-platform: macos - JIT and AOT code generation of the release of temporaries at function exits and linking of qcc executables
 # Copyright 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 
@@ -14,17 +13,22 @@
 %requires ../ExecModeHarness.qm
 %exec-class CleanupFrameTableBudgetTest
 
-#! The form of the release of the temporaries at the exits of a native function (qore#7905)
+#! The form of the release of the temporaries at the exits of a native function (qore#7905, qore#8197)
 /** Every exit of a JIT or AOT function releases the temporaries of the function, either with an inline sequence for
     each temporary or with one call of qore_rt_cleanup_run_frame(), which reads a table of all of them.  The call
     costs the same at every exit, also at a return that runs before any temporary holds a value, while the inline
-    sequence folds away there.  The exits of a function with 32 or more temporaries are emitted with the call, which
-    is replaced with the inline sequence once the function is lowered (QoreIRToLLVM::inlineExitCleanupCalls()) when
-    the calls are the only code that reads the table and their releases do not exceed the budget
-    (QORE_JIT_CLEANUP_PHI_BUDGET, 4096 by default; 0 is no limit).  This test checks functions with 31, 32, 33 and 60
-    temporaries and one with many returns: their results, exceptions, destructions and on_exit and on_error handlers
-    in every execution mode and in AOT executables, with the default budget and with a budget of 1, which keeps the
-    call in every function with at least 32 temporaries, and the form that the code of each function uses.
+    sequence folds away there, but the inline sequences make the slots SSA values merged at every exit, whose
+    register allocation makes the compile time grow with the number of exits times the number of temporaries.  The
+    exits of a function with 32 or more temporaries are emitted with the call; once the function is lowered
+    (QoreIRToLLVM::inlineExitCleanupCalls()), when the calls are the only code that reads the table, a call is removed
+    where no temporary may hold a value, made conditional on a flag that a temporary has held one where that depends
+    on the path, and kept elsewhere (QoreIRToLLVM::gateExitCleanupCalls()); with QORE_JIT_EXIT_CLEANUP_INLINE_CAP, the
+    calls of a function with at most that many inline releases are replaced with the inline sequences instead, within
+    the budget (QORE_JIT_CLEANUP_PHI_BUDGET, 4096 by default; 0 is no limit).  This test checks functions with 31,
+    32, 33, 40 and 60 temporaries and one with many returns: their results, exceptions, destructions and on_exit and
+    on_error handlers in every execution mode and in AOT executables, with the default settings, with a budget of 1
+    and with the inline sequences; the form that the code of each function uses; and, with a debug build, that the
+    early return calls no helper and the other exits do.
 */
 class CleanupFrameTableBudgetTest inherits QUnit::Test {
     public {
@@ -33,10 +37,18 @@ class CleanupFrameTableBudgetTest inherits QUnit::Test {
         #! the number of returning cases of the function with many exits, each of which releases every temporary
         #! of the function before it, so that the inline releases exceed the default budget of 4096
         const ManyExitsCases = 80;
-        #! the environment that selects the call for every function with at least 32 temporaries
+        #! the environment that keeps the call for its releases (budget) in every function with at least 32
+        #! temporaries
         const TableEnv = "QORE_JIT_CLEANUP_PHI_BUDGET=1 ";
+        #! the environment that replaces the calls of the functions with few exits with the inline sequences
+        const InlineEnv = "QORE_JIT_EXIT_CLEANUP_INLINE_CAP=1000000 ";
+        #! the environment that makes the places that run handlers and the reload chains use the runtime helpers that
+        #! read and write the slots of the cleanup frame by their indexes
+        const FrameHelperEnv = "QORE_JIT_OBE_TABLE_BUDGET=1 QORE_JIT_RELOAD_CHAIN_CALL_THRESHOLD=1 ";
         #! the temporaries of a function of the fixture without filler statements, and of each filler statement
         const DefaultShape = {"base": 26, "step": 1, "step2": 1};
+        #! the number of temporaries of the function whose exception exits hold the value of its return
+        const HeldSize = 40;
     }
 
     private {
@@ -63,7 +75,9 @@ class CleanupFrameTableBudgetTest inherits QUnit::Test {
         addTestCase("interpreter results", \interpreter());
         addTestCase("execution modes match the interpreter", \modes());
         addTestCase("the form of the release at the exits", \forms());
-        addTestCase("AOT objects call the table helper only above the budget", \aotObjects());
+        addTestCase("the early return calls no table helper", \gating());
+        addTestCase("the slots that runtime helpers write by their index", \frameHelpers());
+        addTestCase("AOT objects call the table helper unless the calls are inlined", \aotObjects());
         addTestCase("AOT executables match the interpreter", \aot());
         set_return_value(main());
     }
@@ -87,11 +101,16 @@ class CleanupFrameTableBudgetTest inherits QUnit::Test {
         return r.out;
     }
 
-    #! runs a fixture with qore or as an executable: it ends normally and writes nothing on stderr; returns its output
+    #! runs a fixture with qore or as an executable: it ends normally, writes nothing on stderr and compiles every
+    #! function that it compiles without an error; returns its output
+    /** A function that fails to compile runs on the IR interpreter with the same results, so only the trace shows it
+        (qore#8197: an LLVM verification error of the code of the exits)
+    */
     private string runFixture(list<string> args, string prefix = "") {
         hash<ExecModeHarness::ModeRunResult> r = runResult(args, prefix);
         assertEq(0, r.rc, r.out);
         assertEq("", r.stderr, "stderr");
+        assertEq((), (select r.trace, $1 =~ /failed to compile/), "native compilation errors");
         return r.stdout;
     }
 
@@ -129,7 +148,37 @@ class CleanupFrameTableBudgetTest inherits QUnit::Test {
         return l.join("\n") + "\n";
     }
 
-    #! the code of a fixture with the given functions (name: [fillers, cases]), which calls each one in every mode
+    #! the code of a function \a name with \a fillers filler statements whose exception exits hold its return value
+    /** Its on_exit handler raises an exception after the return of a Marker in mode 2, which the exit holds and
+        releases after the locals, so its slot is not released with the other temporaries: the exit releases the
+        temporaries below it and those above it apart (qore#8197).  Modes: 0 returns before any temporary holds a
+        value, 1 returns a Marker, 2 returns a Marker that the exception of the on_exit handler interrupts, 3 returns
+        another Marker early, 4 raises an exception in a statement that holds a temporary object
+    */
+    private static string heldFunctionSource(string name, int fillers) {
+        list<string> l = (
+            sprintf("auto sub %s(int mode) {", name),
+            sprintf("    on_exit { log += \"%s:exit\"; if (mode == 2) { raise(\"%s on_exit\"); } }", name, name),
+            sprintf("    on_error { log += \"%s:error\"; }", name),
+            "    if (!mode) {",
+            "        return \"fast\";",
+            "    }",
+            "    string s = \"\";",
+        );
+        for (int i = 0; i < fillers; ++i) {
+            l += sprintf("    s += (mode + %d).toString();", i);
+        }
+        l += sprintf("    Marker local(\"%s:local\");", name);
+        l += sprintf("    if (mode == 3) { return new Marker(\"%s:early \" + s.size()); }", name);
+        l += sprintf("    s += new Marker(\"%s:t\").get() + (mode == 4 ? raise(\"%s in statement\") : \":ok\");",
+            name, name);
+        l += sprintf("    return new Marker(\"%s:ret \" + s.size());", name);
+        l += "}";
+        return l.join("\n") + "\n";
+    }
+
+    #! the code of a fixture with the given functions (name: [fillers, cases, held]), which calls each one in every
+    #! mode; a function with held set is made by heldFunctionSource()
     /** @param minimal true for top-level code with one call of each function, so that the object of the fixture
         references qore_rt_cleanup_run_frame() only for the functions (the driver releases more than 32 temporaries)
     */
@@ -159,7 +208,7 @@ string sub raise(string loc) {
 
 ";
         foreach hash<auto> i in (funcs.pairIterator()) {
-            code += functionSource(i.key, i.value[0], i.value[1]);
+            code += i.value[2] ? heldFunctionSource(i.key, i.value[0]) : functionSource(i.key, i.value[0], i.value[1]);
         }
         if (minimal) {
             foreach string name in (keys funcs) {
@@ -178,13 +227,14 @@ for (int pass = 0; pass < 2; ++pass) {
     foreach hash<auto> f in (fs.pairIterator()) {
         for (int m = 0; m < f.value[1]; ++m) {
             log = ();
-            string r;
+            auto r;
             try {
                 r = f.value[0](m);
             } catch (hash<ExceptionInfo> ex) {
                 r = ex.err + \": \" + ex.desc;
             }
-            printf(\"%s(%d): %s %y\\n\", f.key, m, r, log);
+            printf(\"%s(%d): %s %y\\n\", f.key, m, r instanceof Marker ? \"Marker \" + r.get() : r, log);
+            remove r;
         }
     }
 }
@@ -203,13 +253,15 @@ for (int pass = 0; pass < 2; ++pass) {
     }
 
     #! returns the temp-exit-cleanup statistics of a run with QORE_IR_OPT_STATS for each of \a names
-    /** @return name: {temps, calls, releases, table}, from the native function whose name has the name as a word
+    /** @return name: {temps, calls, releases, table, gated, removed, flagged, narrowed, kept, gate_fail}, from the
+        native function whose name has the name as a word
     */
     private hash<string, hash<auto>> getStats(string out, list<string> names, bool required = True) {
         hash<string, hash<auto>> rv = {};
         foreach string line in (out.split("\n")) {
             *list<*string> m = line.regexExtract("^IR-OPT-LLVM: temp-exit-cleanup function=([^ ]+) temps=([0-9]+) "
-                "calls=([0-9]+) releases=([0-9]+) table=([01])(?: kept=([a-z-]+))?$");
+                "calls=([0-9]+) releases=([0-9]+) table=([01]) gated=([01]) removed=([0-9]+) flagged=([0-9]+) "
+                "narrowed=([0-9]+) frame-writes=([0-9]+)(?: kept=([a-z-]+))?(?: gate-fail=([a-z-]+))?$");
             if (!m) {
                 continue;
             }
@@ -224,14 +276,21 @@ for (int pass = 0; pass < 2; ++pass) {
                 # each entry of a function (the standard entry and a fast entry) has its own code: the most
                 # temporaries, calls and releases of them, and whether any keeps the calls
                 hash<auto> h = {"temps": m[1].toInt(), "calls": m[2].toInt(), "releases": m[3].toInt(),
-                    "table": m[4] == "1", "kept": m[5]};
+                    "table": m[4] == "1", "gated": m[5] == "1", "removed": m[6].toInt(), "flagged": m[7].toInt(),
+                    "narrowed": m[8].toInt(), "frame_writes": m[9].toInt(), "kept": m[10], "gate_fail": m[11]};
                 if (*hash<auto> prev = rv{name}) {
                     h = {
                         "temps": max(prev.temps, h.temps),
                         "calls": max(prev.calls, h.calls),
                         "releases": max(prev.releases, h.releases),
                         "table": prev.table || h.table,
+                        "gated": prev.gated || h.gated,
+                        "removed": max(prev.removed, h.removed),
+                        "flagged": max(prev.flagged, h.flagged),
+                        "narrowed": max(prev.narrowed, h.narrowed),
+                        "frame_writes": max(prev.frame_writes, h.frame_writes),
                         "kept": prev.kept ?? h.kept,
+                        "gate_fail": prev.gate_fail ?? h.gate_fail,
                     };
                 }
                 rv{name} = h;
@@ -273,15 +332,18 @@ for (int pass = 0; pass < 2; ++pass) {
         };
     }
 
-    #! the functions with few exits and the function with many exits: name: [fillers, cases]
+    #! the functions with few exits, the function with many exits and the one whose exception exits hold its return
+    #! value: name: [fillers, cases, held]
     private hash<string, list<int>> getFunctions() {
         hash<auto> s = getShape();
         hash<string, list<int>> funcs;
         foreach int n in (Sizes) {
             assertGt(s.base, n);
-            funcs{"f" + n} = (n - s.base, 0);
+            funcs{"f" + n} = (n - s.base, 0, 0);
         }
-        funcs.many = (0, ManyExitsCases);
+        funcs.many = (0, ManyExitsCases, 0);
+        # its other statements add temporaries: at least HeldSize, checked by shared()
+        funcs.held = (HeldSize - s.base, 0, 1);
         return funcs;
     }
 
@@ -329,50 +391,250 @@ for (int pass = 0; pass < 2; ++pass) {
                 f, f, f));
         }
         assertLine(out, "many(5): many case 5  [\"many:exit\"]");
+        # the value of the interrupted return is released after the local, and the exception of the handler replaces
+        # the return
+        int held_fillers = getFunctions().held[0];
+        # the size of s at the return in modes 1 and 2: the filler statements and "held:t:ok"
+        int held_size1 = foldl $1 + $2, (map ($1 + 1).toString().size(), xrange(held_fillers));
+        int held_size2 = foldl $1 + $2, (map ($1 + 2).toString().size(), xrange(held_fillers));
+        # the handlers run before the local is released
+        assertLine(out, sprintf("held(1): Marker held:ret %d [\"~held:t\", \"held:exit\", \"~held:local\"]",
+            held_size1 + 9));
+        assertLine(out, sprintf("held(2): CLEANUP-ERR: held on_exit [\"~held:t\", \"held:exit\", \"~held:local\", "
+            "\"~held:ret %d\"]", held_size2 + 9));
     }
 
     modes() {
         string ast = getExpected();
         foreach string mode in (("ir", "jit", "tiered")) {
             assertEq(ast, runFixture((qore, "--exec-mode=" + mode, getFixture())), mode);
-            # the table form for every function with at least 32 temporaries
+            # the calls kept for their releases in every function with at least 32 temporaries
             assertEq(ast, runFixture((qore, "--exec-mode=" + mode, getFixture()), TableEnv), mode + " table");
+            # the inline sequences in the functions with few exits
+            assertEq(ast, runFixture((qore, "--exec-mode=" + mode, getFixture()), InlineEnv), mode + " inline");
         }
         assertEq(ast, ExecModeHarness::run_ir_tier("LD_LIBRARY_PATH=" + quote(libdir) + " " + quote(qore)
             + " --exec-mode=tiered " + quote(getFixture())), "tiered-ir");
     }
 
-    #! the form that each function's exits use: the call only for the function with many exits, unless the budget is 1
+    #! the form that each function's exits use: the calls, gated, in every function with at least 32 temporaries,
+    #! and the inline sequences in the functions with few exits with InlineEnv
     forms() {
+        list<string> gated = ("f32", "f33", "f60", "held");
         foreach string mode in (("jit", "tiered")) {
             hash<string, hash<auto>> stats = getStats(run((qore, "--exec-mode=" + mode, getFixture()),
                 "QORE_IR_OPT_STATS=1 "), getNames());
-            foreach int n in (Sizes) {
-                assertFalse(stats{"f" + n}.table, mode + " f" + n);
+            # the exits of a function with fewer than 32 temporaries never call the helper
+            assertEq(0, stats.f31.calls, mode + " f31");
+            # the function whose exception exits hold its return value has the temporaries it is made for
+            assertGe(HeldSize, stats.held.temps, mode + " held temps");
+            foreach string f in (gated) {
+                string label = mode + " " + f;
+                assertTrue(stats{f}.table, label);
+                assertEq("gated", stats{f}.kept, label + " kept");
+                assertTrue(stats{f}.gated, label + " gated");
+                assertEq(NOTHING, stats{f}.gate_fail, label + " gate-fail");
+                # the return in mode 0, before any temporary holds a value
+                assertGe(1, stats{f}.removed, label + " removed");
+                # the return at the end, which every path reaches with a temporary that held a value, keeps its call
+                assertGt(stats{f}.removed + stats{f}.flagged, stats{f}.calls, label + " kept calls");
+                # a call that stays releases only the temporaries that may hold a value at its exit
+                assertGe(1, stats{f}.narrowed, label + " narrowed");
+                # the exits after the statements that hold a temporary only on some paths run their call only if
+                # the flag is set
+                assertGe(1, stats{f}.flagged, label + " flagged");
             }
+            # the function with many exits keeps the calls for their releases, which exceed the budget; its
+            # exception edges read the tables as well, so its calls are not gated
             assertTrue(stats.many.table, mode + " many");
-            # its inline sequences exceed the budget, which is checked before any other condition
             assertEq("budget", stats.many.kept, mode + " many kept");
+            assertFalse(stats.many.gated, mode + " many gated");
+            assertEq("other-reads", stats.many.gate_fail, mode + " many gate-fail");
+            # with a budget of 1, every function with at least 32 temporaries keeps its calls for their releases,
+            # and gates them
             stats = getStats(run((qore, "--exec-mode=" + mode, getFixture()), "QORE_IR_OPT_STATS=1 " + TableEnv),
                 getNames());
-            foreach int n in (Sizes) {
-                assertEq(n >= 32, stats{"f" + n}.table, mode + " f" + n + " table");
-                assertEq(n >= 32 ? "budget" : NOTHING, stats{"f" + n}.kept, mode + " f" + n + " kept");
+            foreach string f in (gated) {
+                assertTrue(stats{f}.table, mode + " " + f + " table");
+                assertEq("budget", stats{f}.kept, mode + " " + f + " table kept");
+                assertTrue(stats{f}.gated, mode + " " + f + " table gated");
             }
-            assertTrue(stats.many.table, mode + " many table");
-            # a budget of 0 puts no limit on the inline sequences
+            # with InlineEnv, the functions with few exits release their temporaries inline, within the budget
+            stats = getStats(run((qore, "--exec-mode=" + mode, getFixture()), "QORE_IR_OPT_STATS=1 " + InlineEnv),
+                getNames());
+            foreach string f in (gated) {
+                assertFalse(stats{f}.table, mode + " " + f + " inline");
+                assertFalse(stats{f}.gated, mode + " " + f + " inline gated");
+            }
+            assertEq("budget", stats.many.kept, mode + " many inline");
+            # a budget of 0 puts no limit on the inline sequences: the function with many exits keeps its calls
+            # only because its exception edges read the tables
             stats = getStats(run((qore, "--exec-mode=" + mode, getFixture()),
-                "QORE_IR_OPT_STATS=1 QORE_JIT_CLEANUP_PHI_BUDGET=0 "), getNames());
-            foreach int n in (Sizes) {
-                assertFalse(stats{"f" + n}.table, mode + " f" + n + " no budget");
+                "QORE_IR_OPT_STATS=1 QORE_JIT_CLEANUP_PHI_BUDGET=0 " + InlineEnv), getNames());
+            assertEq("other-reads", stats.many.kept, mode + " many no budget");
+            foreach string f in (gated) {
+                assertFalse(stats{f}.table, mode + " " + f + " no budget");
             }
         }
     }
 
-    #! the object of each function references qore_rt_cleanup_run_frame() only when its exits use the call
-    /** Checked on the qcc -O3 objects alone, without the statistics: the functions of 33 and 60 temporaries and few
-        exits release them inline, and the controls keep the call: the function with many exits (over the budget),
-        and each function compiled without optimization (--big-fn-threshold=1) or with a budget of 1
+    #! the code of a fixture that prints the calls of qore_rt_cleanup_run_frame() of 100 calls of f60() in mode 0,
+    #! which returns before any temporary holds a value, and of 100 in mode 1, which runs to the end
+    /** With a release build, which has no dbg_get_cleanup_run_frame_count(), it prints \c "no-debug"
+    */
+    private string countingFixtureSource() {
+        string code = fixtureSource(getFunctions(){"f60",}, True);
+        code += "
+%ifdef QoreDebug
+# native code runs from the second call in tiered execution
+for (int i = 0; i < 2; ++i) {
+    f60(0);
+    f60(1);
+}
+int start = dbg_get_cleanup_run_frame_count();
+for (int i = 0; i < 100; ++i) {
+    f60(0);
+}
+int early = dbg_get_cleanup_run_frame_count() - start;
+start = dbg_get_cleanup_run_frame_count();
+for (int i = 0; i < 100; ++i) {
+    f60(1);
+}
+printf(\"early=%d full=%d\\n\", early, dbg_get_cleanup_run_frame_count() - start);
+%else
+printf(\"no-debug\\n\");
+%endif
+";
+        return code;
+    }
+
+    #! the early return of a function whose exits keep the calls calls no helper, and the return at its end does
+    /** Counted with dbg_get_cleanup_run_frame_count() in JIT, tiered and AOT executables (qcc -O0 and -O3), and with
+        the inline sequences (InlineEnv), which make no call at any exit; a release build has no counter
+    */
+    gating() {
+        string src = writeFixture("counting", countingFixtureSource());
+        string executable = dir.path + "/counting";
+        list<hash<auto>> runs = (
+            {"label": "jit", "cmd": (qore, "--exec-mode=jit", src)},
+            {"label": "tiered", "cmd": (qore, "--exec-mode=tiered", src)},
+            {"label": "aot -O0", "cmd": (executable,), "level": "-O0"},
+            {"label": "aot -O3", "cmd": (executable,), "level": "-O3"},
+        );
+        foreach string prefix in (("", InlineEnv)) {
+            foreach hash<auto> r in (runs) {
+                string label = prefix + r.label;
+                if (r.level) {
+                    run((qcc, r.level, "-o", executable, src), prefix);
+                }
+                string out = trim(runFixture(r.cmd, prefix));
+                if (out == "no-debug") {
+                    continue;
+                }
+                *list<*string> m = out.regexExtract("^early=([0-9]+) full=([0-9]+)$");
+                assertTrue(exists m, label + ": " + out);
+                if (!m) {
+                    continue;
+                }
+                # the early return: no call
+                assertEq(0, m[0].toInt(), label + " early");
+                if (prefix) {
+                    # the inline sequences: no call at any exit
+                    assertEq(0, m[1].toInt(), label + " full");
+                } else {
+                    # the return at the end: a call for each table
+                    assertGe(100, m[1].toInt(), label + " full");
+                }
+            }
+        }
+    }
+
+    #! the code of a fixture with a function of 40 filler statements whose local a call changes through a reference,
+    #! with an on_exit handler that reads the local, called in every mode
+    /** With FrameHelperEnv, the places that run the handler reload and publish the local with the runtime helpers
+        that write its reload slots, which are slots of the cleanup table, by their indexes in the cleanup frame
+    */
+    private static string frameHelperFixtureSource() {
+        list<string> l = (
+            "%modern",
+            "list<string> log;",
+            "class Marker {",
+            "    private { string name; }",
+            "    constructor(string n) { name = n; }",
+            "    destructor() { log += \"~\" + name; }",
+            "    string get() { return name; }",
+            "}",
+            "sub change(reference<auto> r, int mode) { r = new Marker(\"reload:c\" + mode); }",
+            "string sub raise(string loc) { throw \"CLEANUP-ERR\", loc; }",
+            "string sub reload(int mode) {",
+            "    auto m = new Marker(\"reload:m\");",
+            "    on_exit { log += \"reload:exit \" + m.get(); }",
+            "    on_error { log += \"reload:error\"; }",
+            "    if (!mode) {",
+            "        return \"fast\";",
+            "    }",
+            "    string s = \"\";",
+        );
+        for (int i = 0; i < 40; ++i) {
+            l += sprintf("    s += (mode + %d).toString();", i);
+        }
+        l += (
+            "    auto mm = m;",
+            "    change(\\m, mode);",
+            "    if (mode == 3) { return \"reload early \" + s.size(); }",
+            "    s += new Marker(\"reload:t\").get() + (mode == 4 ? raise(\"reload in statement\") : \":ok\");",
+            "    change(\\m, mode);",
+            "    return s.size().toString();",
+            "}",
+            "# native code runs from the second call in tiered execution",
+            "for (int pass = 0; pass < 2; ++pass) {",
+            "    for (int m = 0; m < 5; ++m) {",
+            "        log = ();",
+            "        string r;",
+            "        try {",
+            "            r = reload(m);",
+            "        } catch (hash<ExceptionInfo> ex) {",
+            "            r = ex.err + \": \" + ex.desc;",
+            "        }",
+            "        printf(\"reload(%d): %s %y\\n\", m, r, log);",
+            "    }",
+            "}",
+        );
+        return l.join("\n") + "\n";
+    }
+
+    #! the exits of a function whose reload slots the runtime helpers write by their index release them
+    /** Each instruction that gives the cleanup frame to a helper that can write its slots can put a value in every
+        slot, so the exits after it keep the entries that it can fill (qore#8197): the results and the destructions
+        of the function are those of the AST interpreter in JIT, tiered and AOT executables, with the helpers
+        (FrameHelperEnv) and without
+    */
+    frameHelpers() {
+        string src = writeFixture("frame-helpers", frameHelperFixtureSource());
+        string ast = runFixture((qore, "--exec-mode=ast", src));
+        # checked by hand: the local changed by the call is destroyed after the handler that reads it
+        assertTrue(inlist("reload(1): 82 [\"~reload:t\", \"~reload:c1\", \"reload:exit reload:c1\", \"~reload:m\", "
+            "\"~reload:c1\"]", ast.split("\n")), ast);
+        hash<string, hash<auto>> stats = getStats(run((qore, "--exec-mode=jit", src), "QORE_IR_OPT_STATS=1 "
+            + FrameHelperEnv), ("reload",));
+        assertTrue(stats.reload.gated, "gated");
+        assertGt(0, stats.reload.frame_writes, "frame-writes");
+        string executable = dir.path + "/frame-helpers";
+        foreach string prefix in (("", FrameHelperEnv)) {
+            foreach string mode in (("jit", "tiered")) {
+                assertEq(ast, runFixture((qore, "--exec-mode=" + mode, src), prefix), prefix + mode);
+            }
+            run((qcc, "-O3", "-o", executable, src), prefix);
+            assertEq(ast, runFixture((executable,)), prefix + "aot");
+        }
+    }
+
+    #! the object of each function references qore_rt_cleanup_run_frame() unless its exits release their temporaries
+    #! inline
+    /** Checked on the qcc -O3 objects alone, without the statistics: by default the functions keep the calls (gated:
+        see gating()); with InlineEnv the functions of 33 and 60 temporaries and few exits release them inline, and
+        the function with many exits (over the budget) keeps the call, as each function compiled without optimization
+        (--big-fn-threshold=1) or with a budget of 1 does
     */
     aotObjects() {
         # the AOT code of a function can have a temporary more than its JIT code, so the functions of 31 and 32
@@ -381,9 +643,10 @@ for (int pass = 0; pass < 2; ++pass) {
         foreach hash<auto> i in (funcs.pairIterator()) {
             string src = writeFixture("object-" + i.key, fixtureSource({i.key: i.value}, True));
             list<hash<auto>> controls = (
-                {"name": "default", "env": "", "args": (), "table": i.key == "many"},
+                {"name": "default", "env": "", "args": (), "table": True},
+                {"name": "inline", "env": InlineEnv, "args": (), "table": i.key == "many"},
                 {"name": "table", "env": TableEnv, "args": (), "table": True},
-                {"name": "optnone", "env": "", "args": ("--big-fn-threshold=1",), "table": True},
+                {"name": "optnone", "env": InlineEnv, "args": ("--big-fn-threshold=1",), "table": True},
             );
             foreach hash<auto> control in (controls) {
                 string label = i.key + " " + control.name;
@@ -403,7 +666,7 @@ for (int pass = 0; pass < 2; ++pass) {
     aot() {
         string ast = getExpected();
         string executable = dir.path + "/fixture";
-        foreach string prefix in (("", TableEnv)) {
+        foreach string prefix in (("", TableEnv, InlineEnv)) {
             foreach string level in (("-O0", "-O3")) {
                 string label = prefix + level;
                 string out = run((qcc, level, "-o", executable, getFixture()), prefix);

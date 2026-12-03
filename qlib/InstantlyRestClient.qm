@@ -320,7 +320,7 @@ public class InstantlyRestConnection inherits RestClient::RestConnection {
                     "default_value": InstantlyRestClientBase::DefaultData,
                 }),
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Instantly API key for Bearer token authentication",
                     "type": "string",
                     "desc": "The Instantly API key used for Bearer token authentication.\n\n"

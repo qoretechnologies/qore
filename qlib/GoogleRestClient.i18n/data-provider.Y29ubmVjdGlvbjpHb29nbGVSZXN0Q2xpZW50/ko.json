@@ -88,7 +88,7 @@
           "message": "사용 중인 Google API에 따라 API 프로파일을 설정합니다. 이 옵션은 REST 옵션이 이미 설정되지 않은 경우 REST 옵션을 설정합니다 (`oauth2_scopes`, `ping_body`, `ping_headers`, `ping_method`); 유효한 값:\n- `none`: 옵션 미설정 (기본값)\n- `calendar`: Google 캘린더 API용 옵션 설정"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.display_name": {
-          "source": "API Profile",
+          "source": "API profile",
           "message": "API 프로필"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.short_desc": {

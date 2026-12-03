@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - WebSocket close handshakes and close timeouts over HTTP/1.1, HTTP/2 and HTTP/3 sockets
 /*  WebSocketCloseHandshake.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
@@ -125,6 +124,39 @@ class TestWsHandler inherits WebSocketHandler {
     }
 }
 
+class RawTestConnection inherits TestWsConnection {
+    public {
+        Queue raw();
+    }
+
+    constructor(TestWsHandler h) : TestWsConnection(h) {
+    }
+
+    gotMessage(binary msg) {
+        send(msg);
+    }
+
+    int gotRawMessage(hash<WsMsgInfo> msg) {
+        raw.push(msg);
+        if (msg.msg === "throw") {
+            throw "RAW-MESSAGE-ERROR", "drop this message";
+        }
+        if (msg.msg === "skip") {
+            return WSC_Continue;
+        }
+        return msg.msg === "close" ? WSC_Break : WSC_Process;
+    }
+}
+
+class RawTestHandler inherits TestWsHandler {
+    constructor(hash<auto> opts) : TestWsHandler(opts) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new RawTestConnection(self);
+    }
+}
+
 public class WebSocketCloseHandshakeTest inherits QUnit::Test {
     public {
         const CertPem = TestCertificates::CertPem;
@@ -146,6 +178,9 @@ public class WebSocketCloseHandshakeTest inherits QUnit::Test {
         addTestCase("the server sends one close frame and no data frame after it", \serverOneCloseTest());
         addTestCase("stop() closes with the handshake, and the server closes first", \handlerStopTest());
         addTestCase("a server stop closes all connections at the same time", \serverStopTest());
+        addTestCase("HTTP/1.1: raw callback can filter and close", \testRawCallback(), ("h1",));
+        addTestCase("HTTP/2: raw callback can filter and close", \testRawCallback(), ("h2",));
+        addTestCase("HTTP/3: raw callback can filter and close", \testRawCallback(), ("h3",));
         addTestCase("HTTP/2: the server answers the client's close frame", \h2ClientCloseTest());
         addTestCase("HTTP/3: the server answers the client's close frame", \h3ClientCloseTest());
         addTestCase("HTTP/2: a close frame without a status code is answered without one", \h2NoStatusCloseTest());
@@ -465,21 +500,64 @@ public class WebSocketCloseHandshakeTest inherits QUnit::Test {
         return port;
     }
 
-    #! Connects a client over HTTP/2 or HTTP/3; its messages, and NOTHING when it closes, are pushed to the queue
+    #! Connects a client over the given protocol; its messages, and NOTHING when it closes, are pushed to the queue
     private WebSocketClient tlsConnect(string protocol, int port, Queue queue, *hash<auto> opts) {
-        hash<auto> conn_opts = protocol == "h2"
-            ? {"url": "wss://127.0.0.1:" + port, "http_version": "2.0"}
-            : {"url": "wss://127.0.0.1:" + port, "http3_mode": "required"};
+        hash<auto> conn_opts = {"url": "wss://127.0.0.1:" + port};
+        if (protocol == "h3") {
+            conn_opts.http3_mode = "required";
+        } else {
+            conn_opts.http_version = protocol == "h1" ? "1.1" : "2.0";
+        }
         WebSocketClient wsc(sub (*data msg) {
             queue.push(msg);
         }, conn_opts + opts + {"ssl_verify_cert": False, "logger": logger});
         wsc.connect();
-        if (protocol == "h2") {
-            assertTrue(wsc.isHttp2(), "the client is connected over HTTP/2");
-        } else {
-            assertTrue(wsc.isHttp3(), "the client is connected over HTTP/3");
-        }
+        assertEq(protocol == "h2", wsc.isHttp2(), "HTTP/2 negotiation");
+        assertEq(protocol == "h3", wsc.isHttp3(), "HTTP/3 negotiation");
         return wsc;
+    }
+
+    private testRawCallback(string protocol) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        on_exit server.stop();
+        RawTestHandler handler({"extensions": ("permessage-deflate",)});
+        int port = startTlsServer(server, handler);
+        Queue queue();
+        PerMessageDeflateExtension deflate({"compression_threshold": 128});
+        WebSocketClient wsc = tlsConnect(protocol, port, queue, {"extensions": (deflate,)});
+        on_exit try { wsc.disconnect(); } catch () {}
+        RawTestConnection conn = handler.registered_queue.get(HangGuard);
+        assertTrue(wsc.hasPerMessageDeflate(), "client negotiated permessage-deflate");
+        object op = wsc.getPollOperation();
+
+        wsc.send("throw");
+        wsc.send("skip");
+        wsc.send(<01ff>);
+        wsc.send("pass");
+        wsc.send("frag", WSOP_Text, False);
+        wsc.send("mented", WSOP_Continuation, True);
+        assertEq(<01ff>, queue.get(HangGuard), "throw and skip never reach gotMessage()");
+        assertEq("ECHO:pass", queue.get(HangGuard), "the stream continues delivering text");
+        assertEq("ECHO:fragmented", queue.get(HangGuard), "gotMessage() receives the reassembled text");
+        foreach auto expected in (("throw", "skip", <01ff>, "pass", "fragmented")) {
+            hash<WsMsgInfo> frame = conn.raw.get(HangGuard);
+            assertEq(expected, frame.msg);
+            assertEq(expected.typeCode() == NT_BINARY ? WSOP_Binary : WSOP_Text, frame.op);
+            assertTrue(frame.fin && frame.masked);
+            assertFalse(frame.rsv1 || frame.rsv2 || frame.rsv3);
+        }
+
+        string text = strmul("compressible", 200);
+        wsc.send(text);
+        assertEq("ECHO:" + text, queue.get(HangGuard), "gotMessage() receives the decompressed text");
+        hash<WsMsgInfo> compressed = conn.raw.get(HangGuard);
+        assertTrue(compressed.rsv1, "the raw callback receives the compressed message");
+        assertTrue(binary(compressed.msg).size() < text.size(), "the raw payload is still compressed");
+
+        wsc.send("close");
+        assertFalse(exists queue.get(HangGuard), "the close request is not echoed");
+        assertEq(WSCC_NormalClosure, op.getCloseCode());
+        assertEq("close", conn.raw.get(HangGuard).msg);
     }
 
     #! Waits for the client's close, skipping the messages before it

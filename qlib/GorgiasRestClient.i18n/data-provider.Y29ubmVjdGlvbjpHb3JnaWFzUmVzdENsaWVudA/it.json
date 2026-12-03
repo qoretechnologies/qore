@@ -24,7 +24,7 @@
           "message": "Il sottodomino del tuo account Gorgias.\n\nAd esempio, se l'URL di Gorgias è `https://mycompany.gorgias.com`, inserisci `mycompany` come sottodomino.\n\nViene utilizzato per costruire l'URL di base dell'API e gli endpoint OAuth2."
         },
         "connection.R29yZ2lhc1Jlc3RDbGllbnQ.scheme.R29yZ2lhc1Jlc3RDb25uZWN0aW9u.option.c3ViZG9tYWlu.display_name": {
-          "source": "Gorgias Subdomain",
+          "source": "Gorgias subdomain",
           "message": "Sottodomino Gorgias"
         },
         "connection.R29yZ2lhc1Jlc3RDbGllbnQ.scheme.R29yZ2lhc1Jlc3RDb25uZWN0aW9u.option.c3ViZG9tYWlu.short_desc": {

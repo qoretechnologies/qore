@@ -347,7 +347,7 @@ public class AzureOpenAiRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {"https": "azure-openai"},
             "options": RestConnection::ConnectionScheme.options + {
                 "azure_deployment": <ConnectionOptionInfo>{
-                    "display_name": "Default Model Deployment",
+                    "display_name": "Default model deployment",
                     "short_desc": "Azure OpenAI deployment name",
                     "type": "string",
                     "desc": "Deployment used by the LLM provider. In the Azure Foundry portal, open Models and "
@@ -355,7 +355,7 @@ public class AzureOpenAiRestConnection inherits RestClient::RestConnection {
                     "example_value": "my-chat-deployment",
                 },
                 "azure_api_version": <ConnectionOptionInfo>{
-                    "display_name": "Legacy API Version",
+                    "display_name": "Legacy API version",
                     "short_desc": "Azure OpenAI REST API version",
                     "type": "string",
                     "desc": "API version for the LLM provider and legacy deployment URLs. The v1 actions do not "
@@ -387,7 +387,7 @@ public class AzureOpenAiRestConnection inherits RestClient::RestConnection {
                     ),
                 },
                 "api_key": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Azure OpenAI resource api-key",
                     "type": "string",
                     "desc": "Key 1 or Key 2 from the Azure resource Keys and Endpoint page. Either key works.",
@@ -397,7 +397,7 @@ public class AzureOpenAiRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "azure_tenant_id": <ConnectionOptionInfo>{
-                    "display_name": "Entra Tenant ID",
+                    "display_name": "Entra tenant ID",
                     "short_desc": "Tenant ID for Entra auth",
                     "type": "string",
                     "desc": "Tenant ID or domain of the Entra application used for authentication.",
@@ -405,7 +405,7 @@ public class AzureOpenAiRestConnection inherits RestClient::RestConnection {
                     "depends_on": ("azure_auth_mode=entra_client_credentials",),
                 },
                 "azure_client_id": <ConnectionOptionInfo>{
-                    "display_name": "Entra Client ID",
+                    "display_name": "Entra client ID",
                     "short_desc": "Client ID for Entra auth",
                     "type": "string",
                     "desc": "Application (client) ID of the Entra application. Assign it access to this Azure OpenAI resource.",
@@ -413,7 +413,7 @@ public class AzureOpenAiRestConnection inherits RestClient::RestConnection {
                     "depends_on": ("azure_auth_mode=entra_client_credentials",),
                 },
                 "azure_client_secret": <ConnectionOptionInfo>{
-                    "display_name": "Entra Client Secret",
+                    "display_name": "Entra client secret",
                     "short_desc": "Client secret for Entra auth",
                     "type": "string",
                     "desc": "Client secret value of the Entra application, not the secret identifier.",
@@ -422,7 +422,7 @@ public class AzureOpenAiRestConnection inherits RestClient::RestConnection {
                     "sensitive": True,
                 },
                 "azure_entra_scope": <ConnectionOptionInfo>{
-                    "display_name": "Entra Scope",
+                    "display_name": "Entra scope",
                     "short_desc": "OAuth2 scope to request",
                     "type": "string",
                     "desc": "Leave empty to select the token scope for this endpoint automatically. "
@@ -430,7 +430,7 @@ public class AzureOpenAiRestConnection inherits RestClient::RestConnection {
                         "`https://cognitiveservices.azure.com/.default`.",
                 },
                 "azure_managed_identity_client_id": <ConnectionOptionInfo>{
-                    "display_name": "Managed Identity Client ID",
+                    "display_name": "Managed identity client ID",
                     "short_desc": "Optional client ID of a user-assigned managed identity",
                     "type": "string",
                     "desc": "Leave empty to use the host's system-assigned identity. For a user-assigned "

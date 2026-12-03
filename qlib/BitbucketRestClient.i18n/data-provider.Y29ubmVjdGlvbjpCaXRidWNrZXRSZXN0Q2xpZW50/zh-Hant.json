@@ -20,7 +20,7 @@
           "message": "Bitbucket 存取權杖，以承載權杖形式傳送。\n\n**取得方式：** 開啟儲存庫、專案或工作區 **設定 > 存取權杖**，建立權杖，並僅授予整合所需的範圍。\n\n若要使用應用程式密碼或 OAuth2 流程進行驗證，請保持此項未設定。"
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "存取權杖"
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

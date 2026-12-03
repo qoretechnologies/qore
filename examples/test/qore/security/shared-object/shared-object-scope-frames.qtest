@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
-# test-platform: macos - the Program contexts and call frames of threads, in the JIT and AOT native code
 
 %modern
 %no-child-restrictions

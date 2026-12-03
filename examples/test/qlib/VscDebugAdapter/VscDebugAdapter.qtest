@@ -867,7 +867,7 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         r = dap.request("continue", {"threadId": tid});
         assertTrue(r.success, r.message);
         dap.waitForEvent("terminated");
-        assertEq(("caught TEST-ERROR\n",), dap.getOutput("stdout"));
+        assertEq("caught TEST-ERROR\n", dap.getOutput("stdout").join(""));
         assertEq((), dap.getEvents("stopped"));
         r = dap.request("disconnect");
         assertTrue(r.success, r.message);
@@ -963,7 +963,7 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         assertTrue(r.success, r.message);
 
         dap.waitForEvent("terminated");
-        assertEq(("caught TEST-ERROR\n",), dap.getOutput("stdout"));
+        assertEq("caught TEST-ERROR\n", dap.getOutput("stdout").join(""));
         assertEq((), dap.getEvents("stopped"));
         r = dap.request("disconnect");
         assertTrue(r.success, r.message);

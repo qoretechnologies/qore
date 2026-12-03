@@ -15,7 +15,7 @@
 
 %exec-class UnionComparisonsPart1
 
-#! runs part 1 of 4 of the cases of UnionComparisonsBase: the union cases in every execution mode
+#! runs part 1 of 6 of the cases of UnionComparisonsBase: the union cases in the AST, IR and JIT modes
 class UnionComparisonsPart1 inherits UnionComparisonsBase {
     constructor() : UnionComparisonsBase("UnionComparisonsPart1", 1) {
     }

@@ -1,0 +1,123 @@
+#!/usr/bin/env qore
+# test-platform: macos - directory listings, symlinks, file identities and POSIX permissions
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%exec-class WalkTest
+
+class WalkTest inherits QUnit::Test {
+    constructor() : Test("FsUtil walk", "1.0") {
+        addTestCase("visit order and empty directories", \order());
+        addTestCase("directory links, aliases and cycles", \links());
+        addTestCase("filesystem entry bytes", \byteNames());
+        addTestCase("errors and callbacks", \testErrors());
+        addTestCase("restricted caller", \restricted());
+        set_return_value(main());
+    }
+
+    order() {
+        TmpDir tmp();
+        string subdir = join_paths(tmp.path, "sub");
+        string leaf = join_paths(subdir, "empty");
+        mkdir(subdir);
+        mkdir(leaf);
+        File f();
+        f.open(join_paths(subdir, "file"), O_WRONLY | O_CREAT, 0600);
+        f.close();
+
+        foreach bool topdown in ((True, False)) {
+            list<string> seen;
+            walk(tmp.path, sub (string path, list<string> dirs, list<string> files) {
+                push seen, path;
+                if (path == subdir) {
+                    assertEq(("empty",), dirs);
+                    assertEq(("file",), files);
+                } else if (path == leaf) {
+                    assertEq((), dirs);
+                    assertEq((), files);
+                }
+            }, topdown);
+            assertEq(topdown ? (tmp.path, subdir, leaf) : (leaf, subdir, tmp.path), seen);
+        }
+    }
+
+    links() {
+        TmpDir tmp();
+        string target = join_paths(tmp.path, "target");
+        string alias = join_paths(tmp.path, "alias");
+        mkdir(target);
+        symlink(target, alias);
+        symlink(tmp.path, join_paths(target, "up"));
+        symlink("missing", join_paths(tmp.path, "dangling"));
+        foreach bool follow in ((False, True)) {
+            list<string> seen;
+            walk(tmp.path, sub (string path, list<string> dirs, list<string> files) {
+                push seen, path;
+                if (path == tmp.path) {
+                    assertEq(("alias", "target"), sort(dirs));
+                    assertEq(("dangling",), files);
+                } else {
+                    assertEq(("up",), dirs);
+                }
+            }, True, follow);
+            list<string> expected = (tmp.path, target);
+            if (follow) {
+                push expected, alias;
+            }
+            assertEq(sort(expected), sort(seen));
+        }
+    }
+
+    byteNames() {
+        TmpDir tmp();
+        string nested = binary_to_string(binary(tmp.path) + <2f636166e9>, "ISO-8859-1");
+        if (mkdir(nested)) {
+            int e = errno();
+            # Some filesystems accept only UTF-8 entry names.
+            assertTrue(e == EILSEQ || e == EINVAL, strerror(e));
+            nested = join_paths(tmp.path, "café");
+            assertEq(0, mkdir(nested));
+        }
+        string leaf = join_paths(nested, "child");
+        assertEq(0, mkdir(leaf));
+        list<binary> paths;
+        walk(tmp.path, sub (string path, list<string> dirs, list<string> files) {
+            push paths, binary(path);
+        });
+        assertEq((binary(tmp.path), binary(nested), binary(leaf)), paths);
+    }
+
+    testErrors() {
+        TmpDir tmp();
+        code visit = sub (string path, list<string> dirs, list<string> files) {};
+        string missing = join_paths(tmp.path, "missing");
+        assertThrows("FILE-HLSTAT-ERROR", \walk(), (missing, visit));
+        list<string> failed;
+        code handler = sub (string path, hash<ExceptionInfo> ex) { push failed, path; };
+        walk(missing, visit, True, False, handler);
+        assertEq((missing,), failed);
+
+        string private_dir = join_paths(tmp.path, "private");
+        mkdir(private_dir);
+        chmod(private_dir, 0);
+        on_exit chmod(private_dir, 0700);
+        if (!is_readable(private_dir)) {
+            assertThrows("DIR-READ-FAILURE", \walk(), (tmp.path, visit));
+            walk(tmp.path, visit, True, False, handler);
+            assertEq((missing, private_dir), failed);
+        }
+
+        code stop = sub (...) { throw "STOP", "visit requested an early exit"; };
+        assertThrows("STOP", \walk(), (tmp.path, stop, True, False, handler));
+        assertThrows("STOP", \walk(), (missing, visit, True, False, stop));
+    }
+
+    restricted() {
+        Program p(PO_MODERN | PO_NO_FILESYSTEM);
+        p.loadModule("FsUtil");
+        assertThrows("PARSE-EXCEPTION", "FILESYSTEM", \p.parse(),
+            ("sub traverse() { FsUtil::walk(\".\", sub () {}); }", "restricted-walk"));
+    }
+}

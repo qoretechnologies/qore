@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.  SPDX-License-Identifier: MIT
 # test-exec-mode: children - its checks run in child processes started without an execution mode and in qcc executables
-# test-platform: macos - AOT code generation and linking of the debug IR of a program that a debugger runs
 # An AOT function that a debugger runs closes its catch blocks as it does without one (qore#6733).
 #
 # Once a debugger is attached, an AOT function runs its serialized debug IR in the IR interpreter

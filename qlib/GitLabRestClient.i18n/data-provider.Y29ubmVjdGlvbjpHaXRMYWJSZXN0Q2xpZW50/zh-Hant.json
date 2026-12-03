@@ -16,7 +16,7 @@
           "message": "此連接所對應的 GitLab 安裝之基本 URL，例如 `https://gitlab.com` 或 `https://gitlab.example.com`。\n\n這是連接的定義性選項：目標 URL 與兩個 OAuth2 端點皆由此推導，且若儲存的 URL 與之不符，將被忽略而非允許決定請求目標。\n\n僅提供主機名稱時，會給予 `https`。"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.display_name": {
-          "source": "GitLab Hostname",
+          "source": "GitLab hostname",
           "message": "GitLab 主機名稱"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.short_desc": {
@@ -36,7 +36,7 @@
           "message": "作為承載權杖傳送的 GitLab 存取權杖。\n\n**取得方式：**\n1. 登入此連接所指向的 GitLab 實例\n2. 前往 **使用者設定 > 存取權杖**（或專案或群組的 **設定 > 存取權杖**）\n3. 建立具有 `api` 權限的權杖，或使用 `read_api` 進行唯讀存取\n\n若要使用 OAuth2 流程，請保持此項未設定。"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "存取權杖"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

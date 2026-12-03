@@ -24,7 +24,7 @@
           "message": "Bearerトークン認証に使用するInstantly APIキーです。\n\n**APIキーの取得方法:**\n1. https://app.instantly.ai でInstantlyアカウントにログイン\n2. 設定 > 統合 > API に移動\n3. 必要なスコープを持つ新しいAPIキーを作成\n\n**注意:** APIアクセスにはGrowthプラン以上が必要です。"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

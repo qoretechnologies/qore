@@ -1,0 +1,127 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class ImplicitArgEnumRefsTest
+
+#! Enum values as implicit arguments hold references of their own to their declaration (qore#7917)
+/** The values come from a Program that is deleted, so that their references are all that keep their declaration: a
+    value that the implicit argument list holds without a reference, or that it does not release, leaves the count of
+    the declaration wrong.  The bodies read \c $2, which is \c NOTHING for map and select, so that they read the
+    implicit arguments from the thread's list rather than from the element alone.
+*/
+class ImplicitArgEnumRefsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("implicit argument enum references", "1.0", \ARGV) {
+        addTestCase("an element kept with \$\$ keeps its reference", \keptArgv());
+        addTestCase("an element released with its implicit argument list releases its reference", \releasedArgv());
+        addTestCase("select and foldl with enum elements", \selectFoldl());
+        set_return_value(main());
+    }
+
+    #! returns enum values of a Program that is deleted when it returns
+    private list<auto> values() {
+        Program child(PO_MODERN);
+        child.parse("
+namespace Detached {
+    enum State : int { Ready = 1, Done = 2 }
+    enum Text : string { Long = 'a long enum string that has a heap allocation' }
+}
+list<auto> sub get() {
+    return (Detached::State::Ready, Detached::State::Done, Detached::Text::Long);
+}
+", "implicit-arg-enums");
+        return child.callFunction("get");
+    }
+
+    #! returns the reference count of the declaration of the enum value \a v, or -1 without library debugging
+    private static int declRefs(auto v) {
+%ifdef QoreDebug
+        return dbg_enum_decl_reference_count(v);
+%else
+        return -1;
+%endif
+    }
+
+    #! runs \a loop and checks that it leaves the reference counts of the declarations of the values of \a l as they
+    #! were: each reference that the implicit argument lists took is released, and none is released that was not taken
+    private checkBalanced(list<auto> l, code loop) {
+        # the counts are read by statements of the same form, so that the temporary values of each hold the same
+        # references
+        int state_before = declRefs(l[0]);
+        int text_before = declRefs(l[2]);
+        loop();
+        int state_after = declRefs(l[0]);
+        int text_after = declRefs(l[2]);
+        # a build without library debugging cannot read the counts; the values are still checked below
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(state_before, state_after, "the references of the declaration of State are balanced");
+            assertEq(text_before, text_after, "the references of the declaration of Text are balanced");
+        }
+        checkValues(l);
+    }
+
+    private checkValues(list<auto> l) {
+        assertEq(3, l.size());
+        foreach auto v in (l) {
+            assertTrue(v.isEnum(), "an enum value");
+        }
+        assertTrue(l[0] == 1);
+        assertTrue(l[1] == 2);
+        assertTrue(l[2] == "a long enum string that has a heap allocation");
+        assertEq("enum<State>", l[0].fullType());
+        assertEq("enum<Text>", l[2].fullType());
+    }
+
+    # the implicit argument list of each element is kept with $$: it is released as any list, with its value
+    private list<auto> keepArgv(list<auto> l) {
+        return map ($2 ?? $$), l;
+    }
+
+    keptArgv() {
+        list<auto> l = values();
+        checkBalanced(l, sub () {
+            for (int i = 0; i < 200; ++i) {
+                list<auto> kept = keepArgv(l);
+                assertEq(3, kept.size());
+                assertTrue(kept[2][0] == l[2]);
+            }
+        });
+    }
+
+    # the implicit argument list of each element is released for reuse with its value
+    private list<auto> mapElements(list<auto> l) {
+        return map ($2 ?? $1), l;
+    }
+
+    releasedArgv() {
+        list<auto> l = values();
+        checkBalanced(l, sub () {
+            for (int i = 0; i < 200; ++i) {
+                list<auto> c = mapElements(l);
+                assertEq(3, c.size());
+                assertTrue(c[0] == l[0]);
+            }
+        });
+    }
+
+    private list<auto> selectAll(list<auto> l) {
+        return select l, ($2 ?? $1) != 0;
+    }
+
+    private auto last(list<auto> l) {
+        return foldl $2, l;
+    }
+
+    selectFoldl() {
+        list<auto> l = values();
+        checkBalanced(l, sub () {
+            for (int i = 0; i < 200; ++i) {
+                assertEq(3, selectAll(l).size());
+                assertTrue(last(l) == l[2]);
+            }
+        });
+    }
+}

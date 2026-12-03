@@ -188,7 +188,7 @@ public class AftershipRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Aftership API key for authentication",
                     "type": "string",
                     "desc": "The Aftership API key used for authentication; sent as the `as-api-key` header.\n\n"

@@ -33,6 +33,10 @@
 
 #define _QORE_EXCEPTIONSINK_H
 
+class QoreProgram;
+
+#include <qore/common.h>
+
 #include <cstdarg>
 #include <cstdio>
 #include <string>
@@ -45,6 +49,13 @@ class QoreXSinkException;
 struct QoreProgramLocation;
 struct QoreCallStack;
 class AbstractStatement;
+class QoreString;
+class QoreStringNode;
+class QoreValue;
+class QoreListNode;
+class QoreHashNode;
+class QoreObject;
+class AbstractQoreNode;
 
 //! container for holding Qore-language exception information and also for registering a "thread_exit" call
 class ExceptionSink {

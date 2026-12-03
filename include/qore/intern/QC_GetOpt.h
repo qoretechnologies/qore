@@ -4,7 +4,7 @@
    
   Qore Programming Language
 
-  Copyright (C) 2003 - 2023 David Nichols
+  Copyright (C) 2003 - 2026 David Nichols
 
   Permission is hereby granted, free of charge, to any person obtaining a
   copy of this software and associated documentation files (the "Software"),
@@ -39,6 +39,7 @@
 DLLEXPORT extern qore_classid_t CID_GETOPT;
 DLLLOCAL extern QoreClass* QC_GETOPT;
 DLLLOCAL QoreClass* initGetOptClass(QoreNamespace& ns);
+DLLLOCAL TypedHashDecl* init_hashdecl_GetOptOptionInfo(QoreNamespace& ns);
 
 class GetOpt : public AbstractPrivateData, public QoreGetOpt {
 protected:

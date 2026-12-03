@@ -24,7 +24,7 @@
           "message": "La clé API Aftership utilisée pour l’authentification ; envoyée sous la forme de l’en-tête `as-api-key`.\n\nObtenez votre clé API depuis le [Tableau de bord Aftership](https://admin.aftership.com/)"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

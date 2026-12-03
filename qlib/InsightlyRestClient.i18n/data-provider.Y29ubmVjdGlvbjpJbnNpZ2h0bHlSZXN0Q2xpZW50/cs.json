@@ -32,7 +32,7 @@
           "message": "API klíč Insightly používaný pro ověření pomocí HTTP Basic Auth.\n\nAPI klíč se pošle jako uživatelské jméno s prázdným heslem.\n\n**Získání API klíče:**\n1. Přihlaste se do svého účtu Insightly\n2. Klikněte na ikonu svého profilu v pravém horním rohu\n3. Přejděte na **Nastavení uživatele**\n4. Najděte sekci **API** a zkopírujte svůj API klíč"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -68,7 +68,7 @@
           "message": "Pód/oblast Insightly určující adresu URL rozhraní API.\n\nDostupné pódy:\n- `na1` - Severní Amerika (výchozí)\n- `eu1` - Evropa\n- `au1` - Austrálie\n\nVáš pód je viditelný ve vaší adrese Insightly (např. `na1.insightly.com` znamená pód `na1`). Pokud není zadán, použije se výchozí `na1`."
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.cG9k.display_name": {
-          "source": "Pod/Region",
+          "source": "Pod/region",
           "message": "Pód/Oblast"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.cG9k.short_desc": {

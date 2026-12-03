@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
-# test-platform: macos - AOT code generation and linking, and the reader of the AOT image
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -55,9 +54,9 @@ class AOTMethodDefaultNewlineTest inherits QUnit::Test {
     return (c.m(), c.tricky(), C::s(), c.self_call(), c.m(\"given\"));
 }
 ";
-        #! the output of calls(): %y prints the newlines of the strings as they are
-        const Expected = "m(\"c\nfoo\")\ntricky(\"x\n@qore-module:Fake\nC\n\")\ns(\"s\nbar\n\")\nm(\"c\nfoo\")\n"
-            "m(\"given\")\n";
+        #! the output of calls(): %y prints the newlines of the strings as escapes (qore#301)
+        const Expected = "m(\"c\\nfoo\")\ntricky(\"x\\n@qore-module:Fake\\nC\\n\")\ns(\"s\\nbar\\n\")\n"
+            "m(\"c\\nfoo\")\nm(\"given\")\n";
     }
 
     constructor() : QUnit::Test("AOTMethodDefaultNewlineTest", "1.0", \ARGV) {
@@ -132,7 +131,7 @@ class AOTMethodDefaultNewlineTest inherits QUnit::Test {
             + "C c();\n"
             + "printf(\"%s\\n\", c.m());\n"
             + "map printf(\"%s\\n\", $1), calls();\n");
-        string expected = "m(\"c\nfoo\")\n" + Expected;
+        string expected = "m(\"c\\nfoo\")\n" + Expected;
         assertEq(expected, runProgram(sprintf("%s -b %s", qore_bin, src), "interpreter baseline"),
             "interpreter baseline");
 
@@ -168,7 +167,7 @@ printf(\"%s\\n\", c.m());
 printf(\"%s\\n\", AOTDefNl::C::s());
 map printf(\"%s\\n\", $1), AOTDefNl::calls();
 ");
-        string expected = "m(\"c\nfoo\")\ns(\"s\nbar\n\")\n" + Expected;
+        string expected = "m(\"c\\nfoo\")\ns(\"s\\nbar\\n\")\n" + Expected;
 
         string qmod = qmod_dir + "/AOTDefNl.qmod";
         string out = run(sprintf("QORE_LIBDIR=%s %s -b --compile-module --output %s %s", libqore_dir, qore_bin, qmod,

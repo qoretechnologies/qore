@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - SQLite native driver, integer primary keys and schema catalog reads
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern

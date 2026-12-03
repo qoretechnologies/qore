@@ -16,7 +16,7 @@
           "message": "Bearer 金鑰。本地 Milvus 使用 `<user>:<password>` 認證組合；Zilliz Cloud 則使用叢集 API 金鑰。"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

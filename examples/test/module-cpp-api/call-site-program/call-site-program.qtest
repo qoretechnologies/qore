@@ -95,12 +95,27 @@ code sub mk_bsr() { return \\CallSiteProbe::CtorProbe::sreport(); }
 code sub mk_bfr() { return \\CallSiteProbe::report(); }
 list<auto> sub call_cb(code cb, code c) { return cb(c); }
 list<auto> sub via_pgm_own_closure_arg(Program p) { return p.callFunction(\"own_closure_arg\"); }
+hash<auto> sub via_pgm_own_ref_arg(Program p) { return p.callFunction(\"own_ref_arg\"); }
+list<auto> sub via_pgm_own_closure_default(Program p) { return p.callFunction(\"own_closure_default\"); }
+auto sub via_pgm_own_closure_throwing_arg(Program p) { return p.callFunction(\"own_closure_throwing_arg\"); }
 # references to code of the host that the tenant inherits (its public class and function)
 code sub mk_hsm() { return \\HostInherited::sm(); }
 code sub mk_hfn() { return \\host_inherited_fn(); }
 our object hobj;
 code sub mk_hm() { hobj = new HostInherited(); return \\hobj.m(); }
 hash<auto> sub call_hsm() { return HostInherited::sm(); }
+# a closure that the inherited host code makes on an object of a tenant subclass, and a tenant subclass that adds
+# variants to inherited host methods
+class TenantSub inherits HostInherited {}
+our object gtc;
+code sub mk_sub_closure() { gtc = new TenantSub(); return gtc.mkcl(); }
+class TenantVariants inherits HostVariants {
+    static hash<auto> s(int x) { return CallSiteProbe::report(); }
+    hash<auto> m(int x) { return CallSiteProbe::report(); }
+}
+code sub mk_vs() { return \\TenantVariants::s(); }
+our object gtv;
+code sub mk_vm() { gtv = new TenantVariants(); return \\gtv.m(); }
 code sub mk_report_closure() { return hash<auto> sub () { return CallSiteProbe::report(); }; }
 list<auto> sub nest(code c) { list<auto> l = c(); push l, CallSiteProbe::report(); return l; }
 code sub mk_arg_ref() { return \\ident(); }
@@ -150,6 +165,24 @@ list<auto> sub own_closure_arg() {
     code c = auto sub (auto a) { return (a, CallSiteProbe::report()); };
     return c(CallSiteProbe::report());
 }
+auto sub own_ident(auto a) { return a; }
+hash<auto> sub own_ref_arg() {
+    code r = \\own_ident();
+    return r(CallSiteProbe::report());
+}
+list<auto> sub own_closure_default() {
+    code c = auto sub (hash<auto> a = CallSiteProbe::report()) { return (a, CallSiteProbe::report()); };
+    return c();
+}
+auto sub own_closure_throwing_arg() {
+    code c = auto sub (auto a) { return a; };
+    try {
+        return c(throw_x());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+auto sub throw_x() { throw \"ARG-ERROR\"; }
 code sub mk_closure_background() {
     return auto sub () { Queue q(); background q.push(CallSiteProbe::report()); return q.get(); };
 }
@@ -401,15 +434,22 @@ code sub mk_closure_background() {
             l = t.callFunction("call_cb", hcb, ac);
             checkCallSite(tl + "host callback's own call", host_id, l[0], False);
             checkCallSite(tl + "host callback's argument", host_id, l[1], False);
-            # a closure that the Program's own code makes during the tenant's call, called by that code with a
-            # builtin argument: the closure's own call fails closed; the call enters the calling code's own Program,
-            # where an argument evaluated inside the call cannot be told from a default argument value of the
-            # closure's code, so the argument fails closed when it is evaluated inside the call (ast) and is the
-            # Program's when it is evaluated before the call (ir, jit), never the tenant's or the host's
+            # a closure or a reference to user code that the Program's own code makes during the tenant's call,
+            # called by that code with a builtin argument: the argument is the Program's own call in every execution
+            # mode, as the arguments of such a call are evaluated by the calling code before the call (qore#8002); the
+            # closure's own call fails closed
             l = t.callFunction("via_pgm_own_closure_arg", p);
-            assertTrue(inlist(l[0].call_site, (p.getProgramId(), -1)), tl + "Program's argument of its own closure: "
-                + sprintf("%y", l[0].call_site));
+            checkCallSite(tl + "Program's argument of its own closure", p.getProgramId(), l[0], False);
             checkCallSite(tl + "Program's own closure made in the tenant's call", -1, l[1], False);
+            checkCallSite(tl + "Program's argument of its own function reference", p.getProgramId(),
+                t.callFunction("via_pgm_own_ref_arg", p), False);
+            # a default argument value is evaluated by the called code: it fails closed as the closure's own call
+            l = t.callFunction("via_pgm_own_closure_default", p);
+            checkCallSite(tl + "default argument of the Program's own closure", -1, l[0], False);
+            checkCallSite(tl + "Program's own closure with a default argument", -1, l[1], False);
+            # an exception in an argument expression leaves the call as before
+            assertEq("ARG-ERROR", t.callFunction("via_pgm_own_closure_throwing_arg", p),
+                tl + "exception in an argument of the Program's own closure");
         }
     }
 
@@ -456,6 +496,17 @@ code sub mk_closure_background() {
             checkCallSite(tl + "method reference", -1, r(), False);
             # the inherited code that the tenant calls directly is the host's code (as without a reference)
             checkCallSite(tl + "direct call of the inherited code", host_id, t.callFunction("call_hsm"), False);
+            # a closure that an inherited host method makes on an object of a tenant subclass runs in the host's
+            # Program (the closure's class context), not in the object's (qore#8025)
+            r = t.callFunction("mk_sub_closure");
+            checkCallSite(tl + "closure of inherited code on a tenant subclass object", -1, r(), False);
+            # a call of a tenant subclass's method that runs the inherited host variant (qore#8025)
+            r = t.callFunction("mk_vs");
+            checkCallSite(tl + "static method reference, inherited host variant", -1, r(), False);
+            checkCallSite(tl + "static method reference, tenant variant", t.getProgramId(), r(1), False);
+            r = t.callFunction("mk_vm");
+            checkCallSite(tl + "method reference, inherited host variant", -1, r(), False);
+            checkCallSite(tl + "method reference, tenant variant", t.getProgramId(), r(1), False);
         }
     }
 
@@ -519,6 +570,13 @@ code sub mk_closure_background() {
 #! host code that the tenants inherit (qore#8010)
 public class HostInherited {
     static hash<auto> sm() { return CallSiteProbe::report(); }
+    hash<auto> m() { return CallSiteProbe::report(); }
+    code mkcl() { return hash<auto> sub () { return CallSiteProbe::report(); }; }
+}
+
+#! host code with methods that a tenant subclass adds variants to (qore#8025)
+public class HostVariants {
+    static hash<auto> s() { return CallSiteProbe::report(); }
     hash<auto> m() { return CallSiteProbe::report(); }
 }
 

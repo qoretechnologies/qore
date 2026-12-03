@@ -2141,7 +2141,7 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
             },
             "options": HttpConnection::ConnectionScheme.options + {
                 "auth_mechanism": <ConnectionOptionInfo>{
-                    "display_name": "Auth Mechanism",
+                    "display_name": "Auth mechanism",
                     "short_desc": "Forces a specific SASL authentication mechanism",
                     "type": "string",
                     "desc": "Forces a specific SASL authentication mechanism instead of selecting one from the "
@@ -2182,7 +2182,7 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
                     "sensitive": True,
                 },
                 "security": <ConnectionOptionInfo>{
-                    "display_name": "Security Type",
+                    "display_name": "Security type",
                     "short_desc": "Sets the type of security to use",
                     "type": "string",
                     "desc": "Sets the security option for the object; note that this option, if set to any value "
@@ -2202,7 +2202,7 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
                     ),
                 },
                 "token": <ConnectionOptionInfo>{
-                    "display_name": "Authorization Token",
+                    "display_name": "Authorization token",
                     "short_desc": "An OAuth2 bearer token for SASL XOAUTH2 / OAUTHBEARER logins",
                     "type": "string",
                     "desc": "An OAuth2 bearer token to use for authentication.\n\n"

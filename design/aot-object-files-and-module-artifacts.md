@@ -809,7 +809,19 @@ artifact.
 Preflight registers dependency providers without importing their declarations into
 the host Program. Non-reexported `%requires` imports belong to the module's own
 Program, just as with source loading; AOT initialization restores that surface from
-metadata. Only explicit reexports extend the host. The caller's search-path and
+metadata. Only explicit reexports extend the host.
+The surface (`IMPORT_DEPENDENCIES`) and the reexports are recorded from the parse,
+not from the text of the source: `QoreModuleManager::parseLoadModule()` appends each
+module that a `%requires`, `%try-module` or `%try-reexport-module` directive loaded
+into the Program to `qore_program_private::parse_module_imports`, in parse order,
+with its reexport flag, and each builtin feature that such a directive requested
+(`debug`, which a compiled program records as an explicit dependency). That includes directives in `%include`d files and in sources
+with CRLF line ends, which a text scan missed (qore#8195), and leaves out a failed
+`%try-module` request and a directive in a conditional block that was not parsed.
+An executable takes its relative-path module requests (`%requires ./Other.qm`),
+which it embeds, from the same list: each with the path that the module loader
+resolved against the script dir of the parse, not the file of the module that
+was loaded, which can be an AOT module in a module dir. The caller's search-path and
 sandbox context still governs provider resolution. Otherwise a private dependency
 can incorrectly collide with an unrelated host class (for example Qorus client
 classes already linked into `qctl`). `AOTDependencyNamespaces.qtest` verifies both
@@ -1224,6 +1236,40 @@ The manifest skip check intentionally runs before Qore initialization when the
 output and sidecars are current. This makes no-op delta builds cheap and keeps
 the correctness decision close to the compiler state that can affect generated
 artifacts.
+
+### Source Identities Name the Objects of a Group
+
+The objects of a `QORE_QCC_COMPILE_OBJECTS()` group and of
+`qcc -c --output-dir` with several sources are named after each source's
+identity: `<id>.qo` and its sidecars (`<id>.qo.d`,
+`<id>.qo.declaration-contract.stamp` ...), and the `<id>.sha256` source-content
+digest. The identity is also the name in the object's register symbols
+(`qore_<id>_<id>_script_register`), and a link derives that name from the
+object's file name. It must not depend on the object directory: two sources
+with the same file name in different directories share one output directory.
+
+The identity is the canonical (real) path of the source with every byte outside
+`[A-Za-z0-9_]` replaced by `_`, as long as that is at most 128 bytes
+(`QORE_AOT_SOURCE_ID_MAX`). A longer one is `_h`, the first 32 hex digits of the
+SHA-256 digest of the canonical path, `_` and the last 93 bytes of the replaced
+path, 128 bytes in all: the whole replaced path made file names longer than the
+255-byte limit of a file name (NAME_MAX) for a source in a long directory, and
+the build failed with "File name too long" (qore#8136). The digest keeps apart
+the paths that share their last 93 bytes or that are replaced alike (`a-b` and
+`a_b`); the end of the path keeps the file name readable. Identities of at
+most 128 bytes are unchanged, so most build trees keep their objects (a longer
+one is compiled again once, and the pruner removes its old objects). 128 bytes
+leave room for the longest sidecar suffix and a temporary-file suffix.
+
+Three places derive it and must agree: `qore_aot_script_source_id()` in libqore
+(the batch compile), qcc's `get_batch_object_path()`, which calls it, and
+`QORE_QCC_SOURCE_ID()` in `cmake/QoreMacros.cmake`, which names the objects
+that the build expects (`examples/test/cmake/test_qcc_source_id.py` checks the
+two against the rule, and `test_qcc_fresh_build.py` builds a group in a long
+directory). The digest is OpenSSL's, so a long path can be named only while
+the library is initialized: `qore_cleanup()` unloads the OpenSSL providers, and
+`qcc -o` with several sources therefore names its temporary objects before it
+ends the library.
 
 ### Module Depfiles with the Makefile Generators
 

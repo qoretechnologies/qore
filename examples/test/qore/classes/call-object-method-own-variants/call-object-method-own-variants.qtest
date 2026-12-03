@@ -1,0 +1,97 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class CallObjectMethodOwnVariantsTest
+
+#! issue #7456: call_object_method() in the code of a class selects the variant that a call in that code selects
+/** In the code of a class B with private:internal variants of a method, a call of the method on an object of B or of a
+    class that inherits B calls B's own method, so that it can select those variants; call_object_method() and
+    call_object_method_args() in the same code selected the public variant of the method of the object's class instead,
+    for normal methods and for static methods called through an object.  They now select what the call selects (the
+    rule of qore#6859).  The controls check that the code of the subclass, of an unrelated class and the top level still
+    call the method of the object's class, that a private method and a method that is private:internal as a whole are
+    still not callable by name through them, and that on an object of a parent class of B the method of the object's class is
+    called, as by the call.
+
+    call-object-method-own-variants.q runs each case twice; its output must be Expected in every execution mode, on the
+    IR tier and as AOT executables compiled with -O0 and -O3.
+*/
+class CallObjectMethodOwnVariantsTest inherits QUnit::Test {
+    public {
+        #! the output of each round of the script
+        const Expected = (
+            "B on K: direct: 1",
+            "B on K: call_object_method: 1",
+            "B on K: call_object_method_args: 1",
+            "B on K: static direct: 2",
+            "B on K: static call_object_method: 2",
+            "B on K: static call_object_method_args: 2",
+            "B on B: direct: 1",
+            "B on B: call_object_method: 1",
+            "B on B: call_object_method_args: 1",
+            "B on B: static call_object_method: 2",
+            "B on K: private method by name: METHOD-IS-PRIVATE",
+            "B on B: private:internal method by name: METHOD-DOES-NOT-EXIST",
+            "K on K: call_object_method: \"K::m(softstring)\"",
+            "K on K: static call_object_method: \"K::sm(softstring)\"",
+            "U on K: call_object_method: \"K::m(softstring)\"",
+            "top level on K: call_object_method: \"K::m(softstring)\"",
+            "top level on K: call_object_method_args: \"K::m(softstring)\"",
+            "B2 on P: call_object_method: \"P::m(softstring)\"",
+            "B2 on P: direct: \"P::m(softstring)\"",
+        );
+    }
+
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string env;
+        string script;
+        string exp;
+    }
+
+    constructor() : QUnit::Test("call_object_method() own private:internal variants", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = TestInterpreter::qcc_compiler() ?? "";
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = get_script_dir() + "/call-object-method-own-variants.q";
+        exp = (Expected + Expected).join("\n") + "\n";
+
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT executable -O0", \aotTest(), "-O0");
+        addTestCase("AOT executable -O3", \aotTest(), "-O3");
+        set_return_value(main());
+    }
+
+    #! runs the script in every execution mode and on the IR tier
+    private modesTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(exp, ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script)), mode);
+        }
+        assertEq(exp, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin, script)),
+            ExecModeHarness::IRTierName);
+    }
+
+    #! compiles the script with qcc and checks the output of the executable
+    private aotTest(string opt) {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir dir("call-object-method-own-variants-aot-");
+        string exe = dir.path + "/call-object-method-own-variants";
+        string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, script));
+        assertTrue(is_file(exe), "qcc " + opt + " compiles the script: " + out);
+        assertEq(exp, ExecModeHarness::run_any(sprintf("%s %s", env, exe)), "AOT " + opt);
+    }
+}

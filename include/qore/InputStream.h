@@ -32,6 +32,8 @@
 #ifndef _QORE_INPUTSTREAM_H
 #define _QORE_INPUTSTREAM_H
 
+#include <qore/QoreValue.h>
+
 #include "qore/StreamBase.h"
 #include <cstdint>
 

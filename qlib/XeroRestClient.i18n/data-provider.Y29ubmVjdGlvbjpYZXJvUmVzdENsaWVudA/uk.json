@@ -28,7 +28,7 @@
           "message": "Який регіональний API заробітної плати використовуються дії з працівниками.\n\nXero не має єдиного API заробітної плати: Австралія обслуговується на `payroll.xro/1.0` а Нова Зеландія та Великобританія — на `payroll.xro/2.0`, і дві версії відрізняються щодо прийнятних даних. Залиште це поле порожнім для організації, яка не використовує заробітну плату Xero; тоді дії з працівниками повідомлять, що регіон не встановлено, замість спроби вгадати один."
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.option.cGF5cm9sbF9yZWdpb24.display_name": {
-          "source": "Payroll Region",
+          "source": "Payroll region",
           "message": "Регіон заробітної плати"
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.option.cGF5cm9sbF9yZWdpb24.short_desc": {

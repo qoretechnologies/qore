@@ -32,7 +32,7 @@
           "message": "La clé API Insightly utilisée pour l'authentification HTTP Basic.\n\nLa clé API est envoyée en tant que nom d'utilisateur avec un mot de passe vide.\n\n**Pour obtenir votre clé API :**\n1. Connectez-vous à votre compte Insightly\n2. Cliquez sur votre avatar de profil dans le coin supérieur droit\n3. Allez dans **Paramètres utilisateur**\n4. Trouvez la section **API** et copiez votre clé API"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -68,7 +68,7 @@
           "message": "Le pod/région Insightly qui détermine l’URL du point d’entrée de l’API.\n\nPods disponibles :\n- `na1` - Amérique du Nord (par défaut)\n- `eu1` - Europe\n- `au1` - Australie\n\nVotre pod est visible dans l’URL Insightly (par exemple, `na1.insightly.com` indique le pod `na1`). Si non fourni, la valeur par défaut est `na1`."
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.cG9k.display_name": {
-          "source": "Pod/Region",
+          "source": "Pod/region",
           "message": "Pod/Région"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.cG9k.short_desc": {

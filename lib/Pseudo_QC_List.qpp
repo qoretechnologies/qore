@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -156,6 +156,112 @@ auto e = l.last();
  */
 auto <list>::last() [flags=CONSTANT] {
    return l->getReferencedEntry((size_t)(l->size() - 1));
+}
+
+//! Returns the element at the given index, raising an exception if the list has no element there
+/** Unlike the @ref list_element_operator "list element operator" (<tt>[]</tt>), which returns @ref nothing for an
+    index outside the list, this method raises \c LIST-INDEX-ERROR, so a missing element is reported where it is read
+    and cannot be passed on silently as @ref nothing.
+
+    A negative index always counts from the end of the list (\c -1 is the last element), whatever the
+    @ref negative-offsets "%negative-offsets" option of the calling code; an index that is still outside the list
+    after that raises the exception.
+
+    An element that is present returns its value, also when the value is @ref nothing.
+
+    @param index the index of the element; a negative index counts from the end of the list
+
+    @return the value of the element at the given index
+
+    @par Example:
+    @code{.py}
+# the command line: the first argument is the command and the last one the target; both are required
+string command = ARGV.at(0);
+string target = ARGV.at(-1);
+    @endcode
+
+    @throw LIST-INDEX-ERROR the index is outside the list (also after a negative index is counted from the end); the
+    description gives the index, the size of the list and the index after a negative index is counted from the end
+
+    @note
+    - the result type is \c auto, as for <list>::first() and <list>::last(), also for a
+      @ref list_complex_type "typed list"
+    - see <list>::get() for a read that returns a default value instead of raising an exception
+    - like <list>::first() and <list>::last(), this method is not a @ref const_methods "const method", as the value
+      that it returns can be an alias of an element of the list, so it cannot be called on a readonly
+      (\c const) list; use the @ref list_element_operator "list element operator" there
+
+    @see
+    - <list>::get()
+    - <list>::first()
+    - <list>::last()
+    - <hash>::at()
+
+    @since %Qore 3.0
+ */
+auto <list>::at(int index) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    const int64 size = static_cast<int64>(l->size());
+    // no overflow: size is never negative
+    const int64 offset = index < 0 ? index + size : index;
+    if (offset < 0 || offset >= size) {
+        xsink->raiseException("LIST-INDEX-ERROR", "list index " QLLD " is out of range for a list of size " QLLD
+            " (normalized index: " QLLD ")", index, size, offset);
+        return QoreValue();
+    }
+    return l->getReferencedEntry(static_cast<size_t>(offset));
+}
+
+//! Returns the element at the given index, or the given default value if the list has no element there
+/** A negative index always counts from the end of the list (\c -1 is the last element), whatever the
+    @ref negative-offsets "%negative-offsets" option of the calling code; an index that is still outside the list
+    after that returns \a default_value.
+
+    An element that is present returns its value, also when the value is @ref nothing; \a default_value is returned
+    only when the index is outside the list.
+
+    @param index the index of the element; a negative index counts from the end of the list
+    @param default_value the value to return if the index is outside the list; this argument is required (pass
+    @ref nothing explicitly for the behavior of the @ref list_element_operator "list element operator")
+
+    @return the value of the element at the given index, or \a default_value if the index is outside the list
+
+    @par Example:
+    @code{.py}
+# the optional second argument is the port, 8080 by default
+int port = ARGV.get(1, 8080).toInt();
+    @endcode
+
+    @throw RUNTIME-TYPE-ERROR the call gives no \a default_value argument
+
+    @note
+    - the result type is \c auto, as for <list>::first() and <list>::last(), also for a
+      @ref list_complex_type "typed list"
+    - a missing \a default_value argument is reported when the call is made, not when it is parsed, also for a
+      receiver whose type is known at parse time
+    - like <list>::first() and <list>::last(), this method is not a @ref const_methods "const method", as the value
+      that it returns can be an alias of an element of the list, so it cannot be called on a readonly
+      (\c const) list; use the @ref list_element_operator "list element operator" there
+
+    @see
+    - <list>::at()
+    - <hash>::get()
+
+    @since %Qore 3.0
+ */
+auto <list>::get(int index, auto default_value) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    if (num_args(args) < 2) {
+        xsink->raiseException("RUNTIME-TYPE-ERROR", "argument 'default_value' to "
+            "'<list>::get(int index, auto default_value)' is required, but the call supplies no value for it; pass "
+            "NOTHING explicitly for no default value");
+        return QoreValue();
+    }
+    const int64 size = static_cast<int64>(l->size());
+    // no overflow: size is never negative
+    const int64 offset = index < 0 ? index + size : index;
+    if (offset < 0 || offset >= size) {
+        return default_value.refSelf();
+    }
+    return l->getReferencedEntry(static_cast<size_t>(offset));
 }
 
 //! Creates a string from the list and a separator string given as an argument

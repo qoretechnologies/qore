@@ -16,7 +16,7 @@
           "message": "La clave de API de Kit utilizada para la autenticación mediante el encabezado `X-Kit-Api-Key`.\n\n**Para obtener tu clave de API:**\n1. Inicia sesión en tu cuenta de Kit\n2. Ve a **Configuración** > **Desarrollador**\n3. Crea una nueva clave de API V4\n\nLímite de tasa: 120 solicitudes por 60 segundos con autenticación por clave de API"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

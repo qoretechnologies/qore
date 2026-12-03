@@ -193,7 +193,7 @@ public class HuggingFaceRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Hugging Face API token for authentication",
                     "type": "string",
                     "desc": "The Hugging Face API token used for authentication; sent as the "
@@ -203,7 +203,7 @@ public class HuggingFaceRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "api": <ConnectionOptionInfo>{
-                    "display_name": "API Path",
+                    "display_name": "API path",
                     "short_desc": "The API base path",
                     "desc": "The API base path to use",
                     "type": "string",

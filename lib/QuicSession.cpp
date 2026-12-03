@@ -46,7 +46,7 @@
 #include <openssl/rand.h>
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
-#include <openssl/err.h>
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 
 #include "qore/intern/QoreDatagramDispatcher.h"
 #include "qore/intern/QuicSessionTicketCache.h"
@@ -302,6 +302,7 @@ SSL_CTX* qore_socket_private::getOrCreateQuicServerSslCtx(QoreSSLCertificate* ce
     assert(cert);
     assert(pk);
 
+    QoreOpenSSLErrorClearer err_clearer;
     SSL_CTX* ctx = SSL_CTX_new(TLS_server_method());
     if (!ctx) {
         xsink->raiseException("QUIC-SSL-ERROR", "failed to create shared server SSL_CTX");
@@ -1220,7 +1221,13 @@ static const char quic_sr_hkdf_info[] = "qore QUIC stateless reset key v1";
 
     @return true if the key was derived
 */
+static int quic_rand_bytes(unsigned char* buf, int num) {
+    QoreOpenSSLErrorScope err_scope;
+    return RAND_bytes(buf, num);
+}
+
 static bool quic_derive_stateless_reset_key(EVP_PKEY* pkey, uint8_t* out, size_t outlen) {
+    QoreOpenSSLErrorScope err_scope;
     unsigned char* der = nullptr;
     int derlen = i2d_PrivateKey(pkey, &der);
     if (derlen <= 0 || !der) {
@@ -1312,7 +1319,7 @@ size_t QoreDatagramDispatcher::makeStatelessReset(const uint8_t* pkt, size_t pkt
         return 0;
     }
     uint8_t rand[StatelessResetMaxRandLen];
-    if (RAND_bytes(rand, static_cast<int>(randlen)) != 1) {
+    if (quic_rand_bytes(rand, static_cast<int>(randlen)) != 1) {
         return 0;
     }
     ngtcp2_ssize n = ngtcp2_pkt_write_stateless_reset(out, outlen, token, rand, randlen);
@@ -1325,7 +1332,7 @@ static const uint8_t* quic_retry_secret(size_t& len) {
     static std::once_flag once;
     static bool ok = false;
     std::call_once(once, [] {
-        ok = RAND_bytes(secret, sizeof(secret)) == 1;
+        ok = quic_rand_bytes(secret, sizeof(secret)) == 1;
     });
     len = sizeof(secret);
     return ok ? secret : nullptr;
@@ -1349,7 +1356,7 @@ ssize_t QuicSession::writeRetry(uint8_t* buf, size_t buflen, const ngtcp2_pkt_hd
     }
     ngtcp2_cid scid;
     scid.datalen = NGTCP2_MAX_CIDLEN;
-    if (RAND_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
+    if (quic_rand_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
         return -1;
     }
     uint8_t token[NGTCP2_CRYPTO_MAX_RETRY_TOKENLEN2];
@@ -1598,6 +1605,7 @@ static std::string quic_ticket_cache_key(const char* host, uint16_t port, int ss
     }
     // the client identity is part of the session
     if (client_cert && client_cert->getData()) {
+        QoreOpenSSLErrorScope err_scope;
         unsigned char md[EVP_MAX_MD_SIZE];
         unsigned int md_len = 0;
         if (X509_digest(client_cert->getData(), EVP_sha256(), md, &md_len)) {
@@ -1614,6 +1622,7 @@ static std::string quic_ticket_cache_key(const char* host, uint16_t port, int ss
 
 int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, ExceptionSink* xsink,
                                     QoreSSLCertificate* client_cert, QoreSSLPrivateKey* client_pk) {
+    QoreOpenSSLErrorClearer err_clearer;
     ssl_ctx_ = SSL_CTX_new(TLS_client_method());
     if (!ssl_ctx_) {
         xsink->raiseException("QUIC-SSL-ERROR", "failed to create SSL_CTX");
@@ -1638,7 +1647,6 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
             unsigned long err = ERR_get_error();
             char buf[256];
             ERR_error_string_n(err, buf, sizeof(buf));
-            ERR_clear_error();
             xsink->raiseException("QUIC-SSL-ERROR", "cannot load the CA certificates (file: '%s', path: '%s'): %s",
                 sock_->ssl_ca_file.c_str(), sock_->ssl_ca_path.c_str(), buf);
             return -1;
@@ -1739,6 +1747,7 @@ int QuicSession::setupServerSslCtx(QoreSSLCertificate* cert, QoreSSLPrivateKey* 
                                     ExceptionSink* xsink, SSL_CTX* shared_ssl_ctx,
                                     int ssl_verify_mode,
                                     bool ssl_accept_all_certs) {
+    QoreOpenSSLErrorClearer err_clearer;
     // When mTLS is requested, we must create a per-session SSL_CTX with
     // SSL_CTX_set_verify() — the shared context cannot be used because it
     // was created without client certificate verification. This means 0-RTT
@@ -1914,12 +1923,12 @@ int QuicSession::initClient(qore_socket_private* sock, ExceptionSink* xsink,
     // Generate random connection IDs
     ngtcp2_cid dcid, scid;
     dcid.datalen = NGTCP2_MIN_INITIAL_DCIDLEN;
-    if (RAND_bytes(dcid.data, static_cast<int>(dcid.datalen)) != 1) {
+    if (quic_rand_bytes(dcid.data, static_cast<int>(dcid.datalen)) != 1) {
         xsink->raiseException("QUIC-ERROR", "failed to generate random DCID");
         return -1;
     }
     scid.datalen = QUIC_CLIENT_SCID_LEN;
-    if (RAND_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
+    if (quic_rand_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
         xsink->raiseException("QUIC-ERROR", "failed to generate random SCID");
         return -1;
     }
@@ -2110,7 +2119,7 @@ int QuicSession::initServer(qore_socket_private* sock, ExceptionSink* xsink,
     // Generate server CID and store it
     ngtcp2_cid scid;
     scid.datalen = NGTCP2_MAX_CIDLEN;
-    if (RAND_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
+    if (quic_rand_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
         xsink->raiseException("QUIC-ERROR", "failed to generate random server CID");
         return -1;
     }
@@ -2224,7 +2233,7 @@ int QuicSession::initServer(qore_socket_private* sock, ExceptionSink* xsink,
     if (!dispatcher_ || !dispatcher_->makeStatelessResetToken(scid.data, scid.datalen,
             params.stateless_reset_token)) {
         uint8_t secret[32];
-        if (RAND_bytes(secret, sizeof(secret)) != 1) {
+        if (quic_rand_bytes(secret, sizeof(secret)) != 1) {
             OPENSSL_cleanse(secret, sizeof(secret));
             xsink->raiseException("QUIC-ERROR", "failed to generate random secret");
             return -1;
@@ -2558,8 +2567,8 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
     last_rx_ts_ = nowLocked();
     // the TLS handshake runs in ngtcp2_conn_read_pkt(): the error queue must only hold the errors it raises, so that
     // raiseReadErrorLocked() can tell why it failed (the queue is per thread, and this thread drives other
-    // connections too)
-    ERR_clear_error();
+    // connections too), and any errors left on early return or success are drained on exit
+    QoreOpenSSLErrorClearer err_clearer;
     int rv = ngtcp2_conn_read_pkt(conn_, &path, &pi, data, len, last_rx_ts_);
     if (rv != 0) {
         // Handle specific error codes
@@ -2703,6 +2712,9 @@ int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
             break;  // a dropped connection processes no further packets (see dropped_)
         }
         last_rx_ts_ = nowLocked();
+        // guard ngtcp2_conn_read_pkt() just like readPacketLocked() so failed packet reads
+        // cannot leave stale OpenSSL errors on the thread's error queue (qore#8271)
+        QoreOpenSSLErrorClearer err_clearer;
         int rv = ngtcp2_conn_read_pkt(conn_, &packets[i].path, &pi,
                                        packets[i].data, packets[i].len, last_rx_ts_);
         if (rv != 0) {
@@ -3765,6 +3777,26 @@ int QuicSession::submitTrailers(int64_t stream_id, const qore_http_header_pairs_
         return -1;
     }
 
+    // trailers are sent on the stream as its data is, so a stream that the peer reset or stopped reading reports it
+    // as sendStreamData() does: QUIC-STREAM-RESET for a reset with an error, QUIC-STREAM-CLOSED for a stream that
+    // the peer closed for sending without an error, as with STOP_SENDING(H3_NO_ERROR) after its complete response
+    // (RFC 9114 section 4.1.2); the stream can be gone from nghttp3 then, which failed with ERR_STREAM_NOT_FOUND
+    // (issue #8113)
+    {
+        auto pit = peer_reset_streams_.find(stream_id);
+        if (pit != peer_reset_streams_.end() && pit->second != NGHTTP3_H3_NO_ERROR) {
+            xsink->raiseException("QUIC-STREAM-RESET", "stream %" PRId64 " was reset by peer (error code %" PRIu64
+                ")", stream_id, pit->second);
+            return -1;
+        }
+        auto sit = streams_.find(stream_id);
+        if (pit != peer_reset_streams_.end() || (sit != streams_.end() && sit->second->peer_stop_sending)) {
+            xsink->raiseException("QUIC-STREAM-CLOSED", "cannot send trailers on stream %" PRId64 ": the stream is "
+                "closed", stream_id);
+            return -1;
+        }
+    }
+
     // Signal EOF on the streaming body data so the data reader callback
     // returns 0 bytes with EOF flag, then submit trailers
     auto it = streaming_body_data_.find(stream_id);
@@ -3777,6 +3809,11 @@ int QuicSession::submitTrailers(int64_t stream_id, const qore_http_header_pairs_
     }
 
     int rv = nghttp3_conn_submit_trailers(h3_conn_, stream_id, nva.data(), nva.size());
+    if (rv == NGHTTP3_ERR_STREAM_NOT_FOUND && isClosedStreamLocked(stream_id)) {
+        xsink->raiseException("QUIC-STREAM-CLOSED", "cannot send trailers on stream %" PRId64 ": the stream is closed",
+            stream_id);
+        return -1;
+    }
     if (rv != 0) {
         xsink->raiseException("QUIC-HTTP3-ERROR", "nghttp3_conn_submit_trailers failed: %s",
                               nghttp3_strerror(rv));
@@ -5569,11 +5606,9 @@ void QuicSession::stopReadingStreamLocked(int64_t stream_id) {
     if (h3_conn_) {
         nghttp3_conn_shutdown_stream_read(h3_conn_, stream_id);
     }
-    {
-        auto sit = streams_.find(stream_id);
-        if (sit != streams_.end()) {
-            sit->second->stop_sending_sent = true;
-        }
+    // only a stream that ngtcp2 has open can be answered (and is released when ngtcp2 closes it)
+    if (open_bidi_streams_.count(stream_id)) {
+        stop_sending_streams_.insert(stream_id);
     }
     if (conn_) {
         int rv = ngtcp2_conn_shutdown_stream_read(conn_, 0, stream_id, NGHTTP3_H3_NO_ERROR);
@@ -5909,22 +5944,42 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
         }
     }
 
+#ifdef DEBUG
+    // dbg_quic_next_cancel_resets_send_no_error(): only the sending side is reset, with H3_NO_ERROR, as by a peer
+    // that ends its response with RESET_STREAM(H3_NO_ERROR) before the FIN (issue #8105);
+    // dbg_quic_next_cancel_resets_send_only(): only the sending side is reset, with the cancel's error code (issue
+    // #8113)
+    bool dbg_send_only = qore_dbg_quic_next_cancel_resets_send_no_error.exchange(false);
+    if (dbg_send_only) {
+        app_error_code = NGHTTP3_H3_NO_ERROR;
+    } else {
+        dbg_send_only = qore_dbg_quic_next_cancel_resets_send_only.exchange(false);
+    }
+#else
+    constexpr bool dbg_send_only = false;
+#endif
+
     // Notify HTTP/3 layer first (must happen before ngtcp2 shutdown)
     if (h3_conn_) {
         nghttp3_conn_shutdown_stream_write(h3_conn_, stream_id);
-        int rv = nghttp3_conn_shutdown_stream_read(h3_conn_, stream_id);
-        if (rv != 0 && rv != NGHTTP3_ERR_STREAM_NOT_FOUND) {
-            xsink->raiseException("QUIC-HTTP3-ERROR",
-                "nghttp3_conn_shutdown_stream_read failed: %s", nghttp3_strerror(rv));
-            return -1;
+        if (!dbg_send_only) {
+            int rv = nghttp3_conn_shutdown_stream_read(h3_conn_, stream_id);
+            if (rv != 0 && rv != NGHTTP3_ERR_STREAM_NOT_FOUND) {
+                xsink->raiseException("QUIC-HTTP3-ERROR",
+                    "nghttp3_conn_shutdown_stream_read failed: %s", nghttp3_strerror(rv));
+                return -1;
+            }
         }
     }
 
     // a cancelled body is not charged to its client any more (qore#7653)
     eraseBoundBody(stream_id);
 
-    // Shutdown stream at QUIC transport layer (sends RESET_STREAM + STOP_SENDING)
-    int rv = ngtcp2_conn_shutdown_stream(conn_, 0, stream_id, app_error_code);
+    // Shutdown stream at QUIC transport layer (sends RESET_STREAM + STOP_SENDING, or RESET_STREAM alone for the
+    // debug hook above)
+    int rv = dbg_send_only
+        ? ngtcp2_conn_shutdown_stream_write(conn_, 0, stream_id, app_error_code)
+        : ngtcp2_conn_shutdown_stream(conn_, 0, stream_id, app_error_code);
     if (rv != 0 && rv != NGTCP2_ERR_STREAM_NOT_FOUND) {
         xsink->raiseException("QUIC-ERROR",
             "ngtcp2_conn_shutdown_stream failed: %s", ngtcp2_strerror(rv));
@@ -5966,6 +6021,7 @@ QoreHashNode* QuicSession::dbgGetStreamRecordCounts() const {
     set("streams", streams_.size());
     set("open_bidi_streams", open_bidi_streams_.size());
     set("released_open_streams", released_open_streams_.size());
+    set("stop_sending_streams", stop_sending_streams_.size());
     set("peer_reset_streams", peer_reset_streams_.size());
     set("pending_peer_reset_reports", pending_peer_reset_reports_.size());
     set("response_send_watches", response_send_watches_.size());
@@ -6061,7 +6117,7 @@ ngtcp2_conn* QuicSession::getConnFromRef(ngtcp2_crypto_conn_ref* conn_ref) {
 void QuicSession::randCallback(uint8_t* dest, size_t destlen,
                                const ngtcp2_rand_ctx* /* rand_ctx */) {
     assert(destlen <= INT_MAX);
-    if (RAND_bytes(dest, static_cast<int>(destlen)) != 1) {
+    if (quic_rand_bytes(dest, static_cast<int>(destlen)) != 1) {
         // Void return — cannot propagate errors.  Falling back to zeros would
         // produce predictable CIDs and tokens, so abort to avoid silent
         // security degradation.
@@ -6074,7 +6130,7 @@ int QuicSession::getNewConnectionIdCallback(ngtcp2_conn* /* conn */,
                                             ngtcp2_cid* cid,
                                             uint8_t* token, size_t cidlen,
                                             void* user_data) {
-    if (RAND_bytes(cid->data, static_cast<int>(cidlen)) != 1) {
+    if (quic_rand_bytes(cid->data, static_cast<int>(cidlen)) != 1) {
         return NGTCP2_ERR_CALLBACK_FAILURE;
     }
     cid->datalen = cidlen;
@@ -6088,7 +6144,7 @@ int QuicSession::getNewConnectionIdCallback(ngtcp2_conn* /* conn */,
     // (qore#6931); a client's, or one of a listener without the key, is random
     if (!session->is_server_ || !session->dispatcher_
             || !session->dispatcher_->makeStatelessResetToken(cid->data, cid->datalen, token)) {
-        if (RAND_bytes(token, NGTCP2_STATELESS_RESET_TOKENLEN) != 1) {
+        if (quic_rand_bytes(token, NGTCP2_STATELESS_RESET_TOKENLEN) != 1) {
             return NGTCP2_ERR_CALLBACK_FAILURE;
         }
     }
@@ -6286,6 +6342,19 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
             }
         }
 
+        // the error code of a client stream whose response the peer reset is the code of its RESET_STREAM: ngtcp2
+        // reports the first error code of the stream, which can be that of a STOP_SENDING that the peer sent before,
+        // as a server that does not read the request does with H3_NO_ERROR (RFC 9114 section 4.1.2), or that of this
+        // side's own reset (issue #8113)
+        uint64_t reset_code = app_error_code;
+        if (!session->is_server_) {
+            auto sit = session->streams_.find(stream_id);
+            if (sit != session->streams_.end() && sit->second->peer_reset_received) {
+                reset_code = sit->second->peer_reset_error_code;
+                peer_reset = reset_code != NGHTTP3_H3_NO_ERROR;
+            }
+        }
+
         // If the peer reset the stream with an error code, record the error
         // so the poll operation dispatches an error to the Promise/Future
         // instead of an empty "successful" response.  Without this, client
@@ -6295,7 +6364,7 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
             auto sit = session->streams_.find(stream_id);
             if (sit != session->streams_.end() && sit->second->error_message.empty()) {
                 char buf[128];
-                if (!session->is_server_ && app_error_code == NGHTTP3_H3_REQUEST_REJECTED) {
+                if (!session->is_server_ && reset_code == NGHTTP3_H3_REQUEST_REJECTED) {
                     // the peer did not process the request (RFC 9114 section 4.1.1), so it can be sent again
                     snprintf(buf, sizeof(buf), "the peer rejected the request on stream %lld without processing it "
                         "(H3_REQUEST_REJECTED)", (long long)stream_id);
@@ -6303,7 +6372,7 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
                 } else {
                     snprintf(buf, sizeof(buf),
                         "peer reset stream (HTTP/3 error code 0x%llx)",
-                        (unsigned long long)app_error_code);
+                        (unsigned long long)reset_code);
                 }
                 sit->second->error_message = buf;
             }
@@ -6322,6 +6391,19 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
 #if NGTCP2_VERSION_NUM < 0x011800
             session->recordPeerStreamReset(stream_id, app_error_code);
 #endif
+        } else if (!session->is_server_) {
+            // a response that the peer reset with H3_NO_ERROR before its FIN is incomplete: it ends with an error, not
+            // as a complete response (issue #8105); a reset without an error after the FIN, which a server may send
+            // after its complete response to a request it did not read to the end (RFC 9114 section 4.1.2), leaves
+            // the response complete
+            auto sit = session->streams_.find(stream_id);
+            if (sit != session->streams_.end() && sit->second->peer_reset_received && !sit->second->fin_received
+                    && sit->second->error_message.empty()) {
+                char buf[128];
+                snprintf(buf, sizeof(buf), "peer reset stream before the end of the response (HTTP/3 error code "
+                    "0x%llx)", (unsigned long long)NGHTTP3_H3_NO_ERROR);
+                sit->second->error_message = buf;
+            }
         }
 
         // Record that this stream is fully closed (all data ACKed by peer).
@@ -6331,6 +6413,7 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         {
             std::lock_guard<std::recursive_mutex> lock(session->mtx_);
             session->open_bidi_streams_.erase(stream_id);
+            session->stop_sending_streams_.erase(stream_id);
             // the application released the stream before ngtcp2 closed it: a reset that arrived since is not needed
             if (session->released_open_streams_.erase(stream_id)) {
                 session->peer_reset_streams_.erase(stream_id);
@@ -7564,6 +7647,9 @@ int QuicSession::h3EndStreamCallback(nghttp3_conn* /* conn */, int64_t stream_id
             it->second->state = QuicStreamState::Closed;
             it->second->body_complete = true;
             if (!session->is_server_) {
+                // the peer ended the tunnel with its FIN: a reset that follows leaves it ended (see
+                // streamCloseCallback())
+                it->second->fin_received = true;
                 // This is the terminal response event.  Clear the long-lived
                 // tunnel flags before queueing so takeCompletedStream() moves
                 // and erases the stream instead of keeping a closed client
@@ -7636,8 +7722,16 @@ void QuicSession::recordPeerStreamReset(int64_t stream_id, uint64_t app_error_co
     auto it = streams_.find(stream_id);
     // a reset without an error that answers the server's STOP_SENDING ends the client's half as the server asked:
     // the stream was not abandoned, so it is not reported (its persistent session is not closed for it, qore#7786)
-    bool answers_stop_sending = it != streams_.end() && it->second->stop_sending_sent
-        && app_error_code == NGHTTP3_H3_NO_ERROR;
+    bool answers_stop_sending = is_server_ && app_error_code == NGHTTP3_H3_NO_ERROR
+        && stop_sending_streams_.count(stream_id);
+    // it closes only the client's sending side, which the server stopped reading: the server's response on the
+    // stream goes on (RFC 9114 section 4.1.2), so its sends are not refused either; they were, which failed a
+    // streaming response (Server-Sent Events, for example) to a request whose handler returned before the client
+    // ended the request, as soon as the client answered the STOP_SENDING that the end of the handler sent (issue
+    // #8113)
+    if (answers_stop_sending) {
+        return;
+    }
     if (it != streams_.end()) {
         it->second->peer_stop_sending = true;
         it->second->peer_close_error_code = app_error_code;
@@ -7709,6 +7803,29 @@ int QuicSession::streamResetCallback(ngtcp2_conn* /* conn */, int64_t stream_id,
     if (!session->is_server_) {
         session->endPeerResponseWaitLocked(stream_id);
     }
+    // the peer's sending side is reset, also with H3_NO_ERROR, which ends a response before its FIN with an error
+    // (see streamCloseCallback(); issue #8105)
+    // a client whose own side of the stream is still open (an extended CONNECT tunnel, or a request whose body is
+    // streamed) resets its side too, as RFC 9114 section 4.1.1 asks of an endpoint that cancels a request: its data
+    // and FIN after the reset are not sent (sendStreamData()), and ngtcp2 closes a stream only when both directions
+    // are closed, so the stream stayed open until it was cancelled or the connection failed, and a reader of a
+    // response reset before its FIN was never told (issue #8113); the stream now closes (streamCloseCallback()),
+    // which ends it for its reader with the reset and releases its records
+    bool reset_send = false;
+    {
+        std::lock_guard<std::recursive_mutex> lock(session->mtx_);
+        auto it = session->streams_.find(stream_id);
+        if (it != session->streams_.end()) {
+            it->second->peer_reset_received = true;
+            it->second->peer_reset_error_code = app_error_code;
+        }
+        // a request stream of this client (a client-initiated bidirectional stream, RFC 9000 section 2.1); its entry
+        // can be gone already, as that of a streaming response whose end was delivered: its side is reset then too,
+        // which ngtcp2 skips when everything sent on it, its FIN included, has been acknowledged
+        if (!session->is_server_ && (stream_id & 0x03) == 0) {
+            reset_send = it == session->streams_.end() || !it->second->fin_written;
+        }
+    }
     // RFC 9114 §4.1.2: a reset QUIC stream abandons the HTTP/3 message on it.
     // Tell nghttp3 so it releases its stream state instead of waiting for data
     // that will never arrive.
@@ -7719,6 +7836,25 @@ int QuicSession::streamResetCallback(ngtcp2_conn* /* conn */, int64_t stream_id,
         }
     }
     session->recordPeerStreamReset(stream_id, app_error_code);
+    if (reset_send) {
+        // the peer's error code is sent back, as ngtcp2 does when it answers a STOP_SENDING, and as RFC 9114 section
+        // 4.1.1 allows for H3_REQUEST_REJECTED; nghttp3 is told first, so that it produces no more data for the stream.
+        // This callback runs on the I/O thread in ngtcp2_conn_read_pkt(), with mtx_ held (readPacketLocked(),
+        // readPacketBatch()), which protects both connection objects; the stream is not closed here, but when the
+        // peer acknowledges the RESET_STREAM frame
+        assert(session->conn_);
+        if (session->h3_conn_) {
+            nghttp3_conn_shutdown_stream_write(session->h3_conn_, stream_id);
+        }
+        // a stream that ngtcp2 does not know is skipped (0); an error is NGTCP2_ERR_NOMEM, or
+        // NGTCP2_ERR_INVALID_ARGUMENT, which a client-initiated bidirectional stream cannot cause
+        int rv = ngtcp2_conn_shutdown_stream_write(session->conn_, 0, stream_id, app_error_code);
+        if (rv != 0) {
+            return NGTCP2_ERR_CALLBACK_FAILURE;
+        }
+        // the RESET_STREAM frame is sent by the I/O thread
+        session->pending_write_.store(true, std::memory_order_release);
+    }
     return 0;
 }
 

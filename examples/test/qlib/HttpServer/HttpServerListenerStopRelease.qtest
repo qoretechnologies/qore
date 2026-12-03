@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - threads, listener sockets and the stop of a server in another thread
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved

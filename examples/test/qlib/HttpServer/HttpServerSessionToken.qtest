@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/2 and HTTP/3 (QUIC) connections and listeners, the keys of their asynchronous I/O
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -86,6 +85,7 @@ class TokenHandler inherits AbstractHttpRequestHandler {
             *data body) {
         seen.push({
             "token": cx.session_token,
+            "attempt": cx.persistent_session_attempt,
             "sock_key": cx.sock_key,
             # every string of its request context
             "strings": value_strings(cx),
@@ -102,20 +102,32 @@ class PersistHandler inherits AbstractHttpRequestHandler {
         *HttpListenerInterface kept;
         Queue closed();
         *string socket_key;
+        *string attempt;
+        *HttpServerAsyncIo::HttpAsyncSocketIoController ctrl;
+        *Counter done;
     }
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
         kept = listener;
         if (hdr.path =~ /start$/) {
+            attempt = cx.persistent_session_attempt;
+            if (ctrl && hdr.path =~ /(early|failed)-start$/) {
+                # The registry half of the close is synchronous. The test thread waits for its completion after
+                # this dispatch returns, so registration is deterministically ordered after the close.
+                done = ctrl.closePersistentSessionAttempt(attempt, self);
+            }
             # the key of the socket that it gets (the server does its own I/O through an alias of the connection's
             # socket, whose key is the connection's internal key)
             socket_key = s.uniqueHash();
             Queue q = closed;
             notifyClosed(sub () {
-                q.push(True);
+                q.push(string(gettid()));
             });
             setPersistent(True);
+            if (hdr.path =~ /failed-start$/) {
+                throw "TEST-SETUP-ERROR", "session setup failed";
+            }
             return makeResponse({"x-token": cx.session_token, "x-sock-key": cx.sock_key,
                 "x-tid": string(gettid())}, 200, "started");
         }
@@ -148,6 +160,9 @@ class HttpServerSessionTokenTest inherits QUnit::Test {
         addTestCase("HTTP/2: a handler gets the session token, not the internal key", \tokenTest(), "2.0");
         addTestCase("HTTP/3: a handler gets the session token, not the internal key", \tokenTest(), "3.0");
         addTestCase("HTTP/1.1: a persistent session is closed by its token only", \persistentCloseTest());
+        addTestCase("HTTP/1.1: early close, reuse and registered close on the owner thread", \attemptCloseTest());
+        addTestCase("HTTP/1.1: a failed setup completes the early close", \attemptFailureTest());
+        addTestCase("a disconnect during setup prevents queue registration", \attemptDisconnectTest());
         addTestCase("the close API resolves tokens, never internal keys", \registryTest());
         addTestCase("the controller's token index follows its registrations", \controllerTest());
         set_return_value(main());
@@ -232,7 +247,16 @@ class HttpServerSessionTokenTest inherits QUnit::Test {
         HTTPClient c1 = getClient(env.port, http_version);
         on_exit c1.disconnect();
         hash<auto> r1 = c1.send(NOTHING, "GET", "/t/first");
-        string t1 = checkToken(next_seen("connection 1, request 1"), "connection 1, request 1");
+        hash<auto> first = next_seen("connection 1, request 1");
+        string t1 = checkToken(first, "connection 1, request 1");
+        assertEq(http_version == "1.1", exists first.attempt, "only an initial HTTP/1 dispatch has an attempt");
+        if (first.attempt) {
+            hash<HttpFilteredRequestInfo> delegated = AbstractStreamRequest::filterRequest(
+                {"persistent_session_attempt": first.attempt}, {}, <HttpRequestFilterOptions>{
+                    "platform_context_keys": ("persistent_session_attempt",),
+                });
+            assertFalse(delegated.cx.hasKey("persistent_session_attempt"), "delegation withholds the attempt");
+        }
         assertEq(t1, r1."x-token");
         c1.send(NOTHING, "GET", "/t/second");
         assertEq(t1, checkToken(next_seen("connection 1, request 2"), "connection 1, request 2"),
@@ -317,6 +341,66 @@ class HttpServerSessionTokenTest inherits QUnit::Test {
         # the session's token closes it; the call returns after the session's cleanup
         owner.kept.signalPersistentSessionClose(token, owner);
         assertEq(1, owner.closed.size(), "the session's token closes it");
+    }
+
+    attemptCloseTest() {
+        PersistHandler h();
+        TokenHandler other();
+        hash<auto> env = startServer({"p": h});
+        on_exit delete env.server;
+        h.ctrl = env.server.getHttpAsyncIo();
+        on_exit remove h.ctrl;
+        HTTPClient c = getClient(env.port, "1.1");
+        on_exit c.disconnect();
+
+        hash<auto> first = c.send(NOTHING, "GET", "/p/early-start");
+        string early = h.attempt;
+        assertEq(0, h.done.waitForZero(HangGuard), "an early close waits for cleanup");
+        assertEq(first."x-tid", h.closed.get(HangGuard), "the initial request thread ran cleanup");
+
+        hash<auto> second = c.send(NOTHING, "GET", "/p/start");
+        assertEq(first."x-token", second."x-token", "the client reused the connection");
+        assertNeq(early, h.attempt, "the replacement has its own attempt");
+        # A completed request on the dedicated thread is a barrier after registration.
+        assertEq("continued", c.get("/p/continue"));
+        h.kept.signalPersistentSessionAttemptClose(early, h);
+        h.kept.signalPersistentSessionAttemptClose(h.attempt, other);
+        assertEq("continued", c.get("/p/continue"));
+        h.kept.signalPersistentSessionAttemptClose(h.attempt, h);
+        assertEq(1, h.closed.size(), "the replacement cleanup has run when close returns");
+        assertEq(second."x-tid", h.closed.get(HangGuard), "the replacement closed on its own thread");
+    }
+
+    attemptFailureTest() {
+        PersistHandler h();
+        hash<auto> env = startServer({"p": h});
+        on_exit delete env.server;
+        h.ctrl = env.server.getHttpAsyncIo();
+        on_exit remove h.ctrl;
+        HTTPClient c = getClient(env.port, "1.1");
+        on_exit c.disconnect();
+        c.setErrorPassthru(True);
+        assertEq(500, c.send(NOTHING, "GET", "/p/failed-start").status_code);
+        assertEq(0, h.done.waitForZero(HangGuard), "the failed dispatch settled the early close");
+        assertEq(1, h.closed.size(), "setup failure ran owner cleanup once");
+        assertFalse(exists h.ctrl.closePersistentSessionAttempt(h.attempt, h));
+    }
+
+    attemptDisconnectTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        HttpServerAsyncIo::HttpAsyncSocketIoController ctrl = server.getHttpAsyncIo();
+        SessionOwner owner();
+        Queue q();
+        string attempt = ctrl.reservePersistentSessionAttempt("connection", owner);
+        assertTrue(ctrl.signalPersistentQueuesForConnection("connection"));
+        Counter done = ctrl.closePersistentSessionAttempt(attempt, owner);
+        assertEq(1, done.getCount());
+        assertFalse(ctrl.registerPersistentAttemptQueue(attempt, "connection", q, owner));
+        ctrl.finishPersistentSessionAttempt(attempt);
+        assertEq(0, done.getCount(), "the disconnected attempt has finished");
+        assertFalse(exists ctrl.closePersistentSessionAttempt(attempt, owner));
+        assertEq(0, q.size());
     }
 
     #! a persistent queue that the test registers under a key that it knows, as the server does for a session

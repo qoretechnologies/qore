@@ -252,7 +252,9 @@ Logger::constructor(string name, LoggerLevel[QoreLoggerLevel] level) {
     }
     ReferenceHolder<QoreLogger> logger(new QoreLogger(self, true, *n), xsink);
     ReferenceHolder<QoreObject> level_holder(obj_level->objectRefSelf(), xsink);
-    logger->setLevelIntern(xsink, level_holder, level);
+    // a new object, whose member holds no level yet
+    ValueHolder displaced(xsink);
+    logger->setLevelIntern(xsink, level_holder, level, displaced);
     self->setPrivate(CID_LOGGER, logger.release());
 }
 

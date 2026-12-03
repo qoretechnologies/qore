@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: parent - checks the parse options of Programs that the test creates, and runs scripts in child processes in every mode
-# test-platform: macos - C++ hosts linked against libqore with rpaths, AOT executables and modules built from the command line
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

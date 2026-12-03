@@ -32,7 +32,7 @@
           "message": "Il token API pubblico di Segment utilizzato per l'autenticazione con Bearer token.\n\n**Per ottenere il tuo token API:**\n1. Accedi a [Segment](https://app.segment.com)\n2. Vai su **Impostazioni > Impostazioni dello spazio di lavoro > Gestione accessi > Token**\n3. Crea un nuovo token API pubblico\n\n**Nota:** Solo i proprietari dello spazio di lavoro possono creare token API."
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

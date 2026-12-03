@@ -1,0 +1,47 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+#! the module of bench-module.q (qore#5719): loops of module code that call module code, as the loops of bench-func.q
+#! call script code
+
+%modern
+
+module CgRowMod {
+    version = "1.0";
+    desc = "callgrind row module";
+    author = "Qore Technologies";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+# a function of the module that only module code calls (bench-func.q's f())
+int sub g(int a) { return a + 1; }
+
+# a class of the module that only module code uses (bench-func.q's S)
+class S {
+    static int s(int a) { return a + 1; }
+}
+
+public namespace CgRowMod {
+    #! a function that the script calls
+    public int sub f(int a) { return a + 1; }
+
+    #! a loop of module code calling a function of the module (bench-func.q's run_fc())
+    public int sub loop_f(int n) {
+        int t = 0;
+        for (int i = 0; i < n; ++i) {
+            t += g(i);
+        }
+        return t;
+    }
+
+    #! a loop of module code calling a static method of the module (bench-func.q's run_sc())
+    public int sub loop_s(int n) {
+        int t = 0;
+        for (int i = 0; i < n; ++i) {
+            t += S::s(i);
+        }
+        return t;
+    }
+}

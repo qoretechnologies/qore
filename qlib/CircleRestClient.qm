@@ -226,7 +226,7 @@ public class CircleRestConnection inherits RestClient::RestConnection {
             ),
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Token",
+                    "display_name": "API token",
                     "short_desc": "Circle API token for authentication",
                     "type": "string",
                     "desc": "The Circle API token used for Bearer token authentication.\n\n"

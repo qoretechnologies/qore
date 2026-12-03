@@ -67,6 +67,9 @@ public class HttpAcceptPollOperation inherits HttpAcceptPollOperationBase {
 
         #! Owner identifier for completion callback
         *string completion_owner;
+
+        #! the registration of the listener that submitted the operation (see HttpListenerInfo.registration); 0 if not given
+        int completion_registration = 0;
     }
 
     #! Creates the poll operation
@@ -160,9 +163,11 @@ public class HttpAcceptPollOperation inherits HttpAcceptPollOperationBase {
         @param target the async target
         @param http_version the HTTP version string
         @param owner the owner identifier
+        @param registration the registration of the listener that submits the operation, which the result is handled
+        for: a listener that was removed and added again has another one; \c 0 for the current registration
     */
     nothing setCompletionContext(HttpAsyncSocketIoController controller, Socket listener,
-            HttpAsyncTarget target, string http_version, string owner) {
+            HttpAsyncTarget target, string http_version, string owner, int registration = 0) {
         # The controller owns this operation for as long as the connection is registered, and
         # removes it on close, so this back-reference can never hold a collectable cycle: while
         # the controller is reachable, everything it registers is reachable with it.  A scan
@@ -174,13 +179,14 @@ public class HttpAcceptPollOperation inherits HttpAcceptPollOperationBase {
         completion_target = target;
         completion_http_version = http_version;
         completion_owner = owner;
+        completion_registration = registration;
     }
 
     #! Called when the operation completes; dispatches result to the controller
     nothing onComplete(hash<SocketPollResultInfo> result) {
         if (completion_controller) {
             completion_controller.handleAcceptResult(result, completion_listener, completion_target,
-                isSsl(), cert, key, completion_http_version, completion_owner);
+                isSsl(), cert, key, completion_http_version, completion_owner, completion_registration);
         }
     }
 }

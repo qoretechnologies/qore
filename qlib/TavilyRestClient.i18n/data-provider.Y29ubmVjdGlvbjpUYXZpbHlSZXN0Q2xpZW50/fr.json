@@ -16,7 +16,7 @@
           "message": "La clé d'API Tavily, envoyée sous forme de jeton Bearer. Les clés commencent par `tvly-` ; obtenez-en une depuis le [tableau de bord Tavily](https://app.tavily.com/).\n\nLa vérification de connexion lit l'utilisation des crédits du compte avec cette clé, donc une clé que Tavily n'accepte pas fait échouer la connexion plutôt que de la faire apparaître comme saine."
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

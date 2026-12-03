@@ -20,7 +20,7 @@
           "message": "La versión de la API a utilizar"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Versión de API"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
@@ -32,7 +32,7 @@
           "message": "La clave de API de Jina AI utilizada para la autenticación Bearer. Obtén una clave desde el [panel de control de Jina AI](https://jina.ai/api-dashboard/key-manager)."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -116,7 +116,7 @@
           "message": "El modelo de embeddings de Jina AI utilizado por los clientes de embeddings cuando esta conexión se selecciona para embeddings; se envía como el parámetro `model` al punto final `/embeddings`.\n\nValores de ejemplo: `jina-embeddings-v3` (multilingüe, consciente de tareas; predeterminado), `jina-embeddings-v2-base-en` (solo inglés v2), `jina-embeddings-v2-base-code` (especializado en código)"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Modelo de incrustación"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -164,7 +164,7 @@
           "message": "El modelo de reordenamiento de Jina AI utilizado por los clientes de reordenamiento cuando se selecciona esta conexión para reordenar; enviado como el parámetro `model` al punto final `/rerank`.\n\nLos modelos de reordenamiento forman una familia separada de los modelos de incrustación y no son intercambiables.\n\nValores de ejemplo: `jina-reranker-v2-base-multilingual` (cross-encoder multilingüe; el predeterminado), `jina-colbert-v2` (interacción tardía, multi-vector)"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "Modelo de reordenación"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.short_desc": {

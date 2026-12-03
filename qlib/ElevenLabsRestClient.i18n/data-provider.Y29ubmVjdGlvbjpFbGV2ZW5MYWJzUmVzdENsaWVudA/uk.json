@@ -24,7 +24,7 @@
           "message": "Ключ API ElevenLabs для автентифікації; надсилається як заголовок `xi-api-key`. Щоб отримати ключ, увійдіть на [elevenlabs.io](https://elevenlabs.io) та перейдіть до **Профіль + Ключ API** у меню внизу зліва"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

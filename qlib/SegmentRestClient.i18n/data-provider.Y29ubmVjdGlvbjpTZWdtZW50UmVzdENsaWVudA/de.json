@@ -32,7 +32,7 @@
           "message": "Der Segment-Öffentliche-API-Token zur Authentifizierung mit Bearer-Token.\n\n**So erhalten Sie Ihren API-Token:**\n1. Melden Sie sich bei [Segment](https://app.segment.com) an\n2. Gehen Sie zu **Einstellungen > Arbeitsbereichseinstellungen > Zugriffsverwaltung > Tokens**\n3. Erstellen Sie einen neuen öffentlichen API-Token\n\n**Hinweis:** Nur Workspace-Eigentümer können API-Token erstellen."
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

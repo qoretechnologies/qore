@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - AOT code generation and linking of a qcc-compiled module and its symbol binding
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

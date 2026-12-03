@@ -16,7 +16,7 @@
           "message": "Ключ API SAP S/4 Hana"
         },
         "connection.U2FwNEhhbmFSZXN0Q2xpZW50.scheme.U2FwNEhhbmFSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.U2FwNEhhbmFSZXN0Q2xpZW50.scheme.U2FwNEhhbmFSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

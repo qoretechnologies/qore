@@ -16,7 +16,7 @@
           "message": "El token de acceso de la API de Bitly utilizado para la autenticación mediante token portador.\n\n**Para obtener tu token de acceso:**\n1. Inicia sesión en tu cuenta de Bitly\n2. Ve a **Configuración** > **Configuración para desarrolladores** > **API**\n3. Genera un nuevo token de acceso\n\nLímite de tasa: 5 conexiones concurrentes, límites horarios y mensuales según el plan"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Access Token",
+          "source": "API access token",
           "message": "Token de acceso a la API"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

@@ -33,6 +33,10 @@
 
 #define _QORE_QOREQUEUE_H
 
+#include <qore/AbstractPrivateData.h>
+
+class QoreStringNode;
+
 #include <memory>
 #include <qore/QoreThreadLock.h>
 #include <qore/QoreCondition.h>

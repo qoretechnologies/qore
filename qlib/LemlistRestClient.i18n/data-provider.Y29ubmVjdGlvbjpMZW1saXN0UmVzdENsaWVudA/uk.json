@@ -32,7 +32,7 @@
           "message": "Ключ API Lemlist, що використовується для автентифікації.\n\nЩоб знайти свій ключ API, увійдіть до Lemlist і перейдіть до **Налаштувань** → **Інтеграції** → **API та вебхуки**, потім натисніть **Створити ключ**."
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

@@ -16,7 +16,7 @@
           "message": "この接続がチャットに選択されたときにLLMクライアントで使用されるAnthropicチャットモデル。\n\nチャットモデルは埋め込みモデルとは別々のファミリーであり、互換して使用することはできません。\n\n例: `claude-opus-5`（デフォルト）、`claude-sonnet-5`、`claude-haiku-4-5`"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "チャットモデル"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -28,7 +28,7 @@
           "message": "すべてのAPIリクエストに送信される anthropic-version ヘッダー値"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.YW50aHJvcGljX3ZlcnNpb24.display_name": {
-          "source": "Anthropic Version",
+          "source": "Anthropic version",
           "message": "Anthropicバージョン"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.YW50aHJvcGljX3ZlcnNpb24.short_desc": {
@@ -40,7 +40,7 @@
           "message": "使用するAPIバージョン"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API バージョン"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -52,7 +52,7 @@
           "message": "認証に使用されるAnthropic APIキー；`x-api-key` ヘッダーとして送信されます。\n\nAPIキーは [Anthropicコンソール](https://console.anthropic.com/) から取得できます"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

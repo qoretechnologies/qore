@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - sandboxing: the trust classification of sandboxed callers of Program::importClass()
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

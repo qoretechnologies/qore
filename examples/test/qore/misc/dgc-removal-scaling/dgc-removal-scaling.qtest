@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - removal graph and work-count checks run in children with explicit modes or qcc executables
-# test-platform: macos - JIT/AOT compilation and linking of graph-removal checks
 
 %modern
 %no-child-restrictions

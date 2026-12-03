@@ -24,7 +24,7 @@
           "message": "識別您 BigCommerce 商店的 store hash。您可在 BigCommerce 管理介面的 **設定 > API 帳戶 > API 路徑** 中找到（例如 https://api.bigcommerce.com/stores/<store_hash>/v3 ）"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.c3RvcmVfaGFzaA.display_name": {
-          "source": "Store Hash",
+          "source": "Store hash",
           "message": "商店雜湊"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.c3RvcmVfaGFzaA.short_desc": {

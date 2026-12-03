@@ -1110,12 +1110,17 @@ public class WebSocketConnection {
     gotMessage(binary msg) {
     }
 
-    #! This method is called when a message is received
-    /** @param msg the raw message information
+    #! Called for each reassembled data message dispatched to this connection over HTTP/1.1, HTTP/2, or HTTP/3
+    /** @param msg the raw message information before incoming extension transforms
 
         @return see @ref WSHandlerRawCallbackReturnCodes for values and meanings
 
-        @note this base class always returns @ref WSC_Process
+        @note The base class returns @ref WSC_Process. Returning @ref WSC_Break starts the close handshake with
+        @ref WebSocketUtil::WSCC_NormalClosure "WSCC_NormalClosure" (1000). If the callback throws
+        \c OBJECT-ALREADY-DELETED, dispatch stops. For other exceptions, the handler logs the error,
+        drops that message, and continues with the next one.
+
+        @note When @ref setEchoMode() is active, the I/O thread echoes data messages directly and bypasses this callback.
 
         @note A text message that is not valid UTF-8 closes the connection with
         @ref WebSocketUtil::WSCC_InvalidData "WSCC_InvalidData" (1007) before this method is called (RFC 6455 section
@@ -1129,7 +1134,9 @@ public class WebSocketConnection {
     }
 
     #! This method is called when the connection is closed
-    /** Called by the @ref WebSocketHandler::WebSocketHandler "WebSocketHandler"; getCloseCode() and getCloseReason()
+    /** Called by the @ref WebSocketHandler::WebSocketHandler "WebSocketHandler" after removing the connection from the
+        handler's list and calling @ref WebSocketHandler::WebSocketHandler::deregisterConnectionImpl()
+        "deregisterConnectionImpl()". getCloseCode() and getCloseReason()
         return the status code and reason with which the connection was closed
 
         The implementation in this class is empty; implement this method in a subclass to provide custom behavior
@@ -2337,11 +2344,39 @@ class WebSocketStreamProcessor {
                     # message; permessage-deflate uses RSV1 to flag compressed
                     # payloads.  The C++ reassembler handles fragmentation so
                     # fin is always True by construction.
-                    hash<auto> ext_ctx = {
+                    hash<WsMsgInfo> raw = <WsMsgInfo>{
                         "op": type == "text" ? WSOP_Text : WSOP_Binary,
+                        "msg": msg,
+                        "masked": True,
+                        "fin": True,
                         "rsv1": frame.rsv1 ?? False,
                         "rsv2": frame.rsv2 ?? False,
                         "rsv3": frame.rsv3 ?? False,
+                    };
+                    int state;
+                    try {
+                        state = wsc.gotRawMessage(raw);
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "OBJECT-ALREADY-DELETED") {
+                            return;
+                        }
+                        try {
+                            handler.logError("H2/H3 WebSocket gotRawMessage() error: %s", get_exception_string(ex));
+                        } catch () {}
+                        continue;
+                    }
+                    if (state == WSC_Continue) {
+                        continue;
+                    }
+                    if (state == WSC_Break) {
+                        wsc.startStreamClose(WSCC_NormalClosure, "");
+                        continue;
+                    }
+                    hash<auto> ext_ctx = {
+                        "op": raw.op,
+                        "rsv1": raw.rsv1,
+                        "rsv2": raw.rsv2,
+                        "rsv3": raw.rsv3,
                         "fin": True,
                         # the limit applies to a decompressed message too
                         "max_message_size": handler.getMaxMessageSize(),

@@ -203,8 +203,8 @@ public class IOInterruptTest inherits QUnit::Test {
         }();
 
         c.waitForZero();
-        usleep(50ms);
 
+        # the read waits for the data if it has not been written yet; the write puts all of it in the pipe at once
         *binary data = pis.read(100);
         assertEq(test_data.size(), data.size(), "pipe read should return all data");
         assertEq(test_data, data, "pipe data should match");
@@ -515,8 +515,8 @@ int sub wait_counter() {
         }();
 
         c.waitForZero();
-        usleep(50ms);
 
+        # the read waits for the data if it has not been written yet
         *binary data = pis.read(100);
         assertTrue(data.size() > 0, "pipe read without SandboxManager should work");
         pis.finishClose();

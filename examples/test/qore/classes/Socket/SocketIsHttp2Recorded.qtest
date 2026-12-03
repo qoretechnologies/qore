@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - TLS handshakes with ALPN on loopback sockets
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

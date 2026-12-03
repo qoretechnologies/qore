@@ -16,7 +16,7 @@
           "message": "이 연결이 채팅에 선택되었을 때 LLM 클라이언트가 사용하는 Ollama 채팅 모델입니다.\n\n채팅 모델은 임베딩 모델과 별개의 계열이며, 상호 교환할 수 없습니다.\n\nOllama는 대상 호스트에 다운로드된 모델만 제공하므로, 이 옵션에는 기본값이 없습니다. 호스트가 제공하는 모델로 설정하세요."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "채팅 모델"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -28,7 +28,7 @@
           "message": "선택적 Bearer 토큰. 로컬 Ollama 배포에는 인증이 필요하지 않습니다. 호스팅된 Ollama 클라우드 또는 역프록시 배포에만 제공하세요."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

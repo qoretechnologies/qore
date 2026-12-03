@@ -1,0 +1,618 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - system zoneinfo regions and their daylight saving time transitions
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class DateTruncateRoundTest
+
+#! tests <date>::truncate() and <date>::round() (qore#2947)
+class DateTruncateRoundTest inherits QUnit::Test {
+    public {
+        #! the format of the results: the local time with microseconds and the UTC offset
+        const Fmt = "YYYY-MM-DDTHH:mm:SS.xxZ";
+
+        #! every unit
+        const AllUnits = (
+            DateUnit::Microsecond, DateUnit::Millisecond, DateUnit::Second, DateUnit::Minute, DateUnit::Hour,
+            DateUnit::Day, DateUnit::Week, DateUnit::Month, DateUnit::Year,
+        );
+    }
+
+    private {
+        TimeZone utc("UTC");
+        TimeZone prague("Europe/Prague");
+        TimeZone new_york("America/New_York");
+        TimeZone havana("America/Havana");
+        TimeZone lord_howe("Australia/Lord_Howe");
+        TimeZone kolkata("Asia/Kolkata");
+        TimeZone caracas("America/Caracas");
+    }
+
+    constructor() : QUnit::Test("DateTruncateRoundTest", "1.0") {
+        addTestCase("each unit in UTC", \unitsUtc());
+        addTestCase("rounding boundaries", \boundaries());
+        addTestCase("month ends, leap years and the next year", \monthEnds());
+        addTestCase("dates before 1970", \negativeEpochs());
+        addTestCase("a zone with a fractional UTC offset", \fractionalOffset());
+        addTestCase("daylight saving time transitions in Europe/Prague", \praguedst());
+        addTestCase("daylight saving time transitions in America/New_York", \newYorkDst());
+        addTestCase("daylight saving time transitions at midnight", \midnightDst());
+        addTestCase("half-hour daylight saving time transitions", \halfHourDst());
+        addTestCase("invariants over a range of instants", \invariants());
+        addTestCase("relative dates", \relativeDates());
+        addTestCase("relative date errors", \relativeErrors());
+        addTestCase("units given as strings", \stringUnits());
+        addTestCase("invalid units", \invalidUnits());
+        addTestCase("dates at the limits of the range", \limits());
+        set_return_value(main());
+    }
+
+    #! checks a result: its local time and UTC offset, and that it has the time zone of the value
+    private checkDate(string expected, date actual, TimeZone tz, string msg) {
+        assertEq(expected, actual.format(Fmt), msg);
+        assertEq(tz.region(), actual.info().zone.region(), msg + " zone");
+    }
+
+    #! checks the truncated and the rounded value of the given local time in the zone
+    private check(TimeZone tz, date d, DateUnit unit, string truncated, string rounded) {
+        string msg = sprintf("%s %s", d.format(Fmt), unit);
+        checkDate(truncated, d.truncate(unit), tz, msg + " truncate");
+        checkDate(rounded, d.round(unit), tz, msg + " round");
+    }
+
+    unitsUtc() {
+        # a Friday
+        date d = utc.date("2024-05-17T13:47:29.654321");
+        check(utc, d, DateUnit::Microsecond, "2024-05-17T13:47:29.654321+00:00", "2024-05-17T13:47:29.654321+00:00");
+        check(utc, d, DateUnit::Millisecond, "2024-05-17T13:47:29.654000+00:00", "2024-05-17T13:47:29.654000+00:00");
+        check(utc, d, DateUnit::Second, "2024-05-17T13:47:29.000000+00:00", "2024-05-17T13:47:30.000000+00:00");
+        check(utc, d, DateUnit::Minute, "2024-05-17T13:47:00.000000+00:00", "2024-05-17T13:47:00.000000+00:00");
+        check(utc, d, DateUnit::Hour, "2024-05-17T13:00:00.000000+00:00", "2024-05-17T14:00:00.000000+00:00");
+        check(utc, d, DateUnit::Day, "2024-05-17T00:00:00.000000+00:00", "2024-05-18T00:00:00.000000+00:00");
+        check(utc, d, DateUnit::Week, "2024-05-13T00:00:00.000000+00:00", "2024-05-20T00:00:00.000000+00:00");
+        check(utc, d, DateUnit::Month, "2024-05-01T00:00:00.000000+00:00", "2024-06-01T00:00:00.000000+00:00");
+        check(utc, d, DateUnit::Year, "2024-01-01T00:00:00.000000+00:00", "2024-01-01T00:00:00.000000+00:00");
+
+        # millisecond rounding up from microseconds
+        check(utc, utc.date("2024-05-17T13:47:29.654500"), DateUnit::Millisecond,
+            "2024-05-17T13:47:29.654000+00:00", "2024-05-17T13:47:29.655000+00:00");
+
+        # a value at the start of a unit is not changed
+        foreach DateUnit unit in (AllUnits) {
+            date start = utc.date("2024-01-01T00:00:00");
+            check(utc, start, unit, "2024-01-01T00:00:00.000000+00:00", "2024-01-01T00:00:00.000000+00:00");
+        }
+
+        # the receiver is not changed, and the results are new values
+        date orig = d;
+        date t = d.truncate(DateUnit::Hour);
+        assertEq(orig, d);
+        assertEq("2024-05-17T13:47:29.654321+00:00", d.format(Fmt));
+        assertTrue(t < d);
+
+        # named arguments
+        assertEq(d.truncate(DateUnit::Minute), d.truncate(unit: DateUnit::Minute));
+        assertEq(d.round(DateUnit::Minute), d.round(unit: DateUnit::Minute));
+
+        # a value in a variable of the enum type
+        DateUnit unit = DateUnit::Day;
+        assertEq(utc.date("2024-05-17"), d.truncate(unit));
+
+        # a date literal with an explicit offset keeps its offset
+        date lit = 2024-05-17T13:47:29+05:00;
+        assertEq("2024-05-17T00:00:00.000000+05:00", lit.truncate(DateUnit::Day).format(Fmt));
+        assertEq("2024-05-17T14:00:00.000000+05:00", lit.round(DateUnit::Hour).format(Fmt));
+    }
+
+    boundaries() {
+        # second: half a second
+        check(utc, utc.date("2024-05-17T10:00:00.499999"), DateUnit::Second,
+            "2024-05-17T10:00:00.000000+00:00", "2024-05-17T10:00:00.000000+00:00");
+        check(utc, utc.date("2024-05-17T10:00:00.500000"), DateUnit::Second,
+            "2024-05-17T10:00:00.000000+00:00", "2024-05-17T10:00:01.000000+00:00");
+        # millisecond: half a millisecond
+        check(utc, utc.date("2024-05-17T10:00:00.000499"), DateUnit::Millisecond,
+            "2024-05-17T10:00:00.000000+00:00", "2024-05-17T10:00:00.000000+00:00");
+        check(utc, utc.date("2024-05-17T10:00:00.000500"), DateUnit::Millisecond,
+            "2024-05-17T10:00:00.000000+00:00", "2024-05-17T10:00:00.001000+00:00");
+        # minute: 30 seconds
+        check(utc, utc.date("2024-05-17T10:00:29.999999"), DateUnit::Minute,
+            "2024-05-17T10:00:00.000000+00:00", "2024-05-17T10:00:00.000000+00:00");
+        check(utc, utc.date("2024-05-17T10:00:30"), DateUnit::Minute,
+            "2024-05-17T10:00:00.000000+00:00", "2024-05-17T10:01:00.000000+00:00");
+        # hour: 30 minutes
+        check(utc, utc.date("2024-05-17T10:29:59.999999"), DateUnit::Hour,
+            "2024-05-17T10:00:00.000000+00:00", "2024-05-17T10:00:00.000000+00:00");
+        check(utc, utc.date("2024-05-17T10:30:00"), DateUnit::Hour,
+            "2024-05-17T10:00:00.000000+00:00", "2024-05-17T11:00:00.000000+00:00");
+        # day: noon
+        check(utc, utc.date("2024-05-17T11:59:59.999999"), DateUnit::Day,
+            "2024-05-17T00:00:00.000000+00:00", "2024-05-17T00:00:00.000000+00:00");
+        check(utc, utc.date("2024-05-17T12:00:00"), DateUnit::Day,
+            "2024-05-17T00:00:00.000000+00:00", "2024-05-18T00:00:00.000000+00:00");
+        # week: Thursday at noon
+        check(utc, utc.date("2024-05-16T11:59:59.999999"), DateUnit::Week,
+            "2024-05-13T00:00:00.000000+00:00", "2024-05-13T00:00:00.000000+00:00");
+        check(utc, utc.date("2024-05-16T12:00:00"), DateUnit::Week,
+            "2024-05-13T00:00:00.000000+00:00", "2024-05-20T00:00:00.000000+00:00");
+        # a Sunday is in the week that started on the Monday before it
+        check(utc, utc.date("2024-05-19T23:59:59.999999"), DateUnit::Week,
+            "2024-05-13T00:00:00.000000+00:00", "2024-05-20T00:00:00.000000+00:00");
+        # a month of 31 days: the 16th at noon
+        check(utc, utc.date("2024-01-16T11:59:59.999999"), DateUnit::Month,
+            "2024-01-01T00:00:00.000000+00:00", "2024-01-01T00:00:00.000000+00:00");
+        check(utc, utc.date("2024-01-16T12:00:00"), DateUnit::Month,
+            "2024-01-01T00:00:00.000000+00:00", "2024-02-01T00:00:00.000000+00:00");
+        # a month of 30 days: the 16th at midnight
+        check(utc, utc.date("2024-04-15T23:59:59.999999"), DateUnit::Month,
+            "2024-04-01T00:00:00.000000+00:00", "2024-04-01T00:00:00.000000+00:00");
+        check(utc, utc.date("2024-04-16T00:00:00"), DateUnit::Month,
+            "2024-04-01T00:00:00.000000+00:00", "2024-05-01T00:00:00.000000+00:00");
+        # February in a leap year (29 days): the 15th at noon
+        check(utc, utc.date("2024-02-15T11:59:59.999999"), DateUnit::Month,
+            "2024-02-01T00:00:00.000000+00:00", "2024-02-01T00:00:00.000000+00:00");
+        check(utc, utc.date("2024-02-15T12:00:00"), DateUnit::Month,
+            "2024-02-01T00:00:00.000000+00:00", "2024-03-01T00:00:00.000000+00:00");
+        # February in a common year (28 days): the 15th at midnight
+        check(utc, utc.date("2023-02-14T23:59:59.999999"), DateUnit::Month,
+            "2023-02-01T00:00:00.000000+00:00", "2023-02-01T00:00:00.000000+00:00");
+        check(utc, utc.date("2023-02-15T00:00:00"), DateUnit::Month,
+            "2023-02-01T00:00:00.000000+00:00", "2023-03-01T00:00:00.000000+00:00");
+        # a common year (365 days): July 2 at noon
+        check(utc, utc.date("2023-07-02T11:59:59.999999"), DateUnit::Year,
+            "2023-01-01T00:00:00.000000+00:00", "2023-01-01T00:00:00.000000+00:00");
+        check(utc, utc.date("2023-07-02T12:00:00"), DateUnit::Year,
+            "2023-01-01T00:00:00.000000+00:00", "2024-01-01T00:00:00.000000+00:00");
+        # a leap year (366 days): July 2 at midnight
+        check(utc, utc.date("2024-07-01T23:59:59.999999"), DateUnit::Year,
+            "2024-01-01T00:00:00.000000+00:00", "2024-01-01T00:00:00.000000+00:00");
+        check(utc, utc.date("2024-07-02T00:00:00"), DateUnit::Year,
+            "2024-01-01T00:00:00.000000+00:00", "2025-01-01T00:00:00.000000+00:00");
+    }
+
+    monthEnds() {
+        # the 31st of a month
+        check(utc, utc.date("2024-01-31T23:59:59.999999"), DateUnit::Month,
+            "2024-01-01T00:00:00.000000+00:00", "2024-02-01T00:00:00.000000+00:00");
+        check(utc, utc.date("2024-01-31T23:59:59.999999"), DateUnit::Day,
+            "2024-01-31T00:00:00.000000+00:00", "2024-02-01T00:00:00.000000+00:00");
+        check(utc, utc.date("2024-03-31T18:00:00"), DateUnit::Month,
+            "2024-03-01T00:00:00.000000+00:00", "2024-04-01T00:00:00.000000+00:00");
+        # February 29
+        date feb29 = utc.date("2024-02-29T10:00:00");
+        check(utc, feb29, DateUnit::Day, "2024-02-29T00:00:00.000000+00:00", "2024-02-29T00:00:00.000000+00:00");
+        check(utc, feb29, DateUnit::Month, "2024-02-01T00:00:00.000000+00:00", "2024-03-01T00:00:00.000000+00:00");
+        check(utc, feb29, DateUnit::Year, "2024-01-01T00:00:00.000000+00:00", "2024-01-01T00:00:00.000000+00:00");
+        # 2024-02-29 is a Thursday
+        check(utc, feb29, DateUnit::Week, "2024-02-26T00:00:00.000000+00:00", "2024-02-26T00:00:00.000000+00:00");
+        check(utc, utc.date("2024-02-29T12:00:00"), DateUnit::Week,
+            "2024-02-26T00:00:00.000000+00:00", "2024-03-04T00:00:00.000000+00:00");
+        check(utc, utc.date("2024-02-28T12:00:00"), DateUnit::Day,
+            "2024-02-28T00:00:00.000000+00:00", "2024-02-29T00:00:00.000000+00:00");
+        check(utc, utc.date("2023-02-28T12:00:00"), DateUnit::Day,
+            "2023-02-28T00:00:00.000000+00:00", "2023-03-01T00:00:00.000000+00:00");
+        # 1900 is not a leap year, 2000 is
+        check(utc, utc.date("1900-02-28T23:00:00"), DateUnit::Month,
+            "1900-02-01T00:00:00.000000+00:00", "1900-03-01T00:00:00.000000+00:00");
+        check(utc, utc.date("2000-02-29T23:00:00"), DateUnit::Month,
+            "2000-02-01T00:00:00.000000+00:00", "2000-03-01T00:00:00.000000+00:00");
+        # rounding up into the next year
+        date eoy = utc.date("2023-12-31T23:59:59.999999");
+        check(utc, eoy, DateUnit::Microsecond, "2023-12-31T23:59:59.999999+00:00", "2023-12-31T23:59:59.999999+00:00");
+        check(utc, eoy, DateUnit::Millisecond, "2023-12-31T23:59:59.999000+00:00", "2024-01-01T00:00:00.000000+00:00");
+        check(utc, eoy, DateUnit::Second, "2023-12-31T23:59:59.000000+00:00", "2024-01-01T00:00:00.000000+00:00");
+        check(utc, eoy, DateUnit::Minute, "2023-12-31T23:59:00.000000+00:00", "2024-01-01T00:00:00.000000+00:00");
+        check(utc, eoy, DateUnit::Hour, "2023-12-31T23:00:00.000000+00:00", "2024-01-01T00:00:00.000000+00:00");
+        check(utc, eoy, DateUnit::Day, "2023-12-31T00:00:00.000000+00:00", "2024-01-01T00:00:00.000000+00:00");
+        # 2023-12-31 is a Sunday; 2024-01-01 is a Monday
+        check(utc, eoy, DateUnit::Week, "2023-12-25T00:00:00.000000+00:00", "2024-01-01T00:00:00.000000+00:00");
+        check(utc, eoy, DateUnit::Month, "2023-12-01T00:00:00.000000+00:00", "2024-01-01T00:00:00.000000+00:00");
+        check(utc, eoy, DateUnit::Year, "2023-01-01T00:00:00.000000+00:00", "2024-01-01T00:00:00.000000+00:00");
+        # an ISO week that starts in the previous year
+        check(utc, utc.date("2021-01-01T12:00:00"), DateUnit::Week,
+            "2020-12-28T00:00:00.000000+00:00", "2021-01-04T00:00:00.000000+00:00");
+    }
+
+    negativeEpochs() {
+        date d = utc.date("1969-12-31T23:59:59.5");
+        # truncation is toward the past, also before 1970
+        check(utc, d, DateUnit::Second, "1969-12-31T23:59:59.000000+00:00", "1970-01-01T00:00:00.000000+00:00");
+        check(utc, utc.date("1969-12-31T23:59:59.999500"), DateUnit::Millisecond,
+            "1969-12-31T23:59:59.999000+00:00", "1970-01-01T00:00:00.000000+00:00");
+        check(utc, utc.date("1969-12-31T23:59:59.000499"), DateUnit::Millisecond,
+            "1969-12-31T23:59:59.000000+00:00", "1969-12-31T23:59:59.000000+00:00");
+        check(utc, d, DateUnit::Minute, "1969-12-31T23:59:00.000000+00:00", "1970-01-01T00:00:00.000000+00:00");
+        check(utc, d, DateUnit::Hour, "1969-12-31T23:00:00.000000+00:00", "1970-01-01T00:00:00.000000+00:00");
+        check(utc, d, DateUnit::Day, "1969-12-31T00:00:00.000000+00:00", "1970-01-01T00:00:00.000000+00:00");
+        # 1969-12-31 is a Wednesday
+        check(utc, d, DateUnit::Week, "1969-12-29T00:00:00.000000+00:00", "1969-12-29T00:00:00.000000+00:00");
+        check(utc, d, DateUnit::Month, "1969-12-01T00:00:00.000000+00:00", "1970-01-01T00:00:00.000000+00:00");
+        check(utc, d, DateUnit::Year, "1969-01-01T00:00:00.000000+00:00", "1970-01-01T00:00:00.000000+00:00");
+        # 1970-01-01 is a Thursday: its week started in 1969
+        check(utc, utc.date("1970-01-01T00:00:00"), DateUnit::Week,
+            "1969-12-29T00:00:00.000000+00:00", "1969-12-29T00:00:00.000000+00:00");
+        # 1600 is a leap year
+        date d1600 = utc.date("1600-02-29T18:00:00.25");
+        check(utc, d1600, DateUnit::Second, "1600-02-29T18:00:00.000000+00:00", "1600-02-29T18:00:00.000000+00:00");
+        check(utc, d1600, DateUnit::Day, "1600-02-29T00:00:00.000000+00:00", "1600-03-01T00:00:00.000000+00:00");
+        check(utc, d1600, DateUnit::Month, "1600-02-01T00:00:00.000000+00:00", "1600-03-01T00:00:00.000000+00:00");
+        check(utc, d1600, DateUnit::Year, "1600-01-01T00:00:00.000000+00:00", "1600-01-01T00:00:00.000000+00:00");
+        # 1600-02-29 is a Tuesday
+        check(utc, d1600, DateUnit::Week, "1600-02-28T00:00:00.000000+00:00", "1600-02-28T00:00:00.000000+00:00");
+        # in a zone with a positive offset, the local day of an instant before 1970
+        check(prague, prague.date("1969-12-31T00:30:00"), DateUnit::Day,
+            "1969-12-31T00:00:00.000000+01:00", "1969-12-31T00:00:00.000000+01:00");
+    }
+
+    fractionalOffset() {
+        # UTC +05:30: hours and days start at local times, not at UTC times
+        date d = kolkata.date("2024-05-17T13:47:29");
+        check(kolkata, d, DateUnit::Hour, "2024-05-17T13:00:00.000000+05:30", "2024-05-17T14:00:00.000000+05:30");
+        check(kolkata, d, DateUnit::Day, "2024-05-17T00:00:00.000000+05:30", "2024-05-18T00:00:00.000000+05:30");
+        check(kolkata, d, DateUnit::Month, "2024-05-01T00:00:00.000000+05:30", "2024-06-01T00:00:00.000000+05:30");
+        assertEq(2024-05-16T18:30:00Z, d.truncate(DateUnit::Day));
+    }
+
+    praguedst() {
+        # spring forward: 2024-03-31 02:00 CET -> 03:00 CEST (01:00Z)
+        check(prague, prague.date("2024-03-31T03:30:00"), DateUnit::Hour,
+            "2024-03-31T03:00:00.000000+02:00", "2024-03-31T04:00:00.000000+02:00");
+        # 01:59 CET is one minute before 03:00 CEST
+        check(prague, prague.date(2024-03-31T00:59:00Z), DateUnit::Hour,
+            "2024-03-31T01:00:00.000000+01:00", "2024-03-31T03:00:00.000000+02:00");
+        check(prague, prague.date(2024-03-31T00:29:00Z), DateUnit::Hour,
+            "2024-03-31T01:00:00.000000+01:00", "2024-03-31T01:00:00.000000+01:00");
+        # the day of 23 hours: its midpoint is at 12:30 CEST
+        check(prague, prague.date("2024-03-31T12:29:59.999999"), DateUnit::Day,
+            "2024-03-31T00:00:00.000000+01:00", "2024-03-31T00:00:00.000000+01:00");
+        check(prague, prague.date("2024-03-31T12:30:00"), DateUnit::Day,
+            "2024-03-31T00:00:00.000000+01:00", "2024-04-01T00:00:00.000000+02:00");
+        # the month and the year start in standard time
+        check(prague, prague.date("2024-03-31T12:00:00"), DateUnit::Month,
+            "2024-03-01T00:00:00.000000+01:00", "2024-04-01T00:00:00.000000+02:00");
+        check(prague, prague.date("2024-04-15T12:00:00"), DateUnit::Month,
+            "2024-04-01T00:00:00.000000+02:00", "2024-04-01T00:00:00.000000+02:00");
+        check(prague, prague.date("2024-07-01T12:00:00"), DateUnit::Year,
+            "2024-01-01T00:00:00.000000+01:00", "2024-01-01T00:00:00.000000+01:00");
+        check(prague, prague.date("2024-07-15T12:00:00"), DateUnit::Year,
+            "2024-01-01T00:00:00.000000+01:00", "2025-01-01T00:00:00.000000+01:00");
+        # the week of the transition
+        check(prague, prague.date("2024-03-31T12:00:00"), DateUnit::Week,
+            "2024-03-25T00:00:00.000000+01:00", "2024-04-01T00:00:00.000000+02:00");
+
+        # fall back: 2024-10-27 03:00 CEST -> 02:00 CET (01:00Z); 02:00 - 03:00 occurs twice
+        # each occurrence of the repeated hour is an hour of its own
+        # 02:30 CEST is 30 minutes from 02:00 CEST and from 02:00 CET: rounded up to 02:00 CET
+        check(prague, prague.date(2024-10-27T00:30:00Z), DateUnit::Hour,
+            "2024-10-27T02:00:00.000000+02:00", "2024-10-27T02:00:00.000000+01:00");
+        assertEq(2024-10-27T00:00:00Z, prague.date(2024-10-27T00:30:00Z).truncate(DateUnit::Hour));
+        check(prague, prague.date(2024-10-27T01:30:00Z), DateUnit::Hour,
+            "2024-10-27T02:00:00.000000+01:00", "2024-10-27T03:00:00.000000+01:00");
+        assertEq(2024-10-27T01:00:00Z, prague.date(2024-10-27T01:30:00Z).truncate(DateUnit::Hour));
+        # rounding goes to the nearest hour in elapsed time: 02:45 CEST is 15 minutes before 02:00 CET
+        check(prague, prague.date(2024-10-27T00:45:00Z), DateUnit::Hour,
+            "2024-10-27T02:00:00.000000+02:00", "2024-10-27T02:00:00.000000+01:00");
+        check(prague, prague.date(2024-10-27T00:29:59Z), DateUnit::Hour,
+            "2024-10-27T02:00:00.000000+02:00", "2024-10-27T02:00:00.000000+02:00");
+        # 02:59:40 CEST is 20 seconds before 02:00 CET, which starts a minute
+        check(prague, prague.date(2024-10-27T00:59:40Z), DateUnit::Minute,
+            "2024-10-27T02:59:00.000000+02:00", "2024-10-27T02:00:00.000000+01:00");
+        check(prague, prague.date(2024-10-27T01:30:45Z), DateUnit::Minute,
+            "2024-10-27T02:30:00.000000+01:00", "2024-10-27T02:31:00.000000+01:00");
+        # the day of 25 hours: its midpoint is at 11:30 CET
+        check(prague, prague.date("2024-10-27T11:29:59.999999"), DateUnit::Day,
+            "2024-10-27T00:00:00.000000+02:00", "2024-10-27T00:00:00.000000+02:00");
+        check(prague, prague.date("2024-10-27T11:30:00"), DateUnit::Day,
+            "2024-10-27T00:00:00.000000+02:00", "2024-10-28T00:00:00.000000+01:00");
+        check(prague, prague.date("2024-10-27T20:00:00"), DateUnit::Day,
+            "2024-10-27T00:00:00.000000+02:00", "2024-10-28T00:00:00.000000+01:00");
+        check(prague, prague.date("2024-10-30T12:00:00"), DateUnit::Month,
+            "2024-10-01T00:00:00.000000+02:00", "2024-11-01T00:00:00.000000+01:00");
+    }
+
+    newYorkDst() {
+        # spring forward: 2024-03-10 02:00 EST -> 03:00 EDT (07:00Z)
+        check(new_york, new_york.date("2024-03-10T03:15:00"), DateUnit::Hour,
+            "2024-03-10T03:00:00.000000-04:00", "2024-03-10T03:00:00.000000-04:00");
+        check(new_york, new_york.date("2024-03-10T01:45:00"), DateUnit::Hour,
+            "2024-03-10T01:00:00.000000-05:00", "2024-03-10T03:00:00.000000-04:00");
+        check(new_york, new_york.date("2024-03-10T15:00:00"), DateUnit::Day,
+            "2024-03-10T00:00:00.000000-05:00", "2024-03-11T00:00:00.000000-04:00");
+        # a Wednesday after the transition is in the week that started in standard time
+        check(new_york, new_york.date("2024-03-13T09:00:00"), DateUnit::Week,
+            "2024-03-11T00:00:00.000000-04:00", "2024-03-11T00:00:00.000000-04:00");
+        # fall back: 2024-11-03 02:00 EDT -> 01:00 EST (06:00Z); 01:00 - 02:00 occurs twice
+        check(new_york, new_york.date(2024-11-03T05:40:00Z), DateUnit::Hour,
+            "2024-11-03T01:00:00.000000-04:00", "2024-11-03T01:00:00.000000-05:00");
+        check(new_york, new_york.date(2024-11-03T06:20:00Z), DateUnit::Hour,
+            "2024-11-03T01:00:00.000000-05:00", "2024-11-03T01:00:00.000000-05:00");
+        check(new_york, new_york.date("2024-11-03T18:00:00"), DateUnit::Day,
+            "2024-11-03T00:00:00.000000-04:00", "2024-11-04T00:00:00.000000-05:00");
+    }
+
+    midnightDst() {
+        # America/Havana: 2024-03-10 00:00 CST -> 01:00 CDT (05:00Z): the day has no midnight
+        date d = havana.date("2024-03-10T12:00:00");
+        check(havana, d, DateUnit::Day, "2024-03-10T01:00:00.000000-04:00", "2024-03-10T01:00:00.000000-04:00");
+        assertEq(2024-03-10T05:00:00Z, d.truncate(DateUnit::Day));
+        check(havana, havana.date("2024-03-10T01:30:00"), DateUnit::Hour,
+            "2024-03-10T01:00:00.000000-04:00", "2024-03-10T02:00:00.000000-04:00");
+        # the day before is a day of 24 hours that ends with the transition
+        check(havana, havana.date("2024-03-09T23:59:59"), DateUnit::Day,
+            "2024-03-09T00:00:00.000000-05:00", "2024-03-10T01:00:00.000000-04:00");
+        # the day of 23 hours: its midpoint is 11.5 hours after 01:00 CDT
+        check(havana, havana.date("2024-03-10T12:29:59.999999"), DateUnit::Day,
+            "2024-03-10T01:00:00.000000-04:00", "2024-03-10T01:00:00.000000-04:00");
+        check(havana, havana.date("2024-03-10T12:30:00"), DateUnit::Day,
+            "2024-03-10T01:00:00.000000-04:00", "2024-03-11T00:00:00.000000-04:00");
+        # 2024-03-10 is a Sunday: its week started on Monday at midnight
+        check(havana, d, DateUnit::Week, "2024-03-04T00:00:00.000000-05:00", "2024-03-11T00:00:00.000000-04:00");
+
+        # 2024-11-03 01:00 CDT -> 00:00 CST (05:00Z): midnight occurs twice, and the day starts with the first one
+        date f = havana.date("2024-11-03T12:00:00");
+        check(havana, f, DateUnit::Day, "2024-11-03T00:00:00.000000-04:00", "2024-11-04T00:00:00.000000-05:00");
+        assertEq(2024-11-03T04:00:00Z, f.truncate(DateUnit::Day));
+        # each occurrence of the repeated hour is an hour of its own, in the same day
+        check(havana, havana.date(2024-11-03T04:30:00Z), DateUnit::Hour,
+            "2024-11-03T00:00:00.000000-04:00", "2024-11-03T00:00:00.000000-05:00");
+        check(havana, havana.date(2024-11-03T05:30:00Z), DateUnit::Hour,
+            "2024-11-03T00:00:00.000000-05:00", "2024-11-03T01:00:00.000000-05:00");
+        check(havana, havana.date(2024-11-03T05:30:00Z), DateUnit::Day,
+            "2024-11-03T00:00:00.000000-04:00", "2024-11-03T00:00:00.000000-04:00");
+    }
+
+    halfHourDst() {
+        # Australia/Lord_Howe: 2024-04-07 02:00 +11:00 -> 01:30 +10:30 (15:00Z): 01:30 - 02:00 occurs twice
+        # 01:45 +10:30: the latest instant with the local time 01:00 is 01:00 +11:00
+        check(lord_howe, lord_howe.date(2024-04-06T15:15:00Z), DateUnit::Hour,
+            "2024-04-07T01:00:00.000000+11:00", "2024-04-07T02:00:00.000000+10:30");
+        assertEq(2024-04-06T14:00:00Z, lord_howe.date(2024-04-06T15:15:00Z).truncate(DateUnit::Hour));
+        # 2024-10-06 02:00 +10:30 -> 02:30 +11:00 (15:30Z): the hour 02:00 starts at 02:30
+        check(lord_howe, lord_howe.date(2024-10-05T15:45:00Z), DateUnit::Hour,
+            "2024-10-06T02:30:00.000000+11:00", "2024-10-06T03:00:00.000000+11:00");
+        check(lord_howe, lord_howe.date(2024-10-05T15:45:00Z), DateUnit::Minute,
+            "2024-10-06T02:45:00.000000+11:00", "2024-10-06T02:45:00.000000+11:00");
+        check(lord_howe, lord_howe.date(2024-10-05T15:20:00Z), DateUnit::Hour,
+            "2024-10-06T01:00:00.000000+10:30", "2024-10-06T02:30:00.000000+11:00");
+        check(lord_howe, lord_howe.date("2024-10-06T12:00:00"), DateUnit::Day,
+            "2024-10-06T00:00:00.000000+10:30", "2024-10-06T00:00:00.000000+10:30");
+        # the hour 01:00 lasts 90 minutes: 01:50 +11:00 is 50 minutes after 01:00 +11:00 and 40 minutes before
+        # 02:00 +10:30
+        check(lord_howe, lord_howe.date(2024-04-06T14:50:00Z), DateUnit::Hour,
+            "2024-04-07T01:00:00.000000+11:00", "2024-04-07T02:00:00.000000+10:30");
+        # 01:59:40 +11:00 is 20 seconds before 01:30 +10:30, which starts a minute
+        check(lord_howe, lord_howe.date(2024-04-06T14:59:40Z), DateUnit::Minute,
+            "2024-04-07T01:59:00.000000+11:00", "2024-04-07T01:30:00.000000+10:30");
+        check(lord_howe, lord_howe.date(2024-04-06T14:59:20Z), DateUnit::Minute,
+            "2024-04-07T01:59:00.000000+11:00", "2024-04-07T01:59:00.000000+11:00");
+
+        # America/Caracas: 2007-12-09 03:00 -04:00 -> 02:30 -04:30 (07:00Z): the hour 02:00 lasts 90 minutes
+        check(caracas, caracas.date(2007-12-09T06:50:00Z), DateUnit::Hour,
+            "2007-12-09T02:00:00.000000-04:00", "2007-12-09T03:00:00.000000-04:30");
+        check(caracas, caracas.date(2007-12-09T06:40:00Z), DateUnit::Hour,
+            "2007-12-09T02:00:00.000000-04:00", "2007-12-09T02:00:00.000000-04:00");
+        check(caracas, caracas.date(2007-12-09T07:10:00Z), DateUnit::Hour,
+            "2007-12-09T02:00:00.000000-04:00", "2007-12-09T03:00:00.000000-04:30");
+    }
+
+    #! checks the invariants of the results for instants every 7 minutes and 13.000017 seconds around transitions
+    invariants() {
+        list<TimeZone> zones = (utc, prague, new_york, havana, lord_howe, kolkata, caracas);
+        list<date> ranges = (2024-03-09T00:00:00Z, 2024-10-26T00:00:00Z, 2024-04-05T12:00:00Z,
+            2024-10-04T12:00:00Z, 2007-12-08T12:00:00Z);
+        int checked = 0;
+        foreach TimeZone tz in (zones) {
+            foreach date range_start in (ranges) {
+                for (date t = tz.date(range_start); t < range_start + 48h; t += 7m + 13s + 17us) {
+                    foreach DateUnit unit in (AllUnits) {
+                        *string err = checkInvariants(t, unit, tz);
+                        if (err) {
+                            assertTrue(False, sprintf("%s %s %s: %s", tz.region(), t.format(Fmt), unit, err));
+                            return;
+                        }
+                        ++checked;
+                    }
+                }
+            }
+        }
+        assertEq(zones.size() * ranges.size() * 400 * AllUnits.size(), checked);
+    }
+
+    #! returns an error if the results for the value break an invariant
+    private *string checkInvariants(date t, DateUnit unit, TimeZone tz) {
+        date tr = t.truncate(unit);
+        date ro = t.round(unit);
+        # the start of the unit is at or before the value, and is the start of its own unit
+        if (tr > t) {
+            return "truncated after the value";
+        }
+        if (tr.truncate(unit) != tr) {
+            return "truncation is not idempotent";
+        }
+        if (ro.truncate(unit) != ro) {
+            return "rounded to an instant that is not the start of a unit";
+        }
+        if (tr.info().zone.region() != tz.region() || ro.info().zone.region() != tz.region()) {
+            return "the zone changed";
+        }
+        if (ro == tr) {
+            # no start of a unit after the value is as close as the start before it
+            if (tr != t && (t + (t - tr)).truncate(unit) > t) {
+                return "rounded down although the next start is as close or closer";
+            }
+        } else {
+            if (ro <= t) {
+                return "rounded to an instant before the value other than the start";
+            }
+            # the first start after the value, and no farther than the start before it
+            if ((ro - 1us).truncate(unit) > t) {
+                return "rounded up past a start";
+            }
+            if ((ro - t) > (t - tr)) {
+                return "rounded up to a start farther than the start before it";
+            }
+        }
+    }
+
+    relativeDates() {
+        date r = 2D + 5h + 47m + 29s + 654321us;
+        assertTrue(r.relative());
+        assertEq(2D + 5h + 47m + 29s + 654321us, r.truncate(DateUnit::Microsecond));
+        assertEq(2D + 5h + 47m + 29s + 654ms, r.truncate(DateUnit::Millisecond));
+        assertEq(2D + 5h + 47m + 29s, r.truncate(DateUnit::Second));
+        assertEq(2D + 5h + 47m, r.truncate(DateUnit::Minute));
+        assertEq(2D + 5h, r.truncate(DateUnit::Hour));
+        assertEq(2D, r.truncate(DateUnit::Day));
+        assertTrue(r.truncate(DateUnit::Hour).relative());
+
+        assertEq(2D + 5h + 47m + 29s + 654ms, r.round(DateUnit::Millisecond));
+        assertEq(2D + 5h + 47m + 30s, r.round(DateUnit::Second));
+        assertEq(2D + 5h + 47m, r.round(DateUnit::Minute));
+        assertEq(2D + 6h, r.round(DateUnit::Hour));
+
+        date ym = 1Y + 2M + 3D + 4h + 5m;
+        assertEq(1Y + 2M, ym.truncate(DateUnit::Month));
+        assertEq(1Y, ym.truncate(DateUnit::Year));
+        assertEq(1Y + 2M + 3D + 4h, ym.round(DateUnit::Hour));
+
+        # boundaries: a duration at the midpoint is rounded away from zero
+        assertEq(5h, (5h + 29m + 59s + 999999us).round(DateUnit::Hour));
+        assertEq(6h, (5h + 30m).round(DateUnit::Hour));
+        assertEq(1s, 1500ms.round(DateUnit::Second) - 1s);
+        assertEq(2s, 1500ms.round(DateUnit::Second));
+        assertEq(1s, 1499ms.round(DateUnit::Second));
+        assertEq(-2s, (-1500ms).round(DateUnit::Second));
+        assertEq(-1s, (-1499ms).round(DateUnit::Second));
+        # truncation is toward zero
+        assertEq(-1s, (-1999ms).truncate(DateUnit::Second));
+        assertEq(-1h, (-1h - 59m).truncate(DateUnit::Hour));
+        assertEq(0s, (-59m).truncate(DateUnit::Hour));
+        assertEq(-1ms, (-1999us).truncate(DateUnit::Millisecond));
+        assertEq(-2ms, (-1500us).round(DateUnit::Millisecond));
+
+        # a carry into the hours
+        date carry = (59m + 59s + 500ms).round(DateUnit::Second);
+        assertEq(1h, carry);
+        assertEq(1, carry.hours());
+        assertEq(0, carry.minutes());
+        # the hours are not carried into the days, as not every day has 24 hours
+        date day_carry = (1D + 23h + 59m + 30s).round(DateUnit::Minute);
+        assertEq(1, day_carry.days());
+        assertEq(24, day_carry.hours());
+        assertEq(0, day_carry.minutes());
+        # a day of mixed sign components
+        date mixed = (1D - 90m).truncate(DateUnit::Hour);
+        assertEq(1, mixed.days());
+        assertEq(-1, mixed.hours());
+        assertEq(0, mixed.minutes());
+        # an elapsed time: the difference of two absolute dates
+        date elapsed = 2024-05-17T13:47:29.654321Z - 2024-05-17T10:00:00Z;
+        assertEq(3h + 47m + 30s, elapsed.round(DateUnit::Second));
+        assertEq(4h, elapsed.round(DateUnit::Hour));
+        assertEq(3h, elapsed.truncate(DateUnit::Hour));
+        # zero
+        assertEq(0s, 0s.round(DateUnit::Hour));
+        assertEq(0s, 0s.truncate(DateUnit::Year));
+    }
+
+    relativeErrors() {
+        date r = 2D + 5h;
+        assertThrows("DATE-UNIT-ERROR", "no week component", \r.truncate(), DateUnit::Week);
+        assertThrows("DATE-UNIT-ERROR", "no week component", \r.round(), DateUnit::Week);
+        foreach DateUnit unit in ((DateUnit::Day, DateUnit::Month, DateUnit::Year)) {
+            assertThrows("DATE-UNIT-ERROR", "DateUnit::" + unit.substr(0, 1).upr() + unit.substr(1)
+                + ", as relative days", \r.round(), unit);
+        }
+        # the hours of the result do not fit
+        date big = hours(2147483647) + 59m;
+        assertEq(2147483647, big.hours());
+        assertThrows("INVALID-DATE", "relative date rounding overflow.*hours", \big.round(), DateUnit::Hour);
+        assertEq(2147483647, big.truncate(DateUnit::Hour).hours());
+    }
+
+    stringUnits() {
+        date d = utc.date("2024-05-17T13:47:29");
+        # a unit from a string, ex: from a configuration file
+        foreach string str in (("second", "minute", "hour", "day", "week", "month", "year")) {
+            DateUnit unit = cast<enum<DateUnit>>(str);
+            assertEq(str, unit);
+            assertEq(d.truncate(unit), d.truncate(cast<enum<DateUnit>>(str)));
+        }
+        assertEq(utc.date("2024-05-17T13:00:00"), d.truncate(cast<enum<DateUnit>>("hour")));
+        assertThrows("RUNTIME-CAST-ERROR", \castUnit(), "fortnight");
+        assertThrows("RUNTIME-CAST-ERROR", \castUnit(), "Hour");
+        assertThrows("RUNTIME-CAST-ERROR", \castUnit(), "");
+    }
+
+    #! returns the unit of a string
+    private static DateUnit castUnit(string str) {
+        return cast<enum<DateUnit>>(str);
+    }
+
+    invalidUnits() {
+        date d = utc.date("2024-05-17T13:47:29");
+        # a string or an integer is not a unit, even when it is the value of a member
+        foreach string src in ((
+                "date sub f(date d) { return d.truncate(\"hour\"); }",
+                "date sub f(date d) { return d.round(\"day\"); }",
+                "date sub f(date d) { return d.round(4); }",
+                "date sub f(date d) { return d.truncate(); }",
+                "date sub f(date d) { return d.round(HTTP2Mode::Auto); }",
+            )) {
+            Program p(PO_NEW_STYLE | PO_STRICT_TYPES);
+            assertThrows("PARSE-TYPE-ERROR", \p.parse(), (src, "invalid-unit"), src);
+        }
+        # a value whose type is only known at run time
+        auto str = "hour";
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { auto x = d; x.truncate(str); });
+        auto n;
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { auto x = d; x.round(n); });
+        auto i = 1;
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { auto x = d; x.round(i); });
+    }
+
+    limits() {
+        # the last instant of the range of an absolute date
+        date max = utc.date("2147483646-12-31T23:59:59.999999Z");
+        assertEq("2147483646-01-01T00:00:00.000000+00:00", max.truncate(DateUnit::Year).format(Fmt));
+        assertEq("2147483646-12-31T23:00:00.000000+00:00", max.truncate(DateUnit::Hour).format(Fmt));
+        assertEq(max, max.round(DateUnit::Microsecond));
+        # a result after the range raises an exception, as date arithmetic does
+        assertThrows("INVALID-DATE", "date rounding overflow", \max.round(), DateUnit::Millisecond);
+        assertThrows("INVALID-DATE", "date rounding overflow", \max.round(), DateUnit::Second);
+        assertThrows("INVALID-DATE", "date rounding overflow", \max.round(), DateUnit::Day);
+        assertThrows("INVALID-DATE", "date rounding overflow", \max.round(), DateUnit::Year);
+        assertThrows("INVALID-DATE", "date arithmetic overflow", sub () { date d = max + 1us; });
+
+        # the first instant of the range
+        date min = utc.date("-2147483647-01-01T00:00:00Z");
+        assertEq(min, min.truncate(DateUnit::Year));
+        assertEq(min, min.truncate(DateUnit::Day));
+        assertEq(min, min.round(DateUnit::Month));
+        assertEq(min, min.truncate(DateUnit::Second));
+        # January 1 of that year is not a Monday: the start of its week is before the range
+        assertThrows("INVALID-DATE", "date truncation overflow", \min.truncate(), DateUnit::Week);
+
+        # zones with offsets at the ends of the range
+        TimeZone east("Etc/GMT-14");
+        date emax = east.date(max);
+        assertEq("2147483647-01-01T00:00:00.000000+14:00", emax.truncate(DateUnit::Year).format(Fmt));
+        assertEq("2147483647-01-01T13:00:00.000000+14:00", emax.truncate(DateUnit::Hour).format(Fmt));
+        assertThrows("INVALID-DATE", "date rounding overflow", \emax.round(), DateUnit::Hour);
+        TimeZone west("Etc/GMT+11");
+        date wmin = west.date(min);
+        assertEq("-2147483648-12-31T13:00:00.000000-11:00", wmin.truncate(DateUnit::Hour).format(Fmt));
+        assertThrows("INVALID-DATE", "date truncation overflow", \wmin.truncate(), DateUnit::Day);
+
+        # a date after the range (the date parser accepts the largest year) is truncated toward the range
+        date wide = utc.date("2147483647-06-01T12:34:56Z");
+        assertEq("2147483647-06-01T12:00:00.000000+00:00", wide.truncate(DateUnit::Hour).format(Fmt));
+        assertEq("2147483647-01-01T00:00:00.000000+00:00", wide.truncate(DateUnit::Year).format(Fmt));
+        assertThrows("INVALID-DATE", "date rounding overflow", \wide.round(), DateUnit::Day);
+    }
+}

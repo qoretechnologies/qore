@@ -439,6 +439,8 @@ int i = cls.getModifiers();
 
     @return a bitfield of @ref modifier_constants "modifiers" describing the class; possible values are:
     - @ref Qore::Reflection::MC_ABSTRACT "MC_ABSTRACT": the class is @ref abstract
+    - @ref Qore::Reflection::MC_DEPRECATED "MC_DEPRECATED": the class is @ref deprecated_classes "deprecated"
+      (since %Qore 3.0)
     - @ref Qore::Reflection::MC_FINAL "MC_FINAL": the class has the @ref final_classes "final flag" set
     - @ref Qore::Reflection::MC_PUBLIC "MC_PUBLIC": the class has the @ref mod_public "module public" flag set (not related to any inheritance properties in a class hierarchy)
 
@@ -464,6 +466,9 @@ int AbstractClass::getModifiers() [flags=RET_VALUE_ONLY] {
     if (c->cls->isFinal()) {
         rc |= MC_FINAL;
     }
+    if (c->cls->isDeprecated()) {
+        rc |= MC_DEPRECATED;
+    }
 
     return rc;
 }
@@ -476,6 +481,7 @@ list<string> l = cls.getModifierList();
 
     @return list of strings of modifiers describing the class; possible values are:
     - \c "abstract": the class is @ref abstract
+    - \c "deprecated": the class is @ref deprecated_classes "deprecated" (since %Qore 3.0)
     - \c "final": the class has the @ref final_classes "final flag" set
     - \c "public": the class has the @ref mod_public "module public" flag set (not related to any inheritance properties in a class hierarchy)
 
@@ -500,6 +506,9 @@ list<string> AbstractClass::getModifierList() [flags=RET_VALUE_ONLY] {
     }
     if (c->cls->isFinal()) {
         rv->push(new QoreStringNode("final"), xsink);
+    }
+    if (c->cls->isDeprecated()) {
+        rv->push(new QoreStringNode("deprecated"), xsink);
     }
 
     return rv.release();

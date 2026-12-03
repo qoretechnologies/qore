@@ -24,7 +24,7 @@
           "message": "La clave de API de Aftership utilizada para la autenticación; se envía como el encabezado `as-api-key`.\n\nObtén tu clave de API desde el [Panel de Aftership](https://admin.aftership.com/)"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

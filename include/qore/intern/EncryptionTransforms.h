@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2016 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2016 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -61,27 +61,12 @@ struct CryptoEntry {
     bool tls_multi;
     // does the algorithm support a random key?
     bool randkey;
-
-#ifndef OPENSSL_3_PLUS
-    DLLLOCAL QoreHashNode* getInfo() const;
-#endif
 };
 
-// no need for the crypto or digest maps with openssl 3+
-#ifndef OPENSSL_3_PLUS
-// maps from encryption strings to configurations
-typedef std::map<std::string, CryptoEntry, ltstrcase> crypto_map_t;
-DLLLOCAL extern crypto_map_t crypto_map;
-
-// maps from digest strings to algorithms
-typedef std::map<std::string, const EVP_MD*, ltstrcase> digest_map_t;
-DLLLOCAL extern digest_map_t digest_map;
-#else
 const EVP_CIPHER* q_lookup_cipher(const char* cipher);
 DLLLOCAL QoreHashNode* q_get_cipher_hash(const EVP_CIPHER* c);
 // refs #4910: cleanup function to free cached cipher/digest references
 DLLLOCAL void crypto_cache_cleanup();
-#endif
 
 // init hash for giest encryption transformation constant
 DLLLOCAL QoreHashNode* init_digest_map_hash();

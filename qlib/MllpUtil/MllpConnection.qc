@@ -44,28 +44,28 @@ public namespace MllpUtil {
                 },
                 "options": {
                     "connect_timeout": <ConnectionOptionInfo>{
-                        "display_name": "Connect Timeout",
+                        "display_name": "Connect timeout",
                         "short_desc": "The connect timeout in milliseconds",
                         "type": "timeout",
                         "desc": "The connection timeout to use in milliseconds (default: 30 seconds)",
                         "default_value": 30000,
                     },
                     "timeout": <ConnectionOptionInfo>{
-                        "display_name": "I/O Timeout",
+                        "display_name": "I/O timeout",
                         "short_desc": "The read/write timeout in milliseconds",
                         "type": "timeout",
                         "desc": "The socket read/write timeout to use in milliseconds (default: 30 seconds)",
                         "default_value": 30000,
                     },
                     "max_frame_size": <ConnectionOptionInfo>{
-                        "display_name": "Maximum Frame Size",
+                        "display_name": "Maximum frame size",
                         "short_desc": "The maximum inbound MLLP payload size in bytes",
                         "type": "int",
                         "desc": "Rejects inbound MLLP frames larger than this byte count",
                         "default_value": DefaultMaxFrameSize,
                     },
                     "encoding": <ConnectionOptionInfo>{
-                        "display_name": "Payload Encoding",
+                        "display_name": "Payload encoding",
                         "short_desc": "The HL7 payload character encoding",
                         "type": "string",
                         "desc": "The character encoding used to decode and encode HL7 payloads",

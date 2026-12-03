@@ -1,0 +1,95 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# CreatorClassOptionFixture.qm defines a connection whose options name classes, for CreatorClassOptions.qtest
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires ConnectionProvider >= 3.1
+
+module CreatorClassOptionFixture {
+    version = "1.0";
+    desc = "connection fixture whose options name classes";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! The object that the fixture's connection returns
+public class CreatorClassOptionClient {
+}
+
+#! A connection whose options name classes, as the connections of a module that loads Java classes do
+/** Its clients use no functional domain, so code restricted by parse options can create it; the static methods
+    stand for the checks that such a module makes before it gives an option to the foreign runtime
+*/
+public class CreatorClassOptionConnection inherits AbstractConnection {
+    public {
+        const ConnectionScheme = <ConnectionSchemeInfo>{
+            "display_name": "Class option fixture",
+            "short_desc": "Class option fixture",
+            "desc": "Class option fixture",
+            "cls": Class::forName("CreatorClassOptionConnection"),
+            "schemes": {"classoptfixture": True},
+            "options": {
+                "driver_class": <ConnectionOptionInfo>{
+                    "type": "string",
+                    "desc": "a class to load",
+                },
+                "classes": <ConnectionOptionInfo>{
+                    "type": "list",
+                    "desc": "classes to load",
+                },
+                "other": <ConnectionOptionInfo>{
+                    "type": "string",
+                    "desc": "an option that names no class",
+                },
+            },
+        };
+    }
+
+    constructor(string name, string url, hash<auto> options = {}) : AbstractConnection({
+        "name": name,
+        "desc": "class option fixture",
+        "url": url,
+        "opts": options,
+    }) {
+    }
+
+    constructor(hash<auto> config, *hash<auto> attr) : AbstractConnection(config, attr) {
+    }
+
+    #! The module's check of a class option: the static gateway that a module calls on a connection given to it
+    static bool isCreatorClass(CreatorClassOptionConnection conn, string opt, auto value) {
+        return conn.isCreatorClassOption(opt, value);
+    }
+
+    #! The module's check of a URL that can name classes
+    static bool isCreatorUrl(CreatorClassOptionConnection conn, auto url) {
+        return conn.isCreatorClassUrl(url);
+    }
+
+    #! A public method that takes the snapshot again after the construction, which a connection class must not have
+    /** The snapshot records the members as they are when it is taken; this method shows that it does not help code
+        that the connection is lent to
+    */
+    retakeSnapshot() {
+        takeLentTargetSnapshot();
+    }
+
+    string getType() {
+        return "classoptfixture";
+    }
+
+    hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return ConnectionScheme;
+    }
+
+    private final int getConnectionDomainsImpl() {
+        return 0;
+    }
+
+    private CreatorClassOptionClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        return new CreatorClassOptionClient();
+    }
+}

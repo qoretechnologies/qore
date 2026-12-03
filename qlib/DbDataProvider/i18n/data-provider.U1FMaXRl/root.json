@@ -76,8 +76,8 @@
           "message": "The password for database authentication"
         },
         "app.U1FMaXRl.connection.option.Y2hhcnNldA.display_name": {
-          "source": "Character Set",
-          "message": "Character Set"
+          "source": "Character set",
+          "message": "Character set"
         },
         "app.U1FMaXRl.connection.option.Y2hhcnNldA.short_desc": {
           "source": "Connection character set",
@@ -88,8 +88,8 @@
           "message": "The character set to use for the connection (e.g. utf8)"
         },
         "app.U1FMaXRl.connection.option.bWlu.display_name": {
-          "source": "Min Pool Size",
-          "message": "Min Pool Size"
+          "source": "Min pool size",
+          "message": "Min pool size"
         },
         "app.U1FMaXRl.connection.option.bWlu.short_desc": {
           "source": "Minimum pool connections",
@@ -100,8 +100,8 @@
           "message": "Minimum number of connections in the pool"
         },
         "app.U1FMaXRl.connection.option.bWF4.display_name": {
-          "source": "Max Pool Size",
-          "message": "Max Pool Size"
+          "source": "Max pool size",
+          "message": "Max pool size"
         },
         "app.U1FMaXRl.connection.option.bWF4.short_desc": {
           "source": "Maximum pool connections",

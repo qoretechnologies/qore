@@ -88,7 +88,7 @@
           "message": "根據所使用的 Google API 設定 API 配置；若尚未設定，此選項將設定 REST 選項 (`oauth2_scopes`, `ping_body`, `ping_headers`, 和 `ping_method`)；有效值：\n- `none`：未設定任何選項（預設）\n- `calendar`：為 Google 日曆 API 設定選項"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.display_name": {
-          "source": "API Profile",
+          "source": "API profile",
           "message": "API 配置檔"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.short_desc": {

@@ -24,7 +24,7 @@
           "message": "La **clé API secrète SendCloud** utilisée comme mot de passe pour l'authentification HTTP Basic.\n\n**Pour obtenir vos identifiants API :**\n1. Connectez-vous au [Tableau de bord Sendcloud](https://panel.sendcloud.sc)\n2. Accédez à **Paramètres > Intégrations**\n3. Cliquez sur **+ Ajouter une intégration** puis sélectionnez **API Sendcloud**\n4. Après avoir créé l'intégration, copiez le **Clé publique** et la **Clé secrète** affichés sur la page des détails de l'intégration\n\nStockez cette valeur en toute sécurité ; elle n'est visible que sur la page des détails de l'intégration."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.c2VjcmV0X2tleQ.display_name": {
-          "source": "Secret Key",
+          "source": "Secret key",
           "message": "Clé secrète"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.c2VjcmV0X2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "La **clé API publique SendCloud** utilisée comme nom d'utilisateur pour l'authentification HTTP Basic.\n\n**Pour obtenir vos identifiants API :**\n1. Connectez-vous au [Tableau de bord Sendcloud](https://panel.sendcloud.sc)\n2. Accédez à **Paramètres > Intégrations**\n3. Cliquez sur **+ Ajouter une intégration** puis sélectionnez **API Sendcloud**\n4. Après avoir créé l'intégration, copiez le **Clé publique** et la **Clé secrète** affichés sur la page des détails de l'intégration\n\nLes deux clés, publique et secrète, sont nécessaires pour authentifier chaque requête."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.cHVibGljX2tleQ.display_name": {
-          "source": "Public Key",
+          "source": "Public key",
           "message": "Clé publique"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.cHVibGljX2tleQ.short_desc": {
@@ -56,7 +56,7 @@
           "message": "La version de l’API SendCloud utilisée dans l’URL de base.\n\n- `v2` — **stable** ; c’est la seule version actuellement intégrée dans cette connexion.\n- `v3` — réservée à une mise à jour future et **non encore implémentée** ; son utilisation entraînera une erreur `SENDCLOUD-UNSUPPORTED-VERSION`."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.dmVyc2lvbg.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.dmVyc2lvbg.short_desc": {

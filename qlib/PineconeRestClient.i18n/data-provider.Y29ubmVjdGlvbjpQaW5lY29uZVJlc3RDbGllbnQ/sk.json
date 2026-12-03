@@ -24,7 +24,7 @@
           "message": "Tajný kľúč vydaný pri vytváraní alebo obnove službového účtu."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9zZWNyZXQ.display_name": {
-          "source": "Client Secret",
+          "source": "Client secret",
           "message": "Klientský tajný kľúč"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2dyYW50X3R5cGU.allowed_values.c3RyaW5nOmNsaWVudF9jcmVkZW50aWFscw.display_name": {
@@ -48,7 +48,7 @@
           "message": "API kľúč Pinecone, ktorý sa pošle ako hlavička `Api-Key` (NIKOLÍ `Authorization: Bearer`).\n\nVytvorte ho v [konzole Pinecone](https://app.pinecone.io/) v časti **API kľúče**. Kľúč patrí jednému projektu a má svoje vlastné oprávnenia, takže kľúč, ktorý môže čítať, nemusí byť schopný vytvárať alebo mazať index."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

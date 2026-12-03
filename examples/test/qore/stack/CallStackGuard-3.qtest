@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - stack guard margin for clang-built native code of deeply nested method and closure call arguments on small stacks
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -18,7 +19,7 @@
 
 %exec-class CallStackGuardPart3
 
-#! runs part 3 of 4 of the cases of CallStackGuardBase
+#! runs part 3 of 5 of the cases of CallStackGuardBase
 class CallStackGuardPart3 inherits CallStackGuardBase {
     constructor() : CallStackGuardBase("CallStackGuardPart3", 3) {
     }

@@ -5267,7 +5267,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             },
             "options": HttpConnection::ConnectionScheme.options + {
                 "allow_any_response": <ConnectionOptionInfo>{
-                    "display_name": "Allow Any Response?",
+                    "display_name": "Allow any response?",
                     "short_desc": "If set, undeserializable responses will be returned as-is",
                     "type": "bool",
                     "desc": "If set, undeserializable responses will be returned as-is; this is useful when making "
@@ -5296,7 +5296,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     ),
                 },
                 "custom_token_auth": <ConnectionOptionInfo>{
-                    "display_name": "Custom Token Refresh Auth Method",
+                    "display_name": "Custom token refresh auth method",
                     "short_desc": "Sets the auth method for custom token refresh actions",
                     "desc": "Sets the auth method for custom token refresh actions",
                     "type": "string",
@@ -5309,7 +5309,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     ),
                 },
                 "custom_token_location": <ConnectionOptionInfo>{
-                    "display_name": "Custom Token Refresh Location",
+                    "display_name": "Custom token refresh location",
                     "short_desc": "Provides the location of the new token in the response",
                     "desc": "Provides the location of the new token in the response",
                     "type": "string",
@@ -5325,7 +5325,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     ),
                 },
                 "custom_token_method": <ConnectionOptionInfo>{
-                    "display_name": "Custom Token Refresh Method",
+                    "display_name": "Custom token refresh method",
                     "short_desc": "Sets the HTTP method for custom token refresh actions",
                     "desc": "Sets the HTTP method for custom token refresh actions",
                     "type": "string",
@@ -5357,13 +5357,13 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     ),
                 },
                 "custom_token_path": <ConnectionOptionInfo>{
-                    "display_name": "Custom Token Refresh URI Path",
+                    "display_name": "Custom token refresh URI path",
                     "short_desc": "Sets the URI path for the request for custom token refresh actions",
                     "desc": "Sets the URI path for the request for custom token refresh actions",
                     "type": "string",
                 },
                 "data": <ConnectionOptionInfo>{
-                    "display_name": "Data Serialization",
+                    "display_name": "Data serialization",
                     "short_desc": "Sets how data is serialized",
                     "type": "string",
                     "desc": "Sets how data is serialized in requests",
@@ -5397,34 +5397,34 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     "default_value": "auto",
                 },
                 "headers": <ConnectionOptionInfo>{
-                    "display_name": "HTTP Headers",
+                    "display_name": "HTTP headers",
                     "short_desc": "Sets headers to send in each request",
                     "type": "hash",
                     "desc": "Sets an optional hash of headers to send with every request, these can also be "
                         "overridden in request method calls",
                 },
                 "oauth2_alt_token_url": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Alternate Token URL",
+                    "display_name": "OAuth2 alternate token URL",
                     "short_desc": "An alternate token URL which will be used to wrap the call to get the token",
                     "type": "string",
                     "desc": "An alternate token URL which will be used to wrap the call to get the token; if this is "
                         "set, then it takes precedence over `oauth2_token_url`",
                 },
                 "oauth2_alt_url_subst": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Alternate URL Substitution Info",
+                    "display_name": "OAuth2 alternate URL substitution info",
                     "short_desc": "Optional URL substitution info for token requests to the alternate server",
                     "type": "hash",
                     "desc": "Optional URL substitution info for token requests to the alternate server",
                 },
                 "oauth2_app": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Application",
+                    "display_name": "OAuth2 application",
                     "short_desc": "Sets a hint to external programs for the OAuth2 config",
                     "type": "string",
                     "desc": "This is a hint to external programs processing OAuth2 requests to external "
                         "configuration for the OAuth2 configuration",
                 },
                 "oauth2_auth_args": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Authorization Args",
+                    "display_name": "OAuth2 authorization args",
                     "short_desc": "Extra arguments for authorization_code token requests",
                     "type": "hash",
                     "desc": "Optional arguments for authentication requests for the `authorization_code` grant type; "
@@ -5434,7 +5434,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                         "scope lists",
                 },
                 "oauth2_auth_url": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Auth URL",
+                    "display_name": "OAuth2 auth URL",
                     "short_desc": "Sets the OAuth2 authorization URL for the authorization_code grant type",
                     "type": "string",
                     "desc": "The OAuth2 authorization URL for the `authorization_code` grant type; ignored "
@@ -5442,21 +5442,21 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                         "external user authorization to acquire an access token",
                 },
                 "oauth2_auto_refresh": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Auto Refresh",
+                    "display_name": "OAuth2 auto refresh",
                     "short_desc": "Whether tokens are refreshed automatically",
                     "type": "bool",
                     "desc": "If OAuth2 tokens should be automatically refreshed",
                     "default_value": True,
                 },
                 "oauth2_client_id": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Client ID",
+                    "display_name": "OAuth2 client ID",
                     "short_desc": "Sets the OAuth2 client ID",
                     "type": "string",
                     "desc": "The OAuth2 client ID; ignored for logins if the `token` option is set (but possibly "
                         "used when refreshing tokens)",
                 },
                 "oauth2_client_secret": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Client Secret",
+                    "display_name": "OAuth2 client secret",
                     "short_desc": "Sets the OAuth2 client secret",
                     "type": "string",
                     "desc": "Sets the OAuth2 client secret; ignored for logins if the `token` option is set (but "
@@ -5464,7 +5464,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     "sensitive": True,
                 },
                 "oauth2_grant_type": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Grant Type",
+                    "display_name": "OAuth2 grant type",
                     "short_desc": "Sets the OAuth2 grant type",
                     "type": "string",
                     "desc": "The OAuth2 grant type; ignored for logins if the `token` option is set",
@@ -5527,7 +5527,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     },
                 },
                 "oauth2_redirect_url": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Redirect URL",
+                    "display_name": "OAuth2 redirect URL",
                     "short_desc": "The OAuth2 redirect URL for the authorization code grant type",
                     "type": "string",
                     "desc": "The OAuth2 redirect URL for the `authorization_code` grant type; ignored "
@@ -5538,26 +5538,26 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     "default_value": "auto",
                 },
                 "oauth2_refresh_token": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Refresh Token",
+                    "display_name": "OAuth2 refresh token",
                     "short_desc": "Sets the OAuth2 refresh token",
                     "type": "string",
                     "desc": "Sets the OAuth2 refresh token, if any (complements option `token`)",
                     "sensitive": True,
                 },
                 "oauth2_scopes": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Scopes",
+                    "display_name": "OAuth2 scopes",
                     "short_desc": "List of OAuth2 scopes to request",
                     "type": "list",
                     "desc": "List of OAuth2 scope strings to request; ignored if the `token` option is set",
                 },
                 "oauth2_scope_separator_char": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Scope Separator",
+                    "display_name": "OAuth2 scope separator",
                     "short_desc": "A separator character for OAuth2 scopes in URI arguments",
                     "type": "string",
                     "desc": "A separator character for OAuth2 scopes in URI arguments",
                 },
                 "oauth2_token_args": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Token Refresh Args",
+                    "display_name": "OAuth2 token refresh args",
                     "short_desc": "Optional extra arguments for token requests",
                     "type": "hash",
                     "desc": "Optional extra arguments for token refresh requests; if this option is set as well as "
@@ -5565,19 +5565,19 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                         "when the request is made to the `oauth2_alt_token_url`",
                 },
                 "oauth2_token_auth_secret_only": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Token Auth Client Secret Only?",
+                    "display_name": "OAuth2 token auth client secret only?",
                     "short_desc": "Use basic authorization with the client secret only when making token requests",
                     "type": "bool",
                     "desc": "Use basic authorization with the client secret only when making token requests",
                 },
                 "oauth2_token_expiry": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Token Expiry Date",
+                    "display_name": "OAuth2 token expiry date",
                     "short_desc": "The expiry date for the token",
                     "type": "date",
                     "desc": "The expiry date for the token",
                 },
                 "oauth2_token_expiry_hint": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Token Lifetime Hint in Minutes",
+                    "display_name": "OAuth2 token lifetime hint in minutes",
                     "short_desc": "How many minutes a token stays valid",
                     "type": "int",
                     "desc": "The expected number of minutes that a token will remain valid before it must be "
@@ -5585,20 +5585,20 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                         "does not indicate the lifetime of the token in token responses",
                 },
                 "oauth2_token_url": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Token URL",
+                    "display_name": "OAuth2 token URL",
                     "short_desc": "The token URL for OAuth2 flows",
                     "type": "string",
                     "desc": "The token URL for OAuth2 flows; ignored for logins if the `token` option is set",
                 },
                 "oauth2_token_use_basic_auth": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Token Use Basic Auth?",
+                    "display_name": "OAuth2 token use Basic auth?",
                     "short_desc": "Send the client ID and secret as basic authorization",
                     "type": "bool",
                     "desc": "Use basic authorization with the client ID and client secret when making token "
                         "requests",
                 },
                 "oauth2_redirect_passthrough_state": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Redirect Passthrough State?",
+                    "display_name": "OAuth2 redirect passthrough state?",
                     "short_desc": "If False, embed state in redirect_uri for non-compliant OAuth2 providers",
                     "type": "bool",
                     "default_value": True,
@@ -5608,7 +5608,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                         "for non-compliant providers. Default: True (spec-compliant behavior).",
                 },
                 "openapi3": <ConnectionOptionInfo>{
-                    "display_name": "OpenApi 3 Schema",
+                    "display_name": "OpenAPI 3 schema",
                     "short_desc": "Sets the location of an OpenApi 3 schema to use for the connection",
                     "type": "file-as-string",
                     "desc": "Sets the location of an OpenApi 3 schema to use for message validation; processed with "
@@ -5625,7 +5625,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     "sensitive": True,
                 },
                 "ping_method": <ConnectionOptionInfo>{
-                    "display_name": "Ping Method",
+                    "display_name": "Ping method",
                     "short_desc": "The HTTP method to use for pings",
                     "type": "string",
                     "desc": "The HTTP method to use for an advanced ping; this and `ping_path` must be set to make "
@@ -5633,7 +5633,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                         "name",
                 },
                 "ping_path": <ConnectionOptionInfo>{
-                    "display_name": "Ping Path",
+                    "display_name": "Ping path",
                     "short_desc": "The URI path to use for pings",
                     "type": "string",
                     "desc": "The URI path to use for an advanced ping; this and `ping_method` must be set to make "
@@ -5642,14 +5642,14 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                         "client, otherwise the value is appended to the connection path for the REST client.",
                 },
                 "ping_headers": <ConnectionOptionInfo>{
-                    "display_name": "Ping Headers",
+                    "display_name": "Ping headers",
                     "short_desc": "Any HTTP headers to send with pings",
                     "type": "hash",
                     "desc": "Any HTTP headers to send when performing an advanced ping operation; ignored if either "
                         "one of `ping_method` and `ping_path` are not set",
                 },
                 "ping_body": <ConnectionOptionInfo>{
-                    "display_name": "Ping Body",
+                    "display_name": "Ping body",
                     "short_desc": "The message body to send with pings",
                     "type": "auto",
                     # the value type is intentionally permissive ("auto"), but a ping body is overwhelmingly a hash
@@ -5660,14 +5660,14 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                         "one of `ping_method` and `ping_path` are not set or if `ping_method` is `GET`",
                 },
                 "rest_body_auth_error_check": <ConnectionOptionInfo>{
-                    "display_name": "REST Body Auth Error Check",
+                    "display_name": "REST body auth error check",
                     "short_desc": "Values marking a 200 OK body as an authentication error",
                     "type": "hash",
                     "desc": "A hash to check all deserialized bodies from the server to check for authentication "
                         "errors",
                 },
                 "send_encoding": <ConnectionOptionInfo>{
-                    "display_name": "Send Compression",
+                    "display_name": "Send compression",
                     "short_desc": "Sets the compression algorithm to use when sending messages",
                     "type": "string",
                     "desc": "Sets the compression algorithm to use when sending messages",
@@ -5688,7 +5688,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     ),
                 },
                 "swagger": <ConnectionOptionInfo>{
-                    "display_name": "Swagger Schema",
+                    "display_name": "Swagger schema",
                     "short_desc": "Sets the location of a Swagger schema to use for the connection",
                     "type": "file-as-string",
                     "desc": "Sets the location of a Swagger schema to use for message validation; processed with "
@@ -5697,21 +5697,21 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     "freeform": True,
                 },
                 "swagger_base_path": <ConnectionOptionInfo>{
-                    "display_name": "Override Schema Base Path",
+                    "display_name": "Override schema base path",
                     "short_desc": "Overrides the base path for REST / Swagger schemas",
                     "type": "string",
                     "desc": "In case a REST validator is used, the base path in the schema can be overridden "
                         "with this option (applies to any REST validator; not just Swagger validators)",
                 },
                 "swagger_lax_parsing": <ConnectionOptionInfo>{
-                    "display_name": "Swagger Lax Parsing",
+                    "display_name": "Swagger lax parsing",
                     "short_desc": "Sets lax parsing for Swagger schemas",
                     "type": "bool",
                     "desc": "Try to parse invalid Swagger schemas; this option is not recommended; it will not parse "
                         "all bad Swagger schemas; schemas should be corrected instead of setting this option",
                 },
                 "token": <ConnectionOptionInfo>{
-                    "display_name": "Authorization Token",
+                    "display_name": "Authorization token",
                     "short_desc": "Set an authorization token to be included in requests",
                     "type": "string",
                     "desc": "Any authorization token to use for the connection; will be passed as "
@@ -5722,14 +5722,14 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     "sensitive": True,
                 },
                 "token_api_key_header": <ConnectionOptionInfo>{
-                    "display_name": "API Key Header",
+                    "display_name": "API key header",
                     "short_desc": "The name of the HTTP header where the token will be sent as an API key",
                     "type": "string",
                     "desc": "The name of the HTTP header where `token` will be sent as an API key; this option is "
                         "incompatible with OAuth2 options",
                 },
                 "token_type": <ConnectionOptionInfo>{
-                    "display_name": "Authorization Token Type",
+                    "display_name": "Authorization token type",
                     "short_desc": "The type of authorization token",
                     "type": "string",
                     "desc": "The type of `token` to use for the `Authorization` header; ignored if no `token` "
@@ -5744,7 +5744,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                         "URL; conflicts with the `token` option",
                 },
                 "validator": <ConnectionOptionInfo>{
-                    "display_name": "Schema Validator",
+                    "display_name": "Schema validator",
                     "short_desc": "Sets a schema validator object",
                     "type": "auto",
                     "desc": "Sets an `AbstractRestSchemaValidator` object for REST message validation; conflicts with "

@@ -24,7 +24,7 @@
           "message": "Das von LLM-Clients verwendete Google Gemini-Chatmodell, wenn diese Verbindung für Chats ausgewählt wird.\n\nChatmodelle bilden eine separate Familie ab, die sich von Embedding-Modellen unterscheidet und nicht austauschbar ist.\n\nBeispielwerte: `gemini-2.5-flash` (der Standard), `gemini-2.5-pro`"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Chatmodell"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Der Google Gemini-API-Schlüssel zur Authentifizierung; wird als `x-goog-api-key`-Header gesendet. Um einen Schlüssel zu erhalten, besuchen Sie [Google AI Studio](https://aistudio.google.com/apikey)"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

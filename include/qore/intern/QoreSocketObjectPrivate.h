@@ -349,6 +349,12 @@ public:
     */
     DLLLOCAL void releaseHttp2Stream(int32_t stream_id);
 
+    //! Returns a description of the state of a stream of the HTTP/2 session of the socket (qore#7826)
+    /** See Http2Session::describeStream(); empty if the socket has no HTTP/2 session.  Not for an I/O thread that
+        holds the lock of the socket.
+    */
+    DLLLOCAL std::string describeHttp2Stream(int32_t stream_id);
+
     //! Marks an HTTP/2 server stream whose request body is delivered to a Queue that the handler registers
     /** See Http2Session::setStreamBodyConsumer(); a no-op if the socket has no HTTP/2 session.  Not for an I/O thread
         that holds the lock of the socket.

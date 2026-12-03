@@ -28,7 +28,7 @@
           "message": "Welche regionale Lohn- und Gehalts-API die Mitarbeiteraktionen verwenden.\n\nXero verfügt nicht über eine einzige Lohn- und Gehalts-API: Australien wird über `payroll.xro/1.0` bereitgestellt, Neuseeland und das Vereinigte Königreich über `payroll.xro/2.0`, und die beiden Versionen unterscheiden sich in der Akzeptanz. Lassen Sie dies leer, wenn die Organisation keine Xero-Lohnabrechnung nutzt; dann wird angezeigt, dass keine Region festgelegt ist, anstatt eine zu erraten."
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.option.cGF5cm9sbF9yZWdpb24.display_name": {
-          "source": "Payroll Region",
+          "source": "Payroll region",
           "message": "Lohn- und Gehaltsregion"
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.option.cGF5cm9sbF9yZWdpb24.short_desc": {

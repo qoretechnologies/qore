@@ -42,6 +42,21 @@
 
 %exec-class ConnectionPoolTest
 
+#! decrements a Counter when it is destroyed; as thread data, when its thread ends, after the thread resources
+class ExitSentinel {
+    private {
+        Counter exited;
+    }
+
+    constructor(Counter exited) {
+        self.exited = exited;
+    }
+
+    destructor() {
+        exited.dec();
+    }
+}
+
 #! Simple counter-based resource for testing
 class TestResource inherits Qore::Thread::AbstractPoolableResource {
     public {
@@ -229,20 +244,26 @@ class ConnectionPoolTest inherits QUnit::Test {
         # Occupy both slots
         TestResource r1 = pool.acquire();
 
+        # the second thread holds its resource until the third one has ended
+        Counter acquired(1);
+        Counter third_done(1);
         background sub () {
             on_exit c.dec();
             TestResource r2 = pool.acquire();
             on_exit pool.release();
-            # Hold this resource for a bit
-            usleep(200ms);
+            acquired.dec();
+            third_done.waitForZero();
         }();
 
-        # Wait a moment for the thread to acquire its resource
-        usleep(50ms);
+        # Wait for the thread to acquire its resource
+        acquired.waitForZero();
 
         # Now try to acquire a 3rd resource -- should time out
         background sub () {
-            on_exit c.dec();
+            on_exit {
+                third_done.dec();
+                c.dec();
+            }
             try {
                 TestResource r3 = pool.acquire();
                 pool.release();
@@ -327,10 +348,9 @@ class ConnectionPoolTest inherits QUnit::Test {
             }
         }();
 
-        # Wait for the background thread to start trying to acquire
+        # Wait for the background thread to wait in acquire()
         started.waitForZero();
-        # Give it time to actually enter the wait state
-        usleep(100ms);
+        assertTrue(pool.waitForWaiters(1, 30s), "the background thread waits in the pool");
         pool.shutdown();
 
         done.waitForZero();
@@ -343,15 +363,15 @@ class ConnectionPoolTest inherits QUnit::Test {
         Counter c(1);
 
         background sub () {
-            on_exit c.dec();
+            # the thread data is destroyed after the thread resources have been cleaned up
+            save_thread_data("exit_sentinel", new ExitSentinel(c));
             TestResource r = pool.acquire();
             # Intentionally NOT calling pool.release()
             # The cleanup() method should handle it when the thread exits
         }();
 
+        # the thread has ended, and its thread resource cleanup has run
         c.waitForZero();
-        # Give thread resource cleanup a moment to run
-        usleep(50ms);
 
         hash<Qore::Thread::ConnectionPoolStats> stats = pool.getStats();
         assertEq(0, stats.in_use);
@@ -471,7 +491,8 @@ class ConnectionPoolTest inherits QUnit::Test {
         assertTrue(pool.waitForWaiters(1, 30s),
             "background thread entered in-pool wait within 30s");
 
-        # Hold the resource for 100ms so the waiter exceeds the warning threshold
+        # Hold the resource for 100ms so the waiter exceeds the warning threshold: the duration is what is
+        # tested, so this delay stays
         usleep(100ms);
         pool.release();
         done.waitForZero();
@@ -493,6 +514,7 @@ class ConnectionPoolTest inherits QUnit::Test {
         }();
         assertTrue(pool.waitForWaiters(1, 30s),
             "second background thread entered in-pool wait within 30s");
+        # the waiter exceeds the warning threshold without a callback: the duration is part of the test
         usleep(50ms);
         pool.release();
         done2.waitForZero();
@@ -508,12 +530,14 @@ class ConnectionPoolTest inherits QUnit::Test {
         # Create 3 resources by acquiring on 3 threads simultaneously
         Counter acquired(3);
         Counter gate(1);
+        Counter released(3);
         for (int i = 0; i < 3; ++i) {
             background sub () {
                 pool.acquire();
                 acquired.dec();
                 gate.waitForZero();
                 pool.release();
+                released.dec();
             }();
         }
         acquired.waitForZero();
@@ -525,14 +549,15 @@ class ConnectionPoolTest inherits QUnit::Test {
 
         # Release all
         gate.dec();
-        usleep(50ms);
+        # the threads have released their resources
+        released.waitForZero();
 
         stats = pool.getStats();
         assertEq(3, stats.pool_size);
         assertEq(0, stats.in_use);
         assertEq(3, stats.free);
 
-        # Wait for idle timeout
+        # Wait for idle timeout: the timeout is what is tested, so this delay stays
         usleep(100ms);
 
         # Cleanup should remove all 3 (min=0)
@@ -552,23 +577,26 @@ class ConnectionPoolTest inherits QUnit::Test {
         # Pre-created 2 resources; acquire 3 more via threads simultaneously to force creation
         Counter acquired(3);
         Counter gate(1);
+        Counter released(3);
         for (int i = 0; i < 3; ++i) {
             background sub () {
                 pool.acquire();
                 acquired.dec();
                 gate.waitForZero();
                 pool.release();
+                released.dec();
             }();
         }
         acquired.waitForZero();
         gate.dec();
-        usleep(50ms);
+        # the threads have released their resources
+        released.waitForZero();
 
         hash<Qore::Thread::ConnectionPoolStats> stats = pool.getStats();
         int total = stats.pool_size;
         assertEq(True, total >= 2);
 
-        # Wait for idle timeout
+        # Wait for idle timeout: the timeout is what is tested, so this delay stays
         usleep(100ms);
 
         int removed = pool.cleanupIdle();
@@ -589,18 +617,21 @@ class ConnectionPoolTest inherits QUnit::Test {
         # Acquire+release on 2 other threads simultaneously
         Counter acquired(2);
         Counter gate(1);
+        Counter released(2);
         for (int i = 0; i < 2; ++i) {
             background sub () {
                 pool.acquire();
                 acquired.dec();
                 gate.waitForZero();
                 pool.release();
+                released.dec();
             }();
         }
         acquired.waitForZero();
         # All 3 resources now in use -- release the 2 background threads
         gate.dec();
-        usleep(50ms);
+        # the threads have released their resources
+        released.waitForZero();
 
         usleep(100ms);
 
@@ -624,18 +655,22 @@ class ConnectionPoolTest inherits QUnit::Test {
         # Create 3 resources simultaneously then release
         Counter acquired(3);
         Counter gate(1);
+        Counter released(3);
         for (int i = 0; i < 3; ++i) {
             background sub () {
                 pool.acquire();
                 acquired.dec();
                 gate.waitForZero();
                 pool.release();
+                released.dec();
             }();
         }
         acquired.waitForZero();
         gate.dec();
-        usleep(50ms);
+        # the threads have released their resources
+        released.waitForZero();
 
+        # the idle timeout is what is tested, so this delay stays
         usleep(100ms);
         pool.cleanupIdle();
 
@@ -658,6 +693,7 @@ class ConnectionPoolTest inherits QUnit::Test {
         pool.acquire();
         pool.release();
 
+        # time passes without any resource being removed: the delay is part of the test
         usleep(50ms);
         int removed = pool.cleanupIdle();
         assertEq(0, removed);
@@ -674,18 +710,22 @@ class ConnectionPoolTest inherits QUnit::Test {
         # Create 2 resources simultaneously
         Counter acquired(2);
         Counter gate(1);
+        Counter released(2);
         for (int i = 0; i < 2; ++i) {
             background sub () {
                 pool.acquire();
                 acquired.dec();
                 gate.waitForZero();
                 pool.release();
+                released.dec();
             }();
         }
         acquired.waitForZero();
         gate.dec();
-        usleep(50ms);
+        # the threads have released their resources
+        released.waitForZero();
 
+        # the idle timeout is what is tested, so this delay stays
         usleep(100ms);
         int removed = pool.cleanupIdle();
         assertEq(2, removed);

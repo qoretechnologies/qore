@@ -327,6 +327,13 @@ public:
         }
     }
 
+    //! Returns a description of the state of a stream, for the error of a request whose wait timed out (qore#7826)
+    /** Application threads; see Http2Session::describeStream(); empty without a socket or an HTTP/2 session
+    */
+    DLLLOCAL std::string describeStream(int32_t stream_id) const {
+        return sock_obj ? qore_socket_object_private(sock_obj).describeHttp2Stream(stream_id) : std::string();
+    }
+
     //! Returns the time in microseconds since data was last received on the connection, or -1 if none was received
     /** Can be called from any thread
     */
@@ -482,6 +489,9 @@ public:
         and pushes it to the corresponding Queue.  When a stream is closed, a
         NOTHING sentinel is pushed and the registration is removed; when its connection is closed (an abort() on
         another thread), the failure of the connection is pushed instead (pushStreamFailureMarker(), issue #7699).
+        The queue of a frame state (installFrameState()) gets the end of a closed stream from the frame state: its
+        registration adds none, and is removed once the end has been dispatched to the stream's action (issue
+        #8105).
 
         @param xsink exception sink
     */
@@ -492,6 +502,11 @@ public:
         @param xsink exception sink
     */
     DLLLOCAL void drainStreamQueuesLocked(std::vector<StreamQueueInfo>& released, ExceptionSink* xsink);
+
+    //! Returns true if the stream still has an action, whose end has then not been dispatched yet
+    /** Takes stream_lock, after stream_queues_lock when the drain calls it (see stream_queues_lock)
+    */
+    DLLLOCAL bool hasStreamAction(int32_t stream_id) const;
 
     //! Releases the references of registrations taken out of stream_queues; called without stream_queues_lock
     DLLLOCAL static void releaseStreamQueueInfos(std::vector<StreamQueueInfo>& infos, ExceptionSink* xsink);
@@ -677,9 +692,9 @@ private:
     //! Guards stream_queues
     /** The I/O thread changes stream_queues, but other threads read it: the collector's scanner (scanMembers())
         from any thread that scans this object, and clearStreamQueues() from abort() and cleanup().  The I/O thread
-        holds the lock while it changes or iterates the map, and the scanner only tries it.  Taken before sq_lock
-        and before the locks of the queues the I/O thread pushes to and of the HTTP/2 session it reads; no code
-        takes it while holding one of those.
+        holds the lock while it changes or iterates the map, and the scanner only tries it.  Taken before sq_lock,
+        stream_lock (hasStreamAction()) and the locks of the queues the I/O thread pushes to and of the HTTP/2
+        session it reads; no code takes it while holding one of those.
     */
     mutable QoreThreadLock stream_queues_lock;
 

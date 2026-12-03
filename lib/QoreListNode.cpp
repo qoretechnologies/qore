@@ -59,8 +59,18 @@
 #endif
 
 static QoreListNode* do_args(const QoreValue& e1, const QoreValue& e2) {
-    QoreListNode* l = new QoreListNode(autoTypeInfo);
+#ifdef DEBUG
+    // the debug hook of a failed allocation of the setup of a call (dbg_fail_allocation(n, -4)): fails as the
+    // allocation of the list's storage would
+    if (qore_dbg_call_setup_fails()) {
+        throw std::bad_alloc();
+    }
+#endif
+    // the storage is allocated before the references are taken, so that a failed allocation (std::bad_alloc) loses
+    // nothing (qore#8071)
+    QoreListNode* l = qore_list_private::newReserved(autoTypeInfo, 2);
     qore_list_private* ll = qore_list_private::get(*l);
+    // cannot grow the list
     ll->pushIntern(e1.refSelf());
     ll->pushIntern(e2.refSelf());
     return l;
@@ -1144,6 +1154,9 @@ QoreListNode* qore_list_private::eval(ExceptionSink* xsink) {
             return nullptr;
         }
         //printd(5, "qore_list_private::eval() %d: '%s'\n", i, v->getFullTypeName());
+        // the list owns the value whatever the outcome: if the list cannot grow for it (std::bad_alloc), push() has
+        // released it (pushNative(); qore#7950), so the reference to it (the argument of a call, for example) is not
+        // lost (qore#8117)
         nl->push(v, xsink);
         assert(!*xsink);
     }
@@ -1515,29 +1528,42 @@ bool QoreListNode::derefImpl(ExceptionSink* xsink) {
 }
 
 // documented in qore_list_private.h
-bool qore_list_private::releaseForReuse(QoreListNode& list, ExceptionSink* xsink) {
+bool qore_list_private::releaseForReuse(QoreListNode& list, ExceptionSink* xsink, size_t max_allocated) {
     qore_list_private* p = list.priv;
-    if (!p->implicit_argv || list.reference_count() != 1 || p->freed || !p->valid
+    // the reference count is read inline, as QoreReferenceCounter::reference_count() reads it, without the call of
+    // that exported function (qore#7917)
+    if (!p->implicit_argv || list.references.load() != 1 || p->freed || !p->valid
             || p->weak_pinned.load(std::memory_order_relaxed) || p->weak_holders.load(std::memory_order_relaxed)
             || p->weakRefs.hasHolders() || p->eval_pos_map
-            // only storage of the size of a new list's is kept (a list that code kept and grew is freed)
-            || p->allocated > LIST_PAD + 1) {
+            // only storage of the size of a new list's is kept (a list that code kept and grew is freed), or of the
+            // size given (the larger spare list of a thread for calls of many arguments, see thread_take_call_args())
+            || p->allocated > max_allocated) {
         return false;
     }
-    // a list whose values the last release would leave to the loop of free_nested_containers() is released by it, so
-    // that its values are released when they would be (see qore_container_free_helper)
-    unsigned& depth = container_free_depth;
-    if (depth >= QORE_CONTAINER_FREE_RECURSION_DEPTH) {
-        return false;
+    // values that own nothing (ints, floats, bools, NOTHING...) need no release: a list of only such values (the element
+    // of a map over a list of ints, for example) is emptied without the depth of the container frees, which only nested
+    // containers use, and without the release of each value (qore#7917); an enum value owns a reference to its
+    // declaration without a node, and needsRef() is true for it as for a node
+    size_t first_node = 0;
+    while (first_node < p->length && !p->entry[first_node].needsRef()) {
+        ++first_node;
     }
-    // the values are released as QoreListNode::derefImpl() releases them with a qore_container_free_helper that frees
-    // them itself
-    ++depth;
-    for (size_t i = 0; i < p->length; ++i) {
-        p->entry[i].discard(xsink);
+    if (first_node < p->length) {
+        // a list whose values the last release would leave to the loop of free_nested_containers() is released by it,
+        // so that its values are released when they would be (see qore_container_free_helper)
+        unsigned& depth = container_free_depth;
+        if (depth >= QORE_CONTAINER_FREE_RECURSION_DEPTH) {
+            return false;
+        }
+        // the values are released as QoreListNode::derefImpl() releases them with a qore_container_free_helper that
+        // frees them itself
+        ++depth;
+        for (size_t i = first_node; i < p->length; ++i) {
+            p->entry[i].discard(xsink);
+        }
+        assert(depth);
+        --depth;
     }
-    assert(depth);
-    --depth;
     p->length = 0;
     p->obj_count = 0;
     // as a new list (see thread_push_single_implicit_arg())
@@ -1546,7 +1572,7 @@ bool qore_list_private::releaseForReuse(QoreListNode& list, ExceptionSink* xsink
     p->sb.release();
     // code that a destructor ran while the values were released and that took a reference to the list (the thread's
     // current implicit arguments) keeps it: it is not reused, and the caller releases its own reference
-    return list.reference_count() == 1;
+    return list.references.load() == 1;
 }
 
 size_t QoreListNode::size() const {
@@ -1725,7 +1751,8 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
                         // Simple single-key hash: output inline "- key: value"; an empty container is inline too
                         // ("- key: []"), as in a hash of several keys (qore#7997)
                         str.concat(' ');
-                        str.sprintf("%s: ", hi.getKey());
+                        q_concat_yaml_key(str, hi.getKey());
+                        str.concat(": ");
                         if (hv.getAsString(str, FMT_YAML_SHORT, xsink))
                             return -1;
                     } else {
@@ -1746,7 +1773,8 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
                             str.addch(' ', indent + 2);
                         }
                         first = false;
-                        str.sprintf("%s:", hhi.getKey());
+                        q_concat_yaml_key(str, hhi.getKey());
+                        str.concat(':');
                         // the value as in a hash that is not in a list: an empty container is inline ("a: {}"), a
                         // container with entries on lines of its own (qore#7997)
                         if (q_yaml_block_entry_value(str, hhi.get(), foff - 4, xsink)) {

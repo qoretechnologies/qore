@@ -153,7 +153,9 @@ class PrimaryStackEnvironmentTest inherits QUnit::Test {
 
     #! the stack limit lies at the end of the stack also when the stack's mapping cannot be read
     /** On Linux, the top of the stack is the end of its mapping in \c /proc/self/maps; without \c /proc, it is found
-        from the program's file name at the top of the stack (\c AT_EXECFN).  The worker runs in a user and mount
+        from the program's file name at the top of the stack (\c AT_EXECFN), and the size limit below it is an
+        estimate, as the kernel's stack guard gap is not known: code runs, from a script or the command line, and a
+        stack overflow raises \c STACK-LIMIT-EXCEEDED.  The worker runs in a user and mount
         namespace of its own (\c unshare) with an empty \c /proc; the case is skipped where the namespace cannot be
         created, as in a container that does not allow it.
     */
@@ -175,6 +177,20 @@ class PrimaryStackEnvironmentTest inherits QUnit::Test {
             push chunks, large;
         }
         checkStack(kib.toString(), kib * 1024, chunks, True);
+
+        # code given on the command line runs, and a stack overflow raises STACK-LIMIT-EXCEEDED
+        string code = "int sub r(int n) { return r(n + 1) + 1; } try { r(0); } catch (hash<ExceptionInfo> ex) { " +
+            "printf(\"%s\\n\", ex.err); }";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string label = sprintf("no /proc, qore -ne (%s)", mode);
+            string cmd = sprintf("ulimit -s %d && %s --enable-debug --exec-mode=%s -ne %s", kib, quote(qore_bin), mode,
+                quote(code));
+            hash<ExecModeHarness::ModeRunResult> rv = ExecModeHarness::run_command(sprintf("unshare -r -m sh -c %s",
+                quote(HideProc + " && " + cmd)));
+            assertEq(0, rv.rc, sprintf("%s: exit status (output: %s)", label, rv.out));
+            assertEq("STACK-LIMIT-EXCEEDED\n", rv.stdout, label);
+            assertEq("", filterNoProcNotes(rv.stderr), label + ": stderr");
+        }
     }
 
     #! returns the size of the environment that the runs inherit, counted by a shell without reading any value

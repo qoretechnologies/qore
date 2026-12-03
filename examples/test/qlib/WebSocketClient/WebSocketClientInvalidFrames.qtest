@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - WebSocket connections over HTTP/1.1 and HTTP/2 over TLS and the permessage-deflate extension
 
 /*  WebSocketClientInvalidFrames.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -182,6 +181,9 @@ class WebSocketClientInvalidFramesTest inherits QUnit::Test {
             addTestCase(sprintf("HTTP/%s: invalid close codes", ver), \testInvalidCloseCodes(), ver);
             addTestCase(sprintf("HTTP/%s: valid close codes", ver), \testValidCloseCodes(), ver);
         }
+        foreach string ver in (("1.1", "2.0", "3.0")) {
+            addTestCase(sprintf("HTTP/%s: decode a fragmented compressed text message", ver), \testCompressed(), ver);
+        }
         set_return_value(main());
     }
 
@@ -330,17 +332,24 @@ class WebSocketClientInvalidFramesTest inherits QUnit::Test {
         }
     }
 
-    testRsvContinuation(string ver) {
-        # a fragmented compressed message with RSV1 on its first frame only is taken
+    testCompressed(string ver) {
+        if (ver == "3.0" && !Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is unavailable");
+        }
         {
             Queue events();
             WebSocketClient wsc = getClient(ver, "/deflate", events, True);
             on_exit wsc.disconnect();
+            if (ver == "3.0") {
+                assertTrue(wsc.isHttp3());
+            }
             wsc.send("fragmented");
             assertEq("fragmented café", events.get(HangGuard), "a fragmented compressed message is taken");
         }
-        # the client disconnected: its end is taken, so that the next connection's is checked
         assertEq(WSCC_GoingAway, deflate.closed.get(HangGuard), "the client disconnected (going away)");
+    }
+
+    testRsvContinuation(string ver) {
         Queue events();
         WebSocketClient wsc = getClient(ver, "/deflate", events, True);
         on_exit wsc.disconnect();

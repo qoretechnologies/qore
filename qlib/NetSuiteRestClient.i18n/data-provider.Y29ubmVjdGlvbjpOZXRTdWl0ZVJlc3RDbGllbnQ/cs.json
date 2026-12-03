@@ -16,7 +16,7 @@
           "message": "ID účtu NetSuite nebo ID společnosti; pokud není zadáno, jeho hodnota je určena automaticky"
         },
         "connection.TmV0U3VpdGVSZXN0Q2xpZW50.scheme.TmV0U3VpdGVSZXN0Q29ubmVjdGlvbg.option.YWNjb3VudF9pZA.display_name": {
-          "source": "NetSuite Account ID",
+          "source": "NetSuite account ID",
           "message": "ID účtu NetSuite"
         },
         "connection.TmV0U3VpdGVSZXN0Q2xpZW50.scheme.TmV0U3VpdGVSZXN0Q29ubmVjdGlvbg.option.YWNjb3VudF9pZA.short_desc": {
@@ -28,7 +28,7 @@
           "message": "URL pro odhlášení / zrušení autorizace OAuth2 tokenů"
         },
         "connection.TmV0U3VpdGVSZXN0Q2xpZW50.scheme.TmV0U3VpdGVSZXN0Q29ubmVjdGlvbg.option.b2F1dGgyX2xvZ291dF91cmw.display_name": {
-          "source": "OAuth2 Logout URL",
+          "source": "OAuth2 logout URL",
           "message": "URL pro odhlášení OAuth2"
         },
         "connection.TmV0U3VpdGVSZXN0Q2xpZW50.scheme.TmV0U3VpdGVSZXN0Q29ubmVjdGlvbg.option.b2F1dGgyX2xvZ291dF91cmw.short_desc": {

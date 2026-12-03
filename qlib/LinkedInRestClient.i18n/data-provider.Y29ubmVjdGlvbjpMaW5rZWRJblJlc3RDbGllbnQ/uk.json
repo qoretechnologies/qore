@@ -16,7 +16,7 @@
           "message": "Версія API LinkedIn у форматі `YYYYMM`, яка надсилається у заголовку `LinkedIn-Version` з кожним запитом із версією. LinkedIn ніколи не використовує останню версію за замовчуванням: відсутність або застаріла версія є помилкою, і кожна версія підтримується обмежений час, тому її необхідно періодично оновлювати.\n\nЗауважте, що маркетингові API LinkedIn та їхні API для переносу даних сторінок (DMA) мають **окремі** серії версій; значення однієї серії недійсне в іншій."
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5EbWFSZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.display_name": {
-          "source": "LinkedIn API Version",
+          "source": "LinkedIn API version",
           "message": "Версія API LinkedIn"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5EbWFSZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Версія API LinkedIn у форматі `YYYYMM`, яка надсилається у заголовку `LinkedIn-Version` з кожним запитом із версією. LinkedIn ніколи не використовує останню версію за замовчуванням: відсутність або застаріла версія є помилкою, і кожна версія підтримується обмежений час, тому її необхідно періодично оновлювати.\n\nЗауважте, що маркетингові API LinkedIn та їхні API для переносу даних сторінок (DMA) мають **окремі** серії версій; значення однієї серії недійсне в іншій."
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5SZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.display_name": {
-          "source": "LinkedIn API Version",
+          "source": "LinkedIn API version",
           "message": "Версія API LinkedIn"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5SZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.short_desc": {

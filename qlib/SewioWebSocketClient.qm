@@ -248,7 +248,7 @@ public class SewioWebSocketConnection inherits WebSocketClient::WebSocketConnect
             },
             "options": WebSocketConnectionObject::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "The Sewio RTLS Studio API key",
                     "type": "string",
                     "desc": "The Sewio RTLS Studio API key",

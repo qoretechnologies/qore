@@ -210,7 +210,7 @@ public class JinaRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {"https": "jina"},
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Jina AI API key for authentication",
                     "type": "string",
                     "desc": "The Jina AI API key used for Bearer authentication. Get a key from the "
@@ -220,7 +220,7 @@ public class JinaRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "api": <ConnectionOptionInfo>{
-                    "display_name": "API Version",
+                    "display_name": "API version",
                     "short_desc": "The API version to use",
                     "desc": "The API version to use.",
                     "type": "string",
@@ -228,7 +228,7 @@ public class JinaRestConnection inherits RestClient::RestConnection {
                     "allowed_values": (<AllowedValueInfo>{"value": "v1", "display_name": "V1"},),
                 },
                 "embedding-model": <ConnectionOptionInfo>{
-                    "display_name": "Embedding Model",
+                    "display_name": "Embedding model",
                     "short_desc": "Jina AI embedding model name",
                     "desc": "The Jina AI embedding model used by embedding clients when "
                         "this connection is selected for embeddings; sent as the `model` "
@@ -242,7 +242,7 @@ public class JinaRestConnection inherits RestClient::RestConnection {
                     "allowed_values_creatable": True,
                 },
                 "rerank-model": <ConnectionOptionInfo>{
-                    "display_name": "Reranking Model",
+                    "display_name": "Reranking model",
                     "short_desc": "Jina AI reranking model name",
                     "desc": "The Jina AI reranking model used by reranking clients when "
                         "this connection is selected for reranking; sent as the `model` "

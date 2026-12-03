@@ -48,7 +48,7 @@
           "message": "Wymusza wybrany mechanizm uwierzytelniania SASL zamiast automatycznego wyboru z mechanizmów oferowanych przez serwer w odpowiedzi `EHLO`.\n\nZostaw to ustawione na `auto` chyba że serwer oferuje mechanizm, którego nie może zrealizować; automatyczny wybór zawsze używa listy możliwości odczytanej po `STARTTLS`, która odzwierciedla rzeczywiste możliwości bezpiecznego połączenia"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.display_name": {
-          "source": "Auth Mechanism",
+          "source": "Auth mechanism",
           "message": "Mechanizm uwierzytelniania"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Ustawia opcję bezpieczeństwa dla obiektu; zauważ, że jeśli ta opcja zostanie ustawiona na wartość inna niż `default`, zastąpi ona każde bezpieczeństwo wynikające ze schematu adresu URL"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.display_name": {
-          "source": "Security Type",
+          "source": "Security type",
           "message": "Typ zabezpieczenia"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.short_desc": {
@@ -96,7 +96,7 @@
           "message": "Token nośnik OAuth2 do uwierzytelniania.\n\nPo ustawieniu połączenie uwierzytelnia się przy użyciu mechanizmu SASL z tokenem nośnikowym (`XOAUTH2` lub `OAUTHBEARER`) zamiast hasła, co wymagają dostawcy, które wycofały logowanie hasłem.\n\n**Wymaga opcji `username`** i jest niezgodne z opcją `password` oraz z poświadczeniami podanymi w adresie URL. Tokeny dostępu wygasały; odświeżaj je w połączeniu, a nie polegaj na tokenie przechwyconym raz"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Token autoryzacji"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

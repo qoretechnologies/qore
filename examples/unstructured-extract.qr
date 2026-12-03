@@ -1,0 +1,136 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file unstructured-extract.qr example extracting structured data from a document with Unstructured.io
+
+/*  unstructured-extract.qr Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    This example runs the "extract" action of the UnstructuredIo app (UnstructuredDataProvider): it sends a
+    document to Unstructured's Transform API with a JSON Schema and prints the data that the schema describes,
+    with the citations of where each value was found.
+
+    Give it an Unstructured connection or an API key, a document and optionally a JSON Schema file:
+
+    # with an API key; the default schema extracts the fields of an invoice
+    unstructured-extract.qr -k $UNSTRUCTURED_API_KEY invoice.pdf
+
+    # with a connection known to the connection provider, a schema of your own and a prompt
+    unstructured-extract.qr -c my-unstructured -s contract-schema.json -p "Dates are in ISO format." contract.pdf
+
+    # wait at most 2 minutes; a longer extraction continues on Unstructured's side and its job location is printed
+    unstructured-extract.qr -k $UNSTRUCTURED_API_KEY -w 120 scan.png
+*/
+
+%requires DataProvider
+%requires ConnectionProvider
+%requires UnstructuredDataProvider
+%requires json
+
+%exec-class UnstructuredExtractExample
+
+class UnstructuredExtractExample {
+    public {
+        #! The command-line options
+        const Opts = {
+            "apikey": "k,apikey=s",
+            "conn": "c,connection=s",
+            "url": "u,url=s",
+            "schema": "s,schema=s",
+            "prompt": "p,prompt=s",
+            "profile": "r,profile=s",
+            "wait": "w,max-wait=f",
+            "help": "h,help",
+        };
+
+        #! The schema used when none is given: the fields of an invoice
+        const InvoiceSchema = {
+            "type": "object",
+            "properties": {
+                "invoice_number": {"type": "string"},
+                "invoice_date": {"type": ("string", "null")},
+                "vendor": {"type": ("string", "null")},
+                "total": {"type": ("number", "null")},
+                "currency": {"type": ("string", "null")},
+            },
+        };
+    }
+
+    constructor() {
+        GetOpt g(Opts);
+        hash<auto> opt = g.parse3(\ARGV);
+        if (opt.help || ARGV.size() != 1 || (!opt.apikey && !opt.conn)) {
+            usage();
+        }
+        string path = ARGV[0];
+
+        # the extract action is a child of the root data provider of the Unstructured connection
+        AbstractDataProvider dp = opt.conn
+            ? get_connection(opt.conn).getDataProvider().getChildProviderEx("extract")
+            : new UnstructuredExtractDataProvider({"apikey": opt.apikey} + (opt.url ? {"url": opt.url} : {}));
+
+        # values of other types are added below, so the hash is not narrowed to the types of its first values
+        hash<auto!> req = {
+            "file_path": path,
+            "schema": opt.schema ? ReadOnlyFile::readTextFile(opt.schema) : InvoiceSchema,
+        };
+        if (opt.prompt) {
+            req.prompt = opt.prompt;
+        }
+        if (opt.profile) {
+            req.profile = opt.profile;
+        }
+        # -w 0 is passed on, so the action refuses it instead of it being ignored
+        if (exists opt.wait) {
+            req.max_wait = opt.wait;
+        }
+
+        try {
+            hash<auto> rv = dp.doRequest(req);
+            printf("status: %s\n", rv.status);
+            printf("data:\n%s\n", make_json(rv.data, JGF_ADD_FORMATTING));
+            if (rv.field_metadata) {
+                printf("citations:\n%s\n", make_json(rv.field_metadata, JGF_ADD_FORMATTING));
+            }
+            if (rv.documents.size() > 1) {
+                printf("%d documents were returned; the data of each is in \"documents\"\n", rv.documents.size());
+            }
+            foreach hash<auto> warning in (rv.warnings) {
+                printf("warning: %s: %s\n", warning.code, warning.message);
+            }
+            foreach hash<auto> page in (rv.failed_pages) {
+                printf("page %d failed: %s: %s\n", page.page, page.code, page.message);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            switch (ex.err) {
+                case "UNSTRUCTURED-EXTRACT-TIMEOUT":
+                    if (ex.arg.poll_url) {
+                        stderr.printf("the extraction is still running as job %y; poll %y for its result\n",
+                            ex.arg.job_id, ex.arg.poll_url);
+                        break;
+                    }
+                    stderr.printf("%s: %s\n", ex.err, ex.desc);
+                    break;
+                case "UNSTRUCTURED-INVALID-SCHEMA":
+                    stderr.printf("Unstructured rejected the schema: %s\n", ex.arg.message ?? ex.desc);
+                    break;
+                default:
+                    stderr.printf("%s: %s\n", ex.err, ex.desc);
+                    break;
+            }
+            exit(1);
+        }
+    }
+
+    static usage() {
+        printf("usage: %s [options] <document>
+ -c,--connection=ARG  the name of an Unstructured connection
+ -k,--apikey=ARG      an Unstructured API key (instead of a connection)
+ -u,--url=ARG         the Unstructured API URL to use with --apikey (default: the hosted service)
+ -s,--schema=ARG      a file with the JSON Schema of the data to extract (default: invoice fields)
+ -p,--prompt=ARG      instructions for the extraction
+ -r,--profile=ARG     the extraction profile: balanced (default) or best
+ -w,--max-wait=ARG    the maximum time to wait for the result in seconds (default: 900)
+ -h,--help            this help text
+", get_script_name());
+        exit(1);
+    }
+}

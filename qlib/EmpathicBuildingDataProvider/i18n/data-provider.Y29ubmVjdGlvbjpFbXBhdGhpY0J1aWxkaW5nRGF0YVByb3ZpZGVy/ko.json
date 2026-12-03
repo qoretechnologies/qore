@@ -16,8 +16,8 @@
           "message": "Haltian 새로 고침 토큰을 설정합니다 (옵션 `token`과 보완됨)"
         },
         "connection.RW1wYXRoaWNCdWlsZGluZ0RhdGFQcm92aWRlcg.scheme.RW1wYXRoaWNCdWlsZGluZ1Jlc3RDb25uZWN0aW9u.option.cmVmcmVzaF90b2tlbg.display_name": {
-          "source": "Refresh Token",
-          "message": "Refresh Token"
+          "source": "Refresh token",
+          "message": "Refresh token"
         },
         "connection.RW1wYXRoaWNCdWlsZGluZ0RhdGFQcm92aWRlcg.scheme.RW1wYXRoaWNCdWlsZGluZ1Jlc3RDb25uZWN0aW9u.option.cmVmcmVzaF90b2tlbg.short_desc": {
           "source": "Sets the Haltian refresh token",

@@ -347,21 +347,21 @@ public class ServiceNowRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options - (keys OAuth2DifferentOptionMap) + {
                 "api": <ConnectionOptionInfo>{
-                    "display_name": "API Version",
+                    "display_name": "API version",
                     "short_desc": "The API version to use",
                     "type": "string",
                     "desc": "the API version for ServiceNow; if not set the latest version is used",
                     "default_value": ServiceNowRestClientBase::DefaultApiVersion,
                 },
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "The REST API key",
                     "type": "string",
                     "desc": "the REST API key",
                     "sensitive": True,
                 },
                 "apikey_header": <ConnectionOptionInfo>{
-                    "display_name": "API Key Header",
+                    "display_name": "API key header",
                     "short_desc": "The REST API key header",
                     "type": "string",
                     "desc": "the REST API key header",

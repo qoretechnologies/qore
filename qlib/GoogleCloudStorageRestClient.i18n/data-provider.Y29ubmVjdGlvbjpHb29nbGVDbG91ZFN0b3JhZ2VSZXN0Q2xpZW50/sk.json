@@ -16,7 +16,7 @@
           "message": "Nosný prístupový token GCP, ktorý sa použije bez zmeny namiesto získania z kredenciálov, pre volajúce, ktoré si vytvárajú tokeny samy (federácia identít pracovných zaťažení, impersonácia službového účtu alebo platforma, ktorá už má token. Nie je obnovovaný, takže prestane fungovať po vypršaní platnosti; nechajte ho nezadané, aby GcpAuth získal a obnovil tokeny. Musí obsahovať oprávnenia pre všetko, čo sa používa, vrátane `cloud-platform` v prípade generovania podpísaných URL."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX2FjY2Vzc190b2tlbg.display_name": {
-          "source": "Bearer Access Token",
+          "source": "Bearer access token",
           "message": "Nosný prístupový token"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX2FjY2Vzc190b2tlbg.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Kontajner, ktorého metadáta sa načítajú na overenie pripojenia. Ak nie je nastavený, bude požadovaný zoznam kontajnerov projektu, čo vyžaduje oprávnenie `storage.buckets.list` na úrovni projektu; nastavte ho na jeden kontajner pre službový účet, ktorý má prístup len k tomuto kontajneru."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3BpbmdfYnVja2V0.display_name": {
-          "source": "Ping Bucket",
+          "source": "Ping bucket",
           "message": "Kontajner pre testovanie pripojenia"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3BpbmdfYnVja2V0.short_desc": {
@@ -40,7 +40,7 @@
           "message": "ID GCP projektu; vyžadované na zoznam alebo vytvorenie kontajnerov a používané ako predvolený účet účtovania pre kontajnery s poplatkom za použitie."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3Byb2plY3RfaWQ.display_name": {
-          "source": "GCP Project ID",
+          "source": "GCP project ID",
           "message": "ID GCP projektu"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3Byb2plY3RfaWQ.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Voliteľný projekt GCP na účtovanie/limit; ak je nastavený, posielaný ako hlavička `x-goog-user-project` tak, aby sa účtovanie a limit prepočítali na tento projekt. Vyžadované na čítanie úložiska s poplatkom za požiadavku vlastneného iným projektom."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.display_name": {
-          "source": "GCP Quota Project ID",
+          "source": "GCP quota project ID",
           "message": "ID projektu GCP na účtovanie"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Úroveň prístupu, ktorú požadovať; požaduje sa len rozsah, ktorý tento úroveň mení, takže spojenie so zápisom nemôže zapisovať, aj keď je službový účet inak oprávnený."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3N0b3JhZ2VfYWNjZXNz.display_name": {
-          "source": "Storage Access Level",
+          "source": "Storage access level",
           "message": "Úroveň prístupu k úložisku"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3N0b3JhZ2VfYWNjZXNz.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Umiestnenie súboru JSON službového účtu GCP pre overenie typu JWT-bearer; spracováva sa s `FileLocationHandler::getTextFileFromLocation()`, takže môže byť jednoduchou cestou alebo akýmkoľvek registrovaným schémou (napr. `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`). Ak nie je uvedené, použijú sa predvolené prihlasovacie údaje aplikácie."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3NhX2pzb25fcGF0aA.display_name": {
-          "source": "Service-Account JSON Location",
+          "source": "Service-account JSON location",
           "message": "Umiestnenie súboru JSON službového účtu"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3NhX2pzb25fcGF0aA.short_desc": {

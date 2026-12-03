@@ -24,7 +24,7 @@
           "message": "認証に使用されるElevenLabs APIキー；`xi-api-key`ヘッダーとして送信されます。キーを取得するには、[elevenlabs.io](https://elevenlabs.io)にログインし、左下メニューの**プロフィール + APIキー**に移動してください"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

@@ -32,6 +32,10 @@ qore_rt_call_static_method_direct_impl QoreJITStackLocation::QoreJITStackLocatio
 qore_rt_call_static_method_direct_consume_impl QoreJITStackLocation::QoreJITStackLocation
 try_dispatch_method_fast_borrow QoreJITStackLocation::QoreJITStackLocation
 try_dispatch_method_fast_consume QoreJITStackLocation::QoreJITStackLocation
+# the switch to the context of the callee of a call of a static method or a function (qore#8186: dropped by GCC when
+# the unit changed elsewhere, +6 instructions per call of the sc row)
+CalleeContextHelper::CalleeContextHelper CalleeContextHelper::switchContext
+CalleeProgramContextHelper::CalleeProgramContextHelper CalleeContextHelper::switchContext
 # the parameters of a fast call (JIT runtime) and of a call of a user variant
 instantiateFastCallParams QoreTypeInfo::acceptInputParam
 instantiateFastCallParams LocalVar::applyNoNarrowContainerType
@@ -59,9 +63,27 @@ QoreIntPreIncrementOperatorNode::evalImpl LValueHelper::LValueHelper
 QoreIntPreIncrementOperatorNode::evalImpl LValueHelper::preIncrementBigInt
 QoreIntPreIncrementOperatorNode::evalImpl LValueHelper::preIncrementBigIntInline
 # the unqualified call of a method of self in the IR interpreter, on the path of a recursion of a method that calls
-# itself: an out-of-line call puts its frame on the stack at each level (qore#7336: the growth of the unit made GCC
-# call it out of line, about 105 bytes per level of recursion-frame-budget.qtest's ir method recursion)
-QoreIRInterpreter::execute qore_rt_try_self_call_fast_object
+# itself: an out-of-line call of both functions puts two frames on the stack at each level (qore#7336: the growth of
+# the unit made GCC call them out of line, about 105 bytes per level of recursion-frame-budget.qtest's ir method
+# recursion).  QoreIRInterpreter::execute() calls qore_rt_try_self_call_fast_object() out of line, as it is compiled in
+# a translation unit of its own (qore#7936), and that function inlines the other (always_inline), which leaves one
+# frame per level: this entry only catches the removal of the attribute; recursion-frame-budget.qtest checks the bytes
+# per level
+qore_rt_try_self_call_fast_object qore_rt_try_self_call_fast_intern
+# the calls whose inlining depended on how libqore is split into units (qore#8024: with QoreIRInterpreter.cpp
+# compiled as a unit of its own, GCC inlined them, and in the single unit, at its unit-wide growth limit, it did not)
+# the debugger check of each instruction of a function that can be debugged
+QoreIRInterpreter::execute ThreadLocalProgramData::runtimeCheck
+# the release of the frame's references at the end of each call (the frame guard)
+QoreIRInterpreter::execute IRCallFrame::releaseReferences
+# the stores to list elements
+QoreIRInterpreter::execute qore_list_private::getEntryReference
+# the environment flags tested on the interpreter's paths
+QoreIRInterpreter::execute QoreEnvFlag::get
+# the AST interpreter's read of a local variable: it calls LocalVar::evalInline() and tryEvalInline(), which are
+# always inlined; these lines fail if it calls the variants of the other callers (eval(), tryEval()) out of line
+VarRefNode::evalRaw LocalVar::eval
+VarRefNode::evalRaw LocalVar::tryEval
 # the test of the flags of a global variable on each write: finalized, and watched by a data breakpoint, in one load
 # (qore#5565: a write of a variable that is not watched runs the same instructions; one that is continues in the
 # out-of-line Var::getLValueFlagged(), which getLValueIntern() tail-calls)

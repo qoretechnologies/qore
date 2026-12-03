@@ -1,0 +1,222 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#6245: module code that hands work to a long-lived worker thread of its own could not carry the context of the
+    call that submitted the work: the work ran for no application (its timers belonged to no application) and with the
+    restrictions of the worker.  get_call_context() captures the context in the submitting call, and
+    with_call_context() runs the work in it on the worker.  The tests synchronize on queues, never on time.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires QUnit
+%requires CallCtxLib
+
+%exec-class CallContextTest
+
+class CallContextTest inherits QUnit::Test {
+    public {
+        #! the code of a tenant that uses the module
+        const TenantSource = "%modern
+%requires CallCtxLib
+
+auto sub in_worker(string op, bool use_ctx, *CallContext other) {
+    return CallCtxLib::Lib::inWorker(op, use_ctx, other);
+}
+
+auto sub in_worker_code(bool use_ctx) {
+    return CallCtxLib::Lib::inWorker(\"code\", use_ctx, NOTHING, bool sub () { return True; });
+}
+
+CallContext sub get_context() {
+    return CallCtxLib::Lib::getContext();
+}
+
+sub keep_context() {
+    CallCtxLib::Lib::keepContext();
+}
+
+auto sub run_kept_here() {
+    return CallCtxLib::Lib::runKeptHere();
+}
+
+bool sub cancel_timer(int id) {
+    return AsyncIoController::cancelTimer(id);
+}
+";
+
+        #! the code of a tenant that may not control threads
+        const TenantNoThreadControlSource = "%modern
+%requires CallCtxLib
+
+auto sub in_worker(string op, bool use_ctx) {
+    return CallCtxLib::Lib::inWorker(op, use_ctx);
+}
+
+auto sub in_worker_code(bool use_ctx) {
+    return CallCtxLib::Lib::inWorker(\"code\", use_ctx, NOTHING, bool sub () { return True; });
+}
+";
+    }
+
+    constructor() : QUnit::Test("call context", "1.0") {
+        addTestCase("the API", \apiTest());
+        addTestCase("timers belong to the application of the context", \timerTest());
+        addTestCase("work runs with the restrictions of the context", \restrictionTest());
+        addTestCase("a thread started in the context keeps its restrictions", \backgroundTest());
+        addTestCase("nested contexts", \nestedTest());
+        addTestCase("the worker's context is restored after an exception", \exceptionTest());
+        addTestCase("another tenant's context is refused to restricted code", \crossTenantTest());
+        addTestCase("a context is used only in the Program that captured it", \otherProgramTest());
+        addTestCase("a context of an application that no longer exists is refused", \deletedApplicationTest());
+        addTestCase("the code of a restricted submitter is checked", \codeCheckTest());
+        CallCtxLib::Lib::startWorker();
+        on_exit CallCtxLib::Lib::stopWorker();
+        set_return_value(main());
+    }
+
+    #! returns a tenant with a sandbox and a restriction that the module does not have
+    private static Program getTenant(int po = 0, string source = TenantSource) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_LOCALE_CONTROL | po);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(source, "tenant");
+        return p;
+    }
+
+    #! the context is opaque: it cannot be created otherwise or copied; it runs code with its arguments
+    apiTest() {
+        CallContext ctx = get_call_context();
+        assertFalse(ctx.restricted());
+        assertNothing(ctx.applicationId());
+        assertEq(5, with_call_context(ctx, int sub (int a, int b) { return a + b; }, 2, 3));
+        assertNothing(with_call_context(ctx, sub () {}));
+        assertThrows("CALL-CONTEXT-COPY-ERROR", sub () { CallContext c = ctx.copy(); });
+        Program t = getTenant();
+        CallContext tctx = t.callFunction("get_context");
+        assertTrue(tctx.restricted());
+        assertEq("integer", tctx.applicationId().type());
+    }
+
+    #! a timer that the worker adds in the context of a tenant's call is the tenant's; without the context it is of
+    #! no application (qore#6208)
+    timerTest() {
+        Program a = getTenant();
+        int id = a.callFunction("in_worker", "timer", True);
+        on_exit AsyncIoController::cancelTimer(id);
+        assertTrue(a.callFunction("cancel_timer", id), "the tenant cancels the timer that the worker added for it");
+        int id2 = a.callFunction("in_worker", "timer", False);
+        on_exit AsyncIoController::cancelTimer(id2);
+        assertFalse(a.callFunction("cancel_timer", id2), "the tenant does not cancel the worker's own timer");
+        assertTrue(AsyncIoController::cancelTimer(id2), "the host cancels the worker's own timer");
+        # another tenant does not cancel a's timer
+        Program b = getTenant();
+        int id3 = a.callFunction("in_worker", "timer", True);
+        on_exit AsyncIoController::cancelTimer(id3);
+        assertFalse(b.callFunction("cancel_timer", id3), "another tenant does not cancel the tenant's timer");
+        assertTrue(a.callFunction("cancel_timer", id3));
+    }
+
+    #! the work runs with the restrictions of the tenant's call; the worker has none of its own
+    restrictionTest() {
+        Program a = getTenant();
+        assertTrue(a.callFunction("in_worker", "restricted", True), "the work has the tenant's restriction");
+        assertFalse(a.callFunction("in_worker", "restricted", False), "the worker has no restriction of its own");
+    }
+
+    #! a thread that the work starts keeps the restrictions of the context, but not its application
+    backgroundTest() {
+        Program a = getTenant();
+        hash<auto> h = a.callFunction("in_worker", "background", True);
+        on_exit AsyncIoController::cancelTimer(h.timer);
+        assertTrue(h.restricted, "the thread has the restriction of the context");
+        assertFalse(a.callFunction("cancel_timer", h.timer), "the thread's timer is of no application");
+        assertFalse(a.callFunction("in_worker", "restricted", False), "the worker's own context is unchanged");
+    }
+
+    #! the same context runs again inside it; another call's context inside a restricted one is refused, and each
+    #! context is restored when the code in it returns
+    nestedTest() {
+        Program a = getTenant();
+        hash<auto> h = a.callFunction("in_worker", "nested-same", True);
+        on_exit AsyncIoController::cancelTimer(h.timer);
+        assertTrue(h.inner, "the inner context has the restriction");
+        assertTrue(h.after, "the outer context is restored after the inner one");
+        assertTrue(a.callFunction("cancel_timer", h.timer), "the outer context's application is restored");
+        Program b = getTenant();
+        CallContext bctx = b.callFunction("get_context");
+        assertEq("PERMISSION-DENIED", a.callFunction("in_worker", "nested-other", True, bctx));
+        assertFalse(a.callFunction("in_worker", "restricted", False), "the worker's own context is unchanged");
+    }
+
+    #! code that raises an exception in the context leaves the worker in its own context
+    exceptionTest() {
+        Program a = getTenant();
+        hash<auto> h = a.callFunction("in_worker", "throw", True);
+        on_exit AsyncIoController::cancelTimer(h.timer);
+        assertEq("TEST-ERROR", h.error);
+        assertFalse(h.restricted, "the worker's restrictions are restored");
+        assertFalse(a.callFunction("cancel_timer", h.timer), "the worker's application is restored");
+    }
+
+    #! a restricted call cannot run work in the context of another tenant's call
+    crossTenantTest() {
+        Program a = getTenant();
+        Program b = getTenant();
+        a.callFunction("keep_context");
+        on_exit CallCtxLib::Lib::clearKept();
+        assertEq("PERMISSION-DENIED", b.callFunction("run_kept_here"), "another tenant's call is refused");
+        assertTrue(a.callFunction("run_kept_here"), "the tenant's own call runs in its context");
+        # the trusted worker runs it
+        assertTrue(CallCtxLib::Lib::runKept());
+    }
+
+    #! a context captured in a module is not a capability of another Program
+    otherProgramTest() {
+        CallContext ctx = CallCtxLib::Lib::getContext();
+        assertThrows("CALL-CONTEXT-ERROR", \with_call_context(), (ctx, sub () {}));
+    }
+
+    #! no work runs for an application that was deleted
+    deletedApplicationTest() {
+        {
+            Program a = getTenant();
+            a.callFunction("keep_context");
+        }
+        on_exit CallCtxLib::Lib::clearKept();
+        assertEq("CALL-CONTEXT-ERROR", CallCtxLib::Lib::runKept());
+    }
+
+    #! code of a submitter that may not control threads is not run in its context by the worker
+    codeCheckTest() {
+        Program a = getTenant(PO_NO_THREAD_CONTROL, TenantNoThreadControlSource);
+        assertEq("INVALID-FUNCTION-ACCESS", a.callFunction("in_worker_code", True));
+        # the module's own code runs
+        assertTrue(a.callFunction("in_worker", "restricted", True));
+    }
+}

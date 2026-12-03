@@ -49,14 +49,23 @@ if log:
         f.write("%s %s %s %s %s %d %s\n" % (os.environ["L"], os.environ["N"], os.environ.get("LD_LIBRARY_PATH", ""),
                                             "unset" if pad is None else "%d:%s" % (len(pad), set(pad) <= {"e"}),
                                             keys, size, " ".join(sys.argv[1:])))
+modlog = os.environ.get("CGROW_TEST_MODLOG")
+if modlog:
+    with open(modlog, "a") as f:
+        f.write("%s %s\n" % (os.path.basename(prog), os.environ.get("QORE_MODULE_DIR", "unset")))
 costs = [float(c) for c in os.environ["CGROW_TEST_COSTS"].split()]
 sys.stderr.write("==1== Events    : Ir\n==1== Collected : %d\n" % round(1000 + int(os.environ["N"]) * costs[k]))
 """
 
-# a stand-in for qcc: writes the layout (the number of dead statements) into the executable
+# a stand-in for qcc: writes the layout (the number of dead statements) into the executable (or module); with
+# CGROW_TEST_QCC_LOG, logs its arguments and QORE_MODULE_DIR
 COUNTING_QCC = r"""#!/usr/bin/env python3
-import re, sys
+import os, re, sys
 args = sys.argv[1:]
+log = os.environ.get("CGROW_TEST_QCC_LOG")
+if log:
+    with open(log, "a") as f:
+        f.write("%s | %s\n" % (" ".join(args), os.environ.get("QORE_MODULE_DIR", "unset")))
 out = args[args.index("-o") + 1]
 text = open(args[-1]).read()
 line = [l for l in text.splitlines() if "int t = 0;" in l][0]
@@ -264,6 +273,39 @@ class CgrowsToolTest(unittest.TestCase):
                           self.counting_env("50 40 45 41 60", CGROW_VERBOSE="1"))
         self.assertEqual(0, p.returncode, p.stderr)
         self.assertEqual("40\n", p.stdout)
+
+    def test_module_scripts(self):
+        # a script that requires a module of bench/modules runs with the module directory alone as its module path;
+        # the other scripts with the caller's (here: none)
+        modules = str(BENCH / "modules")
+        for script, row, expected in (("bench-module.q", "mf", modules), ("bench-func.q", "fc", "unset")):
+            with self.subTest(script=script):
+                log = self.tmp / ("%s.log" % script)
+                p = self.run_tool(["/no/build", BENCH / script, row, "ir"],
+                                  self.counting_env("7 7 7", CGROW_LAYOUTS="3", CGROW_TEST_MODLOG=str(log)))
+                self.assertEqual(0, p.returncode, p.stderr)
+                self.assertEqual(["qore %s" % expected] * 6, log.read_text().splitlines())
+
+        # in an aot mode, the build's qcc compiles the module once with the mode's optimization level into the run's
+        # directory, and the executable and its runs get that directory
+        self.stand_in("qcc", COUNTING_QCC)
+        qcc_log = self.tmp / "qcc.log"
+        run_log = self.tmp / "aot.log"
+        p = self.run_tool([self.tmp, BENCH / "bench-module.q", "mf", "aot2"],
+                          self.counting_env("7 7 7", CGROW_LAYOUTS="3", CGROW_TEST_QCC_LOG=str(qcc_log),
+                                            CGROW_TEST_MODLOG=str(run_log)))
+        self.assertEqual(0, p.returncode, p.stderr)
+        lines = qcc_log.read_text().splitlines()
+        self.assertEqual(4, len(lines), lines)
+        m = re.match(r"^-O2 -m -o (\S+)/CgRowMod\.qmod %s/CgRowMod\.qm \| (\S+)$" % re.escape(modules), lines[0])
+        self.assertTrue(m, lines[0])
+        mdir = m.group(1)
+        self.assertEqual(mdir, m.group(2))
+        self.assertNotEqual(modules, mdir)
+        for line in lines[1:]:
+            self.assertTrue(line.startswith("-O2 -o "), line)
+            self.assertTrue(line.endswith(" | %s" % mdir), line)
+        self.assertEqual(["exe %s" % mdir] * 6, run_log.read_text().splitlines())
 
     def test_errors(self):
         script = BENCH / "bench.q"

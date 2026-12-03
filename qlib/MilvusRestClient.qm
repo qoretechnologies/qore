@@ -135,7 +135,7 @@ public class MilvusRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {"http": "milvus", "https": "milvuss"},
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Milvus / Zilliz token (Bearer)",
                     "type": "string",
                     "desc": "Bearer token.  For local Milvus this is the `<user>:<password>` "

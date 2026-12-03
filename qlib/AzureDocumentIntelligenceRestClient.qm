@@ -452,7 +452,7 @@ public class AzureDocumentIntelligenceRestConnection inherits RestClient::RestCo
             },
             "options": AzureDocumentIntelligenceRestClientBase::connectionOptions() + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "Subscription Key",
+                    "display_name": "Subscription key",
                     "short_desc": "Azure Document Intelligence subscription key",
                     "type": "string",
                     "desc": "Azure Document Intelligence subscription key — sent "
@@ -461,7 +461,7 @@ public class AzureDocumentIntelligenceRestConnection inherits RestClient::RestCo
                     "preselected": True,
                 },
                 "entra_token": <ConnectionOptionInfo>{
-                    "display_name": "Entra Bearer Token",
+                    "display_name": "Entra bearer token",
                     "short_desc": "A caller-managed Microsoft Entra access token",
                     "type": "string",
                     "desc": "Access token for `https://cognitiveservices.azure.com/.default`. "

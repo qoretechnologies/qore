@@ -1,0 +1,174 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#8092, qore#8043: a socket deleted after the step of a C++ poll operation (an accept or a receive) had asked
+    to wait for it, and before the I/O thread registered the wait in Phase 3, made the registration raise
+    OBJECT-ALREADY-DELETED, which was left pending and logged as "discarding an exception left pending by a Phase 3
+    cache update or result delivery"; the operation was not registered, and as no event could come for the deleted
+    socket, it never completed (only the cancellation of its owner ended it).  It now ends with SOCKET-CLOSED.
+
+    The steps of a C++ socket poll operation run on the I/O thread itself, which registers the wait right after the
+    step.  The socket's destructor gives up the socket's private data, then closes the socket on the I/O thread of the
+    operation and waits for it.  The test pauses the I/O thread before the registration with a test hook, deletes the
+    socket in a thread of its own, and ends the pause once the close waits for the I/O thread; it synchronizes on the
+    hook, never on time, and timeouts only bound a failing run.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class AsyncIoDeletedSocketWaitRegistrationTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! Keeps every message that is logged
+class MessageLog inherits LoggerAppenderWithLayout {
+    private {
+        list<string> msgs = ();
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("message-log", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    #! Returns the messages that match the given pattern
+    list<string> matching(string pattern) {
+        AutoLock al(lck);
+        return select msgs, regex($1, pattern);
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        AutoLock al(lck);
+        push msgs, string(params);
+    }
+}
+
+class AsyncIoDeletedSocketWaitRegistrationTest inherits QUnit::Test {
+    constructor() : QUnit::Test("AsyncIoDeletedSocketWaitRegistrationTest", "1.0", \ARGV) {
+        addTestCase("the listening socket of an accept operation is deleted before its wait is registered",
+            \deletedListeningSocketTest());
+        addTestCase("the socket of a receive operation is deleted before its wait is registered",
+            \deletedRecvSocketTest());
+        set_return_value(main());
+    }
+
+    #! An accept operation whose listening socket is deleted before the I/O thread registers its wait ends
+    deletedListeningSocketTest() {
+        checkDebug();
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        AbstractPollOperation op = listener.startPollAccept();
+        # the accept waits for a connection that is never made
+        deleteBeforeRegistration(listener, op, "accept");
+    }
+
+    #! A receive operation whose socket is deleted before the I/O thread registers its wait ends
+    deletedRecvSocketTest() {
+        checkDebug();
+        Socket server();
+        server.bind("127.0.0.1:0");
+        server.listen();
+        on_exit server.close();
+        Socket client();
+        client.connect("127.0.0.1:" + server.getSocketInfo().port, HangTimeout);
+        on_exit client.close();
+        *Socket accepted = server.accept(HangTimeout);
+        assertEq(Type::Object, accepted.type(), "the connection is accepted");
+        AbstractPollOperation op = accepted.startPollRecvString(4);
+        # the receive waits for data that the client never sends
+        deleteBeforeRegistration(accepted, op, "recv");
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_async_io_pause_wait_registration() is only registered in a library-debug build");
+        }
+    }
+
+    #! Deletes \a sock while the I/O thread waits before it registers the wait that the first step of \a op asked
+    #! for, and checks that the operation ends with SOCKET-CLOSED and that no exception is left pending
+    private deleteBeforeRegistration(Socket sock, AbstractPollOperation op, string name) {
+        MessageLog mlog();
+        Logger logger("asyncio-deleted-socket-wait-registration", LoggerLevel::getLevelInfo());
+        logger.addAppender(mlog);
+        # the errors of the I/O threads are logged by the controller's logger
+        *LoggerInterface prev_logger = AsyncIoController::getLogger();
+        AsyncIoController::setLogger(logger);
+        on_exit AsyncIoController::setLogger(prev_logger);
+
+        string owner = sprintf("asyncio-deleted-socket-wait-%s-%s", name, sock.uniqueHash());
+        # an operation that a regression leaves registered is ended with the test
+        on_exit AsyncIoController::cancelByOwner(owner);
+
+        # the I/O thread pauses before it registers the wait that the operation's first step asks for
+        call_function("dbg_async_io_pause_wait_registration", owner);
+        # the pause ends also if the test fails, so that the I/O thread does not wait until the process exits
+        on_exit call_function("dbg_async_io_pause_wait_registration");
+        # submitted with the socket, so that the close of the socket goes to the operation's I/O thread
+        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": sock,
+            "spop": op,
+            "key": owner,
+            "owner": owner,
+            "to": -1,
+        });
+        assertEq(Type::Object, q.type(), "the operation is submitted");
+        assertTrue(call_function("dbg_async_io_wait_wait_registration_paused", HangTimeout),
+            "the I/O thread waits before it registers the wait");
+        # the socket is deleted in a thread of its own: its destructor waits for the paused I/O thread
+        Counter deleted(1);
+        background sub () {
+            on_exit deleted.dec();
+            delete sock;
+        }();
+        assertTrue(call_function("dbg_async_io_wait_wait_registration_close", HangTimeout),
+            "the destructor of the socket waits for the I/O thread");
+        assertTrue(call_function("dbg_async_io_pause_wait_registration"), "the registration waited");
+        assertEq(0, deleted.waitForZero(HangTimeout), "the socket is deleted");
+
+        # the operation ends with the deletion of its socket, as no event can come for the deleted socket
+        *hash<auto> result;
+        *string timeout_err;
+        try {
+            result = q.get(HangTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            # the operation never ended (qore#8043); checked after the log, which shows why
+            timeout_err = sprintf("%s: %s", ex.err, ex.desc);
+        }
+        # the registration left no exception pending (qore#8092: "discarding an exception left pending by a Phase 3
+        # cache update or result delivery: OBJECT-ALREADY-DELETED")
+        assertEq((), mlog.matching("discarding an exception|ALREADY-DELETED"), "no exception is left pending");
+        assertNothing(timeout_err, "the operation ends");
+        assertEq("SOCKET-CLOSED", result.ex.err, "the operation ends because its socket was deleted");
+    }
+}

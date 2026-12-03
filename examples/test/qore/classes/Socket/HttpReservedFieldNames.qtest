@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/1.1 header and chunked trailer parsing over sockets
 
 # Copyright 2026 Qore Technologies, s.r.o.
 

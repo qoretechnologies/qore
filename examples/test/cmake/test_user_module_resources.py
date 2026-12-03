@@ -382,8 +382,10 @@ file(WRITE "${{CMAKE_BINARY_DIR}}/tags.txt" "${{lines}}\\n")
             ], (build / "tags.txt").read_text().splitlines())
 
     def test_external_documentation_inputs(self):
-        for separated in (False, True):
-            with self.subTest(separated=separated), tempfile.TemporaryDirectory(
+        # Doxyfile values are whitespace-delimited; each input is quoted so that a path with a space stays one input.
+        for separated, build_name in ((False, "build~snapshot"), (True, "build~snapshot"),
+                                      (False, "build snapshot"), (True, "build snapshot")):
+            with self.subTest(separated=separated, build=build_name), tempfile.TemporaryDirectory(
                     prefix="qore-module-doc-inputs-") as directory:
                 root = Path(directory)
                 source = root / "source"
@@ -414,14 +416,13 @@ add_custom_target(docs)
 add_custom_target(docs-module)
 qore_external_user_module("{registration}" "")
 ''')
-                build = root / "build~snapshot"
+                build = root / build_name
                 result = subprocess.run([CMAKE, "-S", str(source), "-B", str(build)],
                                         capture_output=True, text=True, timeout=30)
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
                 self.assertNotIn("Warning", result.stderr)
-                inputs = (build / "doxygen/Doxyfile.Fixture").read_text().removeprefix("INPUT = ").split()
-                self.assertEqual([str(build / "doxygen/qlib/Fixture" / (name + ".dox.h"))
-                                  for name in sources], inputs)
+                inputs = " ".join(f'"{build / "doxygen/qlib/Fixture" / (name + ".dox.h")}"' for name in sources)
+                self.assertEqual(f"INPUT = {inputs}\n", (build / "doxygen/Doxyfile.Fixture").read_text())
                 result = subprocess.run([CMAKE, "--build", str(build), "--target", "docs"],
                                         capture_output=True, text=True, timeout=30)
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)

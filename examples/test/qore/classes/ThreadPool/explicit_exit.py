@@ -37,10 +37,17 @@ def main():
         expected = "buffered output\nsignal joined\n" if mode in ("empty", "handler") else ""
         cases.append(("managed signal exit " + mode, [native, "--exit-managed-" + mode], 17, expected))
 
+    # Debug builds can also wait for native joins after the Qore thread IDs have been released.
     stopped = """
 pool.stopWait();
 delete pool;
-while (num_threads() > 1) { usleep(1000); }
+if (Option::HAVE_LIBRARY_DEBUGGING) {
+    if (!call_function("dbg_wait_for_idle_threads", 1, 4000)) {
+        throw "TEST-ERROR", "the pool's threads did not end";
+    }
+} else {
+    while (num_threads() > 1) { usleep(1000); }
+}
 """
     active = """
 Counter ready(1);
@@ -52,7 +59,9 @@ ready.waitForZero();
     signal_exit = """
 set_signal_handler(SIGUSR1, sub(int sig) { exit(17); });
 kill(getpid(), SIGUSR1);
-while (True) { usleep(1000); }
+# blocks until the handler ends the process
+Counter never(1);
+never.waitForZero();
 """
     setups = {
         "no pool": "",

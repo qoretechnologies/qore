@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - the fixture runs in each interpreter mode and as a qcc executable
-# test-platform: macos - qcc links and runs the class constant initialization fixture at two optimization levels
 
 %modern
 %requires QUnit

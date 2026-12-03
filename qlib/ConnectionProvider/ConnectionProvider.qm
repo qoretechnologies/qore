@@ -245,6 +245,16 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
 
 
     @section connectionprovider_3_1 ConnectionProvider 3.1
+    - English @ref connectionprovider_presentation "connection option labels" use sentence case,
+      for example, "Kerberos service principal" (issue #8120)
+    - a connection records whether the code that created it may load Java and Python classes and native code, and
+      the new private methods
+      @ref ConnectionProvider::AbstractConnection::isCreatorClassOption() "AbstractConnection::isCreatorClassOption()"
+      and @ref ConnectionProvider::AbstractConnection::isCreatorClassUrl() "AbstractConnection::isCreatorClassUrl()"
+      tell a module whether an option or URL that names classes is the one that such a creator gave the connection,
+      so that code restricted from uncontrolled APIs can use the classes of a connection that the host lent it but
+      not choose classes itself (see @ref sandbox_lent_connections;
+      <a href="https://github.com/qoretechnologies/qore/issues/5742">issue 5742</a>)
     - the \c "ftppoller" data provider of an @ref ConnectionProvider::FtpConnection "FtpConnection" polls the
       connection's server and directory with its login: a \c url, \c username or \c password constructor option that
       names another target raises \c DATA-PROVIDER-ERROR

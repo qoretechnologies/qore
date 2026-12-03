@@ -16,7 +16,7 @@
           "message": "`/v1/*` ルーティングに使用される OpenAI 互換 API バージョンセグメント。デフォルトは `v1` です；SGLang は現在 `v1` のみを公開していますが、このオプションにより将来の互換性が確保されます。"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "OpenAI-Compatible API Version",
+          "source": "OpenAI-compatible API version",
           "message": "OpenAI互換APIバージョン"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -28,7 +28,7 @@
           "message": "SGLangデプロイメントで認証が有効な場合のオプションAPIキー；`Authorization: Bearer`ヘッダーとして送信されます。ローカル推論デプロイメントでは通常キーは不要です。"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -40,7 +40,7 @@
           "message": "対象のSGLangインスタンスで提供されるモデル名；SGLangは1サーバーあたり正確に1つのモデルを提供するため、この接続でそのモデルをキャプチャします。クライアントコード（例：`getModel()`経由）で、OpenAI互換リクエストボディの`model`フィールドを埋めるために使用されます。"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.bW9kZWw.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "モデル名"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.bW9kZWw.short_desc": {

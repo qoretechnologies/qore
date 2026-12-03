@@ -323,7 +323,7 @@ public class GoogleRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "api_profile": <ConnectionOptionInfo>{
-                    "display_name": "API Profile",
+                    "display_name": "API profile",
                     "short_desc": "Sets the Google service API profile",
                     "type": "string",
                     "desc": "Sets the API profile according to the Google API in use; this option will set the REST "

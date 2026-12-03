@@ -16,7 +16,7 @@
           "message": "Nosný token. Pre lokálny Milvus je to kombinácia `<user>:<password>` autentifikácie; pre Zilliz Cloud je to kľúč API pre cluster."
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

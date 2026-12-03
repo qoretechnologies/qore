@@ -24,7 +24,7 @@
           "message": "HTTP Basic認証のユーザー名として使用されるWooCommerce REST APIのConsumer Key。\n\n**API資格情報を取得するには：**\n1. WordPress管理パネルにログイン\n2. **WooCommerce > 設定 > 高度 > REST API**に移動\n3. **キーの追加**をクリック\n4. 説明を入力し、ユーザーを選択し、**読み取り/書き込み**権限を設定\n5. **APIキーの生成**をクリック\n6. **Consumer key**（`ck_` で始まる）をコピー"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfa2V5.display_name": {
-          "source": "Consumer Key",
+          "source": "Consumer key",
           "message": "コンシューマーキー"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfa2V5.short_desc": {
@@ -36,8 +36,8 @@
           "message": "HTTP Basic認証のパスワードとして使用されるWooCommerce REST APIのConsumer Secret。\n\n**API資格情報を取得するには：**\n1. 上記のConsumer Keyと同様の手順を実行\n2. **Consumer secret**（`cs_` で始まる）をコピー\n\n**注意：** Consumer secretは生成時に一度だけ表示されます。紛失した場合、新しい資格情報を再生成する必要があります。"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfc2VjcmV0.display_name": {
-          "source": "Consumer Secret",
-          "message": "Consumer Secret"
+          "source": "Consumer secret",
+          "message": "Consumer secret"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfc2VjcmV0.short_desc": {
           "source": "WooCommerce consumer secret for authentication",

@@ -16,7 +16,7 @@
           "message": "Hodnota klienta Mews pre požiadavky"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50.display_name": {
-          "source": "Mews Client",
+          "source": "Mews client",
           "message": "Klient Mews"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Token klienta Mews pre prístup k danému inštancii Mews"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50X3Rva2Vu.display_name": {
-          "source": "Mews Client Token",
+          "source": "Mews client token",
           "message": "Token klienta Mews"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50X3Rva2Vu.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Token účtu Mews pre prístup k danej inštancii Mews"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.YWNjZXNzX3Rva2Vu.display_name": {
-          "source": "Mews Account Token",
+          "source": "Mews account token",
           "message": "Token účtu Mews"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.YWNjZXNzX3Rva2Vu.short_desc": {

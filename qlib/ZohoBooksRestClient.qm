@@ -394,7 +394,7 @@ public class ZohoBooksRestConnection inherits RestClient::RestConnection {
                     "default_value": ZohoBooksRestClientBase::DefaultData,
                 }),
                 "subdomain": <ConnectionOptionInfo>{
-                    "display_name": "Sub Domain",
+                    "display_name": "Sub domain",
                     "short_desc": "Zoho subdomain",
                     "type": "string",
                     "desc": "Select the Zoho subdomain for your account.",

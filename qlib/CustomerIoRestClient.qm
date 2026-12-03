@@ -370,7 +370,7 @@ public class CustomerIoRestConnection inherits RestClient::RestConnection {
                     "default_value": CustomerIoRestClientBase::DefaultData,
                 }),
                 "app_api_key": <ConnectionOptionInfo>{
-                    "display_name": "App API Key",
+                    "display_name": "App API key",
                     "short_desc": "Customer.io App API key for Bearer token authentication",
                     "type": "string",
                     "desc": "The Customer.io App API key used for Bearer token authentication with the App API.\n\n"
@@ -395,7 +395,7 @@ public class CustomerIoRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "tracking_api_key": <ConnectionOptionInfo>{
-                    "display_name": "Tracking API Key",
+                    "display_name": "Tracking API key",
                     "short_desc": "Customer.io Tracking API key for Track API authentication",
                     "type": "string",
                     "desc": "The Customer.io Tracking API key used as the password for Track API Basic "

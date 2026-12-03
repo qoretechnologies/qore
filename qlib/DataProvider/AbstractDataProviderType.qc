@@ -1001,6 +1001,13 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
         @return the members of getInfo() named in @ref ConfigInfoKeys that the type has
 
+        @par Example
+        For an order field whose hash type declares its fields, a form can read the type description without
+        expanding the declared fields.
+        @code{.q}
+        hash<DataTypeInfo> description = order_field.getType().getConfigInfo();
+        @endcode
+
         @since DataProvider 3.11
     */
     hash<DataTypeInfo> getConfigInfo() {

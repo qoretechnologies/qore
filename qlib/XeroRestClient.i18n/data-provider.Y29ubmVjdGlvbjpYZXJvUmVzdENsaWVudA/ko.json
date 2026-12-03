@@ -28,7 +28,7 @@
           "message": "직원 작업에서 사용할 지역 급여 API입니다.\n\nXero는 단일 급여 API를 제공하지 않습니다. 호주는 `payroll.xro/1.0`에서, 뉴질랜드와 영국은 `payroll.xro/2.0`에서 제공되며, 두 버전은 수락하는 내용이 다릅니다. Xero 급여를 사용하지 않는 조직의 경우 이 값을 설정하지 마세요. 이 경우 직원 작업은 지역이 설정되지 않았다고 보고할 것이며, 추측하지 않습니다."
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.option.cGF5cm9sbF9yZWdpb24.display_name": {
-          "source": "Payroll Region",
+          "source": "Payroll region",
           "message": "급여 지역"
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.option.cGF5cm9sbF9yZWdpb24.short_desc": {

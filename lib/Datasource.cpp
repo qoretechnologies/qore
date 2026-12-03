@@ -475,24 +475,32 @@ void qore_ds_private::statementExecuted(int rc) {
 
 void qore_ds_private::clearTypedResultHashDeclCache() {
     QoreDsLock al(m);
+    // a cache inherited from the parent of a child process created with fork() is given up, not released
+    typed_result_hashdecl_cache_t* cache = typed_result_hashdecl_cache.peek();
+    if (!cache) {
+        return;
+    }
     size_t count = 0;
-    for (auto& i : typed_result_hashdecl_cache) {
+    for (auto& i : *cache) {
         if (count && !(count % 100)) {
             qore_check_cancel(nullptr, "typed DBI result hashdecl cache cleanup");
         }
         typed_hash_decl_private::get(*const_cast<TypedHashDecl*>(i.second))->deref();
         ++count;
     }
-    typed_result_hashdecl_cache.clear();
+    typed_result_hashdecl_cache.reset();
 }
 
 const TypedHashDecl* qore_ds_private::getTypedResultHashDecl(const char* driver_name, const std::string& signature,
         const qore_dbi_typed_result_members_t& members, ExceptionSink* xsink) {
     QoreDsLock al(m);
-
-    auto i = typed_result_hashdecl_cache.find(signature);
-    if (i != typed_result_hashdecl_cache.end()) {
-        return i->second;
+    // a cache inherited from the parent of a child process created with fork() is not read: the child mints its own
+    // hashdecls
+    if (typed_result_hashdecl_cache_t* cache = typed_result_hashdecl_cache.peek()) {
+        auto i = cache->find(signature);
+        if (i != cache->end()) {
+            return i->second;
+        }
     }
 
     std::string safe_driver;
@@ -521,7 +529,7 @@ const TypedHashDecl* qore_ds_private::getTypedResultHashDecl(const char* driver_
         hd->addMember(member.first.c_str(), member.second, QoreValue());
     }
 
-    typed_result_hashdecl_cache[signature] = hd_holder.release();
+    typed_result_hashdecl_cache.get()[signature] = hd_holder.release();
     return hd;
 }
 
@@ -547,7 +555,9 @@ qore_ds_option_setter::qore_ds_option_setter()
             : qore_get_caller_restricted_domains()),
         // decides without allocating: nothing that can fail follows the reference to the policy manager
         allows_uncontrolled(qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy)),
-        policy(qore_find_thread_sandbox_policy_manager_ref()) {
+        // fails closed (issue #6942): code that a policy governs whose policy cannot be resolved gets a policy that
+        // denies every access
+        policy(qore_sandbox_policy_fail_closed(qore_find_thread_sandbox_policy_manager_ref())) {
     // the policy resolution allows code that no manager governs (under a barrier, or with no sandbox); not compared
     // with the manager's policy, which another thread can change at any time
     assert(policy || allows_uncontrolled);
@@ -711,14 +721,44 @@ int qore_ds_private::getConnectChoosersIntern(const qore_ds_creators_t& cr, Qore
         ExceptionSink* xsink) const {
     try {
         assert(cr && !cr->empty());
+        // the setters of the options that choose the connection target (qore#8343): the options can choose the
+        // target, or part of it (a data source name, a connection string or URL, a server, a file), so their setters
+        // chose the connection as the setters of the connection values do; read in a leaf section, as
+        // getOptionSnapshotIntern() reads them, and filtered by the driver's declarations outside it
+        qore_ds_option_setter_map_t opts;
+        std::string pending_name;
+        qore_ds_setter_t pending_setter;
+        {
+            QoreDsLock al(m, QoreDsLock::Leaf);
+            opts = opt_setters;
+            // an option that is being given to the driver of an open connection counts too
+            if (pending_opt_setter) {
+                pending_name = pending_opt_name;
+                pending_setter = pending_opt_setter;
+            }
+        }
+        const qore_dbi_private* driver = dsl ? qore_dbi_private::get(*dsl) : nullptr;
+        // fail-closed: without a driver, every option counts
+        auto is_destination = [driver](const std::string& name) -> bool {
+            return !driver || driver->isDestinationOption(name.c_str());
+        };
+
         std::unique_ptr<qore_ds_connect_choosers_private> np(new qore_ds_connect_choosers_private);
-        np->entries.reserve(cr->size() + QDCP_COUNT);
+        np->entries.reserve(cr->size() + QDCP_COUNT + opts.size() + 1);
         for (const qore_ds_setter_t& i : *cr) {
             np->add(i);
         }
         // the setters of the values in use: owned by the thread that holds the connection, which calls this
         for (unsigned i = 0; i < QDCP_COUNT; ++i) {
             np->add(param_setter[i]);
+        }
+        for (const auto& i : opts) {
+            if (is_destination(i.first)) {
+                np->add(i.second);
+            }
+        }
+        if (pending_setter && is_destination(pending_name)) {
+            np->add(pending_setter);
         }
         if (!c.priv) {
             c.priv = np.release();
@@ -1839,17 +1879,10 @@ void qore_ds_private::abandon() {
     assert(isInherited());
     {
         QoreDsLock al(m);
-        // the containers are replaced without being traversed; the statements drop their inherited data themselves
-        if (!stmt_set.empty()) {
-            std::unique_ptr<stmt_set_t> old(new stmt_set_t);
-            old->swap(stmt_set);
-            qore_dbi_keep_abandoned(old.release());
-        }
-        if (!orphan_stmts.empty()) {
-            std::unique_ptr<std::vector<SQLStatement*>> old(new std::vector<SQLStatement*>);
-            old->swap(orphan_stmts);
-            qore_dbi_keep_abandoned(old.release());
-        }
+        // the containers are given up without any operation on them, as a thread of the parent can have been
+        // changing them when the process was copied (qore#8331); the statements drop their inherited data themselves
+        stmt_set.giveUp();
+        orphan_stmts.giveUp();
     }
     qore_dbi_keep_abandoned(private_data);
     private_data = nullptr;
@@ -1930,7 +1963,9 @@ int Datasource::getCapabilities() const {
 
 void qore_ds_private::adoptStatementData(QoreSQLStatement* stmt) {
     QoreDsLock al(m);
-    stmt_set.erase(stmt);
+    if (stmt_set_t* set = stmt_set.peek()) {
+        set->erase(stmt);
+    }
     if (!stmt->getPrivateData()) {
         // the connection's thread already closed it
         return;
@@ -1938,15 +1973,16 @@ void qore_ds_private::adoptStatementData(QoreSQLStatement* stmt) {
     // the placeholder is registered before the data is moved into it, so that the data is never left without an
     // owner
     std::unique_ptr<SQLStatement> placeholder(new SQLStatement(ds, nullptr));
-    orphan_stmts.push_back(placeholder.get());
+    orphan_stmts.get().push_back(placeholder.get());
     placeholder.release()->setPrivateData(stmt->takePrivateData());
 }
 
 void qore_ds_private::orphansDone(bool close, ExceptionSink* xsink) {
-    if (orphan_stmts.empty()) {
+    std::vector<SQLStatement*>* orphans = orphan_stmts.peek();
+    if (!orphans || orphans->empty()) {
         return;
     }
-    for (SQLStatement* stmt : orphan_stmts) {
+    for (SQLStatement* stmt : *orphans) {
         if (close) {
             qore_dbi_private::get(*dsl)->stmt_close(stmt, xsink);
         } else {
@@ -1955,10 +1991,10 @@ void qore_ds_private::orphansDone(bool close, ExceptionSink* xsink) {
         }
     }
     if (close) {
-        for (SQLStatement* stmt : orphan_stmts) {
+        for (SQLStatement* stmt : *orphans) {
             delete stmt;
         }
-        orphan_stmts.clear();
+        orphans->clear();
     }
 }
 

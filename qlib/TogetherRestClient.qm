@@ -194,7 +194,7 @@ public class TogetherRestConnection inherits RestClient::RestConnection {
                     "default_value": "json",
                 }),
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Together AI API key for authentication",
                     "type": "string",
                     "desc": "The Together AI API key used for Bearer authentication.\n\n"
@@ -204,7 +204,7 @@ public class TogetherRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "api": <ConnectionOptionInfo>{
-                    "display_name": "API Version",
+                    "display_name": "API version",
                     "short_desc": "The API version to use",
                     "desc": "The API version to use.",
                     "type": "string",
@@ -212,7 +212,7 @@ public class TogetherRestConnection inherits RestClient::RestConnection {
                     "allowed_values": (<AllowedValueInfo>{"value": "v1", "display_name": "V1"},),
                 },
                 "chat-model": <ConnectionOptionInfo>{
-                    "display_name": "Chat Model",
+                    "display_name": "Chat model",
                     "short_desc": "Together chat model name",
                     "desc": "The Together chat model used by LLM clients when this connection is "
                         "selected for chat.\n\n"

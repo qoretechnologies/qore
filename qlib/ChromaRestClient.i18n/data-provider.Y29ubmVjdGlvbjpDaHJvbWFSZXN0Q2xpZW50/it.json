@@ -16,7 +16,7 @@
           "message": "Token Bearer opzionale. I server Chroma locali non richiedono autenticazione; fornirlo solo per distribuzioni ospitate su Chroma Cloud o reverse-proxied."
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

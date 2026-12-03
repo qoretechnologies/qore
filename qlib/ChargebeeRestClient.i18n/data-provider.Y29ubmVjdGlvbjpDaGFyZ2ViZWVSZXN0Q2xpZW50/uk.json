@@ -24,7 +24,7 @@
           "message": "Ключ API Chargebee, що використовується як ім'я користувача для HTTP Basic Auth.\n\n**Щоб отримати свій ключ API:**\n1. Увійдіть до свого сайту Chargebee\n2. Перейдіть до Налаштувань > Конфігурація Chargebee > Ключі API (у розділі API та вебхуки)\n3. Скопіюйте існуючий ключ API або створіть новий\n\n**Примітка:** для розробки використовуйте ключі тестового сайту, для продакшну — ключі живого сайту."
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Назва вашого сайту Chargebee. Це піддомен вашого URL Chargebee.\n\nНаприклад, якщо ваш URL Chargebee — https://acme-test.chargebee.com, то назва сайту — 'acme-test'."
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.display_name": {
-          "source": "Site Name",
+          "source": "Site name",
           "message": "Назва сайту"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.short_desc": {

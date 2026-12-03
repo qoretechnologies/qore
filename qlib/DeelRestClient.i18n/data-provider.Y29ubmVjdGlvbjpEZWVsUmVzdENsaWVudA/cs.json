@@ -32,7 +32,7 @@
           "message": "Token přístupu k Deel API používaný pro ověření.\n\nToken vytvořte v **Centru pro vývojáře** na https://app.deel.com/developer-center\n\nJsou podporovány jak **osobní tokeny** (připojené k uživatelskému účtu), tak **organizační tokeny** (přístup na úrovni služby)."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Token API"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Pokud `True`, volání API směřují do sandboxového prostředí Deel (`https://api-sandbox.demo.deel.com/rest/v2`) pro bezpečné testování.\n\nPokud `False` (výchozí), volání API směřují do produkčního prostředí (`https://api.letsdeel.com/rest/v2`).\n\n**Poznámka:** Sandbox a produkce používají samostatné API tokeny. Při použití této volby vytvořte sandbox token v Centru pro vývojáře."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.dXNlX3NhbmRib3g.display_name": {
-          "source": "Use Sandbox",
+          "source": "Use sandbox",
           "message": "Použít sandbox"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.dXNlX3NhbmRib3g.short_desc": {

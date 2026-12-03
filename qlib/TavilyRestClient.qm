@@ -172,7 +172,7 @@ public class TavilyRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {"https": "tavily"},
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "The Tavily API key",
                     "type": "string",
                     "desc": "The Tavily API key, sent as a Bearer token.  Keys begin with "

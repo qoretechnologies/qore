@@ -211,15 +211,32 @@ cd "${QORE_SRC_DIR}"
 # ci-suites.sh)
 . "${QORE_SRC_DIR}/test/docker_test/ci-suites.sh"
 
-# The build-system tests (examples/test/cmake), against this build, as test-cmake.sh runs them on Linux
+# ld64 linker flags, BSD archives, canonical /var paths, prefix discovery and the
+# filesystem races seen on macOS. Linux test-cmake.sh discovers the entire suite.
 qore_ci_suite "build-system tests (examples/test/cmake)" env QORE_QPP_EXECUTABLE="${BUILD_DIR}/qpp" \
     QORE_QCC_EXECUTABLE="${BUILD_DIR}/qcc" QORE_BINARY="${BUILD_DIR}/qore" QORE_TEST_BUILD_DIR="${BUILD_DIR}" \
-    python3 -B -W error -m unittest discover -s examples/test/cmake -v
+    PYTHONPATH="${QORE_SRC_DIR}/examples/test/cmake${PYTHONPATH:+:${PYTHONPATH}}" \
+    python3 -B -W error -m unittest -v \
+        test_aot_link_config.AotLinkConfigTest.test_pkgconfig_interfaces_and_configuration_specific_imports_link \
+        test_aot_prefix_maps.AotPrefixMapsTest.test_archive_is_independent_of_member_times_owners_and_modes \
+        test_aot_prefix_maps.AotPrefixMapsTest.test_prefixes_match_canonical_source_paths \
+        test_aot_runtime_identity_rebuild.AotRuntimeIdentityRebuildTest.test_identity_change_rebuilds_every_module \
+        test_qore_build_flags.QoreBuildFlagsTest.test_deployment_target_only_on_macos_and_when_set \
+        test_qore_build_flags.QoreBuildFlagsTest.test_build_cache \
+        test_package_configs.PackageConfigsTest.test_installed_config_with_empty_prefix \
+        test_install_prefix.InstallPrefixTest.test_everything_below_the_prefix \
+        test_package_redirects.PackageRedirectsTest.test_unwritable_parent_fails_before_discovery \
+        test_qmod_cache.LockFileCreationRaceTest \
+        test_qmod_cache.OpenOrCreateTest.test_link_is_not_followed
 
-# The checkers of run_tests.sh, as test-cmake.sh runs them on Linux: some check what only macOS does (the libqore that
-# the dynamic loader finds for the build's programs, #7029)
+# The Mach-O loader checks exercise the qore and qcc just built (#7029).
+# The stack diagnostics exercise Darwin's sample/lldb and attach restrictions.
 qore_ci_suite "runner checks (examples/test/runner)" env QORE_TEST_BUILD_DIR="${BUILD_DIR}" \
-    python3 -B -W error -m unittest discover -s examples/test/runner -p "test_*.py" -v
+    PYTHONPATH="${QORE_SRC_DIR}/examples/test/runner${PYTHONPATH:+:${PYTHONPATH}}" \
+    python3 -B -W error -m unittest -v \
+        test_loaded_libqore.LoadedLibqoreTest \
+        test_descendant_stacks.DescendantStacksTest.test_the_stacks_of_a_child_stuck_on_a_latch_are_printed \
+        test_descendant_stacks.DescendantStacksTest.test_an_attach_that_the_system_refuses_is_reported_once_and_not_tried_again
 
 # Core tests need native modules from the image (for example yaml and xml), but
 # must not see the image's user modules: those were compiled against the Qore

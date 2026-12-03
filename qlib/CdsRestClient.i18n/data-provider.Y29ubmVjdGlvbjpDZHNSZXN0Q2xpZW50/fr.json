@@ -16,7 +16,7 @@
           "message": "Définit la version de l’API pour CDS"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Définit le profil API selon l’API CDS utilisée ; cette option définira les options REST si elles ne sont pas déjà définies (`oauth2_scopes`, `ping_body`, `ping_headers`, et `ping_method`) ; valeurs valides :\n- `none` : aucune option configurée (par défaut)\n- `dynamics` : définir les options pour l’API Dynamics 365\n- `dynamics-business-central` : définir les options pour l’API Dynamics 365 Business Central"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.display_name": {
-          "source": "API Profile",
+          "source": "API profile",
           "message": "Profil API"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Type d’instance Business Central (par exemple, « sandbox », « production » ou GUID d’environnement) ; obligatoire lorsque api_profile est « dynamics-business-central »"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.display_name": {
-          "source": "Instance Type",
+          "source": "Instance type",
           "message": "Type d'Instance"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.short_desc": {

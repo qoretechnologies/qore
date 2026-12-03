@@ -52,6 +52,8 @@ qclass TestCls [arg=void* p; ns=Qore];
         addTestCase("undecorated function needs no long comment", \testNoFlagsNoLongComment());
         addTestCase("platform availability is a warning", \testPlatformAvailabilityWarning());
         addTestCase("invalid hashdecl fails", \testInvalidHashDecl());
+        addTestCase("class constants", \testClassConstants());
+        addTestCase("invalid class constants fail", \testInvalidClassConstants());
         addTestCase("hashdecl member without a doc comment fails", \testUndocumentedHashDeclMember());
         addTestCase("hashdecl comments are allowed", \testHashDeclComments());
         addTestCase("hashdecl member comment of several lines", \testHashDeclMultiLineMemberComment());
@@ -278,6 +280,117 @@ hashdecl TestHash<T, T> {
 ");
         assertFailed(r, "hashdecl with a duplicate type parameter");
         assertRegex("hashdecl 'TestHash' has duplicate type parameter 'T'", r.out);
+    }
+
+    #! a class constant declared in a qpp file is registered on its class and documented with it (qore#1789)
+    testClassConstants() {
+        hash<auto> r = runQpp(ClassStart + "
+//! the largest count
+/** the largest count of a test
+*/
+const TestCls::MaxCount = 10;
+
+//! a name
+/** doc
+*/
+const TestCls::Name = \"test\";
+
+//! a timeout
+/** doc
+*/
+const TestCls::Timeout = 250ms;
+
+//! a list on lines of its own
+/** doc
+*/
+const TestCls::Codes = (
+    \"a\": 1,
+    \"b\": 2,
+);
+");
+        assertEq(0, r.status, r.out);
+        # the bindings on the class, in the order of the definitions, with the definition's location
+        assertRegex("// class constants\n# [0-9]+ \"[^\"]*flagtest.qpp\"\n    QC_TESTCLS->addBuiltinConstant\\(\"MaxCount\", "
+            + "\\(\\(int64\\)10\\)\\);", r.cpp_text);
+        # the definition of MaxCount is on line 9 of the file
+        assertRegex("# 9 \"[^\"]*flagtest.qpp\"\n    QC_TESTCLS->addBuiltinConstant\\(\"MaxCount\"", r.cpp_text);
+        assertRegex("QC_TESTCLS->addBuiltinConstant\\(\"Name\", new QoreStringNode\\(\"test\"\\)\\);", r.cpp_text);
+        assertRegex("QC_TESTCLS->addBuiltinConstant\\(\"Timeout\", DateTimeNode::makeRelative\\(0, 0, 0, 0, 0, 0, "
+            + "250000\\)\\);", r.cpp_text);
+        assertRegex("QC_TESTCLS->addBuiltinConstant\\(\"Codes\", ", r.cpp_text);
+        assertTrue(r.cpp_text.find("\"MaxCount\"") < r.cpp_text.find("\"Codes\""), "the order of the definitions");
+        # the documentation in the class
+        assertRegex("(?s)class TestCls \\{.*the largest count of a test.*const MaxCount = 10;.*const Name = \"test\";.*"
+            + "const Timeout = 250ms;", r.dox_text);
+        # the metadata (and so the API metadata) has them
+        string meta = ReadOnlyFile::readTextFile(r.tmp.path + "/flagtest.meta.json");
+        assertRegex("\"constants\":\\[\\{\"name\":\"MaxCount\",\"value\":\"10\"\\}", meta);
+    }
+
+    #! a class constant of an unknown class, without a doc comment, defined twice, with a name or value that is not
+    #! valid, or with a value that only a namespace constant can have, fails
+    testInvalidClassConstants() {
+        hash<auto> r = runQpp(ClassStart + "
+//! a constant
+/** doc
+*/
+const NoSuchCls::A = 1;
+");
+        assertFailed(r, "constant of an unknown class");
+        assertRegex("constant of undefined class 'NoSuchCls'", r.out);
+
+        r = runQpp(ClassStart + "
+const TestCls::A = 1;
+");
+        assertFailed(r, "constant without a doc comment");
+        assertRegex("a class constant must have a leading doc comment", r.out);
+
+        # a C++ definition of a static member is not a class constant
+        r = runQpp(ClassStart + "
+struct TestStruct { static const int y; };
+const int TestStruct::y = 1;
+");
+        assertEq(0, r.status, "a C++ static member definition is copied: " + r.out);
+        assertRegex("const int TestStruct::y = 1;", r.cpp_text);
+
+        r = runQpp(ClassStart + "
+//! a constant
+/** doc
+*/
+const TestCls::A = 1;
+//! the same constant
+/** doc
+*/
+const TestCls::A = 2;
+");
+        assertFailed(r, "constant defined twice");
+        assertRegex("constant TestCls::A is already defined on line", r.out);
+
+        r = runQpp(ClassStart + "
+//! a constant
+/** doc
+*/
+const TestCls::1A = 1;
+");
+        assertFailed(r, "constant with a name that is not an identifier");
+        assertRegex("invalid class constant definition", r.out);
+
+        r = runQpp(ClassStart + "
+//! a constant
+/** doc
+*/
+const TestCls::A = ;
+");
+        assertFailed(r, "constant without a value");
+
+        r = runQpp(ClassStart + "
+//! a constant
+/** doc
+*/
+const TestCls::A = qore_domain(1, QDOM_NETWORK);
+");
+        assertFailed(r, "constant with a namespace constant's value");
+        assertRegex("only supported for namespace constants", r.out);
     }
 
     #! a hashdecl member without a //! comment was left out of the hashdecl and of its documentation, silently

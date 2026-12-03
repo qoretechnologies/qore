@@ -3,7 +3,7 @@
 
 %modern
 
-# this used to cause qore to crash...
+# deleting a Program while its thread was running used to cause qore to crash
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
@@ -13,6 +13,24 @@
 
 %exec-class LastingSubprogramTest
 
+#! a Program whose thread may end once the deletion of the Program has started
+/** The destructor of the subclass runs before the Program itself is deleted, which waits for the Program's threads,
+    so the Program is deleted while its thread is running for certain
+*/
+class ReleasingProgram inherits Program {
+    private {
+        Counter release;
+    }
+
+    constructor(Counter release) : Program(PO_NEW_STYLE) {
+        self.release = release;
+    }
+
+    destructor() {
+        release.dec();
+    }
+}
+
 class LastingSubprogramTest inherits QUnit::Test {
     constructor() : QUnit::Test("Lasting subprogram in thread test", "1.0") {
         addTestCase("Lasting subprogram test", \testLastingSubprogram());
@@ -21,23 +39,26 @@ class LastingSubprogramTest inherits QUnit::Test {
 
     testLastingSubprogram() {
         string prog = "
-sub thread() {
-    # embedded program thread sleeping for 5 seconds
-    my int x = 5;
-    while (x--) {
-        sleep(1);
-    }
+sub thread(Counter started, Counter release, Counter finished) {
+    on_exit finished.dec();
+    started.dec();
+    # the embedded program's thread runs until the deletion of its Program has started
+    release.waitForZero();
 }
 
-background thread();
+sub start(Counter started, Counter release, Counter finished) {
+    background thread(started, release, finished);
+}
         ";
 
-        Program a(PO_NEW_STYLE);
+        Counter started(1);
+        Counter release(1);
+        Counter finished(1);
+        ReleasingProgram a(release);
         a.parse(prog, "prog");
-        a.run();
-        sleep(2);
-        stdout.sync();
+        a.callFunction("start", started, release, finished);
+        started.waitForZero();
         delete a;
-        assertEq(1, 1, "main program didn't call delete while child was running in the background (no exception thrown)");
+        assertEq(0, finished.getCount(), "deleting the Program waited for its running thread");
     }
 }

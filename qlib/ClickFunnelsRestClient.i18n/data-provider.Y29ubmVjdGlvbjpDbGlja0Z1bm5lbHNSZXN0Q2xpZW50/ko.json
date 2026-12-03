@@ -32,7 +32,7 @@
           "message": "인증을 위한 ClickFunnels API Bearer 토큰입니다. ClickFunnels에서 **팀 목록 > 내 팀 > 팀 설정 > 개발자 포털**에서 이 토큰을 생성하세요"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -44,7 +44,7 @@
           "message": "ClickFunnels 팀 하위 도메인은 API URL을 구성하는 데 사용됩니다. 예를 들어, ClickFunnels URL이 `https://myteam.myclickfunnels.com`인 경우, 팀 값은 `myteam`입니다."
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.dGVhbQ.display_name": {
-          "source": "Team Subdomain",
+          "source": "Team subdomain",
           "message": "팀 하위 도메인"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.dGVhbQ.short_desc": {

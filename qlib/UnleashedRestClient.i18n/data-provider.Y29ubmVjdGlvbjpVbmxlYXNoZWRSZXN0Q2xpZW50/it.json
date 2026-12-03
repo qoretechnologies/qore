@@ -36,7 +36,7 @@
           "message": "La tua chiave API di Unleashed utilizzata per calcolare firme HMAC-SHA256.\n\n**Per ottenere la tua chiave API:**\n1. Accedi a Unleashed come proprietario del conto\n2. Vai su Impostazioni > Integrazione > Accesso API\n3. Copia la tua **chiave API**\n\n**Nota:** Solo il proprietario del conto può accedere alle credenziali API.\nMantieni la tua chiave API sicura - fornisce l'accesso completo all'API al tuo conto."
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

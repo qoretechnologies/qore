@@ -24,7 +24,7 @@
           "message": "La chiave API di Firecrawl utilizzata per l'autenticazione; inviata come token Bearer nell'intestazione `Authorization`. Per ottenere una chiave, accedi su [firecrawl.dev](https://www.firecrawl.dev) e vai alla tua dashboard"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

@@ -16,7 +16,7 @@
           "message": "Imposta il token di aggiornamento Haltian, se presente (complementa l'opzione `token`)"
         },
         "connection.RW1wYXRoaWNCdWlsZGluZ0RhdGFQcm92aWRlcg.scheme.RW1wYXRoaWNCdWlsZGluZ1Jlc3RDb25uZWN0aW9u.option.cmVmcmVzaF90b2tlbg.display_name": {
-          "source": "Refresh Token",
+          "source": "Refresh token",
           "message": "Token di aggiornamento"
         },
         "connection.RW1wYXRoaWNCdWlsZGluZ0RhdGFQcm92aWRlcg.scheme.RW1wYXRoaWNCdWlsZGluZ1Jlc3RDb25uZWN0aW9u.option.cmVmcmVzaF90b2tlbg.short_desc": {

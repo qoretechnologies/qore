@@ -641,14 +641,35 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                     std::string desc_copy = desc_val.getType() == NT_STRING ? desc_str->c_str() : "";
                     action->executeError(err_copy.c_str(), desc_copy.c_str(), xsink);
                 } else {
+#ifdef DEBUG
+                    // a test has items without data, status or end dispatched before body data of a streamed
+                    // response (see dbg_http3_client_inject_bodiless_items(); qore#8179)
+                    if (!is_end && streaming_consumer && resp->getKeyValue("body").getType() == NT_BINARY
+                            && qore_dbg_h3_client_take_bodiless_items()) {
+                        for (int i = 0; i < 2; ++i) {
+                            ReferenceHolder<QoreHashNode> item(new QoreHashNode(autoTypeInfo), xsink);
+                            item->setKeyValue("stream_id", stream_id_val, xsink);
+                            item->setKeyValue("protocol", new QoreStringNode("h3"), xsink);
+                            item->setKeyValue("end_stream", false, xsink);
+                            if (!i) {
+                                item->setKeyValue("body", new BinaryNode, xsink);
+                            }
+                            action->execute(item.release(), xsink);
+                        }
+                    }
+#endif
                     action->execute(resp.release(), xsink);
                 }
                 // On end_stream for a streaming consumer (ChannelAction),
                 // close the channel so readers that call readData() again
-                // see CHANNEL-CLOSED instead of blocking forever.  H2 does
-                // this via action->complete() at the equivalent site
-                // (QC_Http2ClientPollOperationBase.qpp around line 506).
+                // find it closed and empty instead of blocking forever.  H2
+                // does this via action->complete() at the equivalent site in
+                // Http2ClientPollOperationPriv::handleReading().
                 if (is_end && action->isStreaming()) {
+#ifdef DEBUG
+                    // the end of the stream is queued for its reader and the channel is not closed yet (qore#8145)
+                    qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndClose, *self);
+#endif
                     action->complete(xsink);
                 }
                 action->deref(xsink);
@@ -1387,6 +1408,10 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
         }
         if (is_end) {
             if (action->isStreaming()) {
+#ifdef DEBUG
+                // the end of the stream is queued for its reader and the channel is not closed yet (qore#8145)
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndClose, *self);
+#endif
                 action->complete(xsink);
             } else {
                 // the request is complete, so nothing sends on the stream any more; see handleReading()
@@ -2595,6 +2620,14 @@ int Http3ClientPollOperationBase::markFrameStateCloseSent(int stream_id) [flags=
     complete() and executeError(), and the install itself drains any items
     already buffered in the channel into the decoder before publishing the
     frame state.  No caller-side pre-swap residual is needed.
+
+    The end of the stream is pushed to @a message_queue once, after the messages received before it: \c NOTHING
+    alone for a stream that the server ended with its \c FIN; for a stream that failed, an untyped hash with the keys
+    \c err and \c desc (\c QUIC-STREAM-RESET when the server reset the stream, \c HTTP3-REQUEST-REJECTED when it
+    reset it with \c H3_REQUEST_REJECTED, or an error of the connection) and then \c NOTHING.  A stream whose client
+    side is still open (an extended CONNECT tunnel, or a request whose body is streamed) and that the server resets
+    before its \c FIN, also with \c RESET_STREAM alone (without \c STOP_SENDING), ends in the same way: the client
+    resets its side of the stream with the server's error code (RFC 9114 section 4.1.1), so that the stream closes.
 
     @param stream_id the QUIC stream ID returned by submitRequestStreamingWithChannel()
     @param message_queue the Queue that will receive typed frame hashes

@@ -219,7 +219,7 @@ public class MistralRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {"https": "mistral"},
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Mistral AI API key for authentication",
                     "type": "string",
                     "desc": "The Mistral AI API key used for Bearer authentication.",
@@ -227,7 +227,7 @@ public class MistralRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "api": <ConnectionOptionInfo>{
-                    "display_name": "API Version",
+                    "display_name": "API version",
                     "short_desc": "The API version to use",
                     "desc": "The default API version for direct REST calls. App actions select their "
                         "documented version; connection pings always use `v1`.",
@@ -239,7 +239,7 @@ public class MistralRestConnection inherits RestClient::RestConnection {
                     ),
                 },
                 "chat-model": <ConnectionOptionInfo>{
-                    "display_name": "Chat Model",
+                    "display_name": "Chat model",
                     "short_desc": "Mistral chat model name",
                     "desc": "The Mistral chat model used by LLM clients when this connection is "
                         "selected for chat.\n\n"

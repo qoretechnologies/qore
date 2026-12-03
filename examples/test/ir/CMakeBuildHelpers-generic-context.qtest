@@ -22,16 +22,16 @@ class CMakeGenericContextTest inherits CMakeBuildHelpersTestBase::GenericQccObje
     constructor() : GenericQccObjectTest("CMakeGenericContextTest", "1.0", \ARGV) {
         addTestCase("generic qcc objects: qcc context transitions, the frozen graph, and a broad recovery",
             \testContextTransitions());
+        addTestCase("generic qcc objects: a qcc context transition inside one second",
+            \testSameSecondContextTransition());
         set_return_value(main());
     }
 
-    #! A qcc context transition, the same transition inside one second, the frozen graph, and a broad recovery
+    #! A qcc context transition, the frozen graph, and a broad recovery
     /** Setup: the tree is current (@ref settleGenericBaseline()); the objects are the baseline's shared parse.
 
         Steps, each on the tree the step before it left:
         - the qcc context touched: one shared parse compiles every source once
-        - the published stamps rolled back into the second of the context the previous step touched, which is what
-          gives the context a time inside that second: the transition is still seen
         - the graph the previous build froze, and the publication it names; the batch bootstrap helper run behind
           the current tree advances the ordering token only
         - a build after that ordering touch compiles nothing
@@ -46,12 +46,13 @@ class CMakeGenericContextTest inherits CMakeBuildHelpersTestBase::GenericQccObje
         string build_dir = project.build_dir;
         list<string> object_paths = project.object_paths;
         string bootstrap_stamp = build_dir + "/qo/.qcc-scc/.qcc-batch-bootstrap.stamp";
+        string context_path = build_dir + "/qo-scripts/.qcc-context";
 
         # A changed group context is a shared-parse generation transition.  If
         # the bootstrap helper accepts the source-only SCC generation here,
         # Make runs the standalone rule once for every source in the group.
-        run(sprintf("cmake -E touch %s/qo-scripts/.qcc-context", build_dir));
-        string context_rebuild = run(buildCommand(build_dir));
+        run(sprintf("cmake -E touch %s", shellQuote(context_path)));
+        string context_rebuild = runBuild(project.root, buildCommand(build_dir));
         assertEq(1, occurrences(context_rebuild,
                 "compiling the group in one shared parse"),
             "a newer qcc context forces one batch generation transition: "
@@ -60,34 +61,6 @@ class CMakeGenericContextTest inherits CMakeBuildHelpersTestBase::GenericQccObje
             occurrences(context_rebuild, "qcc: script-context .qo"),
             "a qcc context transition compiles each source exactly once: "
                 + context_rebuild);
-
-        # The same transition with the context and the publication it supersedes
-        # inside one second.  Both timestamps are produced by the build itself
-        # and are routinely less than a second apart, so a whole-second currency
-        # comparison -- what POSIX test(1) does, and what the bootstrap helper
-        # used to ask it for -- cannot see this shape at all.  Rolling every
-        # published stamp back to the context's own second reproduces it without
-        # depending on how fast the machine runs the preceding build.
-        string context_path = build_dir + "/qo-scripts/.qcc-context";
-        date context_time = mtime(context_path);
-        list<string> published_stamps = (bootstrap_stamp,);
-        foreach string object_path in (object_paths) {
-            push published_stamps, object_path + ".stamp";
-        }
-        TestFileTime::set_file_times(context_time, published_stamps);
-        assertTrue(context_time > mtime(bootstrap_stamp)
-                && get_duration_microseconds(context_time - mtime(bootstrap_stamp))
-                    < 1000000,
-            "the fixture publishes a sub-second qcc context transition");
-        string same_second_rebuild = run(buildCommand(build_dir));
-        assertEq(1, occurrences(same_second_rebuild,
-                "compiling the group in one shared parse"),
-            "a sub-second qcc context transition still forces one batch "
-                "generation transition: " + same_second_rebuild);
-        assertEq(object_paths.size(),
-            occurrences(same_second_rebuild, "qcc: script-context .qo"),
-            "a sub-second qcc context transition compiles each source exactly "
-                "once: " + same_second_rebuild);
 
         # The frozen dependency graph is an ordinary file that outlives the build
         # that wrote it, so it records the whole-group publication it was frozen
@@ -110,7 +83,7 @@ class CMakeGenericContextTest inherits CMakeBuildHelpersTestBase::GenericQccObje
         string publication_marker = bootstrap_stamp + ".publication";
         assertTrue(is_file(publication_marker),
             "a shared parse dates the group's whole-group publication");
-        assertEq(get_duration_microseconds(mtime(publication_marker) - 1970-01-01Z),
+        assertEq(get_duration_microseconds(fileTime(publication_marker) - 1970-01-01Z),
             frozen_batch_generation.toInt(),
             "the frozen graph names the current batch publication");
         string vars_text = read(build_dir + "/qo-vars.txt");
@@ -180,7 +153,20 @@ class CMakeGenericContextTest inherits CMakeBuildHelpersTestBase::GenericQccObje
         unlink(standing_snapshot);
         unlink(superseded_snapshot);
 
-        string no_op = run(buildCommand(build_dir));
+        if (isNinjaBuild(build_dir)) {
+            # Ninja runs each recipe once, so the race above is a Makefile generator's; there the helper's touch is a
+            # change of an output outside the build, and Ninja, which stores the depfile dependencies of the bootstrap
+            # with the time of its output, runs the bootstrap again: it publishes nothing, and nothing is compiled
+            # (qore#8175)
+            string after_touch = runBuild(project.root, buildCommand(build_dir));
+            assertEq(-1, after_touch.find("compiling the group in one shared parse"),
+                "the bootstrap that Ninja runs after the ordering touch publishes nothing: " + after_touch);
+            assertTrue(after_touch.find("qcc: script-context .qo") == -1
+                    && after_touch.find("qcc --link-qo:") == -1
+                    && after_touch.find("qcc --script-aggregate:") == -1,
+                "the build that Ninja runs after the ordering touch compiles nothing: " + after_touch);
+        }
+        string no_op = runBuild(project.root, buildCommand(build_dir));
         assertTrue(no_op.find("qcc -c:") == -1
                 && no_op.find("qcc: scanning") == -1
                 && no_op.find("qcc --link-qo:") == -1
@@ -209,7 +195,7 @@ class CMakeGenericContextTest inherits CMakeBuildHelpersTestBase::GenericQccObje
             unlink(generation_records[index]);
         }
         unlink(incremental_plan_stamp);
-        string broad_recovery = run(buildCommand(build_dir));
+        string broad_recovery = runBuild(project.root, buildCommand(build_dir));
         # How the coordinator recovers depends on the consumer closure of those
         # eight components, and that closure is a property of the depfiles this
         # platform's compiles produced -- it is not the same everywhere.  The
@@ -235,5 +221,64 @@ class CMakeGenericContextTest inherits CMakeBuildHelpersTestBase::GenericQccObje
         assertTrue(is_file(incremental_plan_stamp),
             "the successful coordinated rebuild commits its plan stamp: "
                 + broad_recovery);
+        # the builds move the files of the case back exactly when the build tool does not see a sub-second change
+        *string sub_second_problem = subSecondChangeProblem();
+        assertEq(exists sub_second_problem, timeShifts(project.root) > 0,
+            sprintf("the builds moved the files back %d time(s); the build tool: %s", timeShifts(project.root),
+                sub_second_problem ?? "sees a sub-second change"));
+    }
+
+    #! A qcc context transition with the context and the publication it supersedes inside one second
+    /** Setup: the tree is current (@ref settleGenericBaseline()); the objects are the baseline's shared parse.
+
+        The context is touched, and the published stamps are put back to the start of the context's second, which
+        gives the context a time inside that second after them: one shared parse compiles every source once.
+
+        Skipped with the reason when the build tool of the test does not see a change within the second of the build
+        before it (CMakeBuildTest::subSecondChangeProblem()): the build tool decides whether the bootstrap helper runs
+        at all, as the batch stamp depends on the context, and one that compares whole seconds (GNU Make 3.81, the make
+        of macOS) sees the context and the stamps as of the same time.  With a build tool that sees the change, the
+        builds of the case do not move its files back (CMakeBuildTest::runBuild()).
+    */
+    testSameSecondContextTransition() {
+        *string problem = subSecondChangeProblem();
+        if (problem) {
+            testSkip(problem + "; this case needs one that compares sub-second times, such as GNU Make 4 or Ninja");
+        }
+        TmpDir tmp("qore-cmake-qcc-same-second-context-", NOTHING, cmakeTmpBase());
+        hash<GenericQccProject> project = buildGenericBaseline(tmp.path);
+        settleGenericBaseline(project);
+
+        string build_dir = project.build_dir;
+        list<string> object_paths = project.object_paths;
+        string bootstrap_stamp = build_dir + "/qo/.qcc-scc/.qcc-batch-bootstrap.stamp";
+        string context_path = build_dir + "/qo-scripts/.qcc-context";
+
+        # Both timestamps are produced by the build itself and are routinely less than a second apart, so a
+        # whole-second currency comparison -- what POSIX test(1) does, and what the bootstrap helper used to ask it
+        # for -- cannot see this shape at all.  Putting every published stamp back to the start of the second of a
+        # new context reproduces it without depending on how fast the machine runs the build before it.
+        run(sprintf("cmake -E touch %s", shellQuote(context_path)));
+        date context_time = fileTime(context_path);
+        list<string> published_stamps = (bootstrap_stamp,);
+        foreach string object_path in (object_paths) {
+            push published_stamps, object_path + ".stamp";
+        }
+        # the fraction of a second is dropped
+        TestFileTime::set_file_times(context_time, published_stamps);
+        assertTrue(context_time > fileTime(bootstrap_stamp)
+                && get_duration_microseconds(context_time - fileTime(bootstrap_stamp)) < 1000000,
+            "the fixture publishes a sub-second qcc context transition");
+        string same_second_rebuild = runBuild(project.root, buildCommand(build_dir));
+        assertEq(0, timeShifts(project.root), "with a build tool that sees a sub-second change, no build moved the "
+            "files of the case back");
+        assertEq(1, occurrences(same_second_rebuild,
+                "compiling the group in one shared parse"),
+            "a sub-second qcc context transition still forces one batch "
+                "generation transition: " + same_second_rebuild);
+        assertEq(object_paths.size(),
+            occurrences(same_second_rebuild, "qcc: script-context .qo"),
+            "a sub-second qcc context transition compiles each source exactly "
+                "once: " + same_second_rebuild);
     }
 }

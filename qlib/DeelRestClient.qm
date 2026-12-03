@@ -326,7 +326,7 @@ public class DeelRestConnection inherits RestClient::RestConnection {
                     "default_value": DeelRestClientBase::DefaultData,
                 }),
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Token",
+                    "display_name": "API token",
                     "short_desc": "Deel API access token",
                     "type": "string",
                     "desc": "The Deel API access token used for authentication.\n\n"
@@ -356,7 +356,7 @@ public class DeelRestConnection inherits RestClient::RestConnection {
                         "default_value": True,
                     }),
                 "use_sandbox": <ConnectionOptionInfo>{
-                    "display_name": "Use Sandbox",
+                    "display_name": "Use sandbox",
                     "short_desc": "Use Deel sandbox environment for testing",
                     "type": "bool",
                     "desc": "If `True`, API calls target the Deel sandbox environment "

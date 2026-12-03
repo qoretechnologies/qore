@@ -296,7 +296,7 @@ public class NetSuiteRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "account_id": <ConnectionOptionInfo>{
-                    "display_name": "NetSuite Account ID",
+                    "display_name": "NetSuite account ID",
                     "short_desc": "The NetSuite account ID or company ID",
                     "type": "string",
                     "desc": "The NetSuite account ID or company ID; if not provided, its value is auto-determined",
@@ -310,7 +310,7 @@ public class NetSuiteRestConnection inherits RestClient::RestConnection {
                         "default_value": NetSuiteRestClientBase::DefaultGrantType,
                     }),
                 "oauth2_logout_url": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Logout URL",
+                    "display_name": "OAuth2 logout URL",
                     "short_desc": "The logout / deauthorize URL for OAuth2 tokens",
                     "type": "string",
                     "desc": "The logout / deauthorize URL for OAuth2 tokens",

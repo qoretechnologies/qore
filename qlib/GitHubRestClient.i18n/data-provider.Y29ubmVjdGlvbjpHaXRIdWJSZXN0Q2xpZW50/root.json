@@ -20,8 +20,8 @@
           "message": "Headers sent with every request.\n\n`X-GitHub-Api-Version` pins the REST API version and should be left alone unless you mean to move to a different one: this application's actions describe the fields and responses of **that** version."
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
-          "message": "Access Token"
+          "source": "Access token",
+          "message": "Access token"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {
           "source": "A GitHub personal access token",

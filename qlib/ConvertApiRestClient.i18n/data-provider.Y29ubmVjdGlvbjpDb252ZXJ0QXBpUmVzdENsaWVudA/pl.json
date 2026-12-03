@@ -24,7 +24,7 @@
           "message": "1. Zarejestruj się lub zaloguj się na https://www.convertapi.com/a\n2. Otwórz stronę **Authentication** swojego konta\n3. Skopiuj token API (lub utwórz nowy) i wklej go do pola **Token API**\n\n**Uwaga:** każda konwersja zużywa kredyty konwersji; sprawdź swoje pozostałe saldo na koncie ConvertAPI."
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Token API"
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

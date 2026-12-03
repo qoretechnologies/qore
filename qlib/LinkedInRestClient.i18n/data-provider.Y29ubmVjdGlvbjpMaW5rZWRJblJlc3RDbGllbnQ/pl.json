@@ -16,7 +16,7 @@
           "message": "Wersja API LinkedIn w formie `YYYYMM`, wysyłana w nagłówku `LinkedIn-Version` z każdym żądaniem wersjonowanym. LinkedIn nigdy nie domyślnie używa najnowszej wersji: brakująca lub wycofana wersja to błąd, a każda wersja jest obsługiwana przez ograniczony czas, więc należy ją regularnie aktualizować.\n\nUwaga: interfejsy API Marketingowe LinkedIn i interfejsy API portowalności danych stron (DMA) mają **oddzielne** serie wersji; wartość z jednej serii nie jest ważna w drugiej."
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5EbWFSZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.display_name": {
-          "source": "LinkedIn API Version",
+          "source": "LinkedIn API version",
           "message": "Wersja API LinkedIn"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5EbWFSZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Wersja API LinkedIn w formie `YYYYMM`, wysyłana w nagłówku `LinkedIn-Version` z każdym żądaniem wersjonowanym. LinkedIn nigdy nie domyślnie używa najnowszej wersji: brakująca lub wycofana wersja to błąd, a każda wersja jest obsługiwana przez ograniczony czas, więc należy ją regularnie aktualizować.\n\nUwaga: interfejsy API Marketingowe LinkedIn i interfejsy API portowalności danych stron (DMA) mają **oddzielne** serie wersji; wartość z jednej serii nie jest ważna w drugiej."
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5SZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.display_name": {
-          "source": "LinkedIn API Version",
+          "source": "LinkedIn API version",
           "message": "Wersja API LinkedIn"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5SZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.short_desc": {

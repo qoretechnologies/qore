@@ -1,0 +1,12 @@
+#include <qore/Qore.h>
+
+/** @defgroup example_predicates Example predicates
+ */
+///@{
+namespace Example;
+//! Returns True when the argument is zero.
+/** @param value the integer to test */
+bool is_zero(int value) [flags=NAMED_ARGS] {
+    return value == 0;
+}
+///@}
