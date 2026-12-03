@@ -1711,6 +1711,42 @@ QoreHashNode* HttpClientConnectionManagerBase::request(const char* method,
     }
 }
 
+namespace {
+//! Gives back the stream reservation of a manager's acquire exactly once, with the manager's releaseConnection()
+/** A connection returned by HttpClientConnectionManagerBase::acquireConnectionRef() is given back with
+    HttpClientConnectionManagerBase::releaseConnection() after the submit of its request returns (on success or
+    failure): both are virtual, and a manager that overrides the acquire releases what it reserved in its own
+    releaseConnection(), so the manager's request functions release through it, not on the connection (qore#7309).
+    The destructor gives back a reservation that is still held, on every path out of the scope.
+*/
+class ManagerStreamReservation {
+public:
+    ManagerStreamReservation(HttpClientConnectionManagerBase* mgr, HttpClientConnectionBase* conn) : mgr(mgr),
+            conn(conn) {
+    }
+
+    ~ManagerStreamReservation() {
+        release();
+    }
+
+    ManagerStreamReservation(const ManagerStreamReservation&) = delete;
+    ManagerStreamReservation& operator=(const ManagerStreamReservation&) = delete;
+
+    //! Gives back the reservation now, if it is held; later calls and the destructor do nothing
+    void release() {
+        if (conn) {
+            HttpClientConnectionBase* c = conn;
+            conn = nullptr;
+            mgr->releaseConnection(c);
+        }
+    }
+
+private:
+    HttpClientConnectionManagerBase* mgr;
+    HttpClientConnectionBase* conn;
+};
+}
+
 QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry) {
     HttpClientConnectionBase* conn = b->acquireConnectionRef(scheme, host, port, xsink);
     if (!conn || *xsink) {
@@ -1726,9 +1762,9 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
     // ref the connection can be freed under us.
     // RAII deref — fires on every return path below.
     ReferenceHolder<HttpClientConnectionBase> conn_holder(conn, xsink);
-    // the stream reservation that the acquire took for this request is released once, after the submit, whatever its
-    // result (qore#7309)
-    HttpStreamReservation reservation(conn);
+    // the stream reservation that the acquire took for this request is given back once, after the submit, whatever
+    // its result, with the manager's releaseConnection(), the counterpart of its acquire (qore#7309)
+    ManagerStreamReservation reservation(b, conn);
 #ifdef DEBUG
     // a test holds the request here, with a stream of the connection reserved and nothing submitted (#6165)
     QoreHttpClientDrainDebug::get().holdAfterReserve();
@@ -1928,9 +1964,9 @@ int64_t qore_http_manager_ops::requestStreamingOnceImpl(HttpClientConnectionMana
     // a strong reference for the duration of the call, returned by the acquire: evicting the connection below
     // releases the pool's reference, and the I/O thread can release the connection's own at any time
     ReferenceHolder<HttpClientConnectionBase> conn_holder(conn, xsink);
-    // the stream reservation that the acquire took for this request is released once, after the submit, whatever its
-    // result (qore#7309)
-    HttpStreamReservation reservation(conn);
+    // the stream reservation that the acquire took for this request is given back once, after the submit, whatever
+    // its result, with the manager's releaseConnection(), the counterpart of its acquire (qore#7309)
+    ManagerStreamReservation reservation(b, conn);
 
     int64_t stream_id = conn->submitRequestStreaming(method, path, headers,
         body, body_len, channel_out, xsink, event_sink);
