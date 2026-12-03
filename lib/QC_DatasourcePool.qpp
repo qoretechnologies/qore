@@ -569,8 +569,13 @@ DatasourcePool::destructor() {
 DatasourcePool new_dsp = dsp.copy();
     @endcode
 
-    @note The code that copies the pool and the creators of the original are the creators of the copy and of each of
-    its connections, whatever code later grows the copy (since %Qore 3.0; see @ref sandbox_datasource_connect_choosers)
+    @note
+    - The code that copies the pool and the creators of the original are the creators of the copy and of each of its
+      connections, whatever code later grows the copy (since %Qore 3.0; see @ref sandbox_datasource_connect_choosers)
+    - the copy keeps the event queue of the original and its argument (see setEventQueue()) and its warning callback
+      (see setWarningCallback()), so the events and warnings of a copy that other code makes reach the original's
+      owner; a host that lends a pool with them to other code accepts that, or lends one without them (newPool() and
+      newDatasource() do not keep them; see @ref sandbox_raw_datasource_host_duties)
  */
 DatasourcePool::copy() {
    // the copy is attached only once its connections are opened (qore#8328)

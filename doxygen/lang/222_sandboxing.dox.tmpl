@@ -1009,6 +1009,9 @@ authenticate();
     - the policy is read at each open: a connection that is open when the host denies raw datasources later stays
       open, as do the open connections of a pool; a host that revokes a sandbox's access closes or destroys the
       datasources and pools that its code created
+    - the copies that code makes of a lent datasource or pool with \c copy() keep its event queue (and the warning
+      callback of a pool), so their events reach the host's queue with the host's argument; \c newDatasource() and
+      \c newPool() keep neither.  A host that does not want that lends datasources and pools without them
     - code that holds a datasource or pool can open more connections to its target (with \c copy(),
       \c newDatasource() or \c newPool(), any number of times, with limits of its choice); lending one lends that
       ability, which the limits of the database bound (its connections per user, for example), not the sandbox

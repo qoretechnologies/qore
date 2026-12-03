@@ -381,6 +381,19 @@ bool sub provider_ds(string dsn) {
         AbstractSqlUtilBase obj = Serializable::deserialize(data);
         assertEq(3, calls, "the resolver was called");
         assertEq(True, call(p, "reopen", obj.getDatasource()), "a resolved datasource lent to sandboxed code");
+
+        # code restricted by PO_NO_DATABASE (no sandbox) is refused before the resolver: the library code that
+        # deserializes for it acts for it
+        Program nd(PO_NO_DATABASE);
+        nd.loadModule("SqlUtil");
+        nd.loadModule("DbitargetprobeSqlUtil");
+        nd.parse("%modern\nauto sub deser(hash<SerializationInfo> d) { try { return Serializable::deserialize(d); } "
+            "catch (hash<ExceptionInfo> ex) { return ex.err; } }", "no-database");
+        DbiTargetProbe::reset();
+        assertEq("PERMISSION-DENIED", nd.callFunction("deser", data), "PO_NO_DATABASE code");
+        assertEq("PERMISSION-DENIED", nd.callFunction("deser", pool_data), "PO_NO_DATABASE code, pool");
+        assertEq(3, calls, "the resolver was not called for PO_NO_DATABASE code");
+        assertEq(0, DbiTargetProbe::opens(), "the driver did not connect for PO_NO_DATABASE code");
     }
 
     #! 2: deserialized data that holds the configuration of its datasource (the form of SqlUtil before 3.11)
@@ -529,5 +542,41 @@ bool sub provider_ds(string dsn) {
             "a connection of a configuration");
         assertEq(True, governedConn(allowed, data), "a deserialized connection");
         assertEq(True, call(allowed, "provider_ds", ConfigString), "getDatasource(string)");
+
+        # a datasource lookup of the host (process-wide: set last, and left refusing every name)
+        on_exit DbDataProviderBase::setDatasourceLookup(AbstractDatasource sub (string name) {
+            throw "NO-DATASOURCE", name;
+        });
+        Datasource eager(Config);
+        DatasourceCreatorProof proof();
+        DbDataProviderBase::setDatasourceLookup(AbstractDatasource sub (string name) {
+            switch (name) {
+                # created by the host beforehand
+                case "eager": return eager;
+                # created lazily while the lookup serves the sandboxed code: its choice
+                case "lazy": return new Datasource(Config);
+                # created lazily with a proof that the host created beforehand: the host's choice
+                case "proof": return proof.newDatasource(Config);
+            }
+            throw "NO-DATASOURCE", name;
+        });
+        DbiTargetProbe::reset();
+        assertEq(True, call(p, "provider_ds", "eager"), "a datasource that the lookup created beforehand");
+        assertEq(True, call(p, "provider_ds", "proof"), "a datasource that the lookup creates with a proof");
+        int opens = DbiTargetProbe::opens();
+        assertTrue(opens > 0, "the driver connected");
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "provider_ds", "lazy"),
+            "a datasource that the lookup creates for the sandboxed code");
+        assertEq(opens, DbiTargetProbe::opens(), "the driver did not connect for the lazy datasource");
+        assertEq(True, provider_ds_trusted("lazy"), "the same lookup for trusted code");
+    }
+
+    #! uses the datasource of the name from DbDataProviderBase::getDatasource() in trusted code
+    static auto provider_ds_trusted(string name) {
+        try {
+            return DatasourceRawPolicyQlibTest::reopen(DbDataProviderBase::getDatasource(name));
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
     }
 }
