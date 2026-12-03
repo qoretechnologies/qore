@@ -1,0 +1,64 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# @file DbitargetprobeSqlUtil.qm the SqlUtil module of the "dbitargetprobe" test driver (qore#8320)
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+# test scaffolding, never installed: SqlUtil loads the module "<Driver>SqlUtil" of a datasource's driver when it
+# makes a database or a table object of the datasource, or deserializes one; for the "dbitargetprobe" driver (built
+# from ../datasource-sandbox-targets/dbitargetprobe-module.cpp) it gives the objects of MysqlSqlUtil, whose SQL the
+# driver accepts without a server, so that datasource-raw-policy-qlib.qtest can drive the SqlUtil code that creates
+# datasources
+
+%requires qore >= 3.0
+%requires SqlUtil
+%requires MysqlSqlUtil
+
+%new-style
+%strict-args
+%require-types
+%enable-all-warnings
+
+module DbitargetprobeSqlUtil {
+    version = "1.0";
+    desc = "the SqlUtil module of the dbitargetprobe test driver";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace DbitargetprobeSqlUtil {
+#! a serializable SqlUtil object of a datasource: its datasource is serialized and deserialized by SqlUtil
+public class ProbeSqlObj inherits SqlUtil::AbstractSqlUtilBase {
+    constructor(AbstractDatasource nds) : AbstractSqlUtilBase(nds) {
+    }
+}
+
+#! the database object of a datasource of the driver
+public MysqlSqlUtil::MysqlDatabase sub get_database(AbstractDatasource nds, *hash<auto> opts) {
+    return new MysqlSqlUtil::MysqlDatabase(nds, opts);
+}
+
+#! the table object of a datasource of the driver
+public MysqlSqlUtil::MysqlTable sub get_table(AbstractDatasource nds, string nname, *hash<auto> opts) {
+    return new MysqlSqlUtil::MysqlTable(nds, nname, opts);
+}
+}

@@ -5,7 +5,8 @@
 #
 # The worker of datasource-raw-provider.qtest (qore#8320): run in an environment whose QORE_DATASOURCE_PROVIDERS names
 # RawPolicyDsProvider, a datasource provider module that resolves a name for the calling code to a "dbitargetprobe"
-# datasource; prints one "<caller>.<probe>=<result>" line for each probe
+# datasource, and QORE_DATA_PROVIDERS names it too, so that the data provider of the name is looked up by
+# DataProvider::checkSymbol(); prints one "<caller>.<probe>=<result>" line for each probe
 
 %no-child-restrictions
 %new-style
@@ -19,7 +20,7 @@
 %requires RawPolicyDsProvider
 
 #! the probes that each caller runs
-const Probes = ("resolve", "own-open", "library-open");
+const Probes = ("resolve", "own-open", "library-open", "dataprovider-open");
 
 const ProbeSource = "
 string sub probe(string what) {
@@ -36,6 +37,22 @@ string sub probe(string what) {
             }
             # library code creates it for the sandboxed code, as DataProvider::checkSymbol() does
             case \"library-open\": return RawPolicyDsProvider::open_resolved(\"raw-provider-ds\");
+            # the real path: the data provider of the name, which DataProvider::checkSymbol() creates; the SqlUtil
+            # module of the driver (DbitargetprobeSqlUtil) opens the datasource and raises RAW-PROVIDER-OPENED
+            case \"dataprovider-open\": {
+                try {
+                    DataProvider::tryLoadProviderForConnectionFromEnv(\"raw-provider-ds\");
+                    return \"no-open\";
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.desc =~ /RAW-PROVIDER-OPENED/) {
+                        return \"opened\";
+                    }
+                    if (ex.desc =~ /DATASOURCE-ACCESS-DENIED/) {
+                        return \"DATASOURCE-ACCESS-DENIED\";
+                    }
+                    rethrow;
+                }
+            }
         }
         return \"unknown probe\";
     } catch (hash<ExceptionInfo> ex) {
@@ -50,6 +67,7 @@ Program sub get_caller(*bool sandboxed, *bool raw) {
     p.loadModule("dbitargetprobe");
     p.loadModule("DatasourceProvider");
     p.loadModule("RawPolicyDsProvider");
+    p.loadModule("DataProvider");
     p.parse(ProbeSource, "raw-provider-probe");
     if (sandboxed) {
         # every network and filesystem access is allowed, so that only the raw datasource policy decides

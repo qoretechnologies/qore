@@ -20,11 +20,13 @@
 #! A datasource that a provider module resolves for sandboxed code fails closed under the raw datasource policy
 /** A datasource provider module that the process configured (QORE_DATASOURCE_PROVIDERS) and that resolves names for
     the calling code (get_mod_caller_scoped()) gives sandboxed code a datasource string; the datasource created from
-    it, by the sandboxed code or by library code for it (as DataProvider::checkSymbol() creates it with
-    get_ds_string()), records the sandboxed code as the code that chose the target.  Until the host can give proof
-    that it chose the provider set (a follow-up of qore#8320), such a datasource is refused with
-    DATASOURCE-ACCESS-DENIED when it opens for code whose sandbox does not allow raw datasources: the path fails
-    closed.  It opens for trusted code and under a sandbox that allows raw datasources.
+    it, by the sandboxed code or by library code for it, records the sandboxed code as the code that chose the
+    target.  Until the host can give proof that it chose the provider set (qore#8361), such a datasource is refused
+    with DATASOURCE-ACCESS-DENIED when it opens for code whose sandbox does not allow raw datasources: the path fails
+    closed.  It opens for trusted code and under a sandbox that allows raw datasources.  The library path is the real
+    one: DataProvider::tryLoadProviderForConnectionFromEnv() runs DataProvider::checkSymbol() with the provider
+    modules of QORE_DATA_PROVIDERS, which creates the datasource from get_ds_string() and gives it to the SqlUtil
+    driver module of the test driver (raw-provider/DbitargetprobeSqlUtil.qm), which opens it.
 
     The provider modules read the environment that the process started with, so the checks are in
     raw-provider/raw-provider-worker.qr, which is run in each execution mode in an environment that names the test's
@@ -39,13 +41,16 @@ public class DatasourceRawProviderTest inherits QUnit::Test {
         "trusted.resolve": "resolved",
         "trusted.own-open": "opened",
         "trusted.library-open": "opened",
+        "trusted.dataprovider-open": "opened",
         # the name is resolved for the sandboxed code, but the datasource does not open
         "denied.resolve": "resolved",
         "denied.own-open": "DATASOURCE-ACCESS-DENIED",
         "denied.library-open": "DATASOURCE-ACCESS-DENIED",
+        "denied.dataprovider-open": "DATASOURCE-ACCESS-DENIED",
         "allowed.resolve": "resolved",
         "allowed.own-open": "opened",
         "allowed.library-open": "opened",
+        "allowed.dataprovider-open": "opened",
     };
 
     private {
@@ -68,6 +73,8 @@ public class DatasourceRawProviderTest inherits QUnit::Test {
         list<string> pass = (
             sprintf("QORE_MODULE_DIR=%s", quote(module_dir)),
             "QORE_DATASOURCE_PROVIDERS=RawPolicyDsProvider",
+            # the data provider of the name is looked up by DataProvider::checkSymbol() (any module of the variable)
+            "QORE_DATA_PROVIDERS=RawPolicyDsProvider",
         );
         foreach string var in (PassedEnv) {
             # live-provider-optin: PassedEnv names the search path and qore's own directories, no credentials

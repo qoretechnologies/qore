@@ -607,7 +607,13 @@ AbstractDatasource DatasourcePool::newDatasource() {
 }
 
 //! Returns a new pool with the configuration of this pool and the code that chose it
-/** As copy(), with the given limits
+/** As copy(), with the given limits, and without the event queue and the warning callback of this pool (see
+    setEventQueue() and setWarningCallback()): the new pool is the calling code's own, whose events do not reach the
+    code that set them on this pool (qore#8320)
+
+    @note the limits are the calling code's: code that holds a datasource or pool can open more connections to its
+    target in any case (with copy(), newDatasource() or newPool(), any number of times), so a host that lends one to
+    other code lends that ability too; the limits of the database (connections per user, for example) bound it
 
     @param min the minimum number of connections of the pool, which are opened when it is created
     @param max the maximum number of connections of the pool
