@@ -438,8 +438,8 @@ sub two_closure_watches() {
 
 #! code to which the language's member access applies (here code whose parse options restrict a functional domain)
 #! watches the members that it can read through reflection: the public ones; the code of a tenant whose sandbox trusts
-#! it with uncontrolled APIs, to which it does not apply, watches the private members of the objects that its sandbox
-#! owns, and other code any member
+#! it with uncontrolled APIs, to which the language's member access does not apply, watches the private members of
+#! the objects that its sandbox owns, and other code any member
 sub restricted_debugger() {
     Program rp(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_NO_PROCESS_CONTROL | PO_NO_INHERIT_USER_CLASSES
         | PO_NO_INHERIT_USER_FUNC_VARIANTS);
@@ -506,6 +506,8 @@ string sub chk(object d, string var) {
     # an object of the tenant's Program that its code created before the Program had a sandbox: no sandbox owns it
     tp.callFunction("pre");
     SandboxManager sm();
+    # the level at which a sandbox owns the objects that its code creates
+    sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
     sm.setUncontrolledApiPolicy(True);
     tp.setSandboxManager(sm);
     tp.callFunction("init", rp.getGlobalVariable("ro"));
