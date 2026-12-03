@@ -150,6 +150,8 @@ public:
     //! The generated function has signature: uint64_t fname(ExceptionSink* xsink)
     //! or in AOT mode: uint64_t fname(QoreAOTContext* ctx, ExceptionSink* xsink)
     //! Returns the NaN-boxed QoreValue as uint64_t.
+    //! In AOT mode, fails if the code needs a slot that the AOT slot map walk did not assign (see
+    //! AOTSlotMap::beginCodegen())
     bool lowerFunction(const QoreIRFunction& func, llvm::Module& module, std::string& error);
 
     //! Returns the type of the constant locations that AOT code holds in its image: QoreProgramLocation
@@ -402,6 +404,16 @@ public:
         return size_reductions;
     }
 
+    //! Test hook of debug builds (qore#8332): the native code generation of an AOT slot map by this lowerer assigns a
+    //! slot that the slot map walk did not (see AOTSlotMap::beginCodegen())
+    /** The slot's key is no expression's, so code generated again from the map (the un-outlined retry of an outlined
+        function, by another lowerer) finds it assigned, and only the error that the first generation left fails it
+        (AOTSlotMap::codegen_error); a release build ignores it
+    */
+    void setAOTTestAssignSlot(bool v) {
+        aot_test_assign_slot = v;
+    }
+
     //! Enable deferred exception checking for code proven not to observe exceptions
     //! before function exit.
     //! This is not semantics-preserving for ordinary code: later instructions can
@@ -412,6 +424,18 @@ public:
 
 private:
     llvm::LLVMContext& ctx;
+
+    //! Lowers the function for lowerFunction()
+    bool lowerFunctionIntern(const QoreIRFunction& func, llvm::Module& module, std::string& error);
+
+    //! Records the error of slots assigned by the native code generation of \a func from the AOT slot map
+    /** Sets AOTSlotMap::codegen_error if \a allocations has a slot that the slot map walk must assign and the error is
+        not set yet (see AOTSlotMap::beginCodegen())
+
+        @return true if AOTSlotMap::codegen_error is set
+    */
+    bool recordCodegenSlotError(const QoreIRFunction& func,
+            const std::vector<AOTSlotMap::CodegenAllocation>& allocations);
 
     //! The arguments that a call hands over to the fast entry that takes its arguments over (defined below)
     struct FastEntryTakeOver;
@@ -499,6 +523,8 @@ private:
     // immediate exception propagation semantics.
     bool deferred_exception_checking = false;
     bool deferred_check_needed = false;        // set when a throwable was skipped
+    //! see setAOTTestAssignSlot()
+    bool aot_test_assign_slot = false;
 
     // Deopt counter: pointer to variant's deopt_count atomic for guard failure tracking
     void* deopt_counter_ptr = nullptr;
