@@ -163,6 +163,8 @@ public class SmartSheetDataProviderTest inherits QUnit::Test {
     }
 
     metadataTests() {
+        assertEq("First name", DataProviderActionCatalog::getAppActionEx("Smartsheet", "create-user")
+            .options{"firstName"}.display_name);
         *hash<auto> app = DataProviderActionCatalog::getApp("Smartsheet");
         assertEq(True, app.val(), "Smartsheet app registered in action catalog");
         assertEq("Smartsheet", app.display_name);

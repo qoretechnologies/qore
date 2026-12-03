@@ -44,7 +44,7 @@ public class CohereDataProviderCommon inherits DataProvider::AbstractDataProvide
                 "default_value": DefaultCohereUrl,
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo"), NOTHING, {
@@ -53,7 +53,7 @@ public class CohereDataProviderCommon inherits DataProvider::AbstractDataProvide
                 "desc": "The REST client object to use",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "The options to use when creating a REST client",
                 "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
                     DTT_ClientOnly: True,
@@ -61,7 +61,7 @@ public class CohereDataProviderCommon inherits DataProvider::AbstractDataProvide
                 "desc": "Options to the RestClientIo constructor.",
             },
             "api": <DataProviderOptionInfo>{
-                "display_name": "API Version",
+                "display_name": "API version",
                 "short_desc": "Cohere API version segment",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Retained for compatibility; each action selects its documented API version.",

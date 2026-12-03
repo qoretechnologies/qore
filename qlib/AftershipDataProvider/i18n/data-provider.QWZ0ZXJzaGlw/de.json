@@ -352,7 +352,7 @@
           "message": "Eine neue Sendungsverfolgung durch Angabe einer Sendungsnummer und eines optionalen Kurier-Codes erstellen"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfbnVtYmVy.display_name": {
-          "source": "Tracking Number",
+          "source": "Tracking number",
           "message": "Sendungsverfolgungsnummer"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfbnVtYmVy.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Globale Bestellkennung"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JkZXJfbnVtYmVy.display_name": {
-          "source": "Order Number",
+          "source": "Order number",
           "message": "Bestellnummer"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JkZXJfbnVtYmVy.short_desc": {
@@ -424,7 +424,7 @@
           "message": "URL zur Bestellung im Händlersystem"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.Y3VzdG9tZXJfbmFtZQ.display_name": {
-          "source": "Customer Name",
+          "source": "Customer name",
           "message": "Kundenname"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.Y3VzdG9tZXJfbmFtZQ.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Vom Benutzer bereitgestellte Textnotizen für diese Sendungsverfolgung"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX2NvdW50cnlfcmVnaW9u.display_name": {
-          "source": "Origin Country",
+          "source": "Origin country",
           "message": "Herkunftsland"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX2NvdW50cnlfcmVnaW9u.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Sendungsverfolgungs-Zugangsdaten für bestimmte Versanddienstleister"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfc2hpcF9kYXRl.display_name": {
-          "source": "Ship Date",
+          "source": "Ship date",
           "message": "Versanddatum"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfc2hpcF9kYXRl.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Versanddatum für die Sendungsverfolgung"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JkZXJfZGF0ZQ.display_name": {
-          "source": "Order Date",
+          "source": "Order date",
           "message": "Bestelldatum"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JkZXJfZGF0ZQ.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Filialstandort-ID; füllt Herkunftsadressfelder automatisch aus"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Benutzerdefinierte Felder"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Sendungsverfolgungen filtern, die vor diesem Datum aktualisiert wurden"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.b3JpZ2lu.display_name": {
-          "source": "Origin Country",
+          "source": "Origin country",
           "message": "Herkunftsland"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.b3JpZ2lu.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "Globale Bestellkennung"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JkZXJfbnVtYmVy.display_name": {
-          "source": "Order Number",
+          "source": "Order number",
           "message": "Bestellnummer"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JkZXJfbnVtYmVy.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "ISO-639-1-Sprachcode für Benachrichtigungen"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Benutzerdefinierte Felder"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Beschreibung der Dienstleistungsart des Versanddienstleisters"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JkZXJfZGF0ZQ.display_name": {
-          "source": "Order Date",
+          "source": "Order date",
           "message": "Bestelldatum"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JkZXJfZGF0ZQ.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Datum, an dem die Bestellung aufgegeben wurde"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfc2hpcF9kYXRl.display_name": {
-          "source": "Ship Date",
+          "source": "Ship date",
           "message": "Versanddatum"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfc2hpcF9kYXRl.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "Anweisungen für die Paketabholung"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX2NvdW50cnlfcmVnaW9u.display_name": {
-          "source": "Origin Country",
+          "source": "Origin country",
           "message": "Herkunftsland"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX2NvdW50cnlfcmVnaW9u.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "Den Kurier für eine bestimmte Sendungsnummer automatisch erkennen"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.dHJhY2tpbmdfbnVtYmVy.display_name": {
-          "source": "Tracking Number",
+          "source": "Tracking number",
           "message": "Sendungsverfolgungsnummer"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.dHJhY2tpbmdfbnVtYmVy.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "Tracking-Anmeldedaten zur Einschränkung der Kuriererkennung"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.dHJhY2tpbmdfc2hpcF9kYXRl.display_name": {
-          "source": "Ship Date",
+          "source": "Ship date",
           "message": "Versanddatum"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.dHJhY2tpbmdfc2hpcF9kYXRl.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "Versanddatum zur Einschränkung der Kuriererkennung"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.b3JpZ2luX2NvdW50cnlfcmVnaW9u.display_name": {
-          "source": "Origin Country",
+          "source": "Origin country",
           "message": "Herkunftsland"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.b3JpZ2luX2NvdW50cnlfcmVnaW9u.short_desc": {
@@ -1680,7 +1680,7 @@
           "message": "Abgelaufen"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.Y3VzdG9tZXJfZW1haWw.display_name": {
-          "source": "Customer Email",
+          "source": "Customer email",
           "message": "Kunden-E-Mail"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.Y3VzdG9tZXJfZW1haWw.short_desc": {
@@ -2144,7 +2144,7 @@
           "message": "Die Aftership-Retouren-ID, an die das Versandetikett/die Sendungsverfolgung angehängt werden soll"
         },
         "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.dHJhY2tpbmdfbnVtYmVy.display_name": {
-          "source": "Tracking Number",
+          "source": "Tracking number",
           "message": "Sendungsverfolgungsnummer"
         },
         "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.dHJhY2tpbmdfbnVtYmVy.short_desc": {

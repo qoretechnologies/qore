@@ -364,7 +364,7 @@
           "message": "Die E-Mail-Adresse des zu erstellenden oder aktualisierenden Abonnenten (Upsert-Verhalten)"
         },
         "app.S2l0.action.Y3JlYXRlLXN1YnNjcmliZXI.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Vorname"
         },
         "app.S2l0.action.Y3JlYXRlLXN1YnNjcmliZXI.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Die eindeutige Kennung des zu aktualisierenden Abonnenten"
         },
         "app.S2l0.action.dXBkYXRlLXN1YnNjcmliZXI.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Vorname"
         },
         "app.S2l0.action.dXBkYXRlLXN1YnNjcmliZXI.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Die E-Mail-Adresse des Abonnenten"
         },
         "app.S2l0.action.YnVsay1jcmVhdGUtc3Vic2NyaWJlcnM.option.c3Vic2NyaWJlcnM.field.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Vorname"
         },
         "app.S2l0.action.YnVsay1jcmVhdGUtc3Vic2NyaWJlcnM.option.c3Vic2NyaWJlcnM.field.Zmlyc3RfbmFtZQ.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Feld zum Sortieren"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.c29ydF9vcmRlcg.display_name": {
-          "source": "Sort Order",
+          "source": "Sort order",
           "message": "Sortierreihenfolge"
         },
         "app.S2l0.action.bGlzdC1zdWJzY3JpYmVycw.option.c29ydF9vcmRlcg.short_desc": {
@@ -1472,7 +1472,7 @@
           "message": "Die E-Mail-Adresse des Abonnenten, der zum Formular hinzugefügt werden soll"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tZm9ybQ.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Vorname"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tZm9ybQ.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -1704,7 +1704,7 @@
           "message": "Eine Liste der Produkte im Kauf, jeweils mit Produktdetails wie `name`, `pid`, `lid`, `quantity` und `unit_price`"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.bGlk.display_name": {
-          "source": "Line Item ID",
+          "source": "Line item ID",
           "message": "Zeilenartikel-ID"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.bGlk.short_desc": {
@@ -1764,7 +1764,7 @@
           "message": "Die Artikelnummer für das Produkt"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.dW5pdF9wcmljZQ.display_name": {
-          "source": "Unit Price",
+          "source": "Unit price",
           "message": "Einzelpreis"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.dW5pdF9wcmljZQ.short_desc": {

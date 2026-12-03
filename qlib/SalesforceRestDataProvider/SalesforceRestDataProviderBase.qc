@@ -30,7 +30,7 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
         #! Constructor options
         const ConstructorOptions = {
             "api": <DataProviderOptionInfo>{
-                "display_name": "API Version",
+                "display_name": "API version",
                 "short_desc": "The Salesforce API version to use",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The Salesforce API version to use (`auto` = latest version available)",
@@ -74,13 +74,13 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
                 "sensitive": True,
             },
             "salesforcerestclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client to use",
                 "type": AbstractDataProviderType::get(new Type("SalesforceRestClientIo")),
                 "desc": "The `SalesforceRestClientIo` object to use",
             },
             "salesforcerestclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Options when creating a REST client",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options to the `SalesforceRestClientIo` constructor; only used if a "

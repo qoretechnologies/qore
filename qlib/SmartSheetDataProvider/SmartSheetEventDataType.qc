@@ -37,7 +37,7 @@ public class SmartSheetEventDataType inherits HashDataType {
             },
             "objectType": {
                 "type": StringType,
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "Type of object that changed",
                 "desc": "The type of object that was affected (e.g., `SHEET`, `ROW`, `COLUMN`, "
                     "`COMMENT`, `ATTACHMENT`)",

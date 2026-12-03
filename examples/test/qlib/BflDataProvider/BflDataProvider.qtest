@@ -58,6 +58,8 @@ class BflCatalogTest inherits QUnit::Test {
         }
     }
     private presentationTest() {
+        assertEq("Poll interval", DataProviderActionCatalog::getAppActionEx("BlackForestLabs", "generate-image")
+            .options{"poll_interval"}.display_name);
         auto app = DataProviderActionCatalog::getApp("BlackForestLabs");
         auto actions = DataProviderActionCatalog::getActionsEx("BlackForestLabs");
         auto first = DataProviderPresentation::buildSourceCatalogs(app, actions);

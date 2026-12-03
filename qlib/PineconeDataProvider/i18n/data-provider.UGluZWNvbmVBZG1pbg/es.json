@@ -1004,7 +1004,7 @@
           "message": "Tipo de recurso"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Tipo de recurso"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.desc": {
@@ -1244,7 +1244,7 @@
           "message": "Tipo de recurso"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Tipo de recurso"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.desc": {
@@ -1488,7 +1488,7 @@
           "message": "Tipo de recurso"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Tipo de recurso"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cmVzb3VyY2VfdHlwZQ.desc": {
@@ -1660,7 +1660,7 @@
           "message": "Tipo de recurso"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Tipo de recurso"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cmVzb3VyY2VfdHlwZQ.desc": {

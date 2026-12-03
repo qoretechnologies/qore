@@ -90,7 +90,7 @@ public class UnleashedProductsDataProvider inherits UnleashedDataProviderBase {
                 "desc": "Whether to exclude component products",
             },
             "pageSize": <DataProviderOptionInfo>{
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Number of results per page (max 200, default 200)",

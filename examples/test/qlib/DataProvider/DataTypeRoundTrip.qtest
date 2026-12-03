@@ -77,11 +77,32 @@ public class DataTypeRoundTripTest inherits QUnit::Test {
         addTestCase("a pattern constraint is compiled with the type", \patternConstraintTest());
         addTestCase("a type graph description is restored with the same description", \graphRoundTripTest());
         addTestCase("a restored field gives the example that its description gives", \describedExampleTest());
+        addTestCase("renaming a field with a sentence-case display name", \renamedFieldLabelTest());
+        addTestCase("list display names after changing the element type", \listElementLabelTest());
         addTestCase("a union that its alternatives refer to is restored once", \recursiveUnionTest());
         addTestCase("a restored union of discriminated alternatives accepts what the original accepts",
             \discriminatedUnionTest());
 
         set_return_value(main());
+    }
+
+    renamedFieldLabelTest() {
+        QoreDataField canonical({"name": "first_name", "type": StringType, "display_name": "First name"});
+        assertEq("Given name", canonical.getRenamedField("given_name").getDisplayName());
+        assertEq("First name", canonical.getRenamedField("given_name", "First name").getDisplayName());
+        assertEq("First name", canonical.getDisplayName());
+
+        QoreDataField custom({"name": "first_name", "type": StringType, "display_name": "Subscriber name"});
+        assertEq("Subscriber name", custom.getRenamedField("given_name").getDisplayName());
+        assertEq("First name", custom.getRenamedField("given_name", "First name").getDisplayName());
+    }
+
+    listElementLabelTest() {
+        Type integers("list<int>");
+        ListDataType canonical(<QoreTypeInfo>{"type": integers, "display_name": "List<int>"}, IntType);
+        assertEq("List<string>", canonical.copyWithElementType(AbstractDataProviderTypeMap."string").getDisplayName());
+        ListDataType custom(<QoreTypeInfo>{"type": integers, "display_name": "Scores"}, IntType);
+        assertEq("Scores", custom.copyWithElementType(AbstractDataProviderTypeMap."string").getDisplayName());
     }
 
     #! The first difference between two descriptions, ignoring the unique keys, which identify objects

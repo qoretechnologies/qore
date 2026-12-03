@@ -17768,8 +17768,8 @@
           "message": "Maximum time for setup, submission, polling, and any required download."
         },
         "app.QmxhY2tGb3Jlc3RMYWJz.action.Z2V0LXJvdXRlZC1yZXN1bHQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
-          "message": "Poll Interval"
+          "source": "Poll interval",
+          "message": "Poll interval"
         },
         "app.QmxhY2tGb3Jlc3RMYWJz.action.Z2V0LXJvdXRlZC1yZXN1bHQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
           "source": "Delay between polls",
@@ -17840,8 +17840,8 @@
           "message": "Maximum time for setup, submission, polling, and any required download."
         },
         "app.QmxhY2tGb3Jlc3RMYWJz.action.d2FpdC1mb3ItcmVzdWx0.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
-          "message": "Poll Interval"
+          "source": "Poll interval",
+          "message": "Poll interval"
         },
         "app.QmxhY2tGb3Jlc3RMYWJz.action.d2FpdC1mb3ItcmVzdWx0.option.cG9sbF9pbnRlcnZhbA.short_desc": {
           "source": "Delay between polls",
@@ -17912,8 +17912,8 @@
           "message": "Maximum time for setup, submission, polling, and any required download."
         },
         "app.QmxhY2tGb3Jlc3RMYWJz.action.ZG93bmxvYWQtcmVzdWx0.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
-          "message": "Poll Interval"
+          "source": "Poll interval",
+          "message": "Poll interval"
         },
         "app.QmxhY2tGb3Jlc3RMYWJz.action.ZG93bmxvYWQtcmVzdWx0.option.cG9sbF9pbnRlcnZhbA.short_desc": {
           "source": "Delay between polls",
@@ -18448,8 +18448,8 @@
           "message": "Maximum time for setup, submission, polling, and any required download."
         },
         "app.QmxhY2tGb3Jlc3RMYWJz.action.Z2VuZXJhdGUtdmlkZW8.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
-          "message": "Poll Interval"
+          "source": "Poll interval",
+          "message": "Poll interval"
         },
         "app.QmxhY2tGb3Jlc3RMYWJz.action.Z2VuZXJhdGUtdmlkZW8.option.cG9sbF9pbnRlcnZhbA.short_desc": {
           "source": "Delay between polls",
@@ -19952,8 +19952,8 @@
           "message": "Maximum time for setup, submission, polling, and any required download."
         },
         "app.QmxhY2tGb3Jlc3RMYWJz.action.Z2VuZXJhdGUtaW1hZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
-          "message": "Poll Interval"
+          "source": "Poll interval",
+          "message": "Poll interval"
         },
         "app.QmxhY2tGb3Jlc3RMYWJz.action.Z2VuZXJhdGUtaW1hZ2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
           "source": "Delay between polls",

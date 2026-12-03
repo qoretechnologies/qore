@@ -125,13 +125,13 @@ public class UnleashedCreateSalesOrderRequestDataType inherits HashDataType {
             },
             "OrderNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Order Number",
+                "display_name": "Order number",
                 "short_desc": "Order number",
                 "desc": "The sales order number",
             },
             "OrderDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Order Date",
+                "display_name": "Order date",
                 "short_desc": "Order date",
                 "desc": "The order date",
             },
@@ -143,7 +143,7 @@ public class UnleashedCreateSalesOrderRequestDataType inherits HashDataType {
             },
             "OrderStatus": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Order Status",
+                "display_name": "Order status",
                 "short_desc": "Order status",
                 "desc": "The order status",
                 "allowed_values": (

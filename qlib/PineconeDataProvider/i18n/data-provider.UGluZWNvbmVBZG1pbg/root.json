@@ -1004,8 +1004,8 @@
           "message": "Resource Type"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.desc": {
           "source": "The kind of resource scope a role binding applies to.\nPossible values: `organization`, `project`.",
@@ -1244,8 +1244,8 @@
           "message": "Resource Type"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.desc": {
           "source": "The kind of resource scope a role binding applies to.\nPossible values: `organization`, `project`.",
@@ -1488,8 +1488,8 @@
           "message": "Resource Type"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cmVzb3VyY2VfdHlwZQ.desc": {
           "source": "Filter by resource type. Required when `resource_id` is set.",
@@ -1660,8 +1660,8 @@
           "message": "Resource Type"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cmVzb3VyY2VfdHlwZQ.desc": {
           "source": "The kind of resource scope a role binding applies to.\nPossible values: `organization`, `project`.",

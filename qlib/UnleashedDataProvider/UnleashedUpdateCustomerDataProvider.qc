@@ -136,7 +136,7 @@ public class UnleashedUpdateCustomerRequestDataType inherits HashDataType {
             },
             "CustomerName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Customer Name",
+                "display_name": "Customer name",
                 "short_desc": "Customer name",
                 "desc": "The customer's display name",
                 "preselected": True,
@@ -179,7 +179,7 @@ public class UnleashedUpdateCustomerRequestDataType inherits HashDataType {
             },
             "DiscountRate": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Discount Rate",
+                "display_name": "Discount rate",
                 "short_desc": "Default discount rate",
                 "desc": "The customer's default discount rate",
             },

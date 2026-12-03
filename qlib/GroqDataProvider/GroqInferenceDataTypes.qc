@@ -76,7 +76,7 @@ public class GroqChatToolDataType inherits HashDataType {
         const Fields = {
             "type": {
                 "display_name": "Tool Type",
-                "short_desc": "Tool Type",
+                "short_desc": "Tool type",
                 "desc": "Choose a custom function or a built-in tool supported by the model.",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
@@ -109,7 +109,7 @@ public class GroqCodeContainerDataType inherits HashDataType {
         const Fields = {
             "type": {
                 "display_name": "Container Type",
-                "short_desc": "Container Type",
+                "short_desc": "Container type",
                 "desc": "Groq creates the code execution container automatically.",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
@@ -136,7 +136,7 @@ public class GroqResponseToolDataType inherits HashDataType {
         const Fields = {
             "type": {
                 "display_name": "Tool Type",
-                "short_desc": "Tool Type",
+                "short_desc": "Tool type",
                 "desc": "Choose a function, built-in tool, or remote MCP server.",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,

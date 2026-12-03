@@ -189,7 +189,7 @@ public class ConstantContactStreetAddressDataType inherits HashDataType {
             },
             "postal_code": {
                 "type": StringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "The postal/ZIP code",
                 "desc": "The postal or ZIP code",
                 "example_value": "62701",
@@ -247,14 +247,14 @@ public class ConstantContactPhysicalAddressDataType inherits HashDataType {
         const Fields = {
             "address_line1": {
                 "type": StringOrNothingType,
-                "display_name": "Address Line 1",
+                "display_name": "Address line 1",
                 "short_desc": "First line of the address",
                 "desc": "The first line of the physical address",
                 "example_value": "123 Business Ave",
             },
             "address_line2": {
                 "type": StringOrNothingType,
-                "display_name": "Address Line 2",
+                "display_name": "Address line 2",
                 "short_desc": "Second line of the address",
                 "desc": "The second line of the physical address (suite, floor, etc.)",
             },
@@ -267,21 +267,21 @@ public class ConstantContactPhysicalAddressDataType inherits HashDataType {
             },
             "state_code": {
                 "type": StringOrNothingType,
-                "display_name": "State Code",
+                "display_name": "State code",
                 "short_desc": "The state or province code",
                 "desc": "The state or province code",
                 "example_value": "MA",
             },
             "postal_code": {
                 "type": StringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "The postal/ZIP code",
                 "desc": "The postal or ZIP code",
                 "example_value": "02451",
             },
             "country_code": {
                 "type": StringOrNothingType,
-                "display_name": "Country Code",
+                "display_name": "Country code",
                 "short_desc": "The two-letter country code",
                 "desc": "The two-letter ISO country code",
                 "example_value": "US",
@@ -435,14 +435,14 @@ public class ConstantContactFooterAddressDataType inherits HashDataType {
         const Fields = {
             "address_line1": {
                 "type": StringOrNothingType,
-                "display_name": "Address Line 1",
+                "display_name": "Address line 1",
                 "short_desc": "Primary address line",
                 "desc": "The primary address line",
                 "example_value": "123 Business Ave",
             },
             "address_line2": {
                 "type": StringOrNothingType,
-                "display_name": "Address Line 2",
+                "display_name": "Address line 2",
                 "short_desc": "Secondary address line",
                 "desc": "The secondary address line",
             },
@@ -467,7 +467,7 @@ public class ConstantContactFooterAddressDataType inherits HashDataType {
             },
             "state_code": {
                 "type": StringOrNothingType,
-                "display_name": "State Code",
+                "display_name": "State code",
                 "short_desc": "State or province code",
                 "desc": "The state or province code",
                 "example_value": "MA",
@@ -480,14 +480,14 @@ public class ConstantContactFooterAddressDataType inherits HashDataType {
             },
             "postal_code": {
                 "type": StringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "The postal/ZIP code",
                 "desc": "The postal or ZIP code",
                 "example_value": "02451",
             },
             "country_code": {
                 "type": StringOrNothingType,
-                "display_name": "Country Code",
+                "display_name": "Country code",
                 "short_desc": "Two-letter country code",
                 "desc": "The two-letter ISO country code",
                 "example_value": "US",
@@ -764,7 +764,7 @@ public class ConstantContactSmsChannelDataType inherits HashDataType {
             },
             "country_code": {
                 "type": StringOrNothingType,
-                "display_name": "Country Code",
+                "display_name": "Country code",
                 "short_desc": "ISO country code",
                 "desc": "The two-letter ISO country code (e.g., `US`)",
             },

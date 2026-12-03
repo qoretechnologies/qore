@@ -488,8 +488,8 @@
           "message": "Container Type"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FDb2RlQ29udGFpbmVyRGF0YVR5cGU6Kmhhc2g8YXV0bz4jYjFlZjBkMDMxNDFlNTRjNDcyMzVmNDcwNjA4N2U1NDU1MzM2YmQ4NzQ2MTJjZDkwNTc4YTZkNTRhNzEzZTNmYw.field.dHlwZQ.short_desc": {
-          "source": "Container Type",
-          "message": "Container Type"
+          "source": "Container type",
+          "message": "Container type"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FDb2RlQ29udGFpbmVyRGF0YVR5cGU6Kmhhc2g8YXV0bz4jYjFlZjBkMDMxNDFlNTRjNDcyMzVmNDcwNjA4N2U1NDU1MzM2YmQ4NzQ2MTJjZDkwNTc4YTZkNTRhNzEzZTNmYw.field.dHlwZQ.desc": {
           "source": "Groq creates the code execution container automatically.",
@@ -620,8 +620,8 @@
           "message": "Tool Type"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.short_desc": {
-          "source": "Tool Type",
-          "message": "Tool Type"
+          "source": "Tool type",
+          "message": "Tool type"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.desc": {
           "source": "Choose a function, built-in tool, or remote MCP server.",
@@ -1052,8 +1052,8 @@
           "message": "Response Format"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
-          "source": "Response Format",
-          "message": "Response Format"
+          "source": "Response format",
+          "message": "Response format"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.desc": {
           "source": "Return JSON, timestamped verbose JSON, or plain text.",
@@ -1300,8 +1300,8 @@
           "message": "Response Format"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
-          "source": "Response Format",
-          "message": "Response Format"
+          "source": "Response format",
+          "message": "Response format"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.desc": {
           "source": "Return JSON, timestamped verbose JSON, or plain text.",
@@ -1416,8 +1416,8 @@
           "message": "Sample Rate"
         },
         "app.R3JvcQ.action.Z2VuZXJhdGUtc3BlZWNo.option.c2FtcGxlX3JhdGU.short_desc": {
-          "source": "Sample Rate",
-          "message": "Sample Rate"
+          "source": "Sample rate",
+          "message": "Sample rate"
         },
         "app.R3JvcQ.action.Z2VuZXJhdGUtc3BlZWNo.option.c2FtcGxlX3JhdGU.desc": {
           "source": "Output samples per second, where supported by the model.",
@@ -1764,8 +1764,8 @@
           "message": "Completion Window"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.Y29tcGxldGlvbl93aW5kb3c.short_desc": {
-          "source": "Completion Window",
-          "message": "Completion Window"
+          "source": "Completion window",
+          "message": "Completion window"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.Y29tcGxldGlvbl93aW5kb3c.desc": {
           "source": "Maximum processing duration, from `24h` through `7d`, for example `36h`.",
@@ -1884,8 +1884,8 @@
           "message": "Base Model"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.YmFzZV9tb2RlbA.short_desc": {
-          "source": "Base Model",
-          "message": "Base Model"
+          "source": "Base model",
+          "message": "Base model"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.YmFzZV9tb2RlbA.desc": {
           "source": "Exact Groq base model version used when training the adapter externally.",
@@ -2672,8 +2672,8 @@
           "message": "Tool Type"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbHM.field.dHlwZQ.short_desc": {
-          "source": "Tool Type",
-          "message": "Tool Type"
+          "source": "Tool type",
+          "message": "Tool type"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbHM.field.dHlwZQ.desc": {
           "source": "Choose a custom function or a built-in tool supported by the model.",

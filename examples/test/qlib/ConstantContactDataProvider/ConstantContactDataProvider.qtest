@@ -213,6 +213,8 @@ public class ConstantContactDataProviderTest inherits QUnit::Test {
 
     #! Metadata tests - verify provider info structure
     metadataTests() {
+        assertEq("First name", DataProviderActionCatalog::getAppActionEx("ConstantContact", "create-contact")
+            .options{"first_name"}.display_name);
         checkJson();
         try {
             ConstantContactDataProvider::ConstantContactDataProvider prov({

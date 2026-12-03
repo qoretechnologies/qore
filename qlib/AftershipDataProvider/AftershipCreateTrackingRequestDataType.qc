@@ -29,7 +29,7 @@ public class AftershipCreateTrackingRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "tracking_number": {
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "Carrier tracking number",
                 "desc": "Carrier tracking number (4-100 characters)",
                 "type": AbstractDataProviderTypeMap."string",
@@ -56,7 +56,7 @@ public class AftershipCreateTrackingRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "order_number": {
-                "display_name": "Order Number",
+                "display_name": "Order number",
                 "short_desc": "Human-readable order number",
                 "desc": "Human-readable order number",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -68,7 +68,7 @@ public class AftershipCreateTrackingRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "customer_name": {
-                "display_name": "Customer Name",
+                "display_name": "Customer name",
                 "short_desc": "Recipient name",
                 "desc": "Name of the package recipient",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -86,7 +86,7 @@ public class AftershipCreateTrackingRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "origin_country_region": {
-                "display_name": "Origin Country",
+                "display_name": "Origin country",
                 "short_desc": "Origin country code (ISO Alpha-3)",
                 "desc": "ISO Alpha-3 origin country code",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -172,13 +172,13 @@ public class AftershipCreateTrackingRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tracking_ship_date": {
-                "display_name": "Ship Date",
+                "display_name": "Ship date",
                 "short_desc": "Ship date",
                 "desc": "Ship date for the tracking",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
             },
             "order_date": {
-                "display_name": "Order Date",
+                "display_name": "Order date",
                 "short_desc": "Order placement date",
                 "desc": "Date when the order was placed",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
@@ -208,7 +208,7 @@ public class AftershipCreateTrackingRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "custom_fields": {
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom key-value data",
                 "desc": "Custom key-value string pairs for additional tracking data",
                 "type": AbstractDataProviderTypeMap."*hash",
