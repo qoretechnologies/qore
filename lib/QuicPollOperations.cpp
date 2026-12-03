@@ -1476,6 +1476,10 @@ QoreValue SocketQuicClientPollOperation::getOutput() const {
         }
         h->setKeyValue("err", new QoreStringNode(err_code), nullptr);
         h->setKeyValue("desc", new QoreStringNode(cached_stream->error_message), nullptr);
+        // whether an earlier output of the response delivered its header: the HTTP/3 client delivers the header of
+        // a streaming response with the data received before a reset if not (qore#8140); a stream can be marked as
+        // streaming after its outputs were taken (ex: a tunnel), so the flag is given for every stream
+        h->setKeyValue("headers_delivered", cached_stream->headers_delivered, nullptr);
     }
 
     // Headers
