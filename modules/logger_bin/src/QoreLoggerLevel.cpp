@@ -3,7 +3,7 @@
 /*
     Qore Programming Language
 
-    Copyright (C) 2003 - 2025 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -275,6 +275,12 @@ void QoreLoggerLevel::init() {
     LevelError = new QoreObject(QC_LOGGERLEVEL, nullptr, LoggerLevelError);
     LevelFatal = new QoreObject(QC_LOGGERLEVEL, nullptr, LoggerLevelFatal);
     LevelOff = new QoreObject(QC_LOGGERLEVEL, nullptr, LoggerLevelOff);
+    // one object of each level for every Program: no code changes them, and a logger that a process-wide registration
+    // accepted takes them as data (qore#7882)
+    for (QoreObject* o : {LevelAll, LevelTrace, LevelDebug, LevelDetail, LevelInfo, LevelWarn, LevelError, LevelFatal,
+            LevelOff}) {
+        qore_mark_process_constant_object(o);
+    }
 
     lsmap.insert(lsmap_t::value_type("ALL", LevelAll));
     lsmap.insert(lsmap_t::value_type("TRACE", LevelTrace));
