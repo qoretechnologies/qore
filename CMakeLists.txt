@@ -644,6 +644,7 @@ if(DEFINED QORE_LLVM_LIBRARY_FINGERPRINT AND
         NOT QORE_LLVM_LIBRARY_FINGERPRINT STREQUAL "${_qore_llvm_lib_fingerprint}")
     unset(QORE_LLVM_SYSTEM_LIBRARY CACHE)
     unset(LLVM_LIBRARIES CACHE)
+    unset(QORE_LLVM_HAVE_UNCONDBRINST CACHE)
 endif()
 set(QORE_LLVM_LIBRARY_FINGERPRINT "${_qore_llvm_lib_fingerprint}"
     CACHE INTERNAL "LLVM dir+version the cached LLVM library was resolved for")
@@ -1635,6 +1636,38 @@ int main() {
     return rv > 0.0 ? 0 : 1;
 }"
 HAVE_USELOCALE)
+
+# LLVM 23 split BranchInst into UncondBrInst / CondBrInst and deprecated
+# BranchInst::Create(BasicBlock*, BasicBlock*) and BranchInst::isUnconditional()
+# (qore#8387).  Detect llvm::UncondBrInst by compiling against the resolved LLVM
+# headers rather than guessing a major version; use STATIC_LIBRARY so the probe
+# does not need to link libLLVM (LLVM headers reference DisableABIBreakingChecks).
+include(CMakePushCheckState)
+cmake_push_check_state()
+list(APPEND CMAKE_REQUIRED_INCLUDES ${LLVM_INCLUDE_DIRS})
+set(_qore_saved_try_compile_type "${CMAKE_TRY_COMPILE_TARGET_TYPE}")
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+check_cxx_source_compiles("#include <llvm/IR/Instructions.h>
+#include <llvm/Support/Casting.h>
+int main() {
+    llvm::BasicBlock* bb = nullptr;
+    llvm::Instruction* inst = nullptr;
+    using CreateTy = decltype(llvm::UncondBrInst::Create(bb, bb));
+    using CastTy = decltype(llvm::dyn_cast_or_null<llvm::UncondBrInst>(inst));
+    using SuccTy = decltype(llvm::dyn_cast_or_null<llvm::UncondBrInst>(inst)->getSuccessor(0));
+    (void)sizeof(CreateTy);
+    (void)sizeof(CastTy);
+    (void)sizeof(SuccTy);
+    return 0;
+}"
+QORE_LLVM_HAVE_UNCONDBRINST)
+if(_qore_saved_try_compile_type)
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE "${_qore_saved_try_compile_type}")
+else()
+    unset(CMAKE_TRY_COMPILE_TARGET_TYPE)
+endif()
+unset(_qore_saved_try_compile_type)
+cmake_pop_check_state()
 
 # net/if_dl.h is not self-contained
 include(CheckIncludeFiles)
