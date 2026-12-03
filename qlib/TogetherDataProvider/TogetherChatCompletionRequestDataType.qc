@@ -28,20 +28,20 @@ public class TogetherChatToolCallDataType inherits HashDataType {
     public {
         const Fields = {
             "id": {
-                "display_name": "Tool Call ID",
+                "display_name": "Tool call ID",
                 "short_desc": "Unique identifier for the tool call",
                 "desc": "Unique identifier for this tool call.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "type": {
-                "display_name": "Tool Type",
+                "display_name": "Tool type",
                 "short_desc": "Type of tool invoked",
                 "desc": "Type of tool invoked.  Currently `function` is the only supported type.",
                 "type": AbstractDataProviderTypeMap."string",
                 "example_value": "function",
             },
             "function": {
-                "display_name": "Function Call",
+                "display_name": "Function call",
                 "short_desc": "Function name and JSON-encoded arguments",
                 "desc": "Hash with `name` (string) and `arguments` (JSON-encoded string).",
                 "type": AbstractDataProviderTypeMap."hash",
@@ -80,20 +80,20 @@ public class TogetherChatMessageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "name": {
-                "display_name": "Author Name",
+                "display_name": "Author name",
                 "short_desc": "Optional name of the author",
                 "desc": "Optional name identifying the specific author of the message.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_call_id": {
-                "display_name": "Tool Call ID",
+                "display_name": "Tool call ID",
                 "short_desc": "ID of the tool call this message responds to",
                 "desc": "Required when `role` is `tool` — identifies which assistant `tool_calls` "
                     "entry this message is returning the result for.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_calls": {
-                "display_name": "Tool Calls",
+                "display_name": "Tool calls",
                 "short_desc": "Tool invocations emitted by the assistant",
                 "desc": "List of tool calls emitted by the assistant.",
                 "type": new ListDataType("TogetherChatToolCallList",
@@ -143,46 +143,46 @@ public class TogetherChatCompletionRequestDataType inherits HashDataType {
                 "example_value": 0.7,
             },
             "max_tokens": {
-                "display_name": "Max Tokens",
+                "display_name": "Max tokens",
                 "short_desc": "Maximum tokens to emit in the completion",
                 "desc": "Maximum number of tokens to generate.",
                 "type": AbstractDataProviderTypeMap."*softint",
                 "example_value": 1024,
             },
             "top_p": {
-                "display_name": "Top-P",
+                "display_name": "Top-p",
                 "short_desc": "Nucleus sampling cutoff (0-1)",
                 "desc": "Nucleus sampling cutoff.  Range `0.0` to `1.0`.",
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "top_k": {
-                "display_name": "Top-K",
+                "display_name": "Top-k",
                 "short_desc": "Sample only from the K most likely next tokens",
                 "desc": "Restrict sampling to the K most likely next tokens.  Together-specific "
                     "extension to the OpenAI chat API.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "repetition_penalty": {
-                "display_name": "Repetition Penalty",
+                "display_name": "Repetition penalty",
                 "short_desc": "Together's repetition penalty (separate from frequency_penalty)",
                 "desc": "Penalize repeated tokens.  Together-specific extension.  Values "
                     "above `1.0` discourage repetition; values below `1.0` encourage it.",
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "frequency_penalty": {
-                "display_name": "Frequency Penalty",
+                "display_name": "Frequency penalty",
                 "short_desc": "OpenAI-style frequency penalty",
                 "desc": "Penalizes tokens by frequency.  Range `-2.0` to `2.0`.",
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "presence_penalty": {
-                "display_name": "Presence Penalty",
+                "display_name": "Presence penalty",
                 "short_desc": "OpenAI-style presence penalty",
                 "desc": "Penalizes tokens that have already appeared.  Range `-2.0` to `2.0`.",
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "stop": {
-                "display_name": "Stop Sequences",
+                "display_name": "Stop sequences",
                 "short_desc": "String or list of strings; generation halts when emitted",
                 "desc": "One or more stop sequences.",
                 "type": AbstractDataProviderTypeMap."*softlist",
@@ -200,7 +200,7 @@ public class TogetherChatCompletionRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "tool_choice": {
-                "display_name": "Tool Choice",
+                "display_name": "Tool choice",
                 "short_desc": "Whether and which tool the model must invoke",
                 "desc": "Tool invocation mode: `none`, `auto`, or `required`.",
                 "type": AbstractDataProviderTypeMap."*softstring",
@@ -214,7 +214,7 @@ public class TogetherChatCompletionRequestDataType inherits HashDataType {
                 ),
             },
             "response_format": {
-                "display_name": "Response Format",
+                "display_name": "Response format",
                 "short_desc": "Force structured output (e.g. JSON)",
                 "desc": "Hash that forces a structured response shape, e.g. "
                     "`{type: \"json_object\"}` or `{type: \"json_schema\", schema: {...}}`.",
@@ -258,7 +258,7 @@ public class TogetherEmbeddingRequestDataType inherits HashDataType {
                 "example_value": ("Hello, world!",),
             },
             "encoding_format": {
-                "display_name": "Encoding Format",
+                "display_name": "Encoding format",
                 "short_desc": "Wire format for the returned vectors",
                 "desc": "`float` (default) returns each vector as a JSON list of floats; "
                     "`base64` returns base64-encoded little-endian float32 buffers (smaller "
@@ -330,14 +330,14 @@ public class TogetherImageGenerationRequestDataType inherits HashDataType {
                 "example_value": 4,
             },
             "n": {
-                "display_name": "Number of Images",
+                "display_name": "Number of images",
                 "short_desc": "How many images to generate",
                 "desc": "Number of images to generate from the prompt.",
                 "type": AbstractDataProviderTypeMap."*softint",
                 "example_value": 1,
             },
             "response_format": {
-                "display_name": "Response Format",
+                "display_name": "Response format",
                 "short_desc": "Whether to return URLs or base64-encoded image bytes",
                 "desc": "`url` (default) returns hosted image URLs.  `b64_json` returns the "
                     "image bytes inline as base64-encoded JSON.",
@@ -357,14 +357,14 @@ public class TogetherImageGenerationRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "negative_prompt": {
-                "display_name": "Negative Prompt",
+                "display_name": "Negative prompt",
                 "short_desc": "What the image should NOT contain",
                 "desc": "Optional negative prompt — features the model should suppress in the "
                     "output (e.g. `\"blurry, low quality, watermark\"`).",
                 "type": AbstractDataProviderTypeMap."*softstring",
             },
             "guidance": {
-                "display_name": "Guidance Scale",
+                "display_name": "Guidance scale",
                 "short_desc": "Prompt adherence (CFG scale)",
                 "desc": "Classifier-free guidance scale.  Higher values force the output to "
                     "follow the prompt more closely at the cost of diversity.",
