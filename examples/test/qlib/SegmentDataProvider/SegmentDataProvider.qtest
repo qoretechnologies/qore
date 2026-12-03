@@ -141,6 +141,8 @@ public class SegmentDataProviderTest inherits QUnit::Test {
     # ==================== UNIT TESTS ====================
 
     sanityTests() {
+        assertEq("Segment REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("segment").display_name);
         # Test that module loads correctly
         SegmentDataProvider dp({"apikey": "test-token"});
         assertEq("segment", dp.getName());

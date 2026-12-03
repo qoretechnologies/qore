@@ -8,7 +8,7 @@
           "message": "[SGLang](https://github.com/sgl-project/sglang) モデルサーバーへの接続。\n\nSGLang は `/v1/*` に OpenAI 互換 API を公開し、SGLang 固有のエンドポイント (`/generate` で制約付きデコード、`/get_server_info`、`/flush_cache`) を提供します。\n\n対象インスタンスは正確に1つのモデルを提供します；`model` オプションは必須です。デプロイメントに認証が必要な場合、`apikey` を設定してください。\n\n接続は、プレーン HTTP 用に `sglang://` URL スキーム、TLS 背後のサーバー用に `sglangs://` を使用します。"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "SGLang REST Connection",
+          "source": "SGLang REST connection",
           "message": "SGLang REST 接続"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.desc": {

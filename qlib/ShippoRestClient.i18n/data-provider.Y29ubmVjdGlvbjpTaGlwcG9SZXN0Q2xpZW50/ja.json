@@ -8,7 +8,7 @@
           "message": "配送、ラベル作成、注文管理用の Shippo REST API への接続。\n\nShippo は、1 つの統合で複数の配送業者（USPS、UPS、FedEx、DHL および 85 以上）に接続できるマルチキャリア配送 API です。\n\n**機能：**\n- 配送業者間で配送料金を比較\n- 配送ラベルの作成\n- 配送状況の追跡\n- 住所の検証\n- 注文の管理\n\n**認証：**\n以下のいずれかで認証できます：\n- **API トークン**：サーバー間統合に推奨\n- **OAuth2**：ユーザー承認付きアクセス用"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Shippo REST Connection",
+          "source": "Shippo REST connection",
           "message": "Shippo REST 接続"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

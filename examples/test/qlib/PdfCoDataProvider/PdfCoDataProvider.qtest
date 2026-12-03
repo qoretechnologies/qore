@@ -506,6 +506,7 @@ public class PdfCoDataProviderTest inherits QUnit::Test {
     connectionTests() {
         # Verify the pdfco:// scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("pdfco");
+        assertEq("PDF.co REST connection", scheme.display_name);
 
         assertTrue(scheme.options.hasKey("apikey"));
 

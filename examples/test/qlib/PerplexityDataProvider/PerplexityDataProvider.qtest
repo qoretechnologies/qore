@@ -200,7 +200,7 @@ public class PerplexityDataProviderTest inherits QUnit::Test {
     connectionSchemeTest() {
         checkModule();
         hash<auto> scheme = ConnectionSchemeCache::getScheme("perplexity");
-        assertEq("Perplexity AI REST Connection", scheme.display_name);
+        assertEq("Perplexity AI REST connection", scheme.display_name);
         assertEq("apikey", scheme.required_options);
     }
 

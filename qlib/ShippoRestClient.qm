@@ -232,7 +232,7 @@ public class ShippoRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ShippoRestClient",
             "ShippoRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Shippo REST Connection",
+            "display_name": "Shippo REST connection",
             "short_desc": "A connection to the Shippo shipping API",
             "desc": "A connection to the Shippo REST API for shipping, label creation, and order management.\n\n"
                 "Shippo is a multi-carrier shipping API that enables you to connect with multiple shipping "

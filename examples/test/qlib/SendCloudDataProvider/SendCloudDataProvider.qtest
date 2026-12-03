@@ -204,6 +204,9 @@ public class SendCloudDataProviderTest inherits QUnit::Test {
         checkJson();
         *hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("sendcloudrest");
         assertTrue(exists scheme, "sendcloudrest scheme should be registered");
+        assertEq("SendCloud REST connection", scheme.display_name);
+        assertEq("SendCloud REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("sendcloudrests").display_name);
         assertEq("SendCloudRestConnection", scheme.cls.getName());
 
         # Expected connection options

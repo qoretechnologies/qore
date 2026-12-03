@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "SGLang REST Connection",
-          "message": "SGLang REST Connection"
+          "source": "SGLang REST connection",
+          "message": "SGLang REST connection"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to an SGLang model server",

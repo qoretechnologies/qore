@@ -577,6 +577,8 @@ class ServiceNowTest inherits QUnit::Test {
     }
 
     connectionTest() {
+        assertEq("ServiceNow REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("snrests").display_name);
         # The ping below is a negative test and requires a port where nothing is listening.  A hard-coded port
         # cannot provide that - port 8080 in particular is in use on many developer machines, and connecting to
         # whatever is listening there produces an unrelated error (an SSL handshake failure against a plain HTTP
