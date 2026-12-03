@@ -2,8 +2,9 @@
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 
-Status: **design v2 for review** (David chose option (a) of qore#8320 on 2026-12-02; v1 reviewed by spinster/qore,
-CHANGES REQUESTED, findings 1-8 addressed below).
+Status: **design v3** (David chose option (a) of qore#8320 on 2026-12-02; v1 reviewed by spinster/qore, CHANGES
+REQUESTED, findings 1-8 addressed in v2; v2 re-reviewed, APPROVE WITH CHANGES, items 1-6 addressed in v3).  Step 1
+(the destination options, qore#8343) is delivered to batch CS, with the first-party drivers' declarations in qore#8346.
 
 ## Need
 
@@ -59,7 +60,9 @@ Gaps found by the review, which this design closes:
   sandbox that governs it (as `isUncontrolledApiAllowed()` resolves them, including the sandbox of the objects whose
   methods are on the call stack) has an effective allow, **and** the calling code is not restricted by
   `PO_NO_DATABASE` (open question 5 of v1, agreed).
-- `SandboxConfigInfo.raw_datasource_policy`, `getConfiguration()` and `copy()` carry the setting.
+- `SandboxConfigInfo.raw_datasource_policy`, `getConfiguration()` and `copy()` carry the **stored** setting, never the
+  effective one, so that a manager that allows uncontrolled APIs and denies raw datasources copies as denying them, and
+  stays so when the copy's uncontrolled policy is denied (re-review item 6; tested).
 - C++: a `std::atomic<bool>` beside `uncontrolled_api_allowed` in `qore_fs_security_private` (no ABI change), with
   `getRawDatasourcePolicy()`/`setRawDatasourcePolicy()` on `QoreSandboxManager`.
 
@@ -116,35 +119,76 @@ itself stays its own after a copy (create, copy, open is refused: the original c
 
 `DatasourceCreatorSnapshot` (used by `DatasourceConnection` for every connection of a lent `db://` connection, by
 `pingImpl()` and `AbstractConnection::get()`/`getLentTargetSource()`) captures its creator's **record** (the policy
-manager and domains of the code that created the snapshot) when it is created, not only its domains.  A datasource made
-by `newDatasource()` records the snapshot's creator as its creator **for the raw policy**, so a lent connection that
-trusted code created opens for sandboxed code (finding 3).  The network/filesystem check keeps recording the running
-code's manager for that creator as today (the borrower's network policy still applies to the destinations), so the
-record carries both: the raw-policy manager (the snapshot creator's) and the destination-policy manager (the running
-code's).
+manager and domains of the code that created the snapshot) when it is created, not only its domains.  **Every** record
+that `newDatasource()` makes while it constructs the datasource carries the snapshot creator's manager as its
+raw-policy manager: the creator, the setters of the connection values (`setPendingUsername()` and the others, which the
+constructor calls) and the setters of the options (`setOptionInit()`), as the domains override does today (re-review
+item 1).  The record is passed **explicitly** into that one construction (a constructor argument of the internal
+`Datasource`/`ManagedDatasource` path that `newDatasource()` uses), not through a thread-local, so that no other
+datasource created on the thread meanwhile (a driver load, nested code) inherits it.  The network/filesystem check keeps
+the running code's manager for those records (the borrower's network policy still applies to the destinations), so
+each record carries both: the raw-policy manager (the snapshot creator's) and the destination-policy manager (the
+running code's).
+
+Forging: sandboxed code can construct a snapshot, but it captures its own record and is refused; a subclass that calls
+`takeCreatorSnapshot()` captures itself; a changed `ds_urlh` drops the snapshot (re-review item 8).
 
 ### Datasources from a lent datasource or pool
 
 The qlib sites that build a helper connection from a datasource or pool they were given cannot use `copy()`, which keeps
-the type (finding 4): `SqlUtil.qm` `sqlutil_get_connection_ds()` (a pool from a Datasource), `SqlUtil/AbstractTable.qc`
-`exec_ds`, `MysqlSqlUtil.qm` `seqds` and the view probe (a Datasource from an AbstractDatasource that may be a pool).
-New API: `AbstractDatasource::newDatasource()` and `AbstractDatasource::newPool(int min, int max)`: a new `Datasource` or
-`DatasourcePool` with the source's connection values and options, and its creators, value setters and destination-option
-setters, with the caller added to `copiers`.  The four sites use it instead of `getConfigHash()`.
+the type: `SqlUtil.qm` `sqlutil_get_connection_ds()` (a pool from a Datasource), `SqlUtil/AbstractTable.qc` `exec_ds`,
+`MysqlSqlUtil.qm` `seqds` and the view probe (a Datasource from an AbstractDatasource that may be a pool).  New API:
+`AbstractDatasource::newDatasource()` and `AbstractDatasource::newPool(int min, int max)`: a new `Datasource` or
+`DatasourcePool` with **everything a copy carries** (re-review item 4): the pending connection values and their
+setters and the options with **every** option setter (`getCopySnapshot()`, `opt_setters` wholesale, as `copy()`
+does), and the creators unchanged; from a pool source, `DatasourceConfig`'s values, `opt_setter` and creators.  The
+caller is added to `copiers`.  So a target that the sandboxed code chose (its creator record, or its value or option
+setter, also for an undeclared driver's option) is carried and still refused.  The four sites use it instead of
+`getConfigHash()`.
 
-Sites that create a **host-chosen** target in sandboxed context (finding 4), decided explicitly:
-- `sqlutil_new_ds()` fed by the host's credential resolver (`SqlUtil.qm`): the resolver is registered by trusted code;
-  registration takes a `DatasourceCreatorSnapshot`, and the datasources made from the resolver's result are created
-  with it (`newDatasource()`), so the host is their creator for the raw policy.
-- `DataProvider.qc` (~2521) with a caller-scoped provider module (`DatasourceProvider.qm`): the same, with the snapshot
-  taken when the provider module is registered by trusted code; a raw DSN that the sandboxed code passes as a "name"
-  stays refused, as it is created under the caller.
+Sites that create a **host-chosen** target in sandboxed context (re-review item 3):
+- A **creator proof** (`DatasourceCreatorProof`, as `HttpClientCreatorProof` is for HTTP): a config-independent token
+  that trusted code creates and that `DatasourceCreatorProof::newDatasource(config)` / `newPool(config)` accept; the
+  datasource is created with the proof creator's record as its raw-policy record (as for a snapshot).
+- `sqlutil_new_ds()` fed by the host's credential resolver (`SqlUtil.qm`): the resolver is registered by trusted code,
+  which supplies a proof with the registration (`checkSharedRegistrationOf()` already guards registration).  The proof
+  is used only behind the existing `callerMayReceiveHostSecrets()` gate, and the docs state that a resolver must be
+  authoritative for the target: the masked hash that it is given comes from deserialized, caller-controlled data
+  (masking hides only credentials), so a pass-through resolver with a trusted proof would connect host credentials to a
+  caller-chosen host.
+- `DataProvider.qc` (~2521) with a provider module (`DatasourceProvider.qm`): provider modules have no registration step
+  (they are loaded lazily from `ENV` by `load_provider()` in the calling code's context), so the proof cannot come from
+  registration.  New API `get_ds_string_ex()` returns the resolved string **with its provenance**: a proof only when a
+  provider module actually resolved the name (never for a string that already has a driver, which
+  `get_ds_string()` returns unchanged); the caller creates the datasource through that proof, and a raw DSN passed as a
+  "name" stays refused, as it is created under the caller.
 
 Sites that take a target chosen by the sandboxed code are refused, as intended: `AbstractDatabase::getDatabase(string|
 hash)`, `AbstractTable::getTable(string|hash)`, `DbDataProviderBase::getDatasource(string)` (the DSN case).  Their early
 checks (`check_caller_database()`, `DbDataProviderBase.qc`, `DatasourceConnection::checkCreator()`,
 `AbstractConnection::getCreatorRestrictions()` for the DATABASE bit) add `!SandboxManager::isRawDatasourceCreationAllowed()`
 for an early, clearer error; the open-time check is the boundary.
+
+### Set-time refusal (deterministic errors)
+
+When `isRawDatasourceCreationAllowed()` is false for the calling code, the target setters refuse at set time with
+`DATASOURCE-ACCESS-DENIED`: the value setters, the destination options, and every option of a driver that does not
+declare `DBI_CAP_DESTINATION_OPTIONS` (re-review item 2).  Without it, an option set on an open connection is applied by
+the driver at once and the refusal shows only when a lost connection is reopened, which is nondeterministic.  The
+open-time check stays the boundary.  The fail-closed rule for undeclared drivers stays as qore#8343 delivered it; the
+first-party drivers declare "none" with `DBI_CAP_DESTINATION_OPTIONS` (qore#8346: pgsql, mysql, oracle, sybase,
+sqlite3; odbc and jni declare `conn` and `url`/`classpath`), so harmless options stay usable on lent datasources.
+
+### Host APIs that create datasources lazily (re-review item 5)
+
+A host callback or host API that creates a datasource or pool lazily on a sandboxed caller's first request (a
+`datasource_lookup` closure, a pool getter) records what a policy check of that code would see, which is the sandboxed
+caller's sandbox (the policy walk takes the first manager walking out through caller Programs) and its DATABASE
+domains: such a datasource is refused at open.  The docs require host APIs to create datasources under a barrier
+(`SandboxManager::callWithSystemPolicy()`) or through a creator proof; datasources created eagerly by host code, pool
+connections (the pool's record) and snapshot datasources are not affected.  This also changes behaviour for existing
+`PO_NO_DATABASE` hosts that create datasources lazily (the recorded domains are checked nowhere today): documented, and
+tested with a host closure called from sandboxed code, with and without a barrier.
 
 ### Driver modules and other routes to a database
 
@@ -186,7 +230,10 @@ of the Program runs, and that a system-policy barrier deliberately lends trust.
 - `doxygen/lang/222_sandboxing.dox.tmpl` (`sandbox_datasource_connect_choosers`: the policy, copies, snapshots,
   destination options, liveness), the reference docs of the setter, the new `AbstractDatasource` methods, the DBI
   driver docs (`QDBI_OPT_DESTINATION`, the connect rule).  No release note (3.0-only sandbox).
-- Tests (fail-first where the behaviour exists today, negative cases throughout): sandboxed construction from string,
+- Tests (fail-first where the behaviour exists today, negative cases throughout; additions of v3: a lent `db://`
+  connection with user, password, database and options opens for sandboxed code; the set-time refusal; copy and
+  getConfiguration of the stored setting; a host closure creating a datasource lazily with and without a barrier; a
+  creator proof; `get_ds_string_ex()` provenance): sandboxed construction from string,
   hash and driver forms refused at open; deserialization; a lent trusted datasource and pool open, and their copies;
   create-copy-open by sandboxed code refused; a value setter or a destination option on a lent datasource makes the next
   open fail (with a test driver that declares a destination option, and one that declares none: fail closed); pool
@@ -197,8 +244,7 @@ of the Program runs, and that a system-policy barrier deliberately lends trust.
 
 ## Plan
 
-1. qore#8343 core part (destination-option flag and walk; network/filesystem check) and the `copiers` split, with
-   tests: the base of everything else.
+1. qore#8343 (delivered to CS with two fix-ups) and qore#8346 (module PRs); the `copiers` split comes with step 2.
 2. The policy, the open check, snapshots, `AbstractDatasource::newDatasource()/newPool()`, the qlib sites, constants,
    docs, tests.
 3. module-odbc and module-jni declare their destination options (module PRs; until merged, fail closed applies).
