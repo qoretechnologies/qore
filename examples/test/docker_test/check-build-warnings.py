@@ -19,8 +19,9 @@ The jobs that build Qore keep the compiler output in a log (ci-build-log.sh: bui
 macOS job and of the release build of the performance tests, build-separate-units/build.log of the build of separate
 compilation units); the warnings are reported by platform and build type (BUILD_JOBS).  The check-build-warnings
 job runs this script with --fetch. It downloads the build logs and falls back to the build section of the macOS job
-trace when its runner cannot upload artifacts. It reports gcc and clang warnings in the Qore tree, excluding bundled
-third-party code and system headers, and writes them to a report.  Local logs are checked with --log LABEL=PATH.
+trace when its runner cannot upload artifacts. An empty or truncated build section fails the check as an incomplete
+warning inventory. It reports gcc and clang warnings in the Qore tree, excluding bundled third-party code and
+system headers, and writes them to a report. Local logs are checked with --log LABEL=PATH.
 
 It also reports the memory of the compiles of the build jobs (build/compile-memory.txt, which build.sh writes with
 ci-compile-memory.py, qore#7780: the peak memory and the limit of the job's container and its largest compiles), and
@@ -33,7 +34,7 @@ Exit codes:
   jobs were skipped)
 - 3 (WARNINGS_FOUND): there are warnings, or a build's memory is near its limit; the CI job allows this exit code only, so that the pipeline passes with a
   warning and any other failure of the check is a failure
-- 1: the check itself failed (an unreadable log, the GitLab API could not be used)
+- 1: the check itself failed (an unreadable log, an incomplete warning inventory, or a GitLab API error)
 - 2: wrong arguments
 """
 
@@ -295,13 +296,34 @@ def pipeline_jobs(opener):
 
 def macos_trace_log(body, job_status):
     """Recovers compiler diagnostics from test-macos.sh when its runner cannot upload artifacts."""
+    incomplete = "macos-release: incomplete warning inventory"
+    if not body.strip():
+        raise ValueError(f"{incomplete}: empty job trace")
     building = False
+    in_setup = False
+    setup_exit = None
     source = None
     warnings = []
     for line in body.decode(errors="replace").splitlines():
         # GitLab Runner can prefix the job's stdout/stderr with a timestamp and stream identifier.
-        line = re.sub(r"^(?:\d{4}-\d\d-\d\dT[\d:.]+Z )?\d{2}[OE]\+? ", "", line)
+        line = re.sub(r"^(?:\d{4}-\d\d-\d\dT[\d:.]+Z )?\d{2}[OE](?:\+ ?| )", "", line)
         line = re.sub(r"\x1b\[[0-9;]*[mK]", "", line)
+        if line.startswith("Job's log exceeded limit of "):
+            raise ValueError(f"{incomplete}: GitLab log limit reached before the build-end marker")
+        if not building and job_status == "failed":
+            # A failed checkout/preparation produced no compiler output. A later attempt invalidates
+            # that evidence; only artifact upload and cleanup can intervene before the final status.
+            section = re.fullmatch(r"section_(start|end):\d+:([\w-]+)(?:\[[^\]]*\])?", line)
+            if section:
+                starting = section[1] == "start"
+                in_setup = starting and section[2] in ("prepare_executor", "prepare_script", "get_sources")
+                if starting and section[2] not in ("upload_artifacts_on_failure", "cleanup_file_variables"):
+                    setup_exit = None
+            elif in_setup and (failure := re.fullmatch(r"Process exited with status ([1-9]\d*)", line)):
+                setup_exit = failure[1]
+            elif setup_exit and line == f"ERROR: Job failed: exit status {setup_exit}":
+                print("macos-release: job failed before the compiler log was available")
+                return None
         reused = re.fullmatch(r"this tree already passed in pipeline (\d+) \(commit [^)]+\):", line)
         if reused and not building:
             print(f"macos-release: tree already passed in pipeline {reused[1]}")
@@ -314,16 +336,16 @@ def macos_trace_log(body, job_status):
                 source = directory.parent
         elif building and line == "=== Running Tests ===":
             break
+        elif building and job_status == "failed" and re.fullmatch(
+                r"the build failed \(exit code [1-9]\d*\): .+", line):
+            # ci-build-log.sh emits this after tee has drained the compiler output.
+            break
         elif source and WARNING_RE.match(line):
             warnings.append(line)
     else:
-        if job_status == "success":
-            raise ValueError("macos-release: successful job trace is missing the build or test boundary")
+        raise ValueError(f"{incomplete}: job trace is missing the build start or build-end marker")
     if source is None:
-        if job_status == "failed":
-            print("macos-release: job failed before the compiler log was available")
-            return None
-        raise ValueError("macos-release: cannot determine the macOS build directory from the job trace")
+        raise ValueError(f"{incomplete}: cannot determine the macOS build directory from the job trace")
     # Keep only compiler diagnostics. The rest of the trace includes setup and test output.
     print("macos-release: reading compiler output from the test-macos job trace")
     return ("\n".join([f"qore-ci-build-log source-dir={source}", *warnings]) + "\n").encode()
