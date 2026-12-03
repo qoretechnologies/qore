@@ -352,8 +352,8 @@
           "message": "Create a new shipment in Shippo with origin, destination, and parcel details to receive shipping rates from multiple carriers."
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19mcm9t.display_name": {
-          "source": "From Address",
-          "message": "From Address"
+          "source": "From address",
+          "message": "From address"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19mcm9t.short_desc": {
           "source": "Sender address",
@@ -460,8 +460,8 @@
           "message": "State, province, or region code (e.g., CA for California)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19mcm9t.field.c3RyZWV0MQ.display_name": {
-          "source": "Street Address 1",
-          "message": "Street Address 1"
+          "source": "Street address 1",
+          "message": "Street address 1"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19mcm9t.field.c3RyZWV0MQ.short_desc": {
           "source": "Primary street address",
@@ -472,8 +472,8 @@
           "message": "First line of the street address"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19mcm9t.field.c3RyZWV0Mg.display_name": {
-          "source": "Street Address 2",
-          "message": "Street Address 2"
+          "source": "Street address 2",
+          "message": "Street address 2"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19mcm9t.field.c3RyZWV0Mg.short_desc": {
           "source": "Secondary street address",
@@ -484,8 +484,8 @@
           "message": "Second line of the street address (apartment, suite, etc.)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19mcm9t.field.c3RyZWV0Mw.display_name": {
-          "source": "Street Address 3",
-          "message": "Street Address 3"
+          "source": "Street address 3",
+          "message": "Street address 3"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19mcm9t.field.c3RyZWV0Mw.short_desc": {
           "source": "Additional street address",
@@ -520,8 +520,8 @@
           "message": "ZIP or postal code"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc190bw.display_name": {
-          "source": "To Address",
-          "message": "To Address"
+          "source": "To address",
+          "message": "To address"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc190bw.short_desc": {
           "source": "Recipient address",
@@ -628,8 +628,8 @@
           "message": "State, province, or region code (e.g., CA for California)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc190bw.field.c3RyZWV0MQ.display_name": {
-          "source": "Street Address 1",
-          "message": "Street Address 1"
+          "source": "Street address 1",
+          "message": "Street address 1"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc190bw.field.c3RyZWV0MQ.short_desc": {
           "source": "Primary street address",
@@ -640,8 +640,8 @@
           "message": "First line of the street address"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc190bw.field.c3RyZWV0Mg.display_name": {
-          "source": "Street Address 2",
-          "message": "Street Address 2"
+          "source": "Street address 2",
+          "message": "Street address 2"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc190bw.field.c3RyZWV0Mg.short_desc": {
           "source": "Secondary street address",
@@ -652,8 +652,8 @@
           "message": "Second line of the street address (apartment, suite, etc.)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc190bw.field.c3RyZWV0Mw.display_name": {
-          "source": "Street Address 3",
-          "message": "Street Address 3"
+          "source": "Street address 3",
+          "message": "Street address 3"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc190bw.field.c3RyZWV0Mw.short_desc": {
           "source": "Additional street address",
@@ -784,8 +784,8 @@
           "message": "Currency for the amount to be collected. Currently only USD is supported for UPS"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0NvZERhdGFUeXBlOlNoaXBwb0NvZERhdGFUeXBlI2IzOWM1NjVlNWM2NDgyZWZiMjM2MTkxZjlhYTZkNjhlOWVkNDMzMDc2YTVmMDJlYjc5YmEyMGNhNmM3ZjQ1MTg.field.cGF5bWVudF9tZXRob2Q.display_name": {
-          "source": "Payment Method",
-          "message": "Payment Method"
+          "source": "Payment method",
+          "message": "Payment method"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0NvZERhdGFUeXBlOlNoaXBwb0NvZERhdGFUeXBlI2IzOWM1NjVlNWM2NDgyZWZiMjM2MTkxZjlhYTZkNjhlOWVkNDMzMDc2YTVmMDJlYjc5YmEyMGNhNmM3ZjQ1MTg.field.cGF5bWVudF9tZXRob2Q.short_desc": {
           "source": "Payment method for COD",
@@ -1004,8 +1004,8 @@
           "message": "Width of the package (in the units specified by distance_unit)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19yZXR1cm4.display_name": {
-          "source": "Return Address",
-          "message": "Return Address"
+          "source": "Return address",
+          "message": "Return address"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19yZXR1cm4.short_desc": {
           "source": "Return address",
@@ -1112,8 +1112,8 @@
           "message": "State, province, or region code (e.g., CA for California)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19yZXR1cm4.field.c3RyZWV0MQ.display_name": {
-          "source": "Street Address 1",
-          "message": "Street Address 1"
+          "source": "Street address 1",
+          "message": "Street address 1"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19yZXR1cm4.field.c3RyZWV0MQ.short_desc": {
           "source": "Primary street address",
@@ -1124,8 +1124,8 @@
           "message": "First line of the street address"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19yZXR1cm4.field.c3RyZWV0Mg.display_name": {
-          "source": "Street Address 2",
-          "message": "Street Address 2"
+          "source": "Street address 2",
+          "message": "Street address 2"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19yZXR1cm4.field.c3RyZWV0Mg.short_desc": {
           "source": "Secondary street address",
@@ -1136,8 +1136,8 @@
           "message": "Second line of the street address (apartment, suite, etc.)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19yZXR1cm4.field.c3RyZWV0Mw.display_name": {
-          "source": "Street Address 3",
-          "message": "Street Address 3"
+          "source": "Street address 3",
+          "message": "Street address 3"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19yZXR1cm4.field.c3RyZWV0Mw.short_desc": {
           "source": "Additional street address",
@@ -1172,8 +1172,8 @@
           "message": "ZIP or postal code"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.c2hpcG1lbnRfZGF0ZQ.display_name": {
-          "source": "Shipment Date",
-          "message": "Shipment Date"
+          "source": "Shipment date",
+          "message": "Shipment date"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.c2hpcG1lbnRfZGF0ZQ.short_desc": {
           "source": "Expected shipment date",
@@ -1312,8 +1312,8 @@
           "message": "2-digit code used to override your default participation code associated with your DHL Germany account"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0JpbGxpbmdEYXRhVHlwZTpTaGlwcG9CaWxsaW5nRGF0YVR5cGUjOTMxNzZkNDMzYTM2OTBkMTYzZWU5OWU5Mzg2NTQyZWM2ZWYwODFmMDI4NmZkYzU3N2Y3ZTg0ZWE0ZTE2MmNmMQ.field.dHlwZQ.display_name": {
-          "source": "Billing Type",
-          "message": "Billing Type"
+          "source": "Billing type",
+          "message": "Billing type"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0JpbGxpbmdEYXRhVHlwZTpTaGlwcG9CaWxsaW5nRGF0YVR5cGUjOTMxNzZkNDMzYTM2OTBkMTYzZWU5OWU5Mzg2NTQyZWM2ZWYwODFmMDI4NmZkYzU3N2Y3ZTg0ZWE0ZTE2MmNmMQ.field.dHlwZQ.short_desc": {
           "source": "Party to be billed",
@@ -1368,8 +1368,8 @@
           "message": "Request carbon offsets (UPS only)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.Y29udGFpbmVyX3R5cGU.display_name": {
-          "source": "Container Type",
-          "message": "Container Type"
+          "source": "Container type",
+          "message": "Container type"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.Y29udGFpbmVyX3R5cGU.short_desc": {
           "source": "Specify container type",
@@ -1380,8 +1380,8 @@
           "message": "Specify the container type for the shipment"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.Y3VzdG9tZXJfcmVmZXJlbmNl.display_name": {
-          "source": "Customer Reference",
-          "message": "Customer Reference"
+          "source": "Customer reference",
+          "message": "Customer reference"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.Y3VzdG9tZXJfcmVmZXJlbmNl.short_desc": {
           "source": "Customer reference field",
@@ -1404,8 +1404,8 @@
           "message": "Custom prefix for the reference field (ZPL labels only). Up to 11 characters. Empty string removes the default prefix. Omit to use the default prefix"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0xhYmVsUmVmZXJlbmNlRmllbGREYXRhVHlwZTpTaGlwcG9MYWJlbFJlZmVyZW5jZUZpZWxkRGF0YVR5cGUjNzBkN2M4ZDc0MjNhYTg2YjU3Yjg3OTg4YWFiNTk0NTNlMmJkNjJhZGRhZmNiMGMyYzFkNjNmYzgwMjZiMmZhMg.field.cmVmX3NvcnQ.display_name": {
-          "source": "Sort Order",
-          "message": "Sort Order"
+          "source": "Sort order",
+          "message": "Sort order"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0xhYmVsUmVmZXJlbmNlRmllbGREYXRhVHlwZTpTaGlwcG9MYWJlbFJlZmVyZW5jZUZpZWxkRGF0YVR5cGUjNzBkN2M4ZDc0MjNhYTg2YjU3Yjg3OTg4YWFiNTk0NTNlMmJkNjJhZGRhZmNiMGMyYzFkNjNmYzgwMjZiMmZhMg.field.cmVmX3NvcnQ.short_desc": {
           "source": "UPS reference sort order",
@@ -1548,8 +1548,8 @@
           "message": "Insurance details. Specify `amount`, `content`, and `currency` for XCover insurance, or additionally set `provider` for carrier-provided insurance"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.aW52b2ljZV9udW1iZXI.display_name": {
-          "source": "Invoice Number",
-          "message": "Invoice Number"
+          "source": "Invoice number",
+          "message": "Invoice number"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.aW52b2ljZV9udW1iZXI.short_desc": {
           "source": "Invoice number field",
@@ -1560,8 +1560,8 @@
           "message": "Invoice number field on the label (FedEx and UPS only). Contains `prefix`, `value`, and `ref_sort` keys"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.aXNfcmV0dXJu.display_name": {
-          "source": "Is Return",
-          "message": "Is Return"
+          "source": "Is return",
+          "message": "Is return"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.aXNfcmV0dXJu.short_desc": {
           "source": "Return shipment flag",
@@ -1644,8 +1644,8 @@
           "message": "Return merchandise authorization number on the label (FedEx and UPS only). Contains `prefix`, `value`, and `ref_sort` keys"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.c2F0dXJkYXlfZGVsaXZlcnk.display_name": {
-          "source": "Saturday Delivery",
-          "message": "Saturday Delivery"
+          "source": "Saturday delivery",
+          "message": "Saturday delivery"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.c2F0dXJkYXlfZGVsaXZlcnk.short_desc": {
           "source": "Saturday delivery requested",
@@ -1784,8 +1784,8 @@
           "message": "The object ID of the rate to use for creating the label. Get this from a shipment's rates array."
         },
         "app.U2hpcHBv.action.Y3JlYXRlLWxhYmVsLWJ5LXJhdGU.option.bGFiZWxfZmlsZV90eXBl.display_name": {
-          "source": "Label File Type",
-          "message": "Label File Type"
+          "source": "Label file type",
+          "message": "Label file type"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLWxhYmVsLWJ5LXJhdGU.option.bGFiZWxfZmlsZV90eXBl.short_desc": {
           "source": "Label format",
@@ -1972,8 +1972,8 @@
           "message": "Create a new order in Shippo with shipping and billing addresses, and line items. Orders can be used to manage fulfillment workflows."
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.display_name": {
-          "source": "Shipping Address",
-          "message": "Shipping Address"
+          "source": "Shipping address",
+          "message": "Shipping address"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.short_desc": {
           "source": "Customer shipping address",
@@ -2080,8 +2080,8 @@
           "message": "State, province, or region code (e.g., CA for California)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.c3RyZWV0MQ.display_name": {
-          "source": "Street Address 1",
-          "message": "Street Address 1"
+          "source": "Street address 1",
+          "message": "Street address 1"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.c3RyZWV0MQ.short_desc": {
           "source": "Primary street address",
@@ -2092,8 +2092,8 @@
           "message": "First line of the street address"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.c3RyZWV0Mg.display_name": {
-          "source": "Street Address 2",
-          "message": "Street Address 2"
+          "source": "Street address 2",
+          "message": "Street address 2"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.c3RyZWV0Mg.short_desc": {
           "source": "Secondary street address",
@@ -2104,8 +2104,8 @@
           "message": "Second line of the street address (apartment, suite, etc.)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.c3RyZWV0Mw.display_name": {
-          "source": "Street Address 3",
-          "message": "Street Address 3"
+          "source": "Street address 3",
+          "message": "Street address 3"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.c3RyZWV0Mw.short_desc": {
           "source": "Additional street address",
@@ -2140,8 +2140,8 @@
           "message": "ZIP or postal code"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.display_name": {
-          "source": "From Address",
-          "message": "From Address"
+          "source": "From address",
+          "message": "From address"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.short_desc": {
           "source": "Sender address",
@@ -2248,8 +2248,8 @@
           "message": "State, province, or region code (e.g., CA for California)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.c3RyZWV0MQ.display_name": {
-          "source": "Street Address 1",
-          "message": "Street Address 1"
+          "source": "Street address 1",
+          "message": "Street address 1"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.c3RyZWV0MQ.short_desc": {
           "source": "Primary street address",
@@ -2260,8 +2260,8 @@
           "message": "First line of the street address"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.c3RyZWV0Mg.display_name": {
-          "source": "Street Address 2",
-          "message": "Street Address 2"
+          "source": "Street address 2",
+          "message": "Street address 2"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.c3RyZWV0Mg.short_desc": {
           "source": "Secondary street address",
@@ -2272,8 +2272,8 @@
           "message": "Second line of the street address (apartment, suite, etc.)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.c3RyZWV0Mw.display_name": {
-          "source": "Street Address 3",
-          "message": "Street Address 3"
+          "source": "Street address 3",
+          "message": "Street address 3"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.c3RyZWV0Mw.short_desc": {
           "source": "Additional street address",
@@ -2308,8 +2308,8 @@
           "message": "ZIP or postal code"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfbnVtYmVy.display_name": {
-          "source": "Order Number",
-          "message": "Order Number"
+          "source": "Order number",
+          "message": "Order number"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfbnVtYmVy.short_desc": {
           "source": "Your order number",
@@ -2320,8 +2320,8 @@
           "message": "Your internal order number or reference"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfc3RhdHVz.display_name": {
-          "source": "Order Status",
-          "message": "Order Status"
+          "source": "Order status",
+          "message": "Order status"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.b3JkZXJfc3RhdHVz.short_desc": {
           "source": "Order status",
@@ -2368,8 +2368,8 @@
           "message": "The date/time when the order was placed"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.display_name": {
-          "source": "Line Items",
-          "message": "Line Items"
+          "source": "Line items",
+          "message": "Line items"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.short_desc": {
           "source": "Order items",
@@ -2560,8 +2560,8 @@
           "message": "The total price of the order"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG90YWxfdGF4.display_name": {
-          "source": "Total Tax",
-          "message": "Total Tax"
+          "source": "Total tax",
+          "message": "Total tax"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG90YWxfdGF4.short_desc": {
           "source": "Tax amount",
@@ -2672,8 +2672,8 @@
           "message": "Retrieve a list of orders from Shippo with optional filtering by creation date, shop app, or order status."
         },
         "app.U2hpcHBv.action.bGlzdC1vcmRlcnM.option.b3JkZXJfc3RhdHVz.display_name": {
-          "source": "Order Status",
-          "message": "Order Status"
+          "source": "Order status",
+          "message": "Order status"
         },
         "app.U2hpcHBv.action.bGlzdC1vcmRlcnM.option.b3JkZXJfc3RhdHVz.short_desc": {
           "source": "Filter by order status",
@@ -2736,8 +2736,8 @@
           "message": "First and last name of the person at this address"
         },
         "app.U2hpcHBv.action.dmFsaWRhdGUtYWRkcmVzcw.option.c3RyZWV0MQ.display_name": {
-          "source": "Street Address 1",
-          "message": "Street Address 1"
+          "source": "Street address 1",
+          "message": "Street address 1"
         },
         "app.U2hpcHBv.action.dmFsaWRhdGUtYWRkcmVzcw.option.c3RyZWV0MQ.short_desc": {
           "source": "Primary street address",
@@ -2748,8 +2748,8 @@
           "message": "First line of the street address"
         },
         "app.U2hpcHBv.action.dmFsaWRhdGUtYWRkcmVzcw.option.c3RyZWV0Mg.display_name": {
-          "source": "Street Address 2",
-          "message": "Street Address 2"
+          "source": "Street address 2",
+          "message": "Street address 2"
         },
         "app.U2hpcHBv.action.dmFsaWRhdGUtYWRkcmVzcw.option.c3RyZWV0Mg.short_desc": {
           "source": "Secondary street address",
@@ -2760,8 +2760,8 @@
           "message": "Second line of the street address (apartment, suite, etc.)"
         },
         "app.U2hpcHBv.action.dmFsaWRhdGUtYWRkcmVzcw.option.c3RyZWV0Mw.display_name": {
-          "source": "Street Address 3",
-          "message": "Street Address 3"
+          "source": "Street address 3",
+          "message": "Street address 3"
         },
         "app.U2hpcHBv.action.dmFsaWRhdGUtYWRkcmVzcw.option.c3RyZWV0Mw.short_desc": {
           "source": "Additional street address",

@@ -41,7 +41,7 @@ public class KitUpdateSubscriberRequestDataType inherits HashDataType {
             },
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The subscriber's first name",
                 "desc": "The first name of the subscriber",
                 "preselected": True,

@@ -138,7 +138,7 @@ public class UnleashedCreateProductRequestDataType inherits HashDataType {
             },
             "UnitOfMeasure": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Unit of Measure",
+                "display_name": "Unit of measure",
                 "short_desc": "Unit of measure",
                 "desc": "The unit of measure (e.g., 'Each', 'Box', 'Kg')",
             },

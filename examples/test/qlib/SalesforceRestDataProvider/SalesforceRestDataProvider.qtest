@@ -89,6 +89,7 @@ public class SalesforceRestDataProviderTest inherits QUnit::Test {
     testSoqlFieldPaths() {
         QueryCaptureRestClientIo rest();
         SalesforceRestObjectDataProvider contact(rest, "Contact", {"queryable": True});
+        assertEq("Group by", contact.getSearchOptions().groupby.display_name);
         code<string(string)> get_query = string sub (string field) {
             map $1, contact.searchRecords(<DataProviderExpression>{
                 "exp": DP_SEARCH_OP_EQ,

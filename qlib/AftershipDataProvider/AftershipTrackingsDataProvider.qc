@@ -108,7 +108,7 @@ public const AftershipTrackingsSearchOptions = {
             "return-to-sender shipments, `False` to exclude them",
     },
     "origin": <DataProviderOptionInfo>{
-        "display_name": "Origin Country",
+        "display_name": "Origin country",
         "short_desc": "Filter by origin country",
         "type": AbstractDataProviderTypeMap."*string",
         "desc": "ISO Alpha-3 origin country code(s), comma-separated",

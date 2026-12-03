@@ -106,7 +106,7 @@ public class SmartSheetCreateGroupRequestDataType inherits DataProvider::HashDat
     public {
         const Fields = {
             "name": {
-                "display_name": "Group Name",
+                "display_name": "Group name",
                 "type": SoftStringType,
                 "short_desc": "Name for the new group",
                 "desc": "The name for the new group",

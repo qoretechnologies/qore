@@ -104,7 +104,7 @@ public class KitSubscribersDataProvider inherits KitDataProviderBase {
                 "allowed_values": (<AllowedValueInfo>{"value": "created_at"}, <AllowedValueInfo>{"value": "updated_at"}),
             },
             "sort_order": <DataProviderOptionInfo>{
-                "display_name": "Sort Order",
+                "display_name": "Sort order",
                 "short_desc": "Sort order",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "The sort order for results",

@@ -175,7 +175,7 @@ public class UnleashedProductDataType inherits HashDataType {
             },
             "UnitOfMeasure": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Unit of Measure",
+                "display_name": "Unit of measure",
                 "short_desc": "Unit of measure",
                 "desc": "The base unit of measure for this product",
             },

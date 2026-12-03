@@ -892,8 +892,8 @@
           "message": "OFF"
         },
         "app.Q29oZXJl.action.Y2hhdA.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
-          "message": "Response Format"
+          "source": "Response format",
+          "message": "Response format"
         },
         "app.Q29oZXJl.action.Y2hhdA.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
           "source": "Force structured output (e.g. JSON schema)",
@@ -980,8 +980,8 @@
           "message": "Off"
         },
         "app.Q29oZXJl.action.Y2hhdA.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
-          "message": "Max Tokens"
+          "source": "Max tokens",
+          "message": "Max tokens"
         },
         "app.Q29oZXJl.action.Y2hhdA.option.bWF4X3Rva2Vucw.short_desc": {
           "source": "Maximum tokens to emit",

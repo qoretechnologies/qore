@@ -352,8 +352,8 @@
           "message": "Create a new package tracking by providing a tracking number and optional courier code"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfbnVtYmVy.display_name": {
-          "source": "Tracking Number",
-          "message": "Tracking Number"
+          "source": "Tracking number",
+          "message": "Tracking number"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfbnVtYmVy.short_desc": {
           "source": "Carrier tracking number",
@@ -400,8 +400,8 @@
           "message": "Global order identifier"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JkZXJfbnVtYmVy.display_name": {
-          "source": "Order Number",
-          "message": "Order Number"
+          "source": "Order number",
+          "message": "Order number"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JkZXJfbnVtYmVy.short_desc": {
           "source": "Human-readable order number",
@@ -424,8 +424,8 @@
           "message": "URL to the order in the merchant's system"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.Y3VzdG9tZXJfbmFtZQ.display_name": {
-          "source": "Customer Name",
-          "message": "Customer Name"
+          "source": "Customer name",
+          "message": "Customer name"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.Y3VzdG9tZXJfbmFtZQ.short_desc": {
           "source": "Recipient name",
@@ -460,8 +460,8 @@
           "message": "User-provided text notes for this tracking"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX2NvdW50cnlfcmVnaW9u.display_name": {
-          "source": "Origin Country",
-          "message": "Origin Country"
+          "source": "Origin country",
+          "message": "Origin country"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JpZ2luX2NvdW50cnlfcmVnaW9u.short_desc": {
           "source": "Origin country code (ISO Alpha-3)",
@@ -616,8 +616,8 @@
           "message": "Tracking credential for certain carriers"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfc2hpcF9kYXRl.display_name": {
-          "source": "Ship Date",
-          "message": "Ship Date"
+          "source": "Ship date",
+          "message": "Ship date"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfc2hpcF9kYXRl.short_desc": {
           "source": "Ship date",
@@ -628,8 +628,8 @@
           "message": "Ship date for the tracking"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JkZXJfZGF0ZQ.display_name": {
-          "source": "Order Date",
-          "message": "Order Date"
+          "source": "Order date",
+          "message": "Order date"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JkZXJfZGF0ZQ.short_desc": {
           "source": "Order placement date",
@@ -688,8 +688,8 @@
           "message": "Store location ID; auto-populates origin address fields"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
-          "message": "Custom Fields"
+          "source": "Custom fields",
+          "message": "Custom fields"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
           "source": "Custom key-value data",
@@ -952,8 +952,8 @@
           "message": "Filter trackings updated before this date"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.b3JpZ2lu.display_name": {
-          "source": "Origin Country",
-          "message": "Origin Country"
+          "source": "Origin country",
+          "message": "Origin country"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXRyYWNraW5ncw.option.b3JpZ2lu.short_desc": {
           "source": "Filter by origin country",
@@ -1060,8 +1060,8 @@
           "message": "Global order identifier"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JkZXJfbnVtYmVy.display_name": {
-          "source": "Order Number",
-          "message": "Order Number"
+          "source": "Order number",
+          "message": "Order number"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JkZXJfbnVtYmVy.short_desc": {
           "source": "Human-readable order number",
@@ -1096,8 +1096,8 @@
           "message": "ISO 639-1 language code for notifications"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
-          "message": "Custom Fields"
+          "source": "Custom fields",
+          "message": "Custom fields"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
           "source": "Custom key-value data",
@@ -1168,8 +1168,8 @@
           "message": "Carrier service type description"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JkZXJfZGF0ZQ.display_name": {
-          "source": "Order Date",
-          "message": "Order Date"
+          "source": "Order date",
+          "message": "Order date"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JkZXJfZGF0ZQ.short_desc": {
           "source": "Order placement date",
@@ -1180,8 +1180,8 @@
           "message": "Date when the order was placed"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfc2hpcF9kYXRl.display_name": {
-          "source": "Ship Date",
-          "message": "Ship Date"
+          "source": "Ship date",
+          "message": "Ship date"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfc2hpcF9kYXRl.short_desc": {
           "source": "Ship date",
@@ -1240,8 +1240,8 @@
           "message": "Instructions for package pickup"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX2NvdW50cnlfcmVnaW9u.display_name": {
-          "source": "Origin Country",
-          "message": "Origin Country"
+          "source": "Origin country",
+          "message": "Origin country"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JpZ2luX2NvdW50cnlfcmVnaW9u.short_desc": {
           "source": "Origin country code (ISO Alpha-3)",
@@ -1516,8 +1516,8 @@
           "message": "Automatically detect the courier for a given tracking number"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.dHJhY2tpbmdfbnVtYmVy.display_name": {
-          "source": "Tracking Number",
-          "message": "Tracking Number"
+          "source": "Tracking number",
+          "message": "Tracking number"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.dHJhY2tpbmdfbnVtYmVy.short_desc": {
           "source": "Tracking number to identify",
@@ -1552,8 +1552,8 @@
           "message": "Tracking credential to help narrow courier detection"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.dHJhY2tpbmdfc2hpcF9kYXRl.display_name": {
-          "source": "Ship Date",
-          "message": "Ship Date"
+          "source": "Ship date",
+          "message": "Ship date"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.dHJhY2tpbmdfc2hpcF9kYXRl.short_desc": {
           "source": "Ship date",
@@ -1564,8 +1564,8 @@
           "message": "Ship date to help narrow courier detection"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.b3JpZ2luX2NvdW50cnlfcmVnaW9u.display_name": {
-          "source": "Origin Country",
-          "message": "Origin Country"
+          "source": "Origin country",
+          "message": "Origin country"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.b3JpZ2luX2NvdW50cnlfcmVnaW9u.short_desc": {
           "source": "Origin country code (ISO Alpha-3)",
@@ -1680,8 +1680,8 @@
           "message": "Expired"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.Y3VzdG9tZXJfZW1haWw.display_name": {
-          "source": "Customer Email",
-          "message": "Customer Email"
+          "source": "Customer email",
+          "message": "Customer email"
         },
         "app.QWZ0ZXJzaGlw.action.c2VhcmNoLXJldHVybnM.option.Y3VzdG9tZXJfZW1haWw.short_desc": {
           "source": "Filter by customer email",
@@ -2144,8 +2144,8 @@
           "message": "The Aftership return ID to attach the shipping label/tracking to"
         },
         "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.dHJhY2tpbmdfbnVtYmVy.display_name": {
-          "source": "Tracking Number",
-          "message": "Tracking Number"
+          "source": "Tracking number",
+          "message": "Tracking number"
         },
         "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.dHJhY2tpbmdfbnVtYmVy.short_desc": {
           "source": "Return shipment tracking number",

@@ -663,6 +663,8 @@ class AftershipDataProviderTest inherits QUnit::Test {
 
     #! the actions that only read declare it, and the catalogue reports them as read-only (qore#7454)
     readOnlyActionTests() {
+        assertEq("Tracking number", DataProviderActionCatalog::getAppActionEx("Aftership", "create-tracking")
+            .options{"tracking_number"}.display_name);
         list<string> read_only = (
             "get-tracking",
             "get-last-checkpoint",

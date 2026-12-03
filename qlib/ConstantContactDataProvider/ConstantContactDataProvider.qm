@@ -93,14 +93,14 @@ module ConstantContactDataProvider {
                     "preselected": True,
                 },
                 "first_name": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "Contact first name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "First name of the contact",
                     "preselected": True,
                 },
                 "last_name": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "Contact last name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Last name of the contact",
@@ -113,7 +113,7 @@ module ConstantContactDataProvider {
                     "desc": "Job title of the contact",
                 },
                 "company_name": <ActionOptionInfo>{
-                    "display_name": "Company Name",
+                    "display_name": "Company name",
                     "short_desc": "Contact company name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Company name of the contact",
@@ -220,13 +220,13 @@ module ConstantContactDataProvider {
                     "preselected": True,
                 },
                 "first_name": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "Contact first name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                 },
                 "last_name": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "Contact last name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
@@ -237,7 +237,7 @@ module ConstantContactDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "company_name": <ActionOptionInfo>{
-                    "display_name": "Company Name",
+                    "display_name": "Company name",
                     "short_desc": "Contact company name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -987,7 +987,7 @@ module ConstantContactDataProvider {
                     "preselected": True,
                 },
                 "sort_by": <ActionOptionInfo>{
-                    "display_name": "Sort By",
+                    "display_name": "Sort by",
                     "short_desc": "Field to sort by",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The field to sort results by",
@@ -1436,13 +1436,13 @@ module ConstantContactDataProvider {
                     "preselected": True,
                 },
                 "first_name": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "Account owner first name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                 },
                 "last_name": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "Account owner last name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
@@ -1458,19 +1458,19 @@ module ConstantContactDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "country_code": <ActionOptionInfo>{
-                    "display_name": "Country Code",
+                    "display_name": "Country code",
                     "short_desc": "Two-letter country code",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The two-letter ISO country code",
                 },
                 "state_code": <ActionOptionInfo>{
-                    "display_name": "State Code",
+                    "display_name": "State code",
                     "short_desc": "State or province code",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The state or province code",
                 },
                 "time_zone_id": <ActionOptionInfo>{
-                    "display_name": "Time Zone",
+                    "display_name": "Time zone",
                     "short_desc": "Account time zone ID",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The time zone ID (e.g., `US/Eastern`)",
@@ -1495,7 +1495,7 @@ module ConstantContactDataProvider {
             "action_val": EVENT_NEW_CONTACT,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1518,7 +1518,7 @@ module ConstantContactDataProvider {
             "action_val": EVENT_NEW_EMAIL_CAMPAIGN,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1541,7 +1541,7 @@ module ConstantContactDataProvider {
             "action_val": EVENT_NEW_CONTACT_LIST,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",

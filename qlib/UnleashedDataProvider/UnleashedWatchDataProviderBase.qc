@@ -28,7 +28,7 @@ public namespace UnleashedDataProvider {
 #! Watch constructor options for Unleashed polling triggers
 public const WatchConstructorOptions = UnleashedDataProviderBase::BaseConstructorOptions + {
     "poll_interval": <DataProviderOptionInfo>{
-        "display_name": "Poll Interval",
+        "display_name": "Poll interval",
         "short_desc": "Polling interval in seconds",
         "type": AbstractDataProviderType::get(SoftIntOrNothingType),
         "desc": "The polling interval in seconds (minimum " + MinPollInterval + ", default " + DefaultPollInterval + ")",

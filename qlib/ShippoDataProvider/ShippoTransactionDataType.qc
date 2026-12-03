@@ -81,7 +81,7 @@ public class ShippoTransactionDataType inherits HashDataType {
             },
             "tracking_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "Shipment tracking number",
                 "desc": "The tracking number assigned by the carrier",
             },
@@ -117,7 +117,7 @@ public class ShippoTransactionDataType inherits HashDataType {
             },
             "label_file_type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Label File Type",
+                "display_name": "Label file type",
                 "short_desc": "Label format",
                 "desc": "The file format of the shipping label",
                 "allowed_values": (

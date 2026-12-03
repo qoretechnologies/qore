@@ -43,14 +43,14 @@ public class ConstantContactContactDataType inherits HashDataType {
             },
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The contact's first name",
                 "desc": "The first name of the contact",
                 "example_value": "John",
             },
             "last_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The contact's last name",
                 "desc": "The last name of the contact",
                 "example_value": "Doe",
@@ -63,7 +63,7 @@ public class ConstantContactContactDataType inherits HashDataType {
             },
             "company_name": {
                 "type": StringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "The contact's company name",
                 "desc": "The company name associated with the contact",
             },
@@ -198,14 +198,14 @@ public class ConstantContactCreateContactRequestDataType inherits HashDataType {
             },
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The contact's first name",
                 "desc": "The first name of the contact",
                 "example_value": "John",
             },
             "last_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The contact's last name",
                 "desc": "The last name of the contact",
                 "example_value": "Doe",
@@ -218,7 +218,7 @@ public class ConstantContactCreateContactRequestDataType inherits HashDataType {
             },
             "company_name": {
                 "type": StringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "The contact's company name",
                 "desc": "The company name associated with the contact",
             },

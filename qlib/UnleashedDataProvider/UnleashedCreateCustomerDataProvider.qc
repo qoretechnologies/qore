@@ -119,7 +119,7 @@ public class UnleashedCustomerCurrencyDataType inherits HashDataType {
         const Fields = {
             "CurrencyCode": {
                 "type": SoftStringType,
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Currency code",
                 "desc": "ISO currency code (e.g., NZD, USD, GBP)",
                 "required": True,
@@ -169,7 +169,7 @@ public class UnleashedCustomerAddressDataType inherits HashDataType {
             },
             "PostalCode": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "Postal/ZIP code",
                 "desc": "Postal or ZIP code",
             },
@@ -200,7 +200,7 @@ public class UnleashedCreateCustomerRequestDataType inherits HashDataType {
             },
             "CustomerName": {
                 "type": SoftStringType,
-                "display_name": "Customer Name",
+                "display_name": "Customer name",
                 "short_desc": "Customer name",
                 "desc": "The customer's display name (required)",
                 "required": True,
@@ -243,7 +243,7 @@ public class UnleashedCreateCustomerRequestDataType inherits HashDataType {
             },
             "DiscountRate": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Discount Rate",
+                "display_name": "Discount rate",
                 "short_desc": "Default discount rate",
                 "desc": "The customer's default discount rate",
             },

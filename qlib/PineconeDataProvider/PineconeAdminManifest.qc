@@ -932,7 +932,7 @@ public class PineconeAdminManifest {
                         "fields": {
                             "resource_type": <RestSchemaFieldOverlayInfo>{
                                 "display_name": "Resource Type",
-                                "short_desc": "Resource Type",
+                                "short_desc": "Resource type",
                                 "desc": "The kind of resource scope a role binding applies to.\nPossible values: `organization`, `project`.",
                                 "allowed_values": (<AllowedValueInfo>{
                                         "value": "organization",
@@ -1178,7 +1178,7 @@ public class PineconeAdminManifest {
                         "fields": {
                             "resource_type": <RestSchemaFieldOverlayInfo>{
                                 "display_name": "Resource Type",
-                                "short_desc": "Resource Type",
+                                "short_desc": "Resource type",
                                 "desc": "The kind of resource scope a role binding applies to.\nPossible values: `organization`, `project`.",
                                 "allowed_values": (<AllowedValueInfo>{
                                         "value": "organization",
@@ -1425,7 +1425,7 @@ public class PineconeAdminManifest {
                     },
                     "resource_type": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Resource Type",
-                        "short_desc": "Resource Type",
+                        "short_desc": "Resource type",
                         "desc": "Filter by resource type. Required when `resource_id` is set.",
                         "allowed_values": (<AllowedValueInfo>{
                                 "value": "organization",
@@ -1618,7 +1618,7 @@ public class PineconeAdminManifest {
                     },
                     "resource_type": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Resource Type",
-                        "short_desc": "Resource Type",
+                        "short_desc": "Resource type",
                         "desc": "The kind of resource scope a role binding applies to.\nPossible values: `organization`, `project`.",
                         "allowed_values": (<AllowedValueInfo>{
                                 "value": "organization",

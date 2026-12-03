@@ -77,7 +77,7 @@ public class UnleashedCreditNoteDataType inherits HashDataType {
             },
             "ExchangeRate": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Exchange Rate",
+                "display_name": "Exchange rate",
                 "short_desc": "Currency exchange rate",
                 "desc": "The exchange rate for this credit note",
             },
@@ -89,7 +89,7 @@ public class UnleashedCreditNoteDataType inherits HashDataType {
             },
             "TaxTotal": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Tax Total",
+                "display_name": "Tax total",
                 "short_desc": "Total tax",
                 "desc": "The total tax amount",
             },
@@ -119,7 +119,7 @@ public class UnleashedCreditNoteDataType inherits HashDataType {
             },
             "CreatedBy": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Created By",
+                "display_name": "Created by",
                 "short_desc": "Creator username",
                 "desc": "Username of the person who created this credit note",
             },

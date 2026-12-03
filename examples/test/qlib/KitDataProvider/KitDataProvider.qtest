@@ -232,6 +232,8 @@ public class KitDataProviderTest inherits QUnit::Test {
     }
 
     metadataTests() {
+        assertEq("Sort order", DataProviderActionCatalog::getAppActionEx("Kit", "list-subscribers")
+            .options{"sort_order"}.display_name);
         *hash<auto> app = DataProviderActionCatalog::getApp("Kit");
         assertEq(True, app.val(), "Kit app registered in action catalog");
         assertEq("Kit", app.display_name);

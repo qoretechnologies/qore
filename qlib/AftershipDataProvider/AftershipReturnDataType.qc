@@ -113,13 +113,13 @@ public class AftershipReturnDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "customer_email": {
-                "display_name": "Customer Email",
+                "display_name": "Customer email",
                 "short_desc": "Customer email address",
                 "desc": "Email address of the customer who filed the return",
                 "type": AbstractDataProviderTypeMap."*email",
             },
             "customer_name": {
-                "display_name": "Customer Name",
+                "display_name": "Customer name",
                 "short_desc": "Customer name",
                 "desc": "Name of the customer who filed the return",
                 "type": AbstractDataProviderTypeMap."*string",

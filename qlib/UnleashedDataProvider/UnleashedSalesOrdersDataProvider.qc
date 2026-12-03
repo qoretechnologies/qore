@@ -59,13 +59,13 @@ public class UnleashedSalesOrdersDataProvider inherits UnleashedDataProviderBase
                 "desc": "Filter sales orders by customer GUID",
             },
             "orderNumber": <DataProviderOptionInfo>{
-                "display_name": "Order Number",
+                "display_name": "Order number",
                 "short_desc": "Filter by order number",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter by specific order number",
             },
             "orderStatus": <DataProviderOptionInfo>{
-                "display_name": "Order Status",
+                "display_name": "Order status",
                 "short_desc": "Filter by order status",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter by order status",
@@ -80,13 +80,13 @@ public class UnleashedSalesOrdersDataProvider inherits UnleashedDataProviderBase
                 ),
             },
             "startDate": <DataProviderOptionInfo>{
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "Filter by start date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return orders from this date (YYYY-MM-DD)",
             },
             "endDate": <DataProviderOptionInfo>{
-                "display_name": "End Date",
+                "display_name": "End date",
                 "short_desc": "Filter by end date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return orders until this date (YYYY-MM-DD)",
@@ -104,7 +104,7 @@ public class UnleashedSalesOrdersDataProvider inherits UnleashedDataProviderBase
                 "desc": "Filter by warehouse code",
             },
             "pageSize": <DataProviderOptionInfo>{
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Number of results per page (max 200, default 200)",

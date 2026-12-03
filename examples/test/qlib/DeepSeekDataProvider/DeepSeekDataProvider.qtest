@@ -284,6 +284,7 @@ public class DeepSeekDataProviderTest inherits QUnit::Test {
     private requestSchemaTest() {
         DeepSeekDataProvider::DeepSeekChatCompletionRequestDataType t();
         hash<auto> fields = t.getFields();
+        assertEq("Max tokens", fields.max_tokens.getShortDescription());
         assertTrue(exists fields.messages);
         assertTrue(exists fields.model);
         assertTrue(exists fields.temperature);

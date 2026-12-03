@@ -41,7 +41,7 @@ public const AftershipReturnsSearchOptions = {
         ),
     },
     "customer_email": <DataProviderOptionInfo>{
-        "display_name": "Customer Email",
+        "display_name": "Customer email",
         "short_desc": "Filter by customer email",
         "type": AbstractDataProviderTypeMap."*string",
         "desc": "Filter returns by customer email address",
