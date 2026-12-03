@@ -8,7 +8,7 @@
           "message": "Spojenie s REST API [DeepSeek](https://platform.deepseek.com).\n\nVyžaduje API kľúč pre overenie typu Bearer. Získajte svoj API kľúč z [Platformy DeepSeek](https://platform.deepseek.com/api_keys)."
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "DeepSeek REST Connection",
+          "source": "DeepSeek REST connection",
           "message": "Spojenie DeepSeek REST"
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.allowed_values.c3RyaW5nOmRlZXBzZWVrLWZsYXNo.display_name": {

@@ -8,7 +8,7 @@
           "message": "Spojení s REST API Customer.io pro automatizaci marketingu, komunikaci a zapojení zákazníků.\n\nCustomer.io vám pomáhá odesílat cílené e-maily, push notifikace, zprávy přes SMS a další na základě chování a atributů zákazníků.\n\n**API:**\n- API aplikace (Bearer token): Čtení dat, spouštění rozesílání a transakčních zpráv\n- API sledování (základní ověření): Vytváření/a aktualizace zákazníků, sledování událostí\n\n**Omezení rychlosti:**\n- API aplikace: 10 požadavků/sekundu (standardní)\n- API sledování: 100 požadavků/sekundu"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Customer.io REST Connection",
+          "source": "Customer.io REST connection",
           "message": "REST připojení Customer.io"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

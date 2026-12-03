@@ -284,7 +284,7 @@ public class FreshBooksRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("FreshBooksRestClient",
             "FreshBooksRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "FreshBooks REST Connection",
+            "display_name": "FreshBooks REST connection",
             "short_desc": "A connection to the FreshBooks REST API",
             "desc": "A connection to the FreshBooks REST API for accounting, invoicing, and time tracking",
             "cls": Class::forName("FreshBooksRestConnection"),

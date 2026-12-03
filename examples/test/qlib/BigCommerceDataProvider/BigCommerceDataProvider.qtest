@@ -578,6 +578,7 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify the scheme is registered
         hash<auto> scheme = ConnectionSchemeCache::getScheme("bigcommerceres");
+        assertEq("BigCommerce REST connection", scheme.display_name);
         assertTrue(scheme.schemes.bigcommerceres);
         assertTrue(scheme.auto_url);
 

@@ -603,6 +603,7 @@ public class ConstantContactDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify the scheme is registered
         hash<auto> scheme = ConnectionSchemeCache::getScheme("constantcontactres");
+        assertEq("Constant Contact REST connection", scheme.display_name);
         assertTrue(scheme.schemes.constantcontactres);
         assertTrue(scheme.auto_url);
 

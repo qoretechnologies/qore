@@ -8,7 +8,7 @@
           "message": "Spojenie s REST API FreshBooks pre účtovníctvo, faktúry a sledovanie času"
         },
         "connection.RnJlc2hCb29rc1Jlc3RDbGllbnQ.scheme.RnJlc2hCb29rc1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "FreshBooks REST Connection",
+          "source": "FreshBooks REST connection",
           "message": "Spojenie FreshBooks REST"
         },
         "connection.RnJlc2hCb29rc1Jlc3RDbGllbnQ.scheme.RnJlc2hCb29rc1Jlc3RDb25uZWN0aW9u.option.YWNjb3VudF9pZA.desc": {

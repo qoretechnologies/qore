@@ -8,7 +8,7 @@
           "message": "Una conexión a la API REST de Constant Contact para correo electrónico, contactos, listas, campañas y segmentos"
         },
         "connection.Q29uc3RhbnRDb250YWN0UmVzdENsaWVudA.scheme.Q29uc3RhbnRDb250YWN0UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Constant Contact REST Connection",
+          "source": "Constant Contact REST connection",
           "message": "Conexión REST de Constant Contact"
         },
         "connection.Q29uc3RhbnRDb250YWN0UmVzdENsaWVudA.scheme.Q29uc3RhbnRDb250YWN0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

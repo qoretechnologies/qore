@@ -8,7 +8,7 @@
           "message": "З’єднання з REST API [DeepSeek](https://platform.deepseek.com).\n\nВимагає ключа API для автентифікації типу Bearer. Отримайте свій ключ API на [платформі DeepSeek](https://platform.deepseek.com/api_keys)."
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "DeepSeek REST Connection",
+          "source": "DeepSeek REST connection",
           "message": "З’єднання REST DeepSeek"
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.allowed_values.c3RyaW5nOmRlZXBzZWVrLWZsYXNo.display_name": {

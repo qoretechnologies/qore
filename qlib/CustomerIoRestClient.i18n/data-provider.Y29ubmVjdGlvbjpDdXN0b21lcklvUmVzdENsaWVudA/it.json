@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Customer.io per l'automazione del marketing, messaggistica e coinvolgimento dei clienti.\n\nCustomer.io ti aiuta a inviare email mirate, notifiche push, messaggi SMS e altro ancora in base al comportamento e agli attributi dei clienti.\n\n**API:**\n- App API (token Bearer): Leggi dati, attiva trasmissioni e messaggi transazionali\n- Track API (autenticazione Basic): Crea/aggiorna clienti, traccia eventi\n\n**Limiti di velocità:**\n- App API: 10 richieste al secondo (standard)\n- Track API: 100 richieste al secondo"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Customer.io REST Connection",
+          "source": "Customer.io REST connection",
           "message": "Connessione REST di Customer.io"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

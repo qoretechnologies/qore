@@ -468,6 +468,7 @@ public class ConvertApiDataProviderTest inherits QUnit::Test {
     #! Connection tests - verify connection scheme registration
     connectionTests() {
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("convertapi");
+        assertEq("ConvertAPI REST connection", scheme.display_name);
         assertTrue(scheme.options.hasKey("apikey"));
         assertTrue(scheme.options.apikey.sensitive ?? False);
         assertEq("apikey", scheme.required_options);

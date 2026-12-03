@@ -755,7 +755,7 @@ public class CustomerIoDataProviderTest inherits QUnit::Test {
         checkJson();
 
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("customerio");
-        assertEq("Customer.io REST Connection", scheme.display_name);
+        assertEq("Customer.io REST connection", scheme.display_name);
         assertTrue(scheme.auto_url);
         assertEq("app_api_key,site_id,tracking_api_key", scheme.required_options);
 
