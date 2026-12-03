@@ -1,0 +1,164 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class IRDeclaredLocalScalarReplacementTest
+
+#! The scalar replacement of a hash or list in a local that is declared without a value and assigned later (qore#8348)
+/** A statement that only declares a local variable is lowered to a load of the variable whose value nothing uses (it
+    is where the variable is instantiated in the tiers that need it: top-level code, handlers).  The fixed-aggregate
+    scalar replacement, and the analysis of string locals with one store that selects the key of a hash read, ignore
+    such a load, which reads no value, and remove it with the local's other accesses: a hash or list assigned later
+    is removed as when the local is declared with its value.  A load whose value is used (a read before the
+    assignment, on a path without it, or in the next iteration of a loop) still keeps the aggregate, as does a read
+    after a try statement whose exception can skip the assignment, whose block still dominates the read in the
+    graph without exception edges (indexTry, keyTry, listTry, hashTry).  The scenario
+    must print in every tier and as a compiled executable what the AST tier prints, also for the top-level and
+    handler locals that only their declaration references in the code that instantiates them; the optimizer's
+    statistics and the LLVM IR of the compiled functions show which aggregates are removed.
+*/
+class IRDeclaredLocalScalarReplacementTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string libqore_dir;
+        string fixture;
+        #! the AST output that every other tier must reproduce
+        *string ast_output;
+
+        #! the output of the scenario
+        const Expected = "rootLoop=3552328\n"
+            "rootStraight=6,8\n"
+            "blockAssigned=3552328\n"
+            "rootList=3552328\n"
+            "readUnassigned=-1,7\n"
+            "readBeforeAssigned=unset:8\n"
+            "reentered=unset,1,unset,2,unset,3\n"
+            "constructed=5\n"
+            "topLevel=5\n"
+            "handlerLocal=[0, 10, 20],[0, 10, 20];H\n"
+            "indexTry=5,6\n"
+            "keyTry=null,6\n"
+            "listTry=-1,6\n"
+            "hashTry=-1,6\n"
+            "afterTry=7,8\n";
+
+        #! the functions whose hash is replaced
+        const ReplacedHashes = ("rootLoop", "rootStraight", "blockAssigned", "afterTry");
+        #! the functions whose list is replaced
+        const ReplacedLists = ("rootList",);
+        #! the functions whose hash must stay: it is read without a value
+        const Kept = ("readUnassigned", "readBeforeAssigned", "reentered", "hashTry");
+        #! the functions whose list must stay: an exception can skip its assignment
+        const KeptLists = ("listTry",);
+    }
+
+    constructor() : QUnit::Test("IRDeclaredLocalScalarReplacementTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = TestInterpreter::qcc_compiler() ?? "";
+        fixture = get_script_dir() + "/IRDeclaredLocalScalarReplacementScenario.qr";
+
+        addTestCase("ast", \testAst());
+        foreach string tier in (("ir", "jit", "tiered")) {
+            # a local of the loop body, so that each closure binds its own
+            string mode = tier;
+            addTestCase(mode, sub () {
+                assertEq(astOutput(), run(mode), sprintf("exec-mode=%s output matches AST", mode));
+            });
+        }
+        addTestCase("scalar replacement", \testScalarReplacement());
+        addTestCase("aot", \testAot());
+
+        set_return_value(main());
+    }
+
+    testAst() {
+        assertEq(Expected, astOutput());
+    }
+
+    testScalarReplacement() {
+        string stats = run("ir", "QORE_IR_OPT_STATS=1 ");
+        foreach string name in (ReplacedHashes) {
+            assertRegex("IR-OPT: " + name + ":.* scalar-hashes=1 ", stats, name + " hash replaced");
+        }
+        foreach string name in (ReplacedLists) {
+            assertRegex("IR-OPT: " + name + ":.* scalar-lists=1 ", stats, name + " list replaced");
+        }
+        foreach string name in (Kept) {
+            assertRegex("IR-OPT: " + name + ":.* scalar-hashes=0 ", stats, name + " hash kept");
+        }
+        foreach string name in (KeptLists) {
+            assertRegex("IR-OPT: " + name + ":.* scalar-lists=0 ", stats, name + " list kept");
+        }
+    }
+
+    testAot() {
+        if (!qcc_bin) {
+            testSkip("qcc not available");
+        }
+        TmpDir tmp("qore-ir-declared-local-");
+        foreach int level in ((0, 3)) {
+            string exe = sprintf("%s/scenario-O%d", tmp.path, level);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("QORE_DUMP_LLVM_IR=1 "
+                "LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -O%d --strip-source -o %s %s", shellQuote(libqore_dir),
+                shellQuote(libqore_dir), shellQuote(qcc_bin), level, shellQuote(exe), shellQuote(fixture)));
+            string label = sprintf("AOT -O%d", level);
+            assertTrue(is_file(exe), sprintf("%s compile produced an executable: %s", label, r.out.substr(-2000)));
+            if (level == 3) {
+                foreach string name in (ReplacedHashes) {
+                    assertFalse(calls(r.out, name, "qore_rt_make_hash"), sprintf("%s: %s builds no hash", label,
+                        name));
+                }
+                foreach string name in (ReplacedLists) {
+                    assertFalse(calls(r.out, name, "qore_rt_make_list"), sprintf("%s: %s builds no list", label,
+                        name));
+                }
+                foreach string name in (Kept) {
+                    assertTrue(calls(r.out, name, "qore_rt_make_hash"), sprintf("%s: %s builds its hash", label,
+                        name));
+                }
+            }
+            r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s",
+                shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(exe)));
+            assertEq(astOutput(), r.stdout, label + " output matches AST");
+            assertEq(0, r.rc, label + " exit code");
+        }
+    }
+
+    #! returns True if the LLVM definition of the function calls a runtime function whose name matches the pattern
+    private bool calls(string ir, string name, string function) {
+        *list<*string> body = regex_extract(ir, "(?s)define [^\n]*@" + name + "_[^\n]*\n(.*?)\n\\}");
+        assertTrue(exists body[0], name + " has an LLVM definition");
+        return regex(body[0] ?? "", "(?:call|invoke) [^\n]*@" + function);
+    }
+
+    private string run(string mode, string env = "") {
+        # ExecModeHarness compiles synchronously, so tiered execution reaches native code deterministically
+        return ExecModeHarness::run(sprintf("%sLD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -b --enable-debug "
+            "--exec-mode=%s %s", env, shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(qore_bin), mode,
+            shellQuote(fixture)));
+    }
+
+    private string astOutput() {
+        if (!exists ast_output) {
+            ast_output = run("ast");
+        }
+        return ast_output;
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

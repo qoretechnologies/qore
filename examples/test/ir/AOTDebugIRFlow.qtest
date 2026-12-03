@@ -53,6 +53,9 @@ class AOTDebugIRFlowTest inherits QUnit::Test {
             ("facts_typed", "return", "facts_typed_first", 3),
             # an immediately called closure, whose return facts the native code of a caller can rely on
             ("facts_closure", "return", "facts_closure_first", 3),
+            # a local declared without a value whose assignment a break skips (qore#8348)
+            ("declared", "break", "declared_store", 1),
+            ("declared", "continue", "declared_store", 1),
         );
 
         #! the environment that has the AOT compiler outline the loop body of outlined() (see
