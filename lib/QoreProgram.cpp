@@ -3861,40 +3861,63 @@ void qore_program_private::addStatement(AbstractStatement* s, const QoreNativePa
 
 void qore_program_private::runtimeImportSystemClassesIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
     assert(&spgm != pgm->priv);
-    if (!(pwo.parse_options & PO_NO_INHERIT_SYSTEM_CLASSES)) {
+    // whether the Program has the system API is a matter of the Program's own options, not of the scoped options of
+    // a parse in progress in this thread, which a file with %push-parse-options can change (qore#8080)
+    if (!(pwo.parse_options.loadShared() & PO_NO_INHERIT_SYSTEM_CLASSES)) {
         xsink->raiseException("IMPORT-SYSTEM-CLASSES-ERROR", "cannot import system classes in a Program container "
             "where system classes have already been imported");
         return;
     }
-    pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_CLASSES;
+    {
+        // a change of the Program's own options, also when the thread parses code of the Program with scoped options:
+        // the frame's code sees it, as a change of Program::setParseOptions() (qore#8080)
+        SharedParseOptionsWrite spw;
+        pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_CLASSES;
+    }
     qore_root_ns_private::runtimeImportSystemClasses(*RootNS, *spgm.RootNS, xsink);
 }
 
 void qore_program_private::runtimeImportSystemHashDeclsIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
     assert(&spgm != pgm->priv);
-    if (!(pwo.parse_options & PO_NO_INHERIT_SYSTEM_HASHDECLS)) {
+    // whether the Program has the system API is a matter of the Program's own options, not of the scoped options of
+    // a parse in progress in this thread, which a file with %push-parse-options can change (qore#8080)
+    if (!(pwo.parse_options.loadShared() & PO_NO_INHERIT_SYSTEM_HASHDECLS)) {
         xsink->raiseException("IMPORT-SYSTEM-CLASSES-ERROR", "cannot import system classes in a Program container "
             "where system classes have already been imported");
         return;
     }
-    pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_HASHDECLS;
+    {
+        // a change of the Program's own options, also when the thread parses code of the Program with scoped options:
+        // the frame's code sees it, as a change of Program::setParseOptions() (qore#8080)
+        SharedParseOptionsWrite spw;
+        pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_HASHDECLS;
+    }
     qore_root_ns_private::runtimeImportSystemHashDecls(*RootNS, *spgm.RootNS, xsink);
 }
 
 void qore_program_private::runtimeImportSystemConstantsIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
     assert(&spgm != pgm->priv);
-    if (!(pwo.parse_options & PO_NO_INHERIT_SYSTEM_CONSTANTS)) {
+    // whether the Program has the system API is a matter of the Program's own options, not of the scoped options of
+    // a parse in progress in this thread, which a file with %push-parse-options can change (qore#8080)
+    if (!(pwo.parse_options.loadShared() & PO_NO_INHERIT_SYSTEM_CONSTANTS)) {
         xsink->raiseException("IMPORT-SYSTEM-CONSTANTS-ERROR", "cannot import system constants in a Program "
             "container where system constants have already been imported");
         return;
     }
-    pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_CONSTANTS;
+    {
+        // a change of the Program's own options, also when the thread parses code of the Program with scoped options:
+        // the frame's code sees it, as a change of Program::setParseOptions() (qore#8080)
+        SharedParseOptionsWrite spw;
+        pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_CONSTANTS;
+    }
     qore_root_ns_private::runtimeImportSystemConstants(*RootNS, *spgm.RootNS, xsink);
 }
 
 void qore_program_private::runtimeImportSystemFunctionsIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
     assert(&spgm != pgm->priv);
-    if (!(pwo.parse_options & PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS)) {
+    // whether the Program has the system API is a matter of the Program's own options, not of the scoped options of
+    // a parse in progress in this thread, which a file with %push-parse-options can change (qore#8080)
+    if (!(pwo.parse_options.loadShared() & PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS)) {
         xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "cannot import system functions in a Program container "
             "where system functions have already been imported");
         return;
@@ -3903,7 +3926,12 @@ void qore_program_private::runtimeImportSystemFunctionsIntern(const qore_program
         xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "parse options have been locked on this program object");
         return;
     }
-    pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS;
+    {
+        // a change of the Program's own options, also when the thread parses code of the Program with scoped options:
+        // the frame's code sees it, as a change of Program::setParseOptions() (qore#8080)
+        SharedParseOptionsWrite spw;
+        pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS;
+    }
     qore_root_ns_private::runtimeImportSystemFunctions(*RootNS, *spgm.RootNS, xsink);
 }
 
