@@ -145,11 +145,12 @@ class ComparedMemberReadsTest inherits QUnit::Test {
         # a reference to a local of a frame that has ended
         assertLine(out, "ref kept: [True, False, False, True]");
         # unqualified self calls on objects of classes that inherit the method's class privately (private) or
-        # private:internal: a private:internal method is found from the code of its class, also beside a
-        # method of the same name of a subclass
+        # private:internal: a private:internal method is found from the code of its class, also through a
+        # private:internal parent class and beside a method of the same name of a subclass
         foreach hash<auto> k in (({"kind": "private", "cls": "CmPrivate", "v": 1},
             {"kind": "private child", "cls": "CmPrivateChild", "v": 2},
-            {"kind": "internal", "cls": "CmInternal", "v": 3})) {
+            {"kind": "internal", "cls": "CmInternal", "v": 3},
+            {"kind": "internal child", "cls": "CmInternalChild", "v": 4})) {
             string kind = k.kind;
             assertLine(out, sprintf("%s pin: \"CmAccess::pin %d\"", kind, k.v));
             assertLine(out, sprintf("%s pfin: \"CmAccess::pfin %d\"", kind, k.v));
@@ -160,6 +161,9 @@ class ComparedMemberReadsTest inherits QUnit::Test {
                 assertLine(out, sprintf("%s %s deleted: OBJECT-ALREADY-DELETED: cannot call %s::%s() on an object "
                     "that has already been deleted", kind, m, k.cls, m));
             }
+            # negative: the arguments delete the object: the error names the class of the private:internal method
+            assertLine(out, sprintf("%s pin args: OBJECT-ALREADY-DELETED: cannot call CmAccess::pin() on an object "
+                "that has already been deleted", kind));
             if (kind =~ /^private/) {
                 assertLine(out, sprintf("%s fin: \"CmAccess::fin %d\"", kind, k.v));
                 assertLine(out, sprintf("%s prv: \"CmAccess::prv %d\"", kind, k.v));
