@@ -103,6 +103,7 @@ DLLEXPORT extern QoreCounter tp_thread_counter;
 #include <qore/SQLStatement.h>
 #include <qore/QoreClass.h>
 #include <qore/QoreReflection.h>
+#include <qore/QorePendingClass.h>
 #include <qore/ScopeGuard.h>
 #include <qore/SystemEnvironment.h>
 #include <qore/QoreForkHandler.h>

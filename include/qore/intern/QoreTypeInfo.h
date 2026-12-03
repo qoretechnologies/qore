@@ -1538,6 +1538,10 @@ public:
     */
     DLLLOCAL QoreHashNode* makeRuntimeDiagnostic(const QoreValue& n, const char* container) const;
 
+    //! Appends <tt>; class '<path>' is not available yet</tt> to the description of the type error of the object
+    //! \a n if this type names an unbound pending class (qore#7703; see QorePendingClass.h)
+    DLLLOCAL void appendPendingClassNote(QoreString& desc, const QoreValue& n) const;
+
     //! Returns true if this type can be the value type of a complex hash or list
     /** Used to decide whether a rejected container element assignment is worth explaining in
         terms of the container's value type.  Only hard scalar types are considered, because
@@ -1965,8 +1969,24 @@ public:
         pname.append(">");
     }
 
+    //! Returns the placeholder class of the Program-scoped pending class whose type this is, or nullptr (qore#7703)
+    /** Its class specs name the class that the pending class is bound to once it is bound, but the type is the
+        placeholder's: the declaration lifetime system takes the placeholder as the declaration that the type belongs
+        to (type_owner_of_decl_type(), qore_user_decl_type_owner()); not read by the type checks
+    */
+    DLLLOCAL const QoreClass* getPendingPlaceholder() const {
+        return pending_placeholder;
+    }
+
+    //! Sets the placeholder class of a Program-scoped pending class, before the type is shared (qore#7703)
+    DLLLOCAL void setPendingPlaceholder(const QoreClass* qc) const {
+        pending_placeholder = qc;
+    }
+
 protected:
     std::string pname;
+    //! see getPendingPlaceholder()
+    mutable const QoreClass* pending_placeholder = nullptr;
 
     DLLLOCAL QoreClassTypeInfo(const q_accept_vec_t&& a_vec, const q_return_vec_t&& r_vec, const QoreString& tname)
         : QoreTypeInfo(std::move(a_vec), std::move(r_vec), tname) {

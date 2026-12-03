@@ -670,9 +670,12 @@ const QoreTypeInfo* QoreTombstoneBuilder::tombType(const QoreTypeInfo* ti, int d
         failed = true;
         return nullptr;
     };
-    if (dynamic_cast<const QoreClassTypeInfo*>(ti)) {
+    if (const QoreClassTypeInfo* cti = dynamic_cast<const QoreClassTypeInfo*>(ti)) {
         const QoreClass* qc = ti->getAcceptSpecs()[0].spec.getClass();
-        if (!qc || qore_class_private::get(*qc)->type_owner.isTypeOwnerSystem()) {
+        // the type of a Program-scoped pending class belongs to its placeholder, not to the class that its specs name:
+        // it is replaced by the type of that class's tombstone (the class itself if it is a builtin one), or by the
+        // tombstone of the placeholder if it is not bound (qore#7703)
+        if (!qc || (!cti->getPendingPlaceholder() && qore_class_private::get(*qc)->type_owner.isTypeOwnerSystem())) {
             return ti;
         }
         QoreClass* t = tombClass(qc, depth);

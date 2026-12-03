@@ -132,6 +132,10 @@ enum QoreForkLockRank : int {
     //! holders take no other registered lock (qore#7812: at the leaf rank, a fork() took them before the complex
     //! types lock while a thread that held that lock waited for one of them)
     QFLR_CLASS_DATA = 1010,
+    //! the registry of the pending classes (qore#7703): taken with the complex types lock held, when a union or a
+    //! wildcard type made from the types of a pending class registers its copies of their specs
+    //! (qore_pending_class_track_copied_specs()); its holders take no other registered lock
+    QFLR_PENDING_CLASSES = 1015,
     //! the registry of the generic caches by the types their keys name: taken with the complex types lock held, its
     //! holders take only the locks of the caches themselves (not registered)
     QFLR_GENERIC_CACHE_REGISTRY = 1020,

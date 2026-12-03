@@ -128,6 +128,7 @@
 #include "qore/intern/QoreHttpManagerSysEnvOps.h"
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/QorePendingClassIntern.h"
 
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/TargetParser/Host.h>
@@ -1124,6 +1125,78 @@ static QoreValue f_dbg_type_retirement_info(const QoreListNode* params, RuntimeC
     h->setKeyValue("tombstone classes", static_cast<int64>(info.tombstone_classes), xsink);
     h->setKeyValue("tombstone hashdecls", static_cast<int64>(info.tombstone_hashdecls), xsink);
     h->setKeyValue("tombstone enums", static_cast<int64>(info.tombstone_enums), xsink);
+    return h.release();
+}
+
+//! Returns the numbers of the placeholder classes of pending classes that are not freed and of the Program-scoped
+//! pending classes (qore#7703): hash with keys \c placeholders and \c scoped
+static QoreValue f_dbg_pending_class_counts(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 placeholders, scoped;
+    qore_dbg_pending_class_counts(placeholders, scoped);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("placeholders", placeholders, xsink);
+    h->setKeyValue("scoped", scoped, xsink);
+    return h.release();
+}
+
+//! Checks that the wildcard types made from the types of a pending class are bound with it (qore#7703)
+/** Creates a pending class scoped to the calling Program and the wildcard types <tt>? extends T</tt> and
+    <tt>? super T</tt> of its type, which copy the class specs of the type (the path of
+    qore_pending_class_track_copied_specs() that no module can reach, as the wildcard types are internal), then binds
+    it to a class created for the Program and adds the class to its namespace \c PendingDbgWildcard (it is freed with
+    the Program); returns hash with keys \c before (the copies name the placeholder class) and \c after (they name the
+    class bound)
+*/
+static QoreValue f_dbg_pending_class_wildcards(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreProgram* pgm = getProgram();
+    static std::atomic<int64> seq{0};
+    std::string name = "Wildcard" + std::to_string(++seq);
+    std::string path = "::PendingDbgWildcard::" + name;
+    QorePendingClass* p = qore_create_program_pending_class(pgm, path.c_str(), xsink);
+    if (!p) {
+        return QoreValue();
+    }
+    struct PendingRef {
+        QorePendingClass* p;
+        ~PendingRef() {
+            p->deref();
+        }
+    } pref{p};
+    const QoreTypeInfo* ext = qore_get_wildcard_extends_type(p->getTypeInfo());
+    const QoreTypeInfo* sup = qore_get_wildcard_super_type(p->getTypeInfo());
+    // the class of the copied class spec of a wildcard type: in the return specs of an extends wildcard, in the accept
+    // specs of a super wildcard
+    auto copied_class = [](const QoreTypeInfo* ti, bool ret) -> const QoreClass* {
+        if (ret) {
+            for (const QoreReturnSpec& rs : ti->return_vec) {
+                if (rs.spec.getTypeSpec() == QTS_CLASS) {
+                    return rs.spec.getClass();
+                }
+            }
+        } else {
+            for (const QoreAcceptSpec& as : ti->getAcceptSpecs()) {
+                if (as.spec.getTypeSpec() == QTS_CLASS) {
+                    return as.spec.getClass();
+                }
+            }
+        }
+        return nullptr;
+    };
+    const QoreClass* ph = p->getTypeInfo()->getFirstAcceptSpec().spec.getClass();
+    bool before = copied_class(ext, true) == ph && copied_class(sup, false) == ph;
+    QoreClass* cls = new QoreBuiltinClass(pgm, name.c_str(), path.c_str());
+    // as a module publishes a class: validated before its publication, bound after it; the class is freed with the
+    // Program's namespace
+    int check_rc = p->checkBind(cls, xsink);
+    pgm->getRootNS()->findCreateNamespacePathAll("PendingDbgWildcard")->addSystemClass(cls);
+    if (check_rc || p->bind(cls, xsink)) {
+        return QoreValue();
+    }
+    const QoreClass* target = cls->getTypeInfo()->getFirstAcceptSpec().spec.getClass();
+    bool after = copied_class(ext, true) == target && copied_class(sup, false) == target;
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("before", before, xsink);
+    h->setKeyValue("after", after, xsink);
     return h.release();
 }
 
@@ -2798,6 +2871,8 @@ static void ut_fork_nested_lock_ranks(UnitTestCounters& c) {
         // outer lock, the lock taken while it is held, where
         {"complex_types", "class_data_locks", "QoreTypeDeclRefs::addMortalDecls() -> qore_class_private::refClass()"},
         {"complex_types", "generic_cache_registry", "the registry of the generic caches by the types their keys name"},
+        {"complex_types", "pending_classes", "qore_pending_class_track_copied_specs(): a union or wildcard type made from "
+            "the types of a pending class"},
         {"program_registry", "jit_bg_queue", "qore_program_private::runWithRegisteredPrograms() -> a background compile "
             "queued"},
         {nullptr, nullptr, nullptr},
@@ -2865,7 +2940,7 @@ static void ut_fork_waits_for_lock_holders(UnitTestCounters& c) {
         "aot_regex_cache", "llvm_target_init", "environment", "program_thread_containers", "dbg_start_hold",
         "dbg_finish_hold", "type_wait_entry", "type_epoch_holds", "type_tombstones", "generic_cache_registry",
         "type_owner_registry", "type_info_registry", "cache_stripes", "function_call_names", "ir_inline_sites",
-        "native_call_names", "class_member_add",
+        "native_call_names", "class_member_add", "pending_classes",
         nullptr,
     };
     for (const char** name = names; *name; ++name) {
@@ -42121,6 +42196,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_type_retirement_free", f_dbg_type_retirement_free, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_pending_class_counts", f_dbg_pending_class_counts, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_pending_class_wildcards", f_dbg_pending_class_wildcards, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoHashOrNothingTypeInfo);
     qns.addBuiltinVariant("dbg_type_unsafe_frames", f_dbg_type_unsafe_frames, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_completion_reject_op", f_dbg_completion_reject_op, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
