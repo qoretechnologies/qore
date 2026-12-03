@@ -3,7 +3,8 @@
 Copyright (C) 2026 Qore Technologies, s.r.o.
 
 Status: **design v3** (David chose option (a) of qore#8320 on 2026-12-02; v1 reviewed by spinster/qore, CHANGES
-REQUESTED, findings 1-8 addressed in v2; v2 re-reviewed, APPROVE WITH CHANGES, items 1-6 addressed in v3).  Step 1
+REQUESTED, findings 1-8 addressed in v2; v2 re-reviewed, APPROVE WITH CHANGES, items 1-6 addressed in v3; v3 APPROVE
+WITH CONDITIONS C1 and C2, folded in below).  Step 1
 (the destination options, qore#8343) is delivered to batch CS, with the first-party drivers' declarations in qore#8346.
 
 ## Need
@@ -158,10 +159,22 @@ Sites that create a **host-chosen** target in sandboxed context (re-review item 
   caller-chosen host.
 - `DataProvider.qc` (~2521) with a provider module (`DatasourceProvider.qm`): provider modules have no registration step
   (they are loaded lazily from `ENV` by `load_provider()` in the calling code's context), so the proof cannot come from
-  registration.  New API `get_ds_string_ex()` returns the resolved string **with its provenance**: a proof only when a
-  provider module actually resolved the name (never for a string that already has a driver, which
-  `get_ds_string()` returns unchanged); the caller creates the datasource through that proof, and a raw DSN passed as a
-  "name" stays refused, as it is created under the caller.
+  registration.  New API `get_ds_string_ex()` returns the resolved string with its provenance as a **bound result**
+  (condition C1): an object holding the one resolved string, whose `newDatasource()`/`newPool()` take **no**
+  configuration, issued only when a provider module actually resolved the name (never for a string that already has a
+  driver, which `get_ds_string()` returns unchanged).  It never hands out a config-independent proof: sandboxed code that
+  receives the bound result cannot create a datasource for another target with it (tested).  The resolution is trusted
+  because the provider set is host-configured (`QORE_DATASOURCE_PROVIDERS` in the environment of the process, and the
+  provider modules in the module path), not because module code ran: the bound result is issued only when the provider
+  set comes from the process environment as read at startup and the module was found in the process-wide module path
+  (library code, qore#8287); a provider that sandboxed code can choose or inject (an environment it changed, a module path
+  of its own, a provider loaded from a caller-supplied name) gets no bound result, and the datasource is created under
+  the caller.  A raw DSN passed as a "name" stays refused.
+- The proof is a **capability** (as `HttpClientCreatorProof` is): whoever holds it can create a datasource for any
+  target under its creator's raw-policy record.  It is documented as something hosts must never lend; the SqlUtil
+  resolver's proof stays in the module's private state, used only inside `sqlutil_new_ds()` for the resolver's own
+  result, and is never returned or passed to caller code (condition C1).  A proof constructed by sandboxed code captures
+  the sandboxed record and is refused at open (tested).
 
 Sites that take a target chosen by the sandboxed code are refused, as intended: `AbstractDatabase::getDatabase(string|
 hash)`, `AbstractTable::getTable(string|hash)`, `DbDataProviderBase::getDatasource(string)` (the DSN case).  Their early
@@ -173,7 +186,10 @@ for an early, clearer error; the open-time check is the boundary.
 
 When `isRawDatasourceCreationAllowed()` is false for the calling code, the target setters refuse at set time with
 `DATASOURCE-ACCESS-DENIED`: the value setters, the destination options, and every option of a driver that does not
-declare `DBI_CAP_DESTINATION_OPTIONS` (re-review item 2).  Without it, an option set on an open connection is applied by
+declare `DBI_CAP_DESTINATION_OPTIONS` (re-review item 2).  The set-time check uses the same classification as the open
+check, `qore_dbi_private::isDestinationOption()` with the option table of the datasource's own driver (condition C2), so
+a harmless option of a declaring driver is accepted at set time and at open alike; tested per class (a declaring
+driver's harmless option accepted, a declared destination option refused, any option of an undeclared driver refused).  Without it, an option set on an open connection is applied by
 the driver at once and the refusal shows only when a lost connection is reopened, which is nondeterministic.  The
 open-time check stays the boundary.  The fail-closed rule for undeclared drivers stays as qore#8343 delivered it; the
 first-party drivers declare "none" with `DBI_CAP_DESTINATION_OPTIONS` (qore#8346: pgsql, mysql, oracle, sybase,
