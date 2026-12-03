@@ -442,10 +442,60 @@ endforeach()
 target_compile_definitions(aotv1fail PRIVATE AOTV1_FAIL=1)
 target_compile_definitions(aotv1ok PRIVATE AOTV1_FAIL=0)
 
+# --- the modules for the isolation of the library dependencies of modules (qore#8402) ------------------------------
+# (see module-isolation/isomod-module.cpp and module-isolation/module-isolation.qtest): two versions of a test
+# library without versioned symbols (libqoreisodep.so.1 and .so.2, as two libprotobuf versions), and one module
+# source built three times: isomoda with version 1, isomodb with version 2 and QORE_MODULE_ISOLATED_DEPENDENCIES,
+# isomodc with version 2 and without it; and an allocator that interposes the C library's, to preload (glibc)
+
+foreach(_isodep_version 1 2)
+    add_library(qoreisodep${_isodep_version} SHARED module-isolation/isodep.c module-isolation/isodep_impl.c)
+    target_compile_definitions(qoreisodep${_isodep_version} PRIVATE ISODEP_VERSION=${_isodep_version})
+    set_target_properties(qoreisodep${_isodep_version} PROPERTIES
+        OUTPUT_NAME qoreisodep
+        VERSION ${_isodep_version}
+        SOVERSION ${_isodep_version}
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/isodep${_isodep_version}")
+endforeach()
+
+foreach(_isomod_module isomoda isomodb isomodc)
+    add_library(${_isomod_module} MODULE module-isolation/isomod-module.cpp)
+    add_dependencies(${_isomod_module} libqore)
+    target_include_directories(${_isomod_module} PRIVATE
+        ${CMAKE_BINARY_DIR}
+        ${CMAKE_BINARY_DIR}/include
+        ${CMAKE_SOURCE_DIR}/include)
+    target_compile_definitions(${_isomod_module} PRIVATE
+        BUILDING_DLL=1
+        HAVE_UNIX_CONFIG_H
+        PACKAGE_VERSION="${VERSION}"
+        ISOMOD_ID=${_isomod_module}
+        ISOMOD_NAME="${_isomod_module}"
+        $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+    set_target_properties(${_isomod_module} PROPERTIES
+        PREFIX ""
+        SUFFIX "${_cppapi_test_module_suffix}"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/${_isomod_module}")
+    if (CMAKE_HOST_APPLE)
+        target_link_options(${_isomod_module} PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+    endif()
+endforeach()
+target_compile_definitions(isomoda PRIVATE ISOMOD_NS="IsoModA")
+target_link_libraries(isomoda PRIVATE qoreisodep1)
+target_compile_definitions(isomodb PRIVATE ISOMOD_NS="IsoModB" ISOMOD_ISOLATED=1)
+target_link_libraries(isomodb PRIVATE qoreisodep2)
+target_compile_definitions(isomodc PRIVATE ISOMOD_NS="IsoModC")
+target_link_libraries(isomodc PRIVATE qoreisodep2)
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_library(qoreisomalloc SHARED module-isolation/isomalloc.c)
+    set_target_properties(qoreisomalloc PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/isomalloc")
+endif()
+
 # remove the files of these modules built for another module API (see qore_remove_stale_module_api_files())
 foreach(_cppapi_test_module cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe dsoptprobe dbitargetprobe
         restrictedbuiltinprobe callsiteprobe
         tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
-        ancestryprobe moddepbase moddepuser)
+        ancestryprobe moddepbase moddepuser isomoda isomodb isomodc)
     qore_remove_stale_module_api_files(${_cppapi_test_module})
 endforeach()

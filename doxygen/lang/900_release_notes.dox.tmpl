@@ -2508,6 +2508,12 @@
     variant matches; parse time leaves such calls to run time (\c _QORE_HAS_QCF_CONDITIONAL_ACCESS;
     <a href="https://github.com/qoretechnologies/qore/issues/8285">issue 8285</a>).
 
+    @par C++ API: Modules With Isolated Library Dependencies
+    A binary module that declares \c QORE_MODULE_ISOLATED_DEPENDENCIES is loaded on Linux with glibc so that it and its
+    libraries bind to their own dependencies and not to another version of a library that another module loaded, and
+    \c qore_module_dependencies_isolated() tells it whether it was (\c _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES;
+    <a href="https://github.com/qoretechnologies/qore/issues/8402">issue 8402</a>).
+
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
       @ref Qore::ParseOptions, which holds all 128 option bits; the constants of options beyond bit 63 are \c 0

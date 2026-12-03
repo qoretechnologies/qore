@@ -46,6 +46,17 @@
     protobuf v22 or later; with an earlier version, ProtobufSchema::toJson() raises \c PROTOBUF-JSON-ERROR for a
     message with an extension field set, instead of leaving it out, and ProtobufSchema::fromJson() refuses one.
 
+    @section protobuflibraryconflict Other Versions of the protobuf Library
+
+    The protobuf library does not version its symbols: when another version of it is loaded in the same process
+    (ex: for Apache Arrow in the \c grpc module on some Linux distributions), the code of each version can be bound to
+    the other's, and run on objects laid out for the other version.  The module is therefore loaded with its own
+    libraries isolated from those of the rest of the process where %Qore can do so (Linux with glibc; see
+    \c QORE_MODULE_ISOLATED_DEPENDENCIES in the %Qore C++ API), and where it cannot, a
+    schema is not created while another version of the library is loaded: the constructors of
+    @ref Qore::Protobuf::ProtobufSchema "ProtobufSchema" and @ref Qore::Protobuf::ProtobufSchema::fromContent()
+    "ProtobufSchema::fromContent()" raise \c PROTOBUF-LIBRARY-CONFLICT, which names the libraries.
+
     @section protobufclasses protobuf Module Classes
 
     - @ref Qore::Protobuf::ProtobufSchema "ProtobufSchema" — the core class for

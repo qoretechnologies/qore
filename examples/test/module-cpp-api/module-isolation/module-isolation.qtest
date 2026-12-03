@@ -1,0 +1,179 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - module and dylib loading: the binding of the symbols of two versions of a library
+# test-exec-mode: children - its checks run in child processes of its own binary that load binary modules
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the isomoda, isomodb and isomodc test modules are built into the build tree by
+# examples/test/module-cpp-api/CMakeLists.txt and are not installed, so QORE_MODULE_DIR must include the build tree
+# (run_tests.sh does this)
+
+%modern
+%no-child-restrictions
+
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class ModuleIsolationTest
+
+#! The isolation of the library dependencies of binary modules (qore#8402)
+/** Two versions of a test library without versioned symbols (libqoreisodep.so.1 and .so.2, see isodep.c) stand for
+    two libprotobuf versions in one process.  The module isomoda is linked with version 1, isomodc with version 2, and
+    isomodb with version 2 and QORE_MODULE_ISOLATED_DEPENDENCIES.  The worker (module-isolation-worker.q) loads the
+    modules given in the order given in a child process and prints what each is bound to: 22 for version 2 with its
+    own code, 21 for version 2 running the code of version 1, 11 for version 1 (see isodep.c).
+
+    Without isolation, a module loaded after another that loaded the other version binds to that version on Linux;
+    on macOS, two-level namespaces bind each module to its own (strong) definitions, and nothing is isolated.
+*/
+class ModuleIsolationTest inherits QUnit::Test {
+    private {
+        #! the interpreter of the worker
+        string qore_bin = TestInterpreter::qore_interpreter();
+        #! the worker
+        string worker = get_script_dir() + DirSep + "module-isolation-worker.q";
+        #! the allocator to preload, if any (Linux)
+        *string isomalloc;
+        #! true if the worker runs on Linux
+        bool linux = PlatformOS == "Linux";
+        #! true if the worker runs on macOS
+        bool darwin = PlatformOS == "Darwin";
+        #! why the cases are skipped, if they are
+        *string skip_reason;
+    }
+
+    constructor() : QUnit::Test("ModuleIsolationTest", "1.0", \ARGV) {
+        addTestCase("two versions of a library cross-bind without isolation", \testNoIsolation());
+        addTestCase("an isolated module binds to its own version", \testIsolatedAfter());
+        addTestCase("a module loaded after an isolated one does not bind to its libraries", \testIsolatedBefore());
+        addTestCase("an isolated module and a module that shares its library version", \testSharedVersion());
+        addTestCase("no isolation with interposed memory allocation functions", \testInterposedAllocator());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the modules of the build tree: the allocator is built beside them
+        try {
+            load_module("isomoda");
+        } catch (hash<ExceptionInfo> ex) {
+            # the modules are built with the library and its tests
+            skip_reason = sprintf("the isomod test modules are not available: %s: %s", ex.err, ex.desc);
+            return;
+        }
+        string dir = dirname(dirname(get_module_hash().isomoda.filename));
+        string path = dir + DirSep + "isomalloc" + DirSep + "libqoreisomalloc.so";
+        if (is_file(path)) {
+            isomalloc = path;
+        }
+    }
+
+    #! Returns the argument quoted for the shell
+    static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs the worker, which loads the given modules in that order; returns its results by module
+    private hash<string, hash<auto>> run(list<string> mods, *string preload) {
+        if (skip_reason) {
+            testSkip(skip_reason);
+        }
+        string cmd = (preload ? sprintf("LD_PRELOAD=%s ", quote(preload)) : "")
+            + sprintf("%s -b %s %s 2>&1", quote(qore_bin), quote(worker),
+                (foldl $1 + " " + $2, (map quote($1), mods)));
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(0, rc, out);
+        hash<string, hash<auto>> rv;
+        foreach string line in (out.split("\n")) {
+            *list<*string> m = line =~ x/^(isomod[abc]) ([0-9]+) (True|False) (True|False|null)$/;
+            if (!m) {
+                fail(sprintf("unexpected output of the worker: %y", line));
+            }
+            rv{m[0]} = {
+                "version": m[1].toInt(),
+                "isolated": m[2] == "True",
+                "expected": m[3] == "True",
+            };
+        }
+        assertEq(mods, keys rv, out);
+        return rv;
+    }
+
+    #! Returns true if isolation is done in the worker; asserts what the worker reports otherwise
+    private bool isolation(hash<string, hash<auto>> res) {
+        bool expected = res.firstValue().expected;
+        if (!darwin && !linux) {
+            testSkip(sprintf("the binding of the symbols of libraries on %s is not checked", PlatformOS));
+        }
+        if (expected) {
+            assertTrue(linux, "isolation is done on Linux only");
+        }
+        return expected;
+    }
+
+    testNoIsolation() {
+        hash<string, hash<auto>> res = run(("isomoda", "isomodc"));
+        assertEq(11, res.isomoda.version);
+        assertFalse(res.isomoda.isolated);
+        assertFalse(res.isomodc.isolated);
+        if (darwin) {
+            # two-level namespaces: each module and library is bound to its own (strong) definitions
+            assertEq(22, res.isomodc.version);
+        } else if (linux) {
+            # the problem that isolation solves: isomodc and version 2 of the library are bound to version 1
+            assertEq(11, res.isomodc.version);
+        }
+    }
+
+    testIsolatedAfter() {
+        hash<string, hash<auto>> res = run(("isomoda", "isomodb"));
+        bool iso = isolation(res);
+        assertEq(11, res.isomoda.version);
+        assertEq(iso, res.isomodb.isolated);
+        if (iso || darwin) {
+            assertEq(22, res.isomodb.version);
+        } else {
+            # no isolation (another C library than glibc, a sanitizer): as without it
+            assertEq(11, res.isomodb.version);
+        }
+    }
+
+    testIsolatedBefore() {
+        hash<string, hash<auto>> res = run(("isomodb", "isomoda"));
+        bool iso = isolation(res);
+        assertEq(iso, res.isomodb.isolated);
+        assertEq(22, res.isomodb.version);
+        if (iso || darwin) {
+            # version 2 is not in the global scope
+            assertEq(11, res.isomoda.version);
+        } else {
+            assertEq(22, res.isomoda.version);
+        }
+    }
+
+    testSharedVersion() {
+        hash<string, hash<auto>> res = run(("isomodb", "isomodc"));
+        bool iso = isolation(res);
+        assertEq(iso, res.isomodb.isolated);
+        assertFalse(res.isomodc.isolated);
+        assertEq(22, res.isomodb.version);
+        assertEq(22, res.isomodc.version);
+    }
+
+    testInterposedAllocator() {
+        if (!linux) {
+            testSkip("the allocator is preloaded on Linux");
+        }
+        if (!isomalloc) {
+            testSkip("the preloaded allocator was not built");
+        }
+        # without the allocator, the process must isolate, or the case shows nothing
+        if (!isolation(run(("isomoda", "isomodb")))) {
+            testSkip("modules are not isolated in this process without the allocator either");
+        }
+        hash<string, hash<auto>> res = run(("isomoda", "isomodb"), isomalloc);
+        assertFalse(res.isomoda.expected, "isolation_expected() sees the preloaded allocator");
+        assertFalse(res.isomodb.isolated, "a module is not isolated with interposed allocation functions");
+        assertEq(11, res.isomodb.version);
+    }
+}

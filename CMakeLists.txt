@@ -1938,6 +1938,7 @@ set(LIBQORE_CPP_SRC
     lib/QoreParseListNode.cpp
     lib/QoreListNode.cpp
     lib/qore-main.cpp
+    lib/QoreModuleIsolation.cpp
     lib/QoreGetOpt.cpp
     lib/QoreFtpClient.cpp
     lib/DBI.cpp
@@ -2754,6 +2755,7 @@ if (SINGLE_COMPILATION_UNIT)
     # Files that must be compiled separately from the SCU:
     # - qore-main.cpp: includes platform dynamic-loader headers such as
     #   <link.h> that define ELF macros conflicting with LLVM headers in the SCU
+    # - QoreModuleIsolation.cpp: includes <link.h>, for the same reason (qore#8402)
     # - qore_git_revision.cpp: so git hash changes only recompile this tiny file
     # - qore_aot_runtime_identity.cpp: so AOT runtime identity changes only recompile this tiny file
     # - AllocTracking.cpp: defines global malloc/free symbols
@@ -2771,7 +2773,7 @@ if (SINGLE_COMPILATION_UNIT)
     #   shares with the other calls, and so their code
     # - QoreIRInterpreter.cpp: compiled with -fsemantic-interposition, while the rest of libqore is compiled with
     #   -fno-semantic-interposition (qore#7936, see the symbol binding below and design/libqore-symbol-binding.md)
-    set(LIBQORE_EXTRA_SRC lib/qore-main.cpp lib/qore_git_revision.cpp lib/qore_aot_runtime_identity.cpp
+    set(LIBQORE_EXTRA_SRC lib/qore-main.cpp lib/QoreModuleIsolation.cpp lib/qore_git_revision.cpp lib/qore_aot_runtime_identity.cpp
         lib/JITRuntimeGivenArgs.cpp lib/QoreIRInterpreterGivenArgs.cpp lib/QoreIRTakeOver.cpp
         lib/QoreClassGivenArgs.cpp lib/JITRuntimeTakeOver.cpp lib/QoreIRToLLVMOwnedEntries.cpp
         lib/QoreAOTStringRuntime.cpp lib/QoreIRInterpreter.cpp)
