@@ -1167,22 +1167,39 @@ protected:
     //! Sets the duration from an ISO 8601 duration string: \c "P" followed by components (\c nY, \c nM, \c nW,
     //! \c nD, and after the time designator \c "T": \c nH, \c nM, \c nS and the %Qore extension \c nu)
     /** @param str the string, which starts with \c "P" or \c "p"
-        @param xsink for an \c INVALID-DATE exception if the string cannot be read; can be nullptr, in which case the
-        duration keeps the components read before the error
+        @param xsink for an \c INVALID-DATE exception if the string cannot be read, or the \c THREAD-CANCELLED or
+        \c PROGRAM-INTERRUPTED exception of a cancellation check (the parser checks for cancellation at a fixed
+        interval of the characters it reads, as a string can be of any length); can be nullptr, in which case the
+        string is read with no cancellation check, and the duration keeps the components read before an error
 
-        @return 0 if the string was read, -1 if not
+        @return 0 if the string was read, -1 if not or if the thread was cancelled
     */
     DLLLOCAL int setIso8601(const char* str, ExceptionSink* xsink);
 
+    //! Sets the duration from an ISO 8601 duration string, with cancellation checks if \a Checked is true
+    /** @tparam Checked true for the cancellation checks, which need an exception sink; false for none: setIso8601()
+        reads a string that is too short to reach a check without them
+
+        @param str the string, which starts with \c "P" or \c "p"
+        @param xsink as for setIso8601(); must not be nullptr if \a Checked is true
+
+        @return 0 if the string was read, -1 if not or if the thread was cancelled
+    */
+    template <bool Checked>
+    DLLLOCAL int setIso8601Impl(const char* str, ExceptionSink* xsink);
+
     //! Sets the duration from the alternative format of ISO 8601: \c "PYYYY-MM-DDThh:mm:ss" or
     //! \c "PYYYYMMDDThhmmss"
-    /** @param str the whole string, for error messages
-        @param p the position after the \c "P"
-        @param xsink for an \c INVALID-DATE exception if the string cannot be read; can be nullptr, in which case the
-        duration stays zero
+    /** @tparam Checked true for the cancellation checks of setIso8601Impl()
 
-        @return 0 if the string was read, -1 if not
+        @param str the whole string, for error messages
+        @param p the position after the \c "P"
+        @param xsink for an \c INVALID-DATE exception if the string cannot be read, or the exception of a
+        cancellation check; can be nullptr, in which case the duration stays zero
+
+        @return 0 if the string was read, -1 if not or if the thread was cancelled
     */
+    template <bool Checked>
     DLLLOCAL int setIso8601Alternative(const char* str, const char* p, ExceptionSink* xsink);
 
 public:
