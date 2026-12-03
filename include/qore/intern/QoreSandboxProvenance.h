@@ -426,6 +426,10 @@ DLLLOCAL std::string qore_sandbox_tenant_id(const QoreSandboxManager* sm, const 
 //! Returns the tenant (qore_sandbox_tenant_id()) of the sandbox that governs the calling code, or an empty string
 DLLLOCAL std::string qore_caller_tenant_id();
 
+//! Returns true if \a ref was created in a detached call (qore_sandbox_call_detached()) that left out the trusting
+//! sandboxes of its creator, so that it records no provenance (qore#7882): a walk of the host follows the object that
+//! it is bound to (see QoreRegisteredGraphMarker::skipsBoundObject())
+DLLLOCAL bool qore_call_reference_created_detached(const ResolvedCallReferenceNode* ref);
 //! Returns true if sandbox provenance or origin restrictions are recorded for the call reference, as
 //! qore_get_call_reference_provenance() would return them; takes no reference
 DLLLOCAL bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode* ref);

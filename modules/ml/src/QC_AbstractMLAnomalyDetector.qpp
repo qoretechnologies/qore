@@ -31,7 +31,7 @@
 /** This class cannot be instantiated directly; it serves as a typed parent for
     concrete ML model subclasses. See @ref AbstractMLModel for the full hierarchy.
 */
-qclass AbstractMLAnomalyDetector [ns=Qore::ML; arg=QoreMLModel* m; vparent=AbstractMLEstimator];
+qclass AbstractMLAnomalyDetector [ns=Qore::ML; arg=QoreMLModel* m; vparent=AbstractMLEstimator; flags=noQoreValues];
 
 //! Throws an exception; this class is abstract and cannot be instantiated directly
 /** @throw ABSTRACT-MLMODEL-ERROR the AbstractMLAnomalyDetector class is abstract; instantiate a
