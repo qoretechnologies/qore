@@ -1179,8 +1179,14 @@ if (!exists result) {
                 if (!args.size()) {
                     return {"error": <ExceptionInfo>{"err": "REPL-ERROR", "desc": "/cd requires a directory"}};
                 }
-                # Join args to support paths with spaces
-                return changeDirectory(args.join(" "));
+                # Join args to support paths with spaces; a caller restricted from the domains of the working
+                # directory is refused when changeDirectory() is entered, before the directory is changed, and gets
+                # the error as the other commands do
+                try {
+                    return changeDirectory(args.join(" "));
+                } catch (hash<ExceptionInfo> ex) {
+                    return {"error": ex};
+                }
 
             default:
                 return {"error": <ExceptionInfo>{"err": "REPL-ERROR", "desc": sprintf("Unknown command: %s (try /help)", command)}};
@@ -1938,9 +1944,14 @@ if (!exists result) {
     }
 
     #! Changes the current working directory
-    private *hash<auto> changeDirectory(string dir) {
+    /** The working directory is shared by the process: the functional domains are checked against the code that
+        calls the REPL before the directory is changed (qore#8205)
+    */
+    private:internal *hash<auto> changeDirectory(string dir) [dom=FILESYSTEM,PROCESS_CONTROL] {
         try {
-            chdir(dir);
+            if (chdir(dir)) {
+                throw "REPL-ERROR", sprintf("Cannot change directory to %y: %s", dir, strerror());
+            }
             # the current working directory is external information (qore#7586)
             if (isExternalInfoRestricted()) {
                 return {"value": "Changed directory"};

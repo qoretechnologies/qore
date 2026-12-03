@@ -42,7 +42,7 @@ public class QoreDBSCANClusteringProcessor inherits AbstractDataProviderMLProces
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Field Names",
+                "display_name": "Field names",
                 "short_desc": "Numeric fields to use for clustering",
                 "desc": "A comma-separated list of numeric field names from the input records "
                     "to use for finding groups; for example: \"latitude,longitude\" or "
@@ -52,7 +52,7 @@ public class QoreDBSCANClusteringProcessor inherits AbstractDataProviderMLProces
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Window Size",
+                "display_name": "Window size",
                 "short_desc": "Number of records to cluster together",
                 "desc": "The number of records to collect before grouping them into clusters; "
                     "all records in a window are analyzed together; must be at least 2.\n\n"
@@ -64,7 +64,7 @@ public class QoreDBSCANClusteringProcessor inherits AbstractDataProviderMLProces
                 "example_value": 100,
             },
             "epsilon": <DataProviderOptionInfo>{
-                "display_name": "Neighborhood Radius",
+                "display_name": "Neighborhood radius",
                 "short_desc": "How close points must be to form a cluster",
                 "desc": "The maximum distance between two data points for them to be "
                     "considered neighbors; smaller values create tighter, more specific "
@@ -79,7 +79,7 @@ public class QoreDBSCANClusteringProcessor inherits AbstractDataProviderMLProces
                 "example_value": 5.0,
             },
             "min_points": <DataProviderOptionInfo>{
-                "display_name": "Minimum Cluster Size",
+                "display_name": "Minimum cluster size",
                 "short_desc": "Minimum neighbors to form a cluster",
                 "desc": "The minimum number of nearby points required to start a cluster; "
                     "points with fewer neighbors than this are labeled as noise (not "
@@ -89,7 +89,7 @@ public class QoreDBSCANClusteringProcessor inherits AbstractDataProviderMLProces
                 "example_value": 5,
             },
             "metric": <DataProviderOptionInfo>{
-                "display_name": "Distance Metric",
+                "display_name": "Distance metric",
                 "short_desc": "How to measure distance between data points",
                 "desc": "The method used to measure how far apart two data points are; "
                     "this affects how clusters are shaped and which points are considered "

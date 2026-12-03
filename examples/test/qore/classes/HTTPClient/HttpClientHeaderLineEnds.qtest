@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/1.x headers read from local TCP sockets, keep-alive reuse and the close of the connection
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # The header of an HTTP/1.x message ends at its first empty line, where a line ends with LF, which a CR can precede

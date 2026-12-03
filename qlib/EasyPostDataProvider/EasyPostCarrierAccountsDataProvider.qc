@@ -20,7 +20,7 @@ public class EasyPostCarrierAccountsDataProvider inherits EasyPostDataProviderBa
         const ConstructorOptions = BaseConstructorOptions;
         const SearchOptions = EasyPostPaginationType::SearchOptions + {
             "id": <DataProviderOptionInfo>{
-                "display_name": "Carrier Account ID",
+                "display_name": "Carrier account ID",
                 "short_desc": "Filter to a single carrier account by ID",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "If supplied, retrieves the single carrier account with this ID.",

@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
-# test-platform: macos - AOT modules loaded with dlopen() and their dependencies loaded by the module loader
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern

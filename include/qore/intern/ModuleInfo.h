@@ -1618,6 +1618,13 @@ protected:
     // set of user modules with no dependencies
     strset_t umset;
 
+    //! modules currently being deleted, already deleted, or reloaded once during process teardown (delUser()/cleanup());
+    //! protected by mutex. Refuses reloading a module while its deletion is still in progress and bounds reloads of
+    //! already-deleted module names to at most once per teardown (qore#5578).
+    strset_t teardown_deleting;
+    strset_t teardown_deleted;
+    strset_t teardown_reloaded;
+
     // list of module directories
     UniqueDirectoryList moduleDirList;
 
@@ -1755,10 +1762,14 @@ protected:
         @param restricted_dom the domains that the module restricts itself, which a relief in effect from a module
         loading it does not cover for its dependencies
 
+        @param module_path the path of the AOT module's file: a dependency that the module requires by a relative path
+        is found from the module's directory, as its source finds it (qore#6874); nullptr for a statically linked
+        module, which has no file, whose dependencies are found as before
+
         If an entry of \a restrictions has QMDR_INEXACT, no dependency is relieved: \a relief_dom is ignored, and
         no relief in effect from a module loading this one applies to its dependencies (qore#6386)
     */
-    DLLLOCAL int loadAOTBinaryModuleDependencies(ExceptionSink& xsink,
+    DLLLOCAL int loadAOTBinaryModuleDependencies(ExceptionSink& xsink, const char* module_path,
             const std::vector<std::string>& dependencies, QoreProgram* path_pgm,
             const std::vector<QoreModuleDependencyRestriction>* restrictions = nullptr, int64 relief_dom = 0,
             const std::vector<std::string>* post_header_dependencies = nullptr, int64 restricted_dom = 0,

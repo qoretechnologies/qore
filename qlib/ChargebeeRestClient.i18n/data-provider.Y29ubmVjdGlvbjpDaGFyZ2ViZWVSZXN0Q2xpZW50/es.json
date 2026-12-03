@@ -8,7 +8,7 @@
           "message": "Una conexión con la API REST de Chargebee para la facturación por suscripción y gestión de ingresos.\n\nChargebee es una plataforma de facturación por suscripción y gestión de ingresos que ayuda a las empresas a gestionar sus ingresos recurrentes. Esta integración permite gestionar suscripciones, clientes, facturas, cupones y recibir notificaciones de eventos.\n\n**Límites de tasa:**\n- ~150 solicitudes por minuto para sitios de prueba\n- Límites dependientes del plan para sitios en producción\n- HTTP 429 con encabezado Retry-After cuando se superan"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chargebee REST Connection",
+          "source": "Chargebee REST connection",
           "message": "Conexión REST de Chargebee"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

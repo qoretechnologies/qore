@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - exit() on the signal handler thread and with threads running, process exit paths, fork()
 # test-exec-mode: children - every check runs in child processes of the interpreter, which run in the default mode
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.

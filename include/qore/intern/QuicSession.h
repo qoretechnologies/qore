@@ -981,6 +981,11 @@ public:
         return dropped_.load(std::memory_order_acquire);
     }
 
+    //! Returns true if ngtcp2 returned a fatal error (ngtcp2_err_is_fatal()) on this session (qore#8355)
+    DLLLOCAL bool hasFatalError() const {
+        return fatal_error_.load(std::memory_order_acquire);
+    }
+
     //! Reason for which @ref isClosed() returns true.
     /** Distinguishes the three QUIC close paths so callers can surface
         a specific error code instead of a single misleading
@@ -1716,6 +1721,37 @@ public:
     //! Returns the time in milliseconds after which the bounds of the pumped bodies must be checked, or -1
     DLLLOCAL int getInputStreamPollTimeoutMs() const;
 
+    //! Returns true if the bounds of the connection's response bodies are set (setInputStreamSendBound())
+    /** A response that a streaming poll operation sends is bounded by the connection's minimum rate only then
+        (qore#7280)
+    */
+    DLLLOCAL bool hasInputStreamSendBound() const {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        return pump_bound_set_;
+    }
+
+    //! Returns the connection's minimum rate in bytes per second, or 0 if it has none (qore#7280)
+    DLLLOCAL int64_t getSendMinRate() const {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        return pump_send_rate_.enabled() ? pump_send_rate_.getMinRate() : 0;
+    }
+
+    //! Returns the interval in milliseconds at which a send that waits for the client checks the connection's minimum
+    //! rate, or -1 if the connection has no minimum rate (qore#7280)
+    DLLLOCAL int getSendRateCheckIntervalMs() const {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        return pump_send_rate_.enabled() ? static_cast<int>(pump_send_rate_.getCheckIntervalMs()) : -1;
+    }
+
+    //! Ends the wait of a send that waited for the client without a verdict, as when its stream closes (qore#7280)
+    /** For a send that ends otherwise than by a check: the low credit of a connection that was below the rate is found
+        by the next check of another wait
+    */
+    DLLLOCAL void endStreamSendRateWait(int64_t stream_id) {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        endSendRateWaitUnlocked(stream_id);
+    }
+
     //! Reads and sends the next chunk of one stream's InputStream; an error is the stream's alone (qore#7434)
     DLLLOCAL void processStreamInputStream(int64_t stream_id, StreamInputStreamInfo& info, ExceptionSink* xsink);
 
@@ -1732,6 +1768,7 @@ public:
 private:
 #ifdef DEBUG
     friend class QuicPacketPacingTest;
+    friend class QuicBatchRecvErrorTest;
 #endif
     DLLLOCAL QuicSession();
 
@@ -1856,6 +1893,13 @@ private:
     //! Process incoming packet without locking (caller must hold mtx_)
     DLLLOCAL int readPacketLocked(const uint8_t* data, size_t len,
                                   const ngtcp2_path& path, ExceptionSink* xsink);
+
+    //! Records the local connection close error from a failed ngtcp2_conn_read_pkt() call (caller must hold mtx_)
+    /** Preserves the first terminal local error so writeConnectionClose() sends the actual TLS alert or transport
+        error code instead of NGTCP2_NO_ERROR (ngtcp2_conn_get_ccerr2() returns only the *received* close error;
+        qore#8355).
+    */
+    DLLLOCAL void recordLocalCloseErrorLocked(int rv);
 
     //! Raises the error for a packet that ngtcp2_conn_read_pkt() could not process (caller must hold mtx_)
     /** A certificate refused by the verification raises \c SOCKET-SSL-ERROR, as for a TLS connection over TCP, with
@@ -2212,6 +2256,15 @@ private:
         accepted as a new connection.
     */
     std::atomic<bool> dropped_{false};
+    //! True after ngtcp2 returned a fatal error (ngtcp2_err_is_fatal()) on this session (qore#8355).
+    /** Distinct from @ref dropped_ (which is strictly server RETRY/DROP_CONN without CONNECTION_CLOSE):
+        a fatal error marks the session closed immediately and stops further packet reads while still
+        allowing writeConnectionClose() to attempt sending CONNECTION_CLOSE(INTERNAL_ERROR).
+    */
+    std::atomic<bool> fatal_error_{false};
+    //! Local connection close error recorded on terminal ngtcp2 errors (protected by mtx_; qore#8355)
+    ngtcp2_ccerr local_ccerr_;
+    bool has_local_ccerr_ = false;
     //! True when ngtcp2 asked for a Retry (NGTCP2_ERR_RETRY) on the dropped connection
     std::atomic<bool> retry_requested_{false};
     //! When the last packet was received (timestamp()); reported when an unanswered request is cancelled
@@ -3029,6 +3082,16 @@ DLLLOCAL void qore_quic_test_forget_receive_fd(int fd);
     was not woken before its timeout
 */
 DLLLOCAL bool qore_quic_test_wait_delivered_woken(int timeout_ms, const std::function<void()>& waiting);
+
+//! Debug-only, for tests: hook called in QuicSession::readPacketBatch() to inspect or inject
+//! ngtcp2_conn_read_pkt() return values (qore#8355). If @p handled is set to true, the hook's return value is used
+//! instead of calling ngtcp2_conn_read_pkt().
+using QuicReadPktTestHook = int (*)(QuicSession* session, int pkt_index, bool& handled);
+DLLLOCAL extern std::atomic<QuicReadPktTestHook> qore_dbg_quic_read_pkt_hook;
+
+//! Debug-only, for tests: exercises recvAndDispatchQuicPackets()'s handleDispatchReadError() helper (qore#8355)
+DLLLOCAL void qore_quic_test_handle_dispatch_read_error(int fd, QuicSession* target, ExceptionSink* xsink,
+    int batch_count);
 
 #endif
 

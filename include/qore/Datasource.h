@@ -35,9 +35,13 @@
 
 #define _QORE_DATASOURCE_H
 
+#include <qore/QoreParseOptions.h>
+#include <qore/QoreEncoding.h>
+
 #include <qore/QoreThreadLock.h>
 #include <qore/QoreQueue.h>
 
+#include <memory>
 #include <string>
 
 class DBIDriver;
@@ -47,6 +51,7 @@ class ResolvedCallReferenceNode;
 class SqlMutationContext;
 class QoreModuleCommandRestrictions;
 class QoreSandboxManager;
+class qore_ds_option_setter;
 
 //! defined if Datasource::getOptionRestrictions() and Datasource::getOptionPolicyManagerRef() are available
 /** A driver judges an option by the code that set it, not by the code that opens the connection (qore#5741)
@@ -229,6 +234,17 @@ public:
         @since %Qore 0.8.13
     */
     DLLLOCAL Datasource(DBIDriver* driver, DatasourceStatementHelper* dsh);
+
+    //! constructor; internal only: a datasource created for the choice of the code of \a source (qore#8320)
+    /** The records that the creation makes (the creator, and the setters of the connection values and options until
+        clearChooserSource() is called) are made with \a source as their chooser source; see
+        qore_ds_option_setter(const qore_ds_option_setter*, bool)
+    */
+    DLLLOCAL Datasource(DBIDriver* driver, DatasourceStatementHelper* dsh,
+            const std::shared_ptr<const qore_ds_option_setter>& source);
+
+    //! ends the creation for the choice of another code (qore#8320); internal only
+    DLLLOCAL void clearChooserSource();
 
     //! copy constructor; internal only
     /**
@@ -869,7 +885,9 @@ public:
           the stored values that the connection is given, also while another value of an option is being set
         - a driver must not call setOption() on the datasource from its own open or option-setting functions
         - a driver that judges the destination of a connection by the code that chose it reads
-          getConnectChoosers() and adds the options that choose the destination with addOptionChooser()
+          getConnectChoosers(), which includes the setters of the options that choose the destination (the options
+          that the driver registers with @ref QDBI_OPT_DESTINATION when it declares @ref DBI_CAP_DESTINATION_OPTIONS;
+          every option otherwise); addOptionChooser() adds an option by a rule of the driver's own
     */
     DLLEXPORT const QoreHashNode* getConnectOptions() const;
 
@@ -974,8 +992,14 @@ public:
           that the connection is opened with, each recorded when it was set and copied to the values in use when the
           connection is opened (so a value that was set since then judges the next open, not a reconnect with the
           values in use); the last setter of a value replaces the previous one.  The encoding is not one of them
+        - the setters of the options that choose the destination (qore#8343): for a driver that declares
+          @ref DBI_CAP_DESTINATION_OPTIONS, the setters of the options that it registers with
+          @ref QDBI_OPT_DESTINATION; for a driver that does not, the setter of every option (fail-closed); an option
+          that the driver does not register would count in both cases, as a defensive backstop (the library refuses
+          to set such an option)
 
-        Add the options that choose the destination with addOptionChooser().
+        A driver that judges an option by a rule of its own can add it with addOptionChooser(); the setters that are
+        entries already are not added again.
 
         Call it as getConnectOptions() is called: from the driver's open function, or while the calling thread holds
         the connection (also for a driver's own reconnect).

@@ -31,13 +31,13 @@ public class ZohoInvoiceRecurringExpenseDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "recurring_expense_id": {
-                "display_name": "Recurring Expense ID",
+                "display_name": "Recurring expense ID",
                 "short_desc": "Unique identifier",
                 "desc": "The unique identifier for this recurring expense",
                 "type": SoftStringType,
             },
             "recurrence_name": {
-                "display_name": "Recurrence Name",
+                "display_name": "Recurrence name",
                 "short_desc": "Name of the recurring expense",
                 "desc": "The name of this recurring expense profile",
                 "type": SoftStringOrNothingType,
@@ -49,7 +49,7 @@ public class ZohoInvoiceRecurringExpenseDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "account_name": {
-                "display_name": "Account Name",
+                "display_name": "Account name",
                 "short_desc": "Account name",
                 "desc": "The name of the expense account",
                 "type": SoftStringOrNothingType,
@@ -61,7 +61,7 @@ public class ZohoInvoiceRecurringExpenseDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "customer_name": {
-                "display_name": "Customer Name",
+                "display_name": "Customer name",
                 "short_desc": "Customer name",
                 "desc": "The name of the customer",
                 "type": SoftStringOrNothingType,
@@ -84,31 +84,31 @@ public class ZohoInvoiceRecurringExpenseDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "repeat_every": {
-                "display_name": "Repeat Every",
+                "display_name": "Repeat every",
                 "short_desc": "Repeat interval",
                 "desc": "The interval between recurrences",
                 "type": SoftIntOrNothingType,
             },
             "start_date": {
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "Start date",
                 "desc": "The start date",
                 "type": SoftStringOrNothingType,
             },
             "end_date": {
-                "display_name": "End Date",
+                "display_name": "End date",
                 "short_desc": "End date",
                 "desc": "The end date",
                 "type": SoftStringOrNothingType,
             },
             "last_created_date": {
-                "display_name": "Last Created Date",
+                "display_name": "Last created date",
                 "short_desc": "Date last created",
                 "desc": "The date the last expense was created",
                 "type": SoftStringOrNothingType,
             },
             "next_expense_date": {
-                "display_name": "Next Expense Date",
+                "display_name": "Next expense date",
                 "short_desc": "Next expense date",
                 "desc": "The date the next expense will be created",
                 "type": SoftStringOrNothingType,
@@ -120,13 +120,13 @@ public class ZohoInvoiceRecurringExpenseDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "currency_code": {
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Currency code",
                 "desc": "The currency code",
                 "type": SoftStringOrNothingType,
             },
             "is_billable": {
-                "display_name": "Is Billable",
+                "display_name": "Is billable",
                 "short_desc": "Billable expense",
                 "desc": "Whether this expense is billable",
                 "type": SoftBoolOrNothingType,
@@ -150,7 +150,7 @@ public class ZohoInvoiceRecurringExpenseDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "created_time": {
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "When created",
                 "desc": "The timestamp when created",
                 "type": SoftStringOrNothingType,
@@ -177,7 +177,7 @@ public class ZohoInvoiceCreateRecurringExpenseRequestDataType inherits HashDataT
                 "required": True,
             },
             "recurrence_name": {
-                "display_name": "Recurrence Name",
+                "display_name": "Recurrence name",
                 "short_desc": "Name of the recurring expense",
                 "desc": "The name of this recurring expense profile",
                 "type": SoftStringOrNothingType,
@@ -190,20 +190,20 @@ public class ZohoInvoiceCreateRecurringExpenseRequestDataType inherits HashDataT
                 "required": True,
             },
             "repeat_every": {
-                "display_name": "Repeat Every",
+                "display_name": "Repeat every",
                 "short_desc": "Repeat interval",
                 "desc": "The interval between recurrences",
                 "type": SoftIntOrNothingType,
             },
             "start_date": {
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "Start date",
                 "desc": "The start date (`YYYY-MM-DD`)",
                 "type": SoftStringType,
                 "required": True,
             },
             "end_date": {
-                "display_name": "End Date",
+                "display_name": "End date",
                 "short_desc": "End date",
                 "desc": "The end date (`YYYY-MM-DD`)",
                 "type": SoftStringOrNothingType,
@@ -222,7 +222,7 @@ public class ZohoInvoiceCreateRecurringExpenseRequestDataType inherits HashDataT
                 "type": SoftStringOrNothingType,
             },
             "is_billable": {
-                "display_name": "Is Billable",
+                "display_name": "Is billable",
                 "short_desc": "Billable expense",
                 "desc": "Whether this expense is billable",
                 "type": SoftBoolOrNothingType,
@@ -246,7 +246,7 @@ public class ZohoInvoiceCreateRecurringExpenseRequestDataType inherits HashDataT
                 "type": SoftStringOrNothingType,
             },
             "custom_fields": {
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "Custom field values",
                 "type": AutoHashOrNothingType,

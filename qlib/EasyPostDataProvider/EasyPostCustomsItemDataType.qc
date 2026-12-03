@@ -9,7 +9,7 @@ public class EasyPostCustomsItemInputType inherits HashDataType {
     public {
         const Fields = {
             "id": {
-                "display_name": "Customs Item ID",
+                "display_name": "Customs item ID",
                 "short_desc": "Existing customs item ID (cstitem_xxx)",
                 "desc": "If provided, references an existing customs item.",
                 "type": SoftStringOrNothingType,
@@ -39,13 +39,13 @@ public class EasyPostCustomsItemInputType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "hs_tariff_number": {
-                "display_name": "HS Tariff Number",
+                "display_name": "HS tariff number",
                 "short_desc": "Harmonized System tariff number",
                 "desc": "Harmonized System tariff number (six-digit code)",
                 "type": SoftStringOrNothingType,
             },
             "origin_country": {
-                "display_name": "Origin Country",
+                "display_name": "Origin country",
                 "short_desc": "Origin country code",
                 "desc": "ISO 2-letter country code of the item's origin",
                 "type": SoftStringOrNothingType,
@@ -75,7 +75,7 @@ public class EasyPostCustomsItemInputType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "printed_commodity_identifier": {
-                "display_name": "Printed Commodity Identifier",
+                "display_name": "Printed commodity identifier",
                 "short_desc": "Identifier printed on label",
                 "desc": "Optional identifier printed on the customs form",
                 "type": SoftStringOrNothingType,
@@ -96,20 +96,20 @@ public class EasyPostCustomsItemType inherits HashDataType {
     public {
         const Fields = {
             "id": {"display_name": "ID", "type": SoftStringOrNothingType, "desc": "Customs item ID (`cstitem_xxx`)"},
-            "object": {"display_name": "Object Type", "type": SoftStringOrNothingType, "desc": "Always `CustomsItem`"},
+            "object": {"display_name": "Object type", "type": SoftStringOrNothingType, "desc": "Always `CustomsItem`"},
             "description": {"display_name": "Description", "type": SoftStringOrNothingType, "desc": "Item description"},
             "quantity": {"display_name": "Quantity", "type": SoftIntOrNothingType, "desc": "Quantity"},
             "value": {"display_name": "Value", "type": SoftStringOrNothingType, "desc": "Total value (string)"},
             "weight": {"display_name": "Weight", "type": SoftFloatOrNothingType, "desc": "Weight (oz)"},
-            "hs_tariff_number": {"display_name": "HS Tariff Number", "type": SoftStringOrNothingType, "desc": "Harmonized System tariff number"},
-            "origin_country": {"display_name": "Origin Country", "type": SoftStringOrNothingType, "desc": "Origin country code"},
+            "hs_tariff_number": {"display_name": "HS tariff number", "type": SoftStringOrNothingType, "desc": "Harmonized System tariff number"},
+            "origin_country": {"display_name": "Origin country", "type": SoftStringOrNothingType, "desc": "Origin country code"},
             "code": {"display_name": "Code", "type": SoftStringOrNothingType, "desc": "Internal code"},
             "currency": {"display_name": "Currency", "type": SoftStringOrNothingType, "desc": "Currency code"},
             "manufacturer": {"display_name": "Manufacturer", "type": SoftStringOrNothingType, "desc": "Manufacturer"},
             "eccn": {"display_name": "ECCN", "type": SoftStringOrNothingType, "desc": "Export classification"},
-            "printed_commodity_identifier": {"display_name": "Printed Commodity Identifier", "type": SoftStringOrNothingType, "desc": "Identifier printed on label"},
-            "created_at": {"display_name": "Created At", "type": SoftDateOrNothingType, "desc": "Creation timestamp"},
-            "updated_at": {"display_name": "Updated At", "type": SoftDateOrNothingType, "desc": "Last-update timestamp"},
+            "printed_commodity_identifier": {"display_name": "Printed commodity identifier", "type": SoftStringOrNothingType, "desc": "Identifier printed on label"},
+            "created_at": {"display_name": "Created at", "type": SoftDateOrNothingType, "desc": "Creation timestamp"},
+            "updated_at": {"display_name": "Updated at", "type": SoftDateOrNothingType, "desc": "Last-update timestamp"},
         };
     }
     constructor() {

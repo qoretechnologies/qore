@@ -43,7 +43,7 @@ public class QorePCAProcessor inherits AbstractDataProviderMLProcessor {
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Field Names",
+                "display_name": "Field names",
                 "short_desc": "Numeric fields to reduce",
                 "desc": "A comma-separated list of numeric field names from the input records "
                     "to compress into fewer dimensions; for example, 50 sensor readings can be "
@@ -54,7 +54,7 @@ public class QorePCAProcessor inherits AbstractDataProviderMLProcessor {
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Window Size",
+                "display_name": "Window size",
                 "short_desc": "Number of records to analyze together",
                 "desc": "The number of records to collect before analyzing patterns across all "
                     "the fields and producing reduced outputs; must be at least 2.\n\n"
@@ -65,7 +65,7 @@ public class QorePCAProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": 100,
             },
             "n_components": <DataProviderOptionInfo>{
-                "display_name": "Number of Output Dimensions",
+                "display_name": "Number of output dimensions",
                 "short_desc": "How many combined dimensions to keep",
                 "desc": "The exact number of output dimensions to keep; if not set, the "
                     "algorithm automatically determines the number based on the variance "
@@ -75,7 +75,7 @@ public class QorePCAProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": 3,
             },
             "variance_threshold": <DataProviderOptionInfo>{
-                "display_name": "Information Preservation",
+                "display_name": "Information preservation",
                 "short_desc": "How much of the original information to preserve",
                 "desc": "A value between `0.0` and `1.0` specifying what fraction of the "
                     "total information (variance) must be preserved; the algorithm keeps just "
@@ -86,7 +86,7 @@ public class QorePCAProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": 0.95,
             },
             "output_mode": <DataProviderOptionInfo>{
-                "display_name": "Output Mode",
+                "display_name": "Output mode",
                 "short_desc": "How to return PCA results",
                 "desc": "Controls the output representation. `events` preserves the existing "
                     "one-event-per-record structure with nested `record_values` hashes. "
@@ -97,12 +97,12 @@ public class QorePCAProcessor inherits AbstractDataProviderMLProcessor {
                 "default_value": "events",
                 "example_value": "dataframe",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "events", "display_name": "Event Records"},
-                    <AllowedValueInfo>{"value": "dataframe", "display_name": "DataFrame Columns"},
+                    <AllowedValueInfo>{"value": "events", "display_name": "Event records"},
+                    <AllowedValueInfo>{"value": "dataframe", "display_name": "DataFrame columns"},
                 ),
             },
             "include_input_fields": <DataProviderOptionInfo>{
-                "display_name": "Include Input Fields",
+                "display_name": "Include input fields",
                 "short_desc": "Whether DataFrame output includes original feature columns",
                 "desc": "When `output_mode` is `dataframe`, include the original input fields "
                     "alongside `component_<n>` columns. Disable this when downstream steps "

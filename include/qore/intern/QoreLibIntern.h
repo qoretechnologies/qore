@@ -34,6 +34,7 @@
 #define _QORE_QORELIBINTERN_H
 
 #include <map>
+#include <new>
 #include <string>
 #include <vector>
 #include <type_traits>
@@ -746,6 +747,47 @@ DLLLOCAL bool q_cancel_in_cancellable_wait(int tid, const char* reason, int64 ti
 DLLLOCAL void inc_container_obj(const AbstractQoreNode* n, int dt);
 
 DLLLOCAL AbstractQoreNode* missing_openssl_feature(const char* f, ExceptionSink* xsink);
+
+//! Returns the sum of two integers
+/** Integer arithmetic wraps (64-bit two's complement), as in native code: the sum is computed as unsigned, where an
+    overflow is defined, instead of as signed, where C++ leaves it undefined (qore#8330)
+*/
+static inline int64 qore_int_add(int64 l, int64 r) {
+    return static_cast<int64>(static_cast<uint64_t>(l) + static_cast<uint64_t>(r));
+}
+
+//! Returns the difference of two integers; integer arithmetic wraps (see qore_int_add())
+static inline int64 qore_int_sub(int64 l, int64 r) {
+    return static_cast<int64>(static_cast<uint64_t>(l) - static_cast<uint64_t>(r));
+}
+
+//! Returns the product of two integers; integer arithmetic wraps (see qore_int_add())
+static inline int64 qore_int_mul(int64 l, int64 r) {
+    return static_cast<int64>(static_cast<uint64_t>(l) * static_cast<uint64_t>(r));
+}
+
+//! Returns the negation of an integer; integer arithmetic wraps: the negation of the smallest integer is itself
+static inline int64 qore_int_neg(int64 i) {
+    return static_cast<int64>(0 - static_cast<uint64_t>(i));
+}
+
+//! Returns the absolute value of an integer; integer arithmetic wraps: that of the smallest integer is itself
+static inline int64 qore_int_abs(int64 i) {
+    return i < 0 ? qore_int_neg(i) : i;
+}
+
+//! Returns an integer shifted left
+/** A shift uses the low six bits of its count, as in native code (the count modulo 64, also for a negative count):
+    C++ leaves a shift by a count that is negative or not less than 64 undefined (qore#8330)
+*/
+static inline int64 qore_int_shl(int64 l, int64 r) {
+    return static_cast<int64>(static_cast<uint64_t>(l) << (static_cast<uint64_t>(r) & 63));
+}
+
+//! Returns an integer shifted right arithmetically (the sign is kept); the count is used as by qore_int_shl()
+static inline int64 qore_int_shr(int64 l, int64 r) {
+    return l >> (static_cast<uint64_t>(r) & 63);
+}
 
 //! Returns the quotient of an integer division by a divisor that is not zero
 /** Integer arithmetic wraps: the quotient of the smallest integer and -1 is the smallest integer, where the CPU's
@@ -1811,8 +1853,11 @@ DLLLOCAL int qore_check_caller_terminal_io(const char* what, ExceptionSink* xsin
     resolved.
 
     @param what the method that changes the object, such as \c "File::open"
+    @param shared_descriptor true if the call is made with a File whose descriptor is, or shares the open file
+    description of, a standard stream rather than with the object of the stream (qore#8338, qore#8347); only changes
+    the message of the exception
 */
-DLLLOCAL int qore_check_system_object_change(const char* what, ExceptionSink* xsink);
+DLLLOCAL int qore_check_system_object_change(const char* what, ExceptionSink* xsink, bool shared_descriptor = false);
 
 //! The most bytes read or written with one read(2) or write(2) call of a File, a file stream, or the standard streams
 /** macOS refuses a read or write of more than \c INT_MAX bytes with \c EINVAL, and Linux reads or writes at most
@@ -2646,16 +2691,60 @@ public:
     }
 };
 
+#ifdef DEBUG
+//! true if the debug hook armed with qore_dbg_fail_stack_block() makes this allocation of a block of a thread's local
+//! or closure variable stack fail (dbg_fail_allocation(n, -3); qore#8106)
+DLLLOCAL bool qore_dbg_stack_block_fails();
+
+//! the frame boundaries whose push failed for a stack block that the debug hook failed (dbg_stack_block_failures())
+enum qore_dbg_stack_block_failure_site {
+    //! the frame boundary of the local variable stack
+    QDSBF_LOCAL_FRAME_BOUNDARY = 0,
+    //! the frame boundary of the closure variable stack, after the one of the local variable stack was pushed
+    QDSBF_CLOSURE_FRAME_BOUNDARY = 1,
+};
+
+//! counts a frame boundary whose push failed in the current thread (debug builds only; qore#8106)
+DLLLOCAL void qore_dbg_note_stack_block_failure(qore_dbg_stack_block_failure_site site);
+#endif
+
+//! A stack of a thread in blocks of \a S1 entries: the local variable stack and the closure variable stack
+/** The entries are in a doubly-linked list of blocks; \c curr is the block of the top of the stack.  The blocks after
+    the current one that the stack has used are kept for reuse, up to MaxSpareBlocks of them (qore#8106): a call
+    whose frame fills more than one block then allocates nothing once the thread has made one of its size, as the
+    arguments of a call do (qore#5728, qore#8056).  A stack that kept only one block after the current one freed all
+    the others when the call returned and allocated them again in the next call.
+
+    The bound is small, as the blocks kept are never trimmed while the thread runs (the stack of a thread's outermost
+    frame never empties) and a thread has a stack of each kind for each Program that it runs code of: a thread pool
+    that runs the code of many Programs keeps them for each thread and Program.  16 spare blocks (about 58 KB of
+    local variable stack, 25 KB of closure variable stack) cover the locals of calls of up to about 1000 parameters
+    and locals beyond the caller's block; a deeper recursion allocates and frees the blocks beyond them as before.
+    IRCallScratch (qore#5728) keeps up to 1 MB, but only one per thread, and trims it to that when its stack empties.
+    The bound holds at all times, so trimming the stack again when it empties would free nothing more; all blocks are
+    freed when the stack is destroyed, at the end of the thread or of the Program.
+
+    The fast paths of instantiation and uninstantiation (the test of the position in the current block) are inline in
+    the subclasses; the moves between blocks are out of line (nextBlock(), prevBlock()), so the code of the fast paths
+    is as small as it was.
+*/
 template <typename T, int S1 = QORE_THREAD_STACK_BLOCK>
 class ThreadLocalData {
 public:
     typedef ThreadBlock<T, S1> Block;
     typedef ThreadLocalDataIterator<T, S1> iterator;
 
+    //! the number of spare blocks after the current one that the stack keeps at most (qore#8106)
+    /** 16 blocks of 64 entries cover the locals of a call of up to about 1000 parameters and locals beyond the block
+        of its caller, for about 58 KB (local variable stack) or 25 KB (closure variable stack) kept for each thread
+        and Program; see the class description
+    */
+    static constexpr int MaxSpareBlocks = 16;
+
+    //! the block of the top of the stack
     Block* curr;
 
-    DLLLOCAL ThreadLocalData() {
-        curr = new Block;
+    DLLLOCAL ThreadLocalData() : curr(new Block), tail(curr) {
         //printf("this=%p: first curr=%p\n", this, curr);
     }
 
@@ -2666,10 +2755,15 @@ public:
 #endif
         assert(!curr->prev);
         assert(!curr->pos);
-        if (curr->next)
-            delete curr->next;
-        delete curr;
+        // frees the first block and the spare blocks after it
+        Block* b = curr;
+        while (b) {
+            Block* n = b->next;
+            delete b;
+            b = n;
+        }
     }
+
 #ifdef DEBUG
     DLLLOCAL bool empty() const {
         return (!curr->pos && !curr->prev);
@@ -2683,7 +2777,58 @@ public:
 protected:
     int frame_count = -1;
 
+    //! makes the next block the current one when the current block is full: a spare block, or a new one
+    /** @return the new current block
+
+        @throw std::bad_alloc if a new block cannot be allocated; the stack is then unchanged
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE Block* nextBlock() {
+        assert(curr->pos == S1);
+        if (curr->next) {
+            assert(spare_blocks > 0);
+            assert(!curr->next->pos);
+            --spare_blocks;
+        } else {
+            assert(!spare_blocks);
+            assert(curr == tail);
+#ifdef DEBUG
+            if (qore_dbg_stack_block_fails()) {
+                throw std::bad_alloc();
+            }
+#endif
+            // allocated before the stack is changed, so that a failure leaves it unchanged
+            curr->next = new Block(curr);
+            tail = curr->next;
+        }
+        curr = curr->next;
+        return curr;
+    }
+
+    //! makes the previous block the current one when the current block is empty
+    /** The block left is kept as a spare block; the farthest spare block is freed if there are more than
+        MaxSpareBlocks then
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE void prevBlock() {
+        assert(!curr->pos);
+        assert(curr->prev);
+        curr = curr->prev;
+        if (++spare_blocks > MaxSpareBlocks) {
+            Block* b = tail;
+            assert(b != curr);
+            assert(!b->pos);
+            tail = b->prev;
+            tail->next = nullptr;
+            delete b;
+            --spare_blocks;
+        }
+    }
+
 private:
+    //! the last block: the current one or the farthest spare block
+    Block* tail;
+    //! the number of spare blocks after the current one; at most MaxSpareBlocks
+    int spare_blocks = 0;
+
     DLLLOCAL ThreadLocalData(const ThreadLocalData&);
 };
 
@@ -3021,16 +3166,19 @@ DLLLOCAL int q_get_mode(const QoreString& path);
 
 class QoreSandboxManager;
 
-//! gets the canonical path of an open file and verifies that the path names that file now
+//! gets an absolute path of an open file and verifies that the path reaches that file now
 /** The path is taken from the descriptor (F_GETPATH on macOS, /proc/self/fd on Linux), not from the name it was
     opened with: a name can reach a file other than the one it appears to name (ex: a descriptor alias such as
-    /dev/fd/N on macOS, which realpath() does not resolve).  The name is resolved with realpath() only where the
-    descriptor cannot be asked (no F_GETPATH and no procfs).
+    /dev/fd/N on macOS, which realpath() does not resolve).  The name is resolved with realpath() where the
+    descriptor cannot be asked (no F_GETPATH and no procfs), and for a linked unnamed file, whose /proc/self/fd
+    target is the name of its creation, marked as deleted.  The path reaches the file (device and inode) when it is
+    followed; its last component can be a symbolic link to it, so callers that apply a policy to the path resolve it
+    again.
 
     @param fd the descriptor of the open file
     @param sbuf the status of the open file (fstat())
     @param opened_path the path the file was opened with, or nullptr
-    @param canon the canonical path of the file
+    @param canon the path of the file
 
     @return 0 for OK, -1 if the file has no path (a pipe, a socket, a removed file), the path cannot be determined
     or it does not name the open file (it was replaced or moved)

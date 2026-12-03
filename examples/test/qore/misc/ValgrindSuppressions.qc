@@ -1,17 +1,9 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-%modern
-%no-child-restrictions
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
-%requires Util
-%requires FsUtil
-%requires ../../TestInterpreter.qm
-
-%exec-class ValgrindSuppressionsTest
+# The cases of the ValgrindSuppressions-<n>.qtest tests: each runs one part of them so that each part stays well under
+# run_tests.sh's 300 s limit in debug builds (all six valgrind qore invocations together took ~441 s in a debug build
+# after the two arm64 InstCombine JIT cases were added: qore#8248), and together they run every case (see addPartCase()).
 
 #! Tests the valgrind suppressions of the tests (examples/test/valgrind.supp)
 /** run_tests.sh passes the suppressions to every valgrind that a test starts.  They suppress reports of LLVM 21's JIT
@@ -22,7 +14,7 @@
     code that LLVM's InstCombine reports on arm64 (llvm21-instcombine-select-binop-arm64-csel), also when the function
     is compiled with a function that it calls (llvm21-instcombine-select-binop-arm64-csel-batch).
 */
-class ValgrindSuppressionsTest inherits QUnit::Test {
+class ValgrindSuppressionsBase inherits QUnit::Test {
     public {
         #! a function compiled to native code
         const JitScript = "%modern
@@ -54,6 +46,8 @@ printf(\"%d\\n\", t);
     }
 
     private {
+        #! the part of the cases that this test runs (see addPartCase())
+        int part;
         string valgrind;
         string qore_bin;
         string libqore_dir;
@@ -61,19 +55,27 @@ printf(\"%d\\n\", t);
         TmpDir tmp("qore-valgrind-suppressions-");
     }
 
-    constructor() : QUnit::Test("valgrind suppressions", "1.0", \ARGV) {
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        self.part = part;
         valgrind = trim(backquote("command -v valgrind 2>/dev/null || true"));
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         supp = normalize_dir(get_script_dir() + "/../../valgrind.supp");
-        addTestCase("a report of Qore's code is not suppressed", \testQoreReport());
-        addTestCase("a use-after-free of Qore's code is not suppressed", \testUseAfterFree());
-        addTestCase("an uninitialised value that Qore's code passes to LLVM is not suppressed", \testLlvmArgument());
-        addTestCase("a JIT compile has no report", \testJit());
-        addTestCase("a JIT compile of a select that a binary operator uses has no report", \testJitSelectMask());
-        addTestCase("a JIT compile of a function with the function that it calls, with such a select, has no report",
+        addPartCase(1, "a report of Qore's code is not suppressed", \testQoreReport());
+        addPartCase(1, "a use-after-free of Qore's code is not suppressed", \testUseAfterFree());
+        addPartCase(2, "an uninitialised value that Qore's code passes to LLVM is not suppressed", \testLlvmArgument());
+        addPartCase(3, "a JIT compile has no report", \testJit());
+        addPartCase(4, "a JIT compile of a select that a binary operator uses has no report", \testJitSelectMask());
+        addPartCase(5, "a JIT compile of a function with the function that it calls, with such a select, has no report",
             \testJitBatchSelectMask());
         set_return_value(main());
+    }
+
+    #! adds a case if it is in the part that this test runs
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     testQoreReport() {

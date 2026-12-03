@@ -346,6 +346,14 @@ bool ManagedDatasource::endDBActionIntern(char cmd, bool new_transaction) {
     } else if (cmd) {
         assert(cmd == DAH_RELEASE);
 
+        if (lockTid() != q_gettid()) {
+            // a nested action of this thread (a statement that a mutation observer ran while this action was in
+            // progress) lost the connection and released the lock and the thread resource already: they are released
+            // once (issue #8360)
+            assert(wasConnectionAborted());
+            return false;
+        }
+
         // transaction is complete, remove the transaction thread resource
         //printd(5, "ManagedDatasource::endDBActionIntern() this: %p priv: %p remove_thread_resource()\n", this, qore_ds_private::get(*this));
         remove_thread_resource(this);
@@ -622,7 +630,7 @@ int ManagedDatasource::reset(ExceptionSink *xsink) {
 void ManagedDatasource::setPendingUsername(const char *u) {
     // the calling code is the setter of the value (qore#6142), recorded before the lock is taken; the
     // previous setter is released after the lock
-    qore_ds_setter_t setter = qore_ds_option_setter::getCaller();
+    qore_ds_setter_t setter = qore_ds_private::get(*this)->makeSetter();
     DsLocker al(*this);
     qore_ds_private::get(*this)->setPendingParam(QDCP_USER, u, setter);
 }
@@ -630,7 +638,7 @@ void ManagedDatasource::setPendingUsername(const char *u) {
 void ManagedDatasource::setPendingPassword(const char *p) {
     // the calling code is the setter of the value (qore#6142), recorded before the lock is taken; the
     // previous setter is released after the lock
-    qore_ds_setter_t setter = qore_ds_option_setter::getCaller();
+    qore_ds_setter_t setter = qore_ds_private::get(*this)->makeSetter();
     DsLocker al(*this);
     qore_ds_private::get(*this)->setPendingParam(QDCP_PASS, p, setter);
 }
@@ -638,7 +646,7 @@ void ManagedDatasource::setPendingPassword(const char *p) {
 void ManagedDatasource::setPendingDBName(const char *d) {
     // the calling code is the setter of the value (qore#6142), recorded before the lock is taken; the
     // previous setter is released after the lock
-    qore_ds_setter_t setter = qore_ds_option_setter::getCaller();
+    qore_ds_setter_t setter = qore_ds_private::get(*this)->makeSetter();
     DsLocker al(*this);
     qore_ds_private::get(*this)->setPendingParam(QDCP_DB, d, setter);
 }
@@ -651,7 +659,7 @@ void ManagedDatasource::setPendingDBEncoding(const char *c) {
 void ManagedDatasource::setPendingHostName(const char *h) {
     // the calling code is the setter of the value (qore#6142), recorded before the lock is taken; the
     // previous setter is released after the lock
-    qore_ds_setter_t setter = qore_ds_option_setter::getCaller();
+    qore_ds_setter_t setter = qore_ds_private::get(*this)->makeSetter();
     DsLocker al(*this);
     qore_ds_private::get(*this)->setPendingParam(QDCP_HOST, h, setter);
 }
@@ -659,7 +667,7 @@ void ManagedDatasource::setPendingHostName(const char *h) {
 void ManagedDatasource::setPendingPort(int port) {
     // the calling code is the setter of the value (qore#6142), recorded before the lock is taken; the previous setter
     // is released after the lock
-    qore_ds_setter_t setter = qore_ds_option_setter::getCaller();
+    qore_ds_setter_t setter = qore_ds_private::get(*this)->makeSetter();
     DsLocker al(*this);
     qore_ds_private::get(*this)->setPendingPort(port, setter);
 }

@@ -734,6 +734,10 @@ static nothing AsyncIoController::wakeSocket(AbstractPollableIoObjectBase[Abstra
     flush returns, every callback has returned except those that flush and those that wait for the work of the calling
     thread
 
+    Code that is sandboxed, or acts for sandboxed code, waits only for the callbacks of the operations of its own
+    application, not for those of other code (see @ref sandbox_runtime_introspection); called in a callback, it then
+    returns at once, as @ref flushCallbacksByOwner() does
+
     @since %Qore 3.0
 */
 static nothing AsyncIoController::flushCallbacks() {
@@ -864,8 +868,9 @@ static auto AsyncIoController::waitOutsideCallback(int flusher_tid, code wait, .
     of dispatched to user code.  The mark is cleared before return, so later
     submits by a new object reusing the owner string are unaffected.
 
-    Code that is sandboxed, or acts for sandboxed code, discards only the callbacks of the operations of its own
-    application (see @ref cancelByOwner()); the callbacks of other code's operations with the owner run
+    Code that is sandboxed, or acts for sandboxed code, discards and waits for only the callbacks of the operations of
+    its own application (see @ref cancelByOwner()); the callbacks of other code's operations with the owner run, and
+    are not waited for
 
     A callback with the owner that waits in @ref waitOutsideCallback() for the work of the calling thread is not waited
     for: it resumes when its wait has ended, which can be after this call has returned.
@@ -902,7 +907,10 @@ static bool AsyncIoController::waitReady(*timeout timeout_ms) [flags=NAMED_ARGS]
 }
 
 //! Waits until the global singleton has processed all currently submitted operations
-/** @param timeout_ms timeout for waiting; use 0 to wait indefinitely
+/** Code that is sandboxed, or acts for sandboxed code, waits only for the operations that its own application
+    submitted, not for those of other code (see @ref sandbox_runtime_introspection)
+
+    @param timeout_ms timeout for waiting; use 0 to wait indefinitely
     @return @ref True "True" if all submitted operations have been processed
 
     @throw ASYNC-IO-ERROR if called from an async I/O controller I/O thread
@@ -938,16 +946,16 @@ static bool AsyncIoController::running() {
 //! Returns the number of cached operations on the global singleton
 /** @return the number of active operations in the cache, which counts the operations of every caller in the process
 
-    @throw PERMISSION-DENIED code that is restricted or acts for restricted code cannot call this method, which counts
-    the operations of every caller in the process (see @ref sandbox_process_wide_registries and
-    @ref sandbox_manager_classes)
+    @throw PERMISSION-DENIED code that is sandboxed or acts for sandboxed code, and library code that acts for code
+    restricted from thread information, cannot call this method, which counts the operations of every caller in the
+    process (see @ref sandbox_runtime_introspection and @ref sandbox_manager_classes)
 
     @since %Qore 3.0
 */
-static int AsyncIoController::getCacheSize() {
-    // the operations of every caller of the process-wide controller: not disclosed to restricted code (issue #6836,
-    // qore#7737)
-    if (qore_caller_is_restricted()) {
+static int AsyncIoController::getCacheSize() [dom=NETWORK,THREAD_INFO] {
+    // the operations of every caller of the process-wide controller: not disclosed to code with a restricted view of
+    // the process (issue #6836, qore#7737, qore#6750); the method requires the THREAD_INFO domain as well (qore#6750)
+    if (AsyncIoControllerPriv::callerGetsSettingsOnly()) {
         xsink->raiseException("PERMISSION-DENIED", "code that is sandboxed or acts for sandboxed code cannot read the "
             "number of operations of the global async I/O controller, which counts the operations of every caller in "
             "the process");
@@ -1022,13 +1030,15 @@ static bool AsyncIoController::getAutostop() {
       behind, which is a bug in %Qore); called from an I/O thread, only that thread is listed
     - \c io_threads: the number of I/O threads the controller runs (see @ref setMaxIoThreads())
 
-    @note code that is restricted or acts for restricted code gets the settings of the controller only (\c running,
-    \c autostop, \c shutting_down and \c io_threads): the other keys give the operations of every caller in the
-    process (see @ref getCacheSize())
+    @note code that is sandboxed or acts for sandboxed code, and library code that acts for code restricted from
+    thread information, gets the settings of the controller only (\c running, \c autostop, \c shutting_down and
+    \c io_threads): the other keys give the operations and threads of every caller in the process (see
+    @ref getCacheSize() and @ref sandbox_runtime_introspection)
 
     @since %Qore 3.0
 */
-static hash<auto> AsyncIoController::getInfo() {
+static hash<auto> AsyncIoController::getInfo() [dom=NETWORK,THREAD_INFO] {
+    // the method requires the THREAD_INFO domain as well (qore#6750)
     QoreObject* obj;
     AsyncIoControllerPriv* ctrl = get_singleton(obj, xsink);
     if (!ctrl) {
@@ -1036,9 +1046,10 @@ static hash<auto> AsyncIoController::getInfo() {
     }
     ReferenceHolder<AsyncIoControllerPriv> ctrl_holder(ctrl, xsink);
     ReferenceHolder<QoreObject> obj_holder(obj, xsink);
-    // the keys and counts of the operations of every caller of the process-wide controller are not disclosed to
-    // restricted code (qore#7010, qore#7737), as getCacheSize(); its settings are
-    if (qore_caller_is_restricted()) {
+    // the keys and counts of the operations and the threads of every caller of the process-wide controller are not
+    // disclosed to code with a restricted view of the process (qore#7010, qore#7737, qore#6750), as getCacheSize();
+    // its settings are
+    if (AsyncIoControllerPriv::callerGetsSettingsOnly()) {
         return ctrl->getSettingsInfo(xsink);
     }
     return ctrl->getInfo(xsink);

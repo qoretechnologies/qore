@@ -1338,6 +1338,9 @@ ModuleName/
 
     Binary modules are written in C++ and delivered in binary form. They must conform to the %Qore Module API and have the file extension \c "*.qmod". Binary modules normally depend on other shared libraries and therefore can only be loaded if the libraries they require are present on the system and can be found in the library path.
 
+    C++20 module code can include individual public SDK headers, such as \c qore/QoreObject.h, directly.
+    Each supplies the declarations it needs. The umbrella header \c qore/Qore.h is also available.
+
     Binary modules are merged into @ref Qore::Program "Program" objects in the same way as the static system namespace objects are imported.  It is possible to import a binary module and be able to use only part of its functionality, for example, if the importing @ref Qore::Program "Program" cannot access the filesystem, and the module has functions that access the filesystem, only the functions that access the filesystem will not be available.  User modules are either completely imported or not at all; their functions and methods can declare @ref function_domains "functional domains" as builtin functions and methods do, which a %Program that may not use them cannot reference.
 
     Please note that as of version 0.7.0 onwards, the source code for binary modules has been split from the main %Qore library source code into separate projects; see <a href="http://www.qore.org">%Qore's home page</a> for more information.
@@ -1443,6 +1446,14 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     requires (a require cycle), loads nothing, as when the module is loaded from source.  A compilation of a module
     whose name another thread of the process is loading at the time fails with \c LOAD-MODULE-ERROR without
     parsing the module, and a load of the name in another thread during a compilation waits for it to end.
+
+    @subsection module_teardown_loading Loading Modules During Process Shutdown
+    If a destructor loads a module during process teardown, %Qore rebuilds the module teardown dependency graph so the
+    late-loaded module is deleted before any provider module it requires.  To prevent endless reload loops at shutdown,
+    reloading a module whose deletion is currently in progress (for example, a self-requiring cycle from its own
+    destructor) raises \c LOAD-MODULE-ERROR; a module that was already unloaded earlier in the same shutdown may be
+    reloaded at most once, and any subsequent reload of the same module name during that shutdown raises
+    \c LOAD-MODULE-ERROR.
 
     @subsection aot_module_runtime_identity AOT Module Runtime Compatibility
 

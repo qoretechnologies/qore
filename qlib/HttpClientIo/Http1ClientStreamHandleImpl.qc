@@ -176,13 +176,6 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         # Wait for connection to become ready
         if (!conn.isReady()) {
             if (notifier) {
-                {
-                    AutoLock al(lock);
-                    # a stream cancelled meanwhile stays cancelled
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
-                }
                 releaseReservationIfHeld();
                 streaming = False;
                 request_body_streaming = False;
@@ -192,13 +185,6 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
             }
             timeout ready_wait = getReadyWait();
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
-                {
-                    AutoLock al(lock);
-                    # a stream cancelled meanwhile stays cancelled
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
-                }
                 streaming = False;
                 request_body_streaming = False;
                 remove data_channel;
@@ -211,7 +197,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         {
             AutoLock al(lock);
             if (state != HttpClientStreamState::Open) {
-                releaseReservationIfHeld();
+                releaseReservationIfHeldLocked();
                 streaming = False;
                 request_body_streaming = False;
                 remove data_channel;
@@ -230,14 +216,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
             # the connection of a request that asked for an upgrade is closed when the handle is released, unless
             # the caller takes its socket over (qore#7500)
             upgrade_requested = Http1ClientConnection::hasUpgradeHeader(headers);
-            releaseReservationIfHeld();
         } catch (hash<ExceptionInfo> ex) {
-            {
-                AutoLock al(lock);
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
-            }
             releaseReservationIfHeld();
             streaming = False;
             request_body_streaming = False;
@@ -280,13 +259,6 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         if (!conn.isReady()) {
             timeout ready_wait = getReadyWait();
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
-                {
-                    AutoLock al(lock);
-                    # a stream cancelled meanwhile stays cancelled
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
-                }
                 streaming = False;
                 # the reservation is released; the connection keeps connecting for other waiters (#6429, #6430)
                 throwConnectWaitExpired(ready_wait);
@@ -297,7 +269,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         {
             AutoLock al(lock);
             if (state != HttpClientStreamState::Open) {
-                releaseReservationIfHeld();
+                releaseReservationIfHeldLocked();
                 streaming = False;
                 throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
             }
@@ -309,14 +281,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         try {
             cancelled = recordSubmittedStream(h1conn.submitRequestSse(method, path, headers, body, queue, notifier));
             @assert(stream_id >= 0);
-            releaseReservationIfHeld();
         } catch (hash<ExceptionInfo> ex) {
-            {
-                AutoLock al(lock);
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
-            }
             releaseReservationIfHeld();
             streaming = False;
             rethrow;

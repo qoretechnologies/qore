@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - sandbox file-system policy and the system-policy capability that reads the index files
 #
 # Copyright 2026 Qore Technologies, s.r.o.
 

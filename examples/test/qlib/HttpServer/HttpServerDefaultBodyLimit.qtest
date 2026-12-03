@@ -258,7 +258,19 @@ class HttpServerDefaultBodyLimitTest inherits QUnit::Test {
         HTTPClient c({"url": default_tls_url, "ssl_verify_cert": False, "http_version": "2", "timeout": Timeout});
         on_exit c.disconnect();
         c.setErrorPassthru(True);
-        hash<auto> resp = c.send(binary(strmul("x", size)), "POST", path, {"Content-Type": MimeTypeOctetStream});
+        hash<auto> resp;
+        try {
+            resp = c.send(binary(strmul("x", size)), "POST", path, {"Content-Type": MimeTypeOctetStream});
+        } catch (hash<ExceptionInfo> ex) {
+            # the error of a request that timed out describes the client's stream; the server's sessions and streams
+            # are printed with it (qore#7826)
+%ifdef QoreDebug
+            list<string> states = dbg_http2_session_states();
+            printf("HTTP/2 request %s of %d bytes failed: %s: %s\n%s\n", path, size, ex.err, ex.desc,
+                states ? (foldl $1 + "\n" + $2, states) : "(no HTTP/2 sessions)");
+%endif
+            rethrow;
+        }
         assertEq("HTTP/2", c.getHttpVersion());
         return resp;
     }

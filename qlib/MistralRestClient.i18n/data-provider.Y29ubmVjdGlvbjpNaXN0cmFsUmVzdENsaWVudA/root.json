@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mistral AI REST Connection",
-          "message": "Mistral AI REST Connection"
+          "source": "Mistral AI REST connection",
+          "message": "Mistral AI REST connection"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the Mistral AI REST API",
@@ -28,12 +28,12 @@
           "message": "The default API version for direct REST calls. App actions select their documented version; connection pings always use `v1`."
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {
-          "source": "V1",
-          "message": "V1"
+          "source": "v1",
+          "message": "v1"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYy.display_name": {
-          "source": "V2",
-          "message": "V2"
+          "source": "v2",
+          "message": "v2"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
           "source": "API key",

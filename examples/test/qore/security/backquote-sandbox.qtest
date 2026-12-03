@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - the shell run by the backquote operator and backquote() under the sandbox execute policy
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # The backquote operator and backquote() run a command with the shell, which the sandbox's policy must allow to be

@@ -31,6 +31,11 @@
 #ifndef _QORE_UNICODECHARACTERITERATOR_H
 #define _QORE_UNICODECHARACTERITERATOR_H
 
+#include <qore/common.h>
+
+class QoreString;
+class ExceptionSink;
+
 class UnicodeCharacterIterator {
     friend class qore_unicode_character_iterator_ops;
 public:

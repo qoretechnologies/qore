@@ -127,6 +127,15 @@ public class HttpClientStreamHandle {
         *code<nothing()> submitted_callback;
 
         #! True if a pending stream reservation is held on the connection
+        /** The stream owns the reservation that @ref HttpClientConnectionManager::acquireStream() took for it and
+            releases it exactly once: after the submit of its request returns, on success or failure, or when it
+            abandons the request (a failed start, an expired wait for the connection, @ref cancel(), the destructor);
+            the submit of the connection releases no reservation (qore#7309).  It is set once, by
+            @ref markReservationHeld() before the handle is handed out, and afterwards only cleared, always under
+            @ref lock and together with the release, so that two threads (a request and @ref cancel()) cannot both
+            release it; a read without the lock (@ref releaseReservationIfHeld()) can therefore only see a stale
+            @ref True, which it checks again under the lock.
+        */
         bool reservation_held = False;
 
         #! True once the request of the stream ended and its response was delivered (qore#7570)
@@ -336,6 +345,7 @@ public class HttpClientStreamHandle {
 
         @param waited_ms how long the readiness wait lasted, in milliseconds, for the error
 
+        @throw HTTPCLIENT-CANCELLED the stream was cancelled while it waited (see @ref cancel())
         @throw HTTPCLIENT-CONNECT-ERROR the connection failed with a transport-level
         error
         @throw SOCKET-SSL-ERROR the server certificate was refused; raised as it is (see
@@ -348,9 +358,19 @@ public class HttpClientStreamHandle {
     */
     private throwConnectWaitExpired(int waited_ms) {
         *hash<auto> err = conn.getPollOperation().getError();
-        bool reserved = reservation_held;
-        reservation_held = False;
+        bool reserved;
+        bool cancelled;
+        {
+            AutoLock al(lock);
+            reserved = takeReservationLocked();
+            cancelled = (state == HttpClientStreamState::Cancelled);
+        }
         conn.releaseExpiredReservation(reserved);
+        # a stream cancelled while it waited (see cancel()) reports the cancellation, as when the wait ends with the
+        # connection ready
+        if (cancelled) {
+            throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
+        }
         if (http_is_terminal_connection_error(err)) {
             throw err.err, err.desc, err;
         }
@@ -576,18 +596,28 @@ public class HttpClientStreamHandle {
 
     #! Marks that a pending stream reservation is held on the connection
     /** Called by @ref HttpClientConnectionManager::acquireStream() after
-        @ref HttpClientConnection::tryReserveStream() succeeds.  The
-        reservation is released automatically when the stream is submitted,
-        when a pre-submit failure occurs (timeout, cancel), or when this
-        handle is destroyed without submitting.
+        @ref HttpClientConnection::tryReserveStream() succeeds; the stream owns the reservation from then on.  It
+        releases it exactly once: after the submit of its request returns, whether the submit succeeded or failed
+        (a submitted request is counted as an active stream before the submit returns), when it abandons the request
+        before submitting it (a failed start, an expired wait for the connection, @ref cancel()), or when the handle
+        is destroyed without submitting.  The connection's submit releases no reservation (qore#7309), so a stream
+        that is used again after its reservation was released (for example after a start on a connection that was
+        not ready) does not release the reservation of another request.
+
+        @note Internal API: used by @ref HttpClientConnectionManager::acquireStream(), before the handle is returned
+        to its user, so no other thread can access it yet; after that, the flag only changes from @ref True to
+        @ref False (see @ref releaseReservationIfHeld()); a call on a handle in use breaks the reservation accounting
     */
     markReservationHeld() {
         reservation_held = True;
     }
 
-    #! Clears the reservation-held flag (caller already released manually)
+    #! Clears the reservation-held flag; for a caller that released the stream's reservation itself
+    /** The stream then releases no reservation; see @ref markReservationHeld()
+    */
     markReservationReleased() {
-        reservation_held = False;
+        AutoLock al(lock);
+        takeReservationLocked();
     }
 
     #! Marks that this stream's connection was reused from the pool
@@ -612,6 +642,9 @@ public class HttpClientStreamHandle {
         recorded under the lock that @ref cancel() takes, and if the stream was cancelled in the meantime, the
         submitting thread cancels the request with @ref cancelSubmittedRequest().
 
+        The submitted request is counted as an active stream of the connection, so the stream's reservation is
+        released here, once, under the same lock (no submit releases a reservation, qore#7309).
+
         @param sid the stream ID of the submitted request
 
         @return @ref True if the stream was cancelled while its request was submitted
@@ -624,6 +657,11 @@ public class HttpClientStreamHandle {
             stream_id = sid;
             cancelled = state == HttpClientStreamState::Cancelled;
             cb = remove submitted_callback;
+            # as releaseReservationIfHeldLocked(): the release takes only the leaf reservation lock of the connection
+            if (reservation_held) {
+                reservation_held = False;
+                conn.releaseStreamReservation();
+            }
         }
         # the request is on a connection that is established (qore#7274); the callback runs outside the lock
         if (cb && !cancelled) {
@@ -657,19 +695,28 @@ public class HttpClientStreamHandle {
     }
 
     #! Ends a submission started on this stream
-    /** Called when a submission ends, whatever its result.  A stream cancelled during a submission that recorded no
-        stream ID (the submission failed or was refused) has its reservation released here, as @ref cancel() left it to
-        the submitting thread.
+    /** Called when a submission ends, whatever its result.  A submission that recorded no stream ID (it failed, was
+        refused, or its wait for the connection ended) returns the stream to @ref HttpClientStreamState::Pending
+        "Pending", so that it can be used again; this is done in the same critical section that ends the submission,
+        so that another request cannot take the stream before the submission has ended (qore#7309).  A stream
+        cancelled during such a submission stays cancelled, and its reservation is released here, as @ref cancel() left
+        it to the submitting thread.
     */
     private endSubmission() {
         bool release;
         {
             AutoLock al(lock);
             submitting = False;
-            release = state == HttpClientStreamState::Cancelled && !exists stream_id;
+            if (!exists stream_id) {
+                if (state == HttpClientStreamState::Open) {
+                    state = HttpClientStreamState::Pending;
+                } else if (state == HttpClientStreamState::Cancelled) {
+                    release = takeReservationLocked();
+                }
+            }
         }
         if (release) {
-            releaseReservationIfHeld();
+            conn.releaseStreamReservation();
         }
     }
 
@@ -698,15 +745,48 @@ public class HttpClientStreamHandle {
     }
 
     #! Releases the stream reservation if one is held
-    /** Centralizes reservation cleanup for all pre-submit failure paths
-        (timeout, cancel, error) so \c pending_stream_count is freed promptly
-        even if the handle is retained by the caller.
+    /** Releases the reservation once, after the submit of a request (on success or failure) and on every path that
+        abandons the request (timeout, cancel, error), so \c pending_stream_count is freed promptly even if the handle
+        is retained by the caller; a later call releases nothing (qore#7309)
+
+        @note must not be called with @ref lock held; see @ref releaseReservationIfHeldLocked()
     */
     private releaseReservationIfHeld() {
-        if (reservation_held) {
+        # the flag only changes from True to False once the handle is in use (see markReservationHeld()), so a
+        # reservation that is not held needs no lock: the release after the submit and the one of the destructor are
+        # on the path of every request
+        if (!reservation_held) {
+            return;
+        }
+        bool held;
+        {
+            lock.lock();
+            on_exit lock.unlock();
+            # as takeReservationLocked()
+            held = reservation_held;
             reservation_held = False;
+        }
+        if (held) {
             conn.releaseStreamReservation();
         }
+    }
+
+    #! Releases the stream reservation if one is held; the caller holds @ref lock
+    /** As @ref releaseReservationIfHeld(); the release takes only the reservation lock of the C++ connection, a leaf
+        lock
+    */
+    private releaseReservationIfHeldLocked() {
+        if (takeReservationLocked()) {
+            conn.releaseStreamReservation();
+        }
+    }
+
+    #! Takes the stream's reservation for a release: returns @ref True if it was held and clears it; the caller holds
+    #! @ref lock
+    private:internal bool takeReservationLocked() {
+        bool held = reservation_held;
+        reservation_held = False;
+        return held;
     }
 
     #! Raises \c HTTPCLIENT-NOT-READY for a failed notifier-mode submission when the connection takes no request
@@ -900,7 +980,11 @@ public class HttpClientStreamHandle {
 
         @throw HTTPCLIENT-REQUEST-ERROR if the request fails; the description gives the error of the request, and the
         argument is that of the error (such as the start of an invalid status line of the response)
-        @throw HTTPCLIENT-CANCELLED the stream was cancelled (see @ref cancel())
+        @throw HTTPCLIENT-CANCELLED the stream was cancelled (see @ref cancel()), also while the request waited for its
+        connection to become ready, when the wait ended with the connection ready or expired; the stream's reservation
+        is kept until the wait ends (a connection error that ends the wait is raised as it is)
+        @throw HTTPCLIENT-STATE-ERROR the stream is in use (another request was made on it) or has ended; a stream whose
+        request was not submitted (its wait for the connection expired, or its submit failed) can be used again
         @throw HTTPCLIENT-TIMEOUT if the request times out, also while it waits for its connection to become ready
         @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE the response body exceeds the maximum response body size, as
         received or as decoded
@@ -933,8 +1017,22 @@ public class HttpClientStreamHandle {
             }
         }
 
+        # the stream is in use from now on, also while it waits for its connection: a cancel leaves the reservation to
+        # this thread (see cancel()), and another request on the stream is refused (qore#7309)
+        {
+            AutoLock al(lock);
+            if (state != HttpClientStreamState::Pending) {
+                throw "HTTPCLIENT-STATE-ERROR", sprintf("cannot submit request in state: %y", state);
+            }
+            state = HttpClientStreamState::Open;
+            submitting = True;
+        }
+        # the submission ends with this call, whatever its result (see cancel())
+        on_exit endSubmission();
+
         # Wait for connection to become ready
         if (!conn.isReady()) {
+            log(LoggerLevel::DEBUG, "request waits for its connection: %s %s", method, path);
             # The connect_timeout contract is enforced by the transport itself:
             # every protocol connection arms its own connect-phase deadline with
             # connect_timeout at creation (e.g. the QUIC handshake deadline that
@@ -953,30 +1051,24 @@ public class HttpClientStreamHandle {
                 ? (end_time - clock_get_monotonic_us() + 999) / 1000
                 : connect_timeout * 2;
             ready_wait_deadline_bound = deadline_bound;
-            if (remaining_ms <= 0) {
-                throwConnectWaitExpired(0);
+            # a connection error ends the wait with an exception; the stream can be used again (see endSubmission()),
+            # and its reservation stays with it
+            if (remaining_ms <= 0 || !conn.waitForReady(timeout_ms: remaining_ms)) {
+                # the stream can be used again; its reservation is released, and the connection keeps connecting for
+                # other waiters (#6429, #6430)
+                throwConnectWaitExpired(remaining_ms > 0 ? remaining_ms : 0);
             }
-            if (!conn.waitForReady(timeout_ms: remaining_ms)) {
-                throwConnectWaitExpired(remaining_ms);
-            }
-        }
 
-        # Check stream state — cancel may have fired during connection wait
-        {
-            AutoLock al(lock);
-            if (state != HttpClientStreamState::Pending
-                    && state != HttpClientStreamState::Open) {
-                releaseReservationIfHeld();
-                throw "HTTPCLIENT-STATE-ERROR",
-                    sprintf("cannot submit request in state: %y", state);
+            # Check stream state — cancel may have fired during connection wait; without a wait, a cancel made from
+            # now on is one made while the request is submitted, which recordSubmittedStream() reports
+            {
+                AutoLock al(lock);
+                if (state != HttpClientStreamState::Open) {
+                    releaseReservationIfHeldLocked();
+                    throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
+                }
             }
-            # the request is being submitted: a cancel from now on leaves the reservation and the request to this
-            # thread (see cancel())
-            state = HttpClientStreamState::Open;
-            submitting = True;
         }
-        # the submission ends with this call, whatever its result (see cancel())
-        on_exit endSubmission();
 
         # Submit request — returns {stream_id, future}
         # The Future is resolved by C++ PromiseAction on the I/O thread
@@ -985,20 +1077,14 @@ public class HttpClientStreamHandle {
         try {
             submit_result = conn.submitRequest(method, path, headers, body);
         } catch (hash<ExceptionInfo> ex) {
-            {
-                AutoLock al(lock);
-                # a stream cancelled meanwhile stays cancelled
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
-            }
-            # the connection leaves the reservation of a request that it did not take to the caller
+            # the connection's submit releases no reservation, also when it fails (qore#7309)
             releaseReservationIfHeld();
             rethrow;
         }
+        # the submitted request is counted as an active stream of the connection: recordSubmittedStream() releases
+        # the stream's reservation once (qore#7309)
         bool cancelled = recordSubmittedStream(submit_result.stream_id);
         Future f = submit_result.future;
-        reservation_held = False;
         if (cancelled) {
             # the Future is rejected with the protocol's cancellation error, raised below as HTTPCLIENT-CANCELLED
             cancelSubmittedRequest();
@@ -1090,12 +1176,6 @@ public class HttpClientStreamHandle {
         if (!conn.isReady()) {
             timeout ready_wait = getReadyWait();
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
-                {
-                    AutoLock al(lock);
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
-                }
                 throwConnectWaitExpired(ready_wait);
             }
         }
@@ -1104,7 +1184,7 @@ public class HttpClientStreamHandle {
         {
             AutoLock al(lock);
             if (state != HttpClientStreamState::Open) {
-                releaseReservationIfHeld();
+                releaseReservationIfHeldLocked();
                 throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
             }
         }
@@ -1115,16 +1195,10 @@ public class HttpClientStreamHandle {
         bool cancelled;
         try {
             result = submitAsyncImpl(method, path, headers, body);
+            # recordSubmittedStream() releases the reservation once after the submit, which releases none (qore#7309)
             cancelled = recordSubmittedStream(result.stream_id);
             @assert(stream_id >= 0);
-            reservation_held = False;
         } catch (hash<ExceptionInfo> ex) {
-            {
-                AutoLock al(lock);
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
-            }
             releaseReservationIfHeld();
             rethrow;
         }
@@ -1174,12 +1248,6 @@ public class HttpClientStreamHandle {
         # if called from the async I/O thread, since the I/O thread drives the
         # connection to READY).  If the connection is not ready, throw immediately.
         if (!conn.isReady()) {
-            {
-                AutoLock al(lock);
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
-            }
             releaseReservationIfHeld();
             throw "HTTPCLIENT-NOT-READY",
                 "connection is not ready for async request; "
@@ -1190,7 +1258,7 @@ public class HttpClientStreamHandle {
         {
             AutoLock al(lock);
             if (state != HttpClientStreamState::Open) {
-                releaseReservationIfHeld();
+                releaseReservationIfHeldLocked();
                 throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
             }
         }
@@ -1201,16 +1269,10 @@ public class HttpClientStreamHandle {
         bool cancelled;
         try {
             result = submitAsyncWithNotifierImpl(method, path, headers, body, notifier);
+            # recordSubmittedStream() releases the reservation once after the submit, which releases none (qore#7309)
             cancelled = recordSubmittedStream(result.stream_id);
             @assert(stream_id >= 0);
-            reservation_held = False;
         } catch (hash<ExceptionInfo> ex) {
-            {
-                AutoLock al(lock);
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
-            }
             releaseReservationIfHeld();
             checkSubmissionRefused(ex);
             rethrow;
@@ -1249,10 +1311,6 @@ public class HttpClientStreamHandle {
         on_exit endSubmission();
 
         if (!conn.isReady()) {
-            {
-                AutoLock al(lock);
-                state = HttpClientStreamState::Pending;
-            }
             releaseReservationIfHeld();
             throw "HTTPCLIENT-STATE-ERROR", "connection not ready; use submitAsync() or waitForReady()";
         }
@@ -1262,16 +1320,10 @@ public class HttpClientStreamHandle {
         bool cancelled;
         try {
             result = submitAsyncImpl(method, path, headers, body);
+            # recordSubmittedStream() releases the reservation once after the submit, which releases none (qore#7309)
             cancelled = recordSubmittedStream(result.stream_id);
             @assert(stream_id >= 0);
-            reservation_held = False;
         } catch (hash<ExceptionInfo> ex) {
-            {
-                AutoLock al(lock);
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
-            }
             releaseReservationIfHeld();
             rethrow;
         }
@@ -1327,12 +1379,6 @@ public class HttpClientStreamHandle {
         if (!conn.isReady()) {
             timeout ready_wait = getReadyWait();
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
-                {
-                    AutoLock al(lock);
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
-                }
                 throwConnectWaitExpired(ready_wait);
             }
         }
@@ -1341,7 +1387,7 @@ public class HttpClientStreamHandle {
         {
             AutoLock al(lock);
             if (state != HttpClientStreamState::Open) {
-                releaseReservationIfHeld();
+                releaseReservationIfHeldLocked();
                 throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
             }
         }
@@ -1352,16 +1398,11 @@ public class HttpClientStreamHandle {
         bool cancelled;
         try {
             result = submitAsyncWithDatagramImpl(method, path, headers, body, datagram);
+            # recordSubmittedStream() releases the reservation once after the submit, which releases none
+            # (qore#7309); a datagram refused after the request was submitted is released once in the handler below
             cancelled = recordSubmittedStream(result.stream_id);
             @assert(stream_id >= 0);
-            reservation_held = False;
         } catch (hash<ExceptionInfo> ex) {
-            {
-                AutoLock al(lock);
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
-            }
             releaseReservationIfHeld();
             rethrow;
         }
@@ -1403,6 +1444,7 @@ public class HttpClientStreamHandle {
     cancel() {
         *int sid;
         bool left_to_submitter;
+        bool release;
         {
             AutoLock al(lock);
             if (state == HttpClientStreamState::Cancelled || state == HttpClientStreamState::Error) {
@@ -1423,6 +1465,11 @@ public class HttpClientStreamHandle {
                 left_to_submitter = submitting && !exists stream_id;
                 state = HttpClientStreamState::Cancelled;
                 sid = stream_id;
+                # the reservation of a stream that was never submitted is taken here, under the lock, so that it is
+                # released once (qore#7309)
+                if (!left_to_submitter && !exists sid) {
+                    release = takeReservationLocked();
+                }
             }
         }
 
@@ -1433,7 +1480,9 @@ public class HttpClientStreamHandle {
         }
         # Release reservation if the stream was never submitted
         if (!exists sid) {
-            releaseReservationIfHeld();
+            if (release) {
+                conn.releaseStreamReservation();
+            }
         } else {
             log(LoggerLevel::DEBUG, "cancelling stream %d", sid);
             try {
@@ -1834,10 +1883,10 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
     }
 
     #! Installs a WebSocket frame-state decoder for this CONNECT tunnel stream
-    /** Swaps the stream's completion action from the default ChannelAction
-        (which pushes raw response hashes into the handle's \c data_channel)
-        to a frame state that decodes WebSocket frames in pure C++ and
-        pushes typed frame hashes to @a msg_queue instead.  After this call,
+    /** Attaches a WebSocket frame decoder to the stream's ChannelAction, which
+        until then pushes raw response hashes into the handle's \c data_channel;
+        from then on, the action decodes WebSocket frames from the data in pure
+        C++ and pushes typed frame hashes to @a msg_queue instead.  After this call,
         @ref readData() is no longer valid on this handle; the caller reads
         WebSocket messages from @a msg_queue directly.
 

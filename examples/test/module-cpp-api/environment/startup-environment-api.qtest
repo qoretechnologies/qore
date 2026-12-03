@@ -1,0 +1,97 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the environment that a process is started with, read by a binary module
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class StartupEnvironmentApiTest
+
+#! The C++ API of the read-only copy of the environment at library initialization (qore#8215)
+/** A binary module reads the copy with qore_get_startup_environment() and qore_get_startup_environment_value(); the
+    cppapiuser test module exercises them.  The worker (\c startup-environment-api-worker.q) runs in an environment
+    that the test gives completely (\c env -i), changes it, and prints what the module reads.
+*/
+class StartupEnvironmentApiTest inherits QUnit::Test {
+    public {
+        #! the prefix of the test's own variables
+        const Prefix = "QORE_TEST_STARTUP_ENV_API_";
+
+        #! the output of the worker
+        const Expected = "A=\"alpha\"
+B=\"beta\"
+C=\"\"
+NEW=null
+macro=True same=True null-name=True
+type=hash<string, string> equal=True
+own=\"QORE_TEST_STARTUP_ENV_API_A,QORE_TEST_STARTUP_ENV_API_B,QORE_TEST_STARTUP_ENV_API_C\"
+";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        # live-provider-optin: the directory of the library, no credential
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+    }
+
+    constructor() : QUnit::Test("StartupEnvironmentApiTest", "1.0", \ARGV) {
+        addTestCase("the copy does not change with the environment", \testInProcess());
+        addTestCase("the copy holds the environment that the process was started with", \testStartEnv());
+        set_return_value(main());
+    }
+
+    testInProcess() {
+        string name = sprintf("%sIN_PROCESS_%d", Prefix, getpid());
+        on_exit unsetenv(name);
+        hash<auto> info = cpp_api_startup_env_info();
+        assertTrue(info.macro, "the public headers define _QORE_HAS_STARTUP_ENVIRONMENT");
+        assertTrue(info.same, "the copy is the same hash in each call");
+        assertTrue(info.null_name, "a nullptr name is not set");
+
+        hash<auto> before = cpp_api_startup_env();
+        assertEq("hash<string, string>", before.fullType());
+        # compared without output: the values are those of the environment of the test run
+        assertTrue(before == get_startup_environment(), "the module and Qore code read the same copy");
+
+        assertEq(0, setenv(name, "value"));
+        assertNothing(cpp_api_startup_env_value(name), "a variable set later is not in the copy");
+        assertTrue(cpp_api_startup_env() == before, "the copy is unchanged");
+    }
+
+    testStartEnv() {
+%ifdef Windows
+        testSkip("Windows");
+%endif
+        hash<string, string> env = {
+            Prefix + "A": "alpha",
+            Prefix + "B": "beta",
+            Prefix + "C": "",
+            "LD_LIBRARY_PATH": libqore_dir,
+            "DYLD_LIBRARY_PATH": libqore_dir,
+        };
+        # live-provider-optin: the module path of the test run, which has the test module; no credential
+        if (exists ENV.QORE_MODULE_DIR) {
+            # live-provider-optin: the module path of the test run, which has the test module; no credential
+            env.QORE_MODULE_DIR = ENV.QORE_MODULE_DIR;
+        }
+        string cmd = "env -i " + (foldl $1 + " " + $2, (map sprintf("%s=%s", $1.key, quote($1.value)),
+            env.pairIterator())) + sprintf(" %s -b %s 2>&1", quote(qore_bin),
+            quote(get_script_dir() + DirSep + "startup-environment-api-worker.q"));
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(Expected, out);
+        assertEq(0, rc);
+    }
+
+    static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

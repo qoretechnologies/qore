@@ -115,6 +115,26 @@ For the same reason, no virtual function or data member may be added to `QoreSta
 derived from it (`QoreExternalStackLocation` and its subclasses): a module compiled against the previous header
 would have no vtable slot or member at the new position, and the library calling or reading it would crash.
 
+## What a walk observes
+
+A walk reads the stack as it is at the walker's load of `current_stack_location`, and a thread that pops a location
+during the walk waits until the walk has finished, with the restored location already published.  With the heavy
+barrier, the walker's flag store and its load are separated by the `membarrier()` system call, which takes far longer
+than a short call: every thread that keeps calling reaches its next pop in that time, sees the flag and waits, so the
+walk observes each such thread just after a pop, never inside a short leaf frame.  Without the heavy barrier (macOS,
+or `membarrier` unavailable) the load follows the store at once, and a walk samples a running thread at a random
+point.  Both are correct snapshots; a frame is published for the whole of its call either way.  A concurrent reader
+therefore cannot count on observing a leaf frame.
+
+Tests that must observe a frame use `dbg_read_stacks_at_frame()` (DEBUG builds only, `QDOM_DEBUG_HOOK`): the first
+other thread that publishes a location with one of the requested call names (and, optionally, called by a frame with
+one of the requested names) parks right after publishing it, and the caller of the function reads every thread's stack
+while it is parked; the result reports which kind of call published the frame (`native`: a native call that publishes
+its frame itself, `push_native_call_stack_location()`; `ordinary`: any other).  The check is made in
+`publish_pushed_stack_location()` in `lib/thread.cpp` behind one relaxed load of a flag, in DEBUG builds only.  It is
+not made for the location of an external module (`update_get_runtime_external_stack_location()`, see the known
+limitation above), whose virtual methods cannot be called when it is pushed.
+
 ## Thread teardown
 
 A walker holds the thread list lock (`QoreThreadList::lck`) while it walks, and that is what keeps each listed
@@ -124,8 +144,9 @@ which it read freed memory.
 
 ## Regression coverage
 
-- `examples/test/qore/stack/concurrent-call-stacks.qtest` - a parked thread's stack read from another thread, and
-  all stacks read while threads call functions and while threads are created and exit.
+- `examples/test/qore/stack/concurrent-call-stacks.qtest` - a parked thread's stack read from another thread, all
+  stacks read while threads call functions and while threads are created and exit, and stacks read while a calling
+  thread is parked in a frame that it has just published (`dbg_read_stacks_at_frame()`).
 - `examples/test/qore/stack/get-call-stack.qtest` - a thread's own stack.
 
 The protocol was validated with ThreadSanitizer (a `-fsanitize=thread` build of the `libqore` and `qore` targets,

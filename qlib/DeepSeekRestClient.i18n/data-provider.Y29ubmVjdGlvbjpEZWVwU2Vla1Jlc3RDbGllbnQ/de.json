@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur [DeepSeek](https://platform.deepseek.com) REST-API.\n\nBenötigt einen API-Schlüssel für die Bearer-Authentifizierung. Holen Sie sich Ihren API-Schlüssel auf der [DeepSeek-Plattform](https://platform.deepseek.com/api_keys)."
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "DeepSeek REST Connection",
+          "source": "DeepSeek REST connection",
           "message": "DeepSeek REST-Verbindung"
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.allowed_values.c3RyaW5nOmRlZXBzZWVrLWZsYXNo.display_name": {

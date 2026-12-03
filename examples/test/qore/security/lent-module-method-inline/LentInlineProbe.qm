@@ -1,0 +1,40 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a library module (found in the module path) whose object the host lends; its methods are lowered on their first
+# call, after which the interpreter and native code can call them inline (qore#5719)
+
+%modern
+
+module LentInlineProbe {
+    version = "1.0";
+    desc = "the restrictions of the calling code in the methods of a lent object (qore#5719)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace LentInlineProbe {
+    #! the restriction of the calling code outside a lent object
+    public bool sub restricted(int domain) {
+        return SandboxManager::isCallerRestricted(domain);
+    }
+
+    #! an object that the host lends
+    public class Lent {
+        #! the restriction of a domain that the lent object lends (the file system, the network, external information)
+        public bool externalInfoRestricted() {
+            return SandboxManager::isCallerRestricted(DOM_EXTERNAL_INFO);
+        }
+
+        #! the restriction of another domain that the lent object lends
+        public bool networkRestricted() {
+            return SandboxManager::isCallerRestricted(DOM_NETWORK);
+        }
+
+        #! the restriction of a domain that the lent object does not lend
+        public bool processRestricted() {
+            return SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL);
+        }
+    }
+}

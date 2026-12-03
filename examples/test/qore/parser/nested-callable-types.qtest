@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run the script in child processes that set their own execution modes and qcc
-# test-platform: macos - JIT and AOT code generation and linking of code with nested callable types
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved

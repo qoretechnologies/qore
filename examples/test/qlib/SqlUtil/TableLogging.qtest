@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - SQLite driver loading and in-memory database initialization for unsupported table logging
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern

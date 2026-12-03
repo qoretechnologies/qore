@@ -8,8 +8,9 @@ qore#7780): the interpreter's call path and the rest of the wrapper, compiled on
   handling and an unsupported line are rejected; a second split with the same text does not rewrite the units (their
   mtimes, and so the objects, stay);
 - on the real wrapper of CMakeLists.txt and the real list: every include in exactly one unit, every file of the list
-  in the call path, and every source that defines a function of tools/stack-usage-budgets.txt (whose frames are on
-  each level of a recursion of interpreted code) in the call path unit, so that the split keeps their inlining;
+  in the call path, and every source of the wrapper that defines a function of tools/stack-usage-budgets.txt (whose
+  frames are on each level of a recursion of interpreted code) in the call path unit, so that the split keeps their
+  inlining (lib/QoreIRInterpreter.cpp is compiled on its own, outside the wrapper: qore#7936);
 - qore_scu_compile_after() makes the object of the second unit depend on the object of the first in a toy project,
   with the Makefile generator and, when it is installed, the Ninja generator;
 - the CI build jobs (test/docker_test/build.sh) configure the split.
@@ -175,9 +176,11 @@ class RealWrapperTest(unittest.TestCase):
 
     def test_budgeted_functions_are_in_the_call_path(self):
         # each function of the stack-usage budgets is on each level of a recursion of interpreted code: the source
-        # that defines it is in the call path unit, so that the split keeps the inlining of the single wrapper
+        # that defines it is in the call path unit, so that the split keeps the inlining of the single wrapper; a
+        # source that is not in the wrapper (lib/QoreIRInterpreter.cpp, compiled on its own: qore#7936) is not split
         files = set(call_path_files())
-        sources = {f.name: f.read_text(errors="replace") for f in (ROOT / "lib").glob("*.cpp")}
+        wrapped = set(Path(i).name for i in includes(real_wrapper()))
+        sources = {f.name: f.read_text(errors="replace") for f in (ROOT / "lib").glob("*.cpp") if f.name in wrapped}
         missing = []
         for line in BUDGETS.read_text().splitlines():
             m = re.match(r"^\d+ (\S+)$", line)

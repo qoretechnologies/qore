@@ -31,13 +31,13 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
         #! Base constructor options for WooCommerce data providers
         const BaseConstructorOptions = {
             "woocommercerestclient": <DataProviderOptionInfo>{
-                "display_name": "WooCommerce REST Client",
+                "display_name": "WooCommerce REST client",
                 "short_desc": "The WooCommerceRestClientIo object",
                 "type": AbstractDataProviderType::get(new Type("WooCommerceRestClient::WooCommerceRestClientIo")),
                 "desc": "The `WooCommerceRestClientIo` object to use for API calls",
             },
             "woocommercerestclient_options": <DataProviderOptionInfo>{
-                "display_name": "WooCommerce REST Client Options",
+                "display_name": "WooCommerce REST client options",
                 "short_desc": "Options for creating a WooCommerceRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `WooCommerceRestClientIo` object if one is not provided directly",
@@ -50,7 +50,7 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 "required": True,
             },
             "consumer_key": <DataProviderOptionInfo>{
-                "display_name": "Consumer Key",
+                "display_name": "Consumer key",
                 "short_desc": "WooCommerce consumer key",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The WooCommerce consumer key for authentication (used as Basic Auth username)",
@@ -58,7 +58,7 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 "required": True,
             },
             "consumer_secret": <DataProviderOptionInfo>{
-                "display_name": "Consumer Secret",
+                "display_name": "Consumer secret",
                 "short_desc": "WooCommerce consumer secret",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The WooCommerce consumer secret for authentication (used as Basic Auth password)",

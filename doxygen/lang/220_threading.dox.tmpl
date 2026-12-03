@@ -408,9 +408,13 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
     @ref Qore::Thread::CancellationScope "CancellationScope" needs no domain on its own thread; requesting the scope
     of another thread needs thread control.
 
-    The argument (\c arg) of every \c THREAD-CANCELLED exception is a @ref Qore::ThreadCancelInfo "ThreadCancelInfo"
-    hash, which tells the request's \c source (\c "thread" for an external request, \c "scope" for the request of a
-    scope), its \c reason and, for a scope, its \c scope_id.
+    The argument (\c arg) of every \c THREAD-CANCELLED exception is a hash with the keys of a
+    @ref Qore::ThreadCancelInfo "ThreadCancelInfo" hash, which tells the request's \c source (\c "thread" for an
+    external request, \c "scope" for the request of a scope), its \c reason and, for a scope, its \c scope_id.  It is
+    an untyped hash (\c hash<auto>), so that a handler of any exception can read a key that the arguments of other
+    errors have, such as the \c status_code of an HTTP error, and get @ref nothing instead of an \c INVALID-MEMBER
+    exception; @ref Qore::thread_cancel_info() "thread_cancel_info()" returns the same keys as a
+    @ref Qore::ThreadCancelInfo "ThreadCancelInfo" hash.
 
     @note Attempting to cancel the current thread raises a \c THREAD-CANCEL-ERROR exception. Cancelling an
     already-cancelled thread updates the reason string.

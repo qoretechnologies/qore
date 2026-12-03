@@ -1,0 +1,362 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "dbitargetprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires dbitargetprobe
+%requires QUnit
+
+%exec-class DatasourceRawPolicyTest
+
+#! Tests the raw datasource policy of a sandbox (qore#8320)
+/** Code that a sandbox governs may use the datasources and pools that trusted code lends it; it may choose a
+    connection target itself (a datasource that it creates, deserializes or points elsewhere) only if every sandbox
+    that governs it allows raw datasources (SandboxManager::setRawDatasourcePolicy(), or uncontrolled APIs).  The open
+    of a connection whose target such code chose is refused with DATASOURCE-ACCESS-DENIED, also when trusted code opens
+    it, and the setters of such code are refused at once.
+
+    The "dbitargetprobe" driver connects to nothing (see dbitargetprobe-module.cpp); its open counts are read with
+    DbiTargetProbe::opens().  "dbitargetoptprobe" declares its option "host" as a destination and "other" as none,
+    "dbitargetprobe" declares no destination options.
+*/
+public class DatasourceRawPolicyTest inherits QUnit::Test {
+    public {
+        #! the code of the sandboxed Programs
+        const Source = "
+Datasource sub make(string type = \"dbitargetprobe\", string host = \"127.0.0.1\") {
+    return new Datasource({\"type\": type, \"user\": \"u\", \"pass\": \"p\", \"db\": \"db\", \"host\": host});
+}
+
+Datasource sub make_str() {
+    return new Datasource(\"dbitargetprobe:u/p@db%127.0.0.1\");
+}
+
+auto sub open_ds(Datasource ds) {
+    ds.open();
+    on_exit ds.close();
+    return ds.select(\"checked\");
+}
+
+auto sub make_open(string type = \"dbitargetprobe\") {
+    return open_ds(make(type));
+}
+
+Datasource sub copy_ds(Datasource ds) {
+    return ds.copy();
+}
+
+nothing sub set_host(Datasource ds, string host) {
+    ds.setHostName(host);
+}
+
+nothing sub set_user(Datasource ds, string user) {
+    ds.setUserName(user);
+}
+
+nothing sub set_option(Datasource ds, string opt, string val) {
+    ds.setOption(opt, val);
+}
+
+auto sub use_pool(DatasourcePool pool) {
+    return pool.select(\"checked\");
+}
+
+auto sub open_pool() {
+    DatasourcePool pool({\"type\": \"dbitargetprobe\", \"db\": \"db\", \"host\": \"127.0.0.1\", \"options\": {\"min\": 1,
+        \"max\": 1}});
+    on_exit delete pool;
+    return pool.select(\"checked\");
+}
+
+Datasource sub from_snapshot(DatasourceCreatorSnapshot s) {
+    return s.newDatasource();
+}
+
+DatasourceCreatorSnapshot sub make_snapshot() {
+    return new DatasourceCreatorSnapshot({\"type\": \"dbitargetprobe\", \"db\": \"db\", \"host\": \"127.0.0.1\"});
+}
+
+bool sub creation_allowed() {
+    return SandboxManager::isRawDatasourceCreationAllowed();
+}
+";
+    }
+
+    constructor() : QUnit::Test("DatasourceRawPolicyTest", "1.0", \ARGV) {
+        addTestCase("the policy API", \testApi());
+        addTestCase("a sandbox denies raw datasources by default", \testDefaultDeny());
+        addTestCase("a sandbox that allows raw datasources", \testAllow());
+        addTestCase("lent datasources and pools stay usable", \testLent());
+        addTestCase("a copy repeats its original's choosers", \testCopy());
+        addTestCase("the setters are refused at once", \testSetters());
+        addTestCase("the policy is read at each open", \testLive());
+        addTestCase("a composition allows only if every member allows", \testComposition());
+        addTestCase("a creator snapshot chooses for its creator", \testSnapshot());
+        addTestCase("a pool made from a pool is the caller's own", \testNewPoolOwn());
+        set_return_value(main());
+    }
+
+    #! returns a Program governed by the sandbox
+    static Program sandboxed(SandboxManager sm) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("dbitargetprobe");
+        p.parse("%modern\n" + Source, "datasource-raw-policy");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! a sandbox that allows every network and filesystem access, so that only the raw policy decides
+    static SandboxManager open(*bool raw) {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        if (exists raw) {
+            sm.setRawDatasourcePolicy(raw);
+        }
+        return sm;
+    }
+
+    #! returns the error of a call in the Program, or what it returns
+    static auto call(Program p, string func, ...) {
+        try {
+            return p.callFunctionArgs(func, argv);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    testApi() {
+        assertTrue(Option::HAVE_SANDBOX_RAW_DATASOURCE_POLICY);
+%ifndef HAVE_SANDBOX_RAW_DATASOURCE_POLICY
+        assertTrue(False, "the parse define is set");
+%endif
+        SandboxManager sm();
+        assertFalse(sm.getRawDatasourcePolicy(), "denied by default");
+        assertFalse(sm.getConfiguration().raw_datasource_policy);
+        sm.setRawDatasourcePolicy(True);
+        assertTrue(sm.getRawDatasourcePolicy());
+        assertTrue(sm.getConfiguration().raw_datasource_policy);
+        assertTrue(sm.copy().getRawDatasourcePolicy(), "a copy carries the setting");
+        sm.setRawDatasourcePolicy(False);
+        # uncontrolled APIs reach any database: the effective policy allows, the stored setting does not
+        sm.setUncontrolledApiPolicy(True);
+        assertTrue(sm.getRawDatasourcePolicy(), "allowed with uncontrolled APIs");
+        assertFalse(sm.getConfiguration().raw_datasource_policy, "the stored setting");
+        assertFalse(sm.copy().getConfiguration().raw_datasource_policy, "a copy carries the stored setting");
+
+        # trusted code
+        assertTrue(SandboxManager::isRawDatasourceCreationAllowed());
+        assertFalse(call(sandboxed(open()), "creation_allowed"));
+        assertTrue(call(sandboxed(open(True)), "creation_allowed"));
+    }
+
+    testDefaultDeny() {
+        Program p = sandboxed(open());
+        DbiTargetProbe::reset();
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "make_open"), "hash constructor");
+        assertEq(0, DbiTargetProbe::opens(), "the driver did not connect");
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "open_ds", p.callFunction("make_str")), "string constructor");
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "open_pool"), "a pool");
+        # trusted code opens the datasource that the sandboxed code created: its choice is still refused
+        Datasource ds = p.callFunction("make");
+        assertThrows("DATASOURCE-ACCESS-DENIED", sub () { ds.open(); ds.close(); }, NOTHING, "trusted open");
+        # and a copy that trusted code makes keeps the sandboxed creator
+        Datasource copy = ds.copy();
+        assertThrows("DATASOURCE-ACCESS-DENIED", sub () { copy.open(); copy.close(); }, NOTHING, "trusted copy");
+        assertEq(0, DbiTargetProbe::opens(), "the driver never connected");
+    }
+
+    testAllow() {
+        Program p = sandboxed(open(True));
+        assertEq(NOTHING, call(p, "make_open"));
+        assertEq(NOTHING, call(p, "open_ds", p.callFunction("make_str")));
+        assertEq(NOTHING, call(p, "open_pool"));
+        # uncontrolled APIs allow raw datasources
+        SandboxManager sm = open();
+        sm.setUncontrolledApiPolicy(True);
+        assertEq(NOTHING, call(sandboxed(sm), "make_open"), "uncontrolled APIs");
+    }
+
+    testLent() {
+        Program p = sandboxed(open());
+        Datasource ds({"type": "dbitargetprobe", "db": "db", "host": "127.0.0.1"});
+        assertEq(NOTHING, call(p, "open_ds", ds), "a lent datasource");
+        DatasourcePool pool({"type": "dbitargetprobe", "db": "db", "host": "127.0.0.1", "options": {"min": 1,
+            "max": 1}});
+        on_exit delete pool;
+        assertEq(NOTHING, call(p, "use_pool", pool), "a lent pool");
+        # a copy that the sandboxed code makes repeats the trusted target
+        Datasource copy = p.callFunction("copy_ds", ds);
+        assertEq(NOTHING, call(p, "open_ds", copy), "the sandboxed copy of a lent datasource");
+        copy.open();
+        copy.close();
+    }
+
+    testCopy() {
+        Program p = sandboxed(open());
+        # the sandboxed choice stays its own after a copy by sandboxed code
+        Datasource ds = p.callFunction("make");
+        Datasource copy = p.callFunction("copy_ds", ds);
+        assertThrows("DATASOURCE-ACCESS-DENIED", sub () { copy.open(); copy.close(); });
+        # code that calls a method of the object that the sandboxed code created acts for it: it may not set the target
+        # either, and the creator's choice stands
+        assertThrows("DATASOURCE-ACCESS-DENIED", \ds.setHostName(), "127.0.0.1");
+        assertThrows("DATASOURCE-ACCESS-DENIED", sub () { ds.open(); ds.close(); });
+    }
+
+    testSetters() {
+        Program p = sandboxed(open());
+        Datasource ds({"type": "dbitargetprobe", "db": "db", "host": "127.0.0.1"});
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "set_host", ds, "127.0.0.2"), "host");
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "set_user", ds, "x"), "user");
+        # nothing was set: the datasource opens
+        ds.open();
+        ds.close();
+        # options: classified as the check at open classifies them
+        Datasource decl({"type": "dbitargetoptprobe", "db": "db", "host": "127.0.0.1"});
+        assertEq(NOTHING, call(p, "set_option", decl, "other", "x"), "a declared harmless option");
+        assertEq(NOTHING, call(p, "open_ds", decl), "opens after a harmless option");
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "set_option", decl, "host", "127.0.0.2"),
+            "a declared destination option");
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "set_option", ds, "other", "x"),
+            "any option of a driver that declares no destination options");
+        # allowed in a sandbox that allows raw datasources
+        Program allowed = sandboxed(open(True));
+        assertEq(NOTHING, call(allowed, "set_host", ds, "127.0.0.1"));
+        ds.open();
+        ds.close();
+    }
+
+    testLive() {
+        SandboxManager sm = open();
+        Program p = sandboxed(sm);
+        Datasource ds = p.callFunction("make");
+        assertThrows("DATASOURCE-ACCESS-DENIED", sub () { ds.open(); ds.close(); });
+        sm.setRawDatasourcePolicy(True);
+        ds.open();
+        ds.close();
+        sm.setRawDatasourcePolicy(False);
+        assertThrows("DATASOURCE-ACCESS-DENIED", sub () { ds.open(); ds.close(); });
+    }
+
+    testComposition() {
+        SandboxManager a = open(True);
+        SandboxManager b = open(False);
+        Program pa = sandboxed(a);
+        Program pb = sandboxed(b);
+        # trusted code creates and opens a datasource under the composition of both sandboxes
+        code make_open = sub () {
+            Datasource ds({"type": "dbitargetprobe", "db": "db", "host": "127.0.0.1"});
+            ds.open();
+            ds.close();
+        };
+        code composed = sub () {
+            SandboxManager::callGovernedComposed(sub () {
+                SandboxManager::callGovernedComposed(make_open, pb);
+            }, pa);
+        };
+        DbiTargetProbe::reset();
+        assertThrows("DATASOURCE-ACCESS-DENIED", composed, NOTHING, "a member denies");
+        assertEq(0, DbiTargetProbe::opens(), "the driver did not connect when a member denies");
+        b.setRawDatasourcePolicy(True);
+        composed();
+        assertEq(1, DbiTargetProbe::opens(), "the driver connected when every member allows");
+    }
+
+    testNewPoolOwn() {
+        # with DbiTargetProbe::setFailOptions(True), an open of a datasource with an option fails and closes the
+        # connection; closing one to the database "close-warning" fails, which is reported as a warning event on the
+        # event queue of the datasource
+        hash<auto> config = {"type": "dbitargetprobe", "db": "close-warning", "host": "127.0.0.1",
+            "options": {"other": "x"}};
+        Queue q();
+        Datasource ds(config);
+        ds.setEventQueue(q, "owner");
+        DatasourcePool pool(config + {"options": config.options + {"min": 1, "max": 1}});
+        pool.setEventQueue(q, "owner");
+        pool.setWarningCallback(1000, sub () {}, "owner");
+        assertEq(1000, pool.getUsageInfo().timeout, "the source pool's warning callback");
+
+        # a pool made from a pool has no warning callback
+        DatasourcePool np = pool.newPool(1, 1);
+        hash<auto> info = np.getUsageInfo();
+        assertFalse(exists info.callback, "no warning callback on the new pool");
+        assertFalse(exists info.timeout, "no warning timeout on the new pool");
+        # closing its connection fails
+        assertEq("PROBE-CLOSE-WARNING", run(sub () { delete np; }), "the new pool's close error");
+        assertEq(1000, pool.getUsageInfo().timeout, "the source pool keeps its warning callback");
+
+        DbiTargetProbe::setFailOptions(True);
+        on_exit DbiTargetProbe::setFailOptions(False);
+        # the datasources and pools that newDatasource() and newPool() make are the caller's own: the events of their
+        # connections do not reach the source's owner
+        failOpen(ds.newDatasource(), "Datasource::newDatasource()");
+        failOpen(pool.newDatasource(), "DatasourcePool::newDatasource()");
+        assertEq("PROBE-OPTION-ERROR", run(sub () { ds.newPool(1, 1); }), "Datasource::newPool()");
+        assertEq("PROBE-OPTION-ERROR", run(sub () { pool.newPool(1, 1); }), "DatasourcePool::newPool()");
+        assertEq(0, q.size(), "no event of the new datasources and pools");
+
+        # a copy keeps them (documented): the positive control of the event
+        failOpen(ds.copy(), "Datasource::copy()");
+        assertEq(1, q.size(), "the event of a copy");
+        hash<auto> ev = q.get();
+        # 1: QDBI_EVENT_WARNING
+        assertEq(1, ev.eventtype, "a warning event");
+        assertEq("PROBE-CLOSE-WARNING", ev.warning, "the close error");
+        assertEq("owner", ev.arg, "the owner's argument");
+        # as does a copy of the pool, whose constructor opens its first connection: the control of the pools
+        assertEq("PROBE-OPTION-ERROR", run(sub () { pool.copy(); }), "DatasourcePool::copy()");
+        assertEq(1, q.size(), "the event of a pool's copy");
+        ev = q.get();
+        assertEq(1, ev.eventtype, "a warning event of the pool's copy");
+        assertEq("PROBE-CLOSE-WARNING", ev.warning, "the close error of the pool's copy");
+        assertEq("owner", ev.arg, "the owner's argument of the pool's copy");
+        assertEq("PROBE-CLOSE-WARNING", run(sub () { delete pool; }), "the source pool's close error");
+    }
+
+    #! returns the error of the code, or "ok"
+    static string run(code c) {
+        try {
+            c();
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! asserts that opening the datasource fails setting its option
+    failOpen(AbstractDatasource ds, string label) {
+        assertEq("PROBE-OPTION-ERROR", run(sub () {
+            if (ds instanceof Datasource) {
+                cast<Datasource>(ds).open();
+            } else {
+                ds.select("checked");
+            }
+        }), label);
+    }
+
+    testSnapshot() {
+        Program p = sandboxed(open());
+        # a snapshot that trusted code created: the datasource that the sandboxed code creates from it is the
+        # trusted code's choice
+        DatasourceCreatorSnapshot trusted({"type": "dbitargetprobe", "db": "db", "host": "127.0.0.1"});
+        Datasource ds = p.callFunction("from_snapshot", trusted);
+        assertEq(NOTHING, call(p, "open_ds", ds), "a trusted snapshot");
+        # a value that the sandboxed code sets on it afterwards is its own
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "set_host", ds, "127.0.0.2"));
+        # a snapshot that the sandboxed code created captures it
+        DatasourceCreatorSnapshot own = p.callFunction("make_snapshot");
+        Datasource ds2 = p.callFunction("from_snapshot", own);
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "open_ds", ds2), "a sandboxed snapshot");
+        Datasource ds3 = own.newDatasource();
+        assertThrows("DATASOURCE-ACCESS-DENIED", sub () { ds3.open(); ds3.close(); }, NOTHING,
+            "a sandboxed snapshot used by trusted code");
+    }
+}

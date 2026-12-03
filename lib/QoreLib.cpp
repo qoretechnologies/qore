@@ -2134,17 +2134,34 @@ void qore_tag_argv_encoding() {
     }
 }
 
+/** The read-only copy of the environment of the process when the library was initialized (see
+    qore_get_startup_environment()): made by init_lib_intern() in qore_init(), before any module is loaded and before
+    any %Qore code runs, and never changed afterwards, so it is read without a lock; released by
+    delete_global_variables() in qore_cleanup()
+*/
+static QoreHashNode* qore_startup_env = nullptr;
+
 void init_lib_intern(char* env[]) {
    // set up environment hash; the environment is read under the environment lock, and its strings are not
    // modified, since other threads (of a program embedding the library) may read them at the same time
    ENV = new QoreHashNode(autoTypeInfo);
+   // the read-only startup copy shares the value strings of ENV, which are never changed in place: each holder of
+   // them has a reference of its own, so a change made by Program code to its copy of ENV copies the string first
+   assert(!qore_startup_env);
+   qore_startup_env = new QoreHashNode(stringTypeInfo);
    {
       QoreEnvironmentReadLock env_lock;
       for (int i = 0; env[i]; ++i) {
          const char* p = strchr(env[i], '=');
          if (p) {
             std::string key(env[i], p - env[i]);
-            ENV->setKeyValue(key.c_str(), new QoreStringNode(p + 1), nullptr);
+            QoreStringNode* val = new QoreStringNode(p + 1);
+            // a name that the environment holds more than once has the value of its first entry in the startup copy,
+            // the value that getenv() returns; ENV has the value of the last entry, as before
+            if (!qore_startup_env->existsKey(key.c_str())) {
+               qore_startup_env->setKeyValue(key.c_str(), val->refSelf(), nullptr);
+            }
+            ENV->setKeyValue(key.c_str(), val, nullptr);
             //printd(5, "creating $ENV{\"%s\"} = \"%s\"\n", key.c_str(), p + 1);
          }
       }
@@ -2182,6 +2199,29 @@ void delete_global_variables() {
     qore_release_argv();
     if (ENV)
         ENV->deref(0);
+    if (qore_startup_env) {
+        // the values are strings: releasing them runs no code
+        qore_startup_env->deref(nullptr);
+        qore_startup_env = nullptr;
+    }
+}
+
+const QoreHashNode* qore_get_startup_environment() {
+    return qore_startup_env;
+}
+
+bool qore_get_startup_environment_value(const char* name, std::string& value) {
+    if (!qore_startup_env || !name) {
+        return false;
+    }
+    QoreValue v = qore_startup_env->getKeyValue(name);
+    if (v.isNothing()) {
+        return false;
+    }
+    // QoreStringValueHelper also reads a string held inline in a value
+    QoreStringValueHelper str(v);
+    value.assign(str->c_str(), str->size());
+    return true;
 }
 
 struct tm *q_localtime(const time_t* clock, struct tm* tms) {
@@ -6064,6 +6104,8 @@ static thread_local int64 qore_dbg_alloc_fail_countdown = 0;
 //! the size from which an allocation counts for qore_dbg_alloc_fail_countdown
 static thread_local size_t qore_dbg_alloc_fail_min_size = 0;
 
+std::atomic<int64> qore_aot_stack_bound_calls{0};
+
 void qore_dbg_fail_allocation(int64 n, size_t min_size) {
     qore_dbg_alloc_fail_countdown = n > 0 ? n : 0;
     qore_dbg_alloc_fail_min_size = min_size;
@@ -6104,5 +6146,48 @@ void qore_dbg_fail_call_setup(int64 n) {
 
 bool qore_dbg_call_setup_fails() {
     return qore_dbg_call_setup_fail_countdown && !--qore_dbg_call_setup_fail_countdown;
+}
+
+//! the allocations of blocks of the thread's local and closure variable stacks left before one fails; 0: none fails
+static thread_local int64 qore_dbg_stack_block_fail_countdown = 0;
+//! the stack block allocations that failed in this thread
+static thread_local int64 qore_dbg_stack_block_failures = 0;
+//! the frame boundaries whose push failed in this thread, by qore_dbg_stack_block_failure_site
+static thread_local int64 qore_dbg_stack_block_failure_sites[2] = {0, 0};
+
+void qore_dbg_fail_stack_block(int64 n) {
+    qore_dbg_stack_block_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_stack_block_fails() {
+    if (qore_dbg_stack_block_fail_countdown && !--qore_dbg_stack_block_fail_countdown) {
+        ++qore_dbg_stack_block_failures;
+        return true;
+    }
+    return false;
+}
+
+void qore_dbg_note_stack_block_failure(qore_dbg_stack_block_failure_site site) {
+    assert(site == QDSBF_LOCAL_FRAME_BOUNDARY || site == QDSBF_CLOSURE_FRAME_BOUNDARY);
+    ++qore_dbg_stack_block_failure_sites[site];
+}
+
+void qore_dbg_take_stack_block_failures(int64& all, int64& local_frame_boundary, int64& closure_frame_boundary) {
+    all = qore_dbg_stack_block_failures;
+    local_frame_boundary = qore_dbg_stack_block_failure_sites[QDSBF_LOCAL_FRAME_BOUNDARY];
+    closure_frame_boundary = qore_dbg_stack_block_failure_sites[QDSBF_CLOSURE_FRAME_BOUNDARY];
+    qore_dbg_stack_block_failures = 0;
+    qore_dbg_stack_block_failure_sites[0] = qore_dbg_stack_block_failure_sites[1] = 0;
+}
+
+//! the AOT PARSE_REF allocations left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_aot_parse_ref_alloc_fail_countdown = 0;
+
+void qore_dbg_fail_aot_parse_ref_alloc(int64 n) {
+    qore_dbg_aot_parse_ref_alloc_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_aot_parse_ref_alloc_fails() {
+    return qore_dbg_aot_parse_ref_alloc_fail_countdown && !--qore_dbg_aot_parse_ref_alloc_fail_countdown;
 }
 #endif

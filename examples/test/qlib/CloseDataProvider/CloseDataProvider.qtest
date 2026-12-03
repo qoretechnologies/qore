@@ -502,6 +502,7 @@ public class CloseDataProviderTest inherits QUnit::Test {
         # Verify connection scheme is registered
         *hash<auto> scheme = ConnectionSchemeCache::getScheme("closerest");
         assertTrue(exists scheme, "closerest scheme registered");
+        assertEq("Close CRM REST connection", scheme.display_name);
         assertTrue(exists scheme.cls, "closerest scheme has class");
     }
 

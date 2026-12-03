@@ -34,6 +34,7 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/CallReferenceNode.h"
+#include "qore/intern/typed_hash_decl_private.h"
 
 QoreString QoreDotEvalOperatorNode::name("dot eval expression");
 
@@ -173,7 +174,8 @@ static int qore_check_hash_call_ref(const AbstractQoreNode* ref, ExceptionSink* 
 }
 
 int qore_check_object_method_call(QoreObject* obj, const char* name, const QoreClass* qc, const QoreMethod* method,
-        const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink, const QoreCallTargetCheckCache* cache) {
+        const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink, const QoreCallTargetCheckCache* cache,
+        const qore_class_private* self_call_ctx) {
     // as AbstractMethodCallNode::exec(), up to the evaluation of the arguments
     if (!obj->isValid()) {
         qore_raise_deleted_method_call(xsink, obj, name, qc, method, variant);
@@ -193,8 +195,13 @@ int qore_check_object_method_call(QoreObject* obj, const char* name, const QoreC
     if (cacheable && cache->hit(obj_class, runtime_class)) {
         return 0;
     }
-    const qore_class_private* class_ctx = runtime_class;
-    if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*obj_class, class_ctx)) {
+    // an unqualified self call looks the method up from its class context as it is, as SelfFunctionCallNode::evalImpl()
+    // does: self is an object of that class or of a subclass, also one that inherits it through a private:internal
+    // parent class, from which the class context has no private access to the object's class (qore#8359); a call on
+    // another object from the current class context if it has private access to the object's class, as
+    // MethodCallNode::exec() does
+    const qore_class_private* class_ctx = self_call_ctx ? self_call_ctx : runtime_class;
+    if (!self_call_ctx && class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*obj_class, class_ctx)) {
         class_ctx = nullptr;
     }
     // read before the lookup: a change of the method tables during the lookup makes the entry stale
@@ -299,6 +306,52 @@ static bool hashMayCallMember(const QoreTypeInfo* receiver) {
     // A hashdecl can have a subtype that adds a callable member of this name.
     const QoreTypeInfo* member_type = QoreTypeInfo::getComplexHashValueType(receiver);
     return !QoreTypeInfo::hasType(member_type) || QoreTypeInfo::parseAccepts(member_type, codeTypeInfo);
+}
+
+bool QoreDotEvalOperatorNode::parseCallsHashMember(const QoreTypeInfo* receiver, const QoreFunction* func,
+        const QoreParseCallArgs& call_args, const QoreTypeInfo*& member_rt) const {
+    member_rt = nullptr;
+    // a named call or a call with explicit type arguments cannot call the code that a hash holds, which takes neither
+    if (call_args.named_args || m->hasExplicitTypeArgs()) {
+        return false;
+    }
+    // the type of the receiver decides, also the type that an assignment narrowed a variable of an auto type to: the
+    // value of such a variable has that type (hash<auto> h = {"a": 1} holds a hash<string, int>, which cannot be given
+    // code under a key), until an assignment of another value narrows it again
+    if (!QoreTypeInfo::parseAcceptsReturns(receiver, NT_HASH)) {
+        return false;
+    }
+    // the receiver can hold code under the name
+    const QoreTypeInfo* member_type;
+    // a hashdecl can hold code only in a member of the name that can hold code (unlike for hashMayCallMember(),
+    // which allows a member that a subtype adds, a hashdecl without such a member keeps the pseudo-method's checks)
+    if (const TypedHashDecl* hd = QoreTypeInfo::getTypedHash(receiver)) {
+        const HashDeclMemberInfo* mi = typed_hash_decl_private::get(*hd)->parseFindMember(m->getName());
+        if (!mi) {
+            return false;
+        }
+        member_type = qore_substitute_type_params_if_needed(mi->getTypeInfo(), receiver);
+        if (QoreTypeInfo::hasType(member_type) && !QoreTypeInfo::parseAccepts(member_type, codeTypeInfo)) {
+            return false;
+        }
+    } else {
+        member_type = QoreTypeInfo::getComplexHashValueType(receiver);
+        if (QoreTypeInfo::hasType(member_type) && !QoreTypeInfo::parseAccepts(member_type, codeTypeInfo)) {
+            return false;
+        }
+        // the values of a hash have no declared code type that the result could have
+        member_type = nullptr;
+    }
+    // the pseudo-method does not accept the arguments, also with the values that they can have at run time
+    bool runtime_possible = false;
+    if (func->parseFindVariantNoDiagnostics(call_args.arg_type_info, parse_get_class_priv(), receiver, nullptr,
+            nullptr, &runtime_possible) || runtime_possible) {
+        return false;
+    }
+    if (const QoreComplexCodeTypeInfo* cct = QoreTypeInfo::getComplexCodeType(member_type)) {
+        member_rt = cct->getReturnType();
+    }
+    return true;
 }
 
 int QoreDotEvalOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
@@ -421,14 +474,29 @@ int QoreDotEvalOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& par
             meth = pseudo_classes_find_method(typeInfo, mname, qc, possible_match);
 
             if (meth) {
+                QoreFunction* func = qore_method_private::get(*meth)->getFunction();
+                parse_context.typeInfo = nullptr;
+                QoreParseCallArgs call_args;
+                if (m->parseInitCallArgs(parse_context, call_args) && !err) {
+                    err = -1;
+                }
+                // a call that the pseudo-method does not accept calls the code that the hash can hold under the
+                // name (#2703)
+                const QoreTypeInfo* member_rt = nullptr;
+                if (parseCallsHashMember(typeInfo, func, call_args, member_rt)) {
+                    if (m->parseArgsFindVariant(parse_context, nullptr, nullptr, call_args) && !err) {
+                        err = -1;
+                    }
+                    parse_context.typeInfo = returnTypeInfo = member_rt;
+                    return err;
+                }
+
                 m->setPseudo(typeInfo);
                 // save method for optimizing calls later
                 m->parseSetClassAndMethod(qc, meth);
 
                 // check parameters, if any
-                parse_context.typeInfo = nullptr;
-                QoreFunction* func = qore_method_private::get(*meth)->getFunction();
-                if (m->parseArgs(parse_context, func, nullptr) && !err) {
+                if (m->parseArgsFindVariant(parse_context, func, nullptr, call_args) && !err) {
                     err = -1;
                 }
                 if (readonly_receiver

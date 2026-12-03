@@ -30,7 +30,7 @@ public class MistralDataProviderCommon inherits DataProvider::AbstractDataProvid
 
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "Mistral API Key",
+                "display_name": "Mistral API key",
                 "short_desc": "Mistral API key for Bearer authentication",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Mistral API key.",
@@ -44,7 +44,7 @@ public class MistralDataProviderCommon inherits DataProvider::AbstractDataProvid
                 "default_value": DefaultMistralUrl,
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo"), NOTHING, {
@@ -53,7 +53,7 @@ public class MistralDataProviderCommon inherits DataProvider::AbstractDataProvid
                 "desc": "The REST client object to use",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "The options to use when creating a REST client",
                 "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
                     DTT_ClientOnly: True,
@@ -61,13 +61,13 @@ public class MistralDataProviderCommon inherits DataProvider::AbstractDataProvid
                 "desc": "Options to the RestClientIo constructor.",
             },
             "api": <DataProviderOptionInfo>{
-                "display_name": "API Version",
+                "display_name": "API version",
                 "short_desc": "Mistral API version segment",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Retained for compatibility; each action selects its documented API version.",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "v2", "display_name": "V2"},
-                    <AllowedValueInfo>{"value": "v1", "display_name": "V1"},
+                    <AllowedValueInfo>{"value": "v2", "display_name": "v2"},
+                    <AllowedValueInfo>{"value": "v1", "display_name": "v1"},
                 ),
                 "default_value": DefaultMistralApiVersion,
             },

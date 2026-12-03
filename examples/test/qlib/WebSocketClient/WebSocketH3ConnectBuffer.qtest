@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/3 WebSocket (extended CONNECT) connections over QUIC and their receive buffering
 
 /*  WebSocketH3ConnectBuffer.qtest Copyright 2026 Qore Technologies, s.r.o.
 

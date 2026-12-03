@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - the probes and bounded.qr run in child processes that set their own --exec-mode
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-platform: macos - JIT and AOT code using the types of a deleted Program, and Program deletion
 
 %modern
 

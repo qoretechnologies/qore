@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - checks loopback TCP response-stream closure, callback errors and timeouts
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -227,7 +228,7 @@ public class HttpClientStreamAbandonTest inherits QUnit::Test {
         on_exit server.shutdown();
         HTTPClient hc = getClient(server);
         on_exit hc.disconnect();
-        code recv = sub (hash<auto> h) {
+        code<nothing(hash<auto>)> recv = sub (hash<auto> h) {
             if (h.data) {
                 throw "CALLBACK-ERROR", "the receive callback stops the response";
             }
@@ -251,7 +252,7 @@ public class HttpClientStreamAbandonTest inherits QUnit::Test {
         HTTPClient hc = getClient(server, {"timeout": 500ms});
         on_exit hc.disconnect();
         int chunks = 0;
-        code recv = sub (hash<auto> h) {
+        code<nothing(hash<auto>)> recv = sub (hash<auto> h) {
             if (h.data) {
                 ++chunks;
             }

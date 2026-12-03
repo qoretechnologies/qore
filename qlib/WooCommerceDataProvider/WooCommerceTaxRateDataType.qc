@@ -97,7 +97,7 @@ public class WooCommerceTaxRateDataType inherits HashDataType {
                 "desc": "The sort order of the tax rate",
             },
             "tax_class": {
-                "display_name": "Tax Class",
+                "display_name": "Tax class",
                 "short_desc": "Tax class slug",
                 "type": StringOrNothingType,
                 "desc": "The tax class slug (corresponds to the `class` field in the API)",

@@ -327,6 +327,7 @@ fi
 # threads, time zones, locales, dynamic loading, the toolchain and linker) declares each platform beside Linux that it
 # must also run on, on a line of its own:
 #   # test-platform: macos - <why>
+# Add a macOS marker to a new test only when it exercises a platform mechanism.
 # A run with QORE_TEST_PLATFORM_SUBSET=<platform> runs only the tests that declare that platform; the macOS CI job sets
 # it to "macos" (test-macos.sh), as the Linux jobs run every test and so cover the checks that do not depend on the
 # platform.  Without QORE_TEST_PLATFORM_SUBSET every test runs and the declarations change nothing.

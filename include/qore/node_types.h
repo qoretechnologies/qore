@@ -33,6 +33,8 @@
 
 #define _QORE_NODE_TYPES_H
 
+#include <qore/common.h>
+
 /** @file node_types.h
     defines qore node type constants for all types implemented by the library
  */

@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Chargebee per la gestione delle sottoscrizioni e del revenue.\n\nChargebee è una piattaforma per la gestione delle sottoscrizioni e del revenue che aiuta le aziende a gestire il loro ricavo ricorrente. Questa integrazione consente di gestire sottoscrizioni, clienti, fatture, coupon e ricevere notifiche di eventi.\n\n**Limiti di velocità:**\n- ~150 richieste al minuto per i siti di test\n- Limiti dipendenti dal piano per i siti live\n- HTTP 429 con intestazione Retry-After quando superati"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chargebee REST Connection",
+          "source": "Chargebee REST connection",
           "message": "Connessione REST di Chargebee"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

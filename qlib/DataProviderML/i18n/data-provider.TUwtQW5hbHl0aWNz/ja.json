@@ -28,7 +28,7 @@
           "message": "正常なデータから外れているレコードにフラグを付けることで、不正取引、センサーの誤動作、セキュリティ侵害を検知します。たとえば、大半が500ドル未満のときに50,000ドルの取引があると`1.0` (極めて異常) 付近のスコアになり、一般的な45ドルの購入は`0.0`付近のスコアになります。\n\nレコードはウィンドウに蓄積され、満杯になるとすべてまとめてスコアリングされます。各レコードは以下を受け取ります:\n- `anomaly_score` — `0.0` (正常) から `1.0` (極めて異常)\n- `is_anomaly` — 閾値に基づく`True`/`False`"
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "フィールド名"
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.ZmllbGRz.short_desc": {
@@ -40,7 +40,7 @@
           "message": "分析対象となる入力レコードの数値フィールド名のカンマ区切りリスト。これらはアルゴリズムがデータポイントが異常かどうかを判定するために使用する測定値です (例: \"temperature,pressure,humidity\")。少なくとも1つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "ウィンドウサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.d2luZG93X3NpemU.short_desc": {
@@ -52,7 +52,7 @@
           "message": "グループとして分析する前に収集するレコード数。アルゴリズムはこのグループから何が正常であるかを学習し、各レコードをスコアリングします。ウィンドウが大きいほどコンテキストが増えますが、メモリを多く使用します。2以上である必要があります。\n\n**サイズ設定の目安**: ほとんどのユースケースで`100`～`500`を使用します。ウィンドウが小さいほど異常を素早く検知できますが、精度が低下する可能性があります"
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.bl90cmVlcw.display_name": {
-          "source": "Number of Trees",
+          "source": "Number of trees",
           "message": "ツリー数"
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.bl90cmVlcw.short_desc": {
@@ -64,7 +64,7 @@
           "message": "異常を検知するために使用されるランダム決定木の数。ツリーが多いほど信頼性の高い異常スコアが生成されますが、計算に時間がかかります。デフォルト: `100`"
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.c2FtcGxlX3NpemU.display_name": {
-          "source": "Sample Size",
+          "source": "Sample size",
           "message": "サンプルサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.c2FtcGxlX3NpemU.short_desc": {
@@ -76,7 +76,7 @@
           "message": "各ツリーを構築するためにランダムにサンプリングされるレコード数。値が小さいほど異常を検知しやすくなりますが、わずかな外れ値に対する精度が低下する可能性があります。ウィンドウサイズより小さくする必要があります。デフォルト: `256`"
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.dGhyZXNob2xk.display_name": {
-          "source": "Anomaly Threshold",
+          "source": "Anomaly threshold",
           "message": "異常しきい値"
         },
         "app.TUwtQW5hbHl0aWNz.action.aXNvbGF0aW9uLWZvcmVzdA.option.dGhyZXNob2xk.short_desc": {
@@ -100,7 +100,7 @@
           "message": "データ内に存在するグループ数をあらかじめ指定することなく、データ内の自然なグループを自動的に見つけることで、配送ゾーン、サポートチケットのテーマ、ネットワークトラフィックのホットスポットなどを検出します。たとえば、5,000件の配送のGPS座標から、さまざまな形状の12の異なる配送ゾーンを見つけ出し、散在する外れ値の位置をノイズとしてラベル付けできます。\n\nレコードはウィンドウに蓄積され、満杯になるとすべてクラスタリングされます。各レコードは以下を受け取ります:\n- `cluster` — グループ番号、またはノイズの場合は `-1`\n- `is_noise` — レコードがどのグループにも属していない場合は `True`"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "フィールド名"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.ZmllbGRz.short_desc": {
@@ -112,7 +112,7 @@
           "message": "グループを見つけるために使用する、入力レコードからの数値フィールド名のカンマ区切りリスト（例: \"latitude,longitude\" または \"revenue,customer_count\"）。少なくとも1つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "ウィンドウサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.d2luZG93X3NpemU.short_desc": {
@@ -124,7 +124,7 @@
           "message": "クラスタにグループ化する前に収集するレコード数。ウィンドウ内のすべてのレコードがまとめて分析されます。2以上である必要があります。\n\n**サイズ設定のガイドライン**: 探索的クラスタリングには `50`〜`200` を、安定したクラスタ検出には `500` 以上を使用してください。DBSCANが密な領域を形成するには十分なポイント数が必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.ZXBzaWxvbg.display_name": {
-          "source": "Neighborhood Radius",
+          "source": "Neighborhood radius",
           "message": "近傍半径"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.ZXBzaWxvbg.short_desc": {
@@ -136,7 +136,7 @@
           "message": "2つのデータポイントが近傍と見なされるための最大距離。値が小さいほど、より緊密で特定のクラスタが作成されます。値が大きいほど、近くのグループが統合されてより大きなクラスタになります。\n\n**選択方法**: 適切な値はデータのスケールによって異なります。実用的なアプローチとしては、値の一般的な範囲を確認することです。値の範囲が `0`〜`100` の場合は `5`〜`15` を試し、値の範囲が `0`〜`1.0` の場合は `0.1`〜`0.3` を試してください。最初は大きめの値（クラスタ数が少なくなります）から始め、より詳細なグループを見つけるために値を小さくしていってください"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.bWluX3BvaW50cw.display_name": {
-          "source": "Minimum Cluster Size",
+          "source": "Minimum cluster size",
           "message": "最小クラスタサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.bWluX3BvaW50cw.short_desc": {
@@ -148,7 +148,7 @@
           "message": "クラスタを開始するために必要な近傍ポイントの最小数。近傍ポイントがこれより少ないポイントはノイズ（どのクラスタにも属さない）としてラベル付けされます。値が大きいほど、より密度の高いグループが必要になります。デフォルト: `5`"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.bWV0cmlj.display_name": {
-          "source": "Distance Metric",
+          "source": "Distance metric",
           "message": "距離メトリック"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGJzY2FuLWNsdXN0ZXJpbmc.option.bWV0cmlj.short_desc": {
@@ -196,7 +196,7 @@
           "message": "顧客を支出層にセグメント化したり、製品を価格カテゴリに分類したり、センサーの測定値を動作モードにグループ化したりします。希望するグループ数（例: 5つの顧客層なら `k=5`）を指定すると、アルゴリズムが最適なグループ化を見つけます。インクリメンタル学習をサポートしています。たとえば10,000人の顧客が5つの階層にセグメント化された後、新しいバッチは最初からやり直すことなく階層を洗練します。\n\nレコードはウィンドウに蓄積され、満杯になるとすべてがグループ化されます。各レコードは以下を受け取ります:\n- `cluster` — グループ番号\n- `distance` — グループの中心からの距離（距離が大きい = 境界線上のメンバー）"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "フィールド名"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.ZmllbGRz.short_desc": {
@@ -208,7 +208,7 @@
           "message": "グループ化に使用する入力レコードの数値フィールド名のカンマ区切りリスト。例: \"age,income,spending_score\"。1つ以上のフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "ウィンドウサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.d2luZG93X3NpemU.short_desc": {
@@ -220,7 +220,7 @@
           "message": "グループに割り当てる前に収集するレコード数。ウィンドウ内のすべてのレコードがまとめて分析されます。2以上である必要があります。\n\n**サイズ設定のガイダンス**: 探索的なグループ化には `50`–`200`、安定したグループ割り当てには `500`+ を使用します。`k` よりも十分に大きくする必要があります"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.aw.display_name": {
-          "source": "Number of Groups",
+          "source": "Number of groups",
           "message": "グループ数"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.aw.short_desc": {
@@ -232,7 +232,7 @@
           "message": "データを分割するグループ（クラスタ）の数。事前に指定する必要があります。`1` 以上かつウィンドウ内のレコード数以下である必要があります。\n\n**選択方法**: ほとんどのユースケース（顧客セグメント、リスク層など）では `3`–`5` から始めます。結果がうまく分離されない場合は増やしてください（例: 低/中/高のグループ化には `3`、より詳細なセグメンテーションには `5`）"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.b25saW5l.display_name": {
-          "source": "Incremental Learning",
+          "source": "Incremental learning",
           "message": "インクリメンタル学習"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.b25saW5l.short_desc": {
@@ -244,7 +244,7 @@
           "message": "有効にすると、最初のレコードバッチで初期モデルが作成され、後続の各バッチでそれが洗練されるため、グループが時間とともに進化します。無効にすると、各バッチで完全に新しいモデルが作成されます。デフォルト: `True` (有効)"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.b3V0cHV0X21vZGU.display_name": {
-          "source": "Output Mode",
+          "source": "Output mode",
           "message": "出力モード"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.b3V0cHV0X21vZGU.short_desc": {
@@ -256,15 +256,15 @@
           "message": "出力表現を制御します。`events` はネストされた `record_values` ハッシュを持つ既存の1レコードあたり1イベントの構造を保持します。`dataframe` は入力フィールド、`cluster`、`distance`、`centroid_distance_<n>` 列を含むフラットなDataFrameブロックを返します。これはカラムナ分析パイプラインでより高速かつ使いやすくなります。デフォルト: `events`"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmV2ZW50cw.display_name": {
-          "source": "Event Records",
+          "source": "Event records",
           "message": "イベントレコード"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmRhdGFmcmFtZQ.display_name": {
-          "source": "DataFrame Columns",
+          "source": "DataFrame columns",
           "message": "DataFrame列"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.display_name": {
-          "source": "Include Input Fields",
+          "source": "Include input fields",
           "message": "入力フィールドを含める"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.short_desc": {
@@ -276,7 +276,7 @@
           "message": "`output_mode` が `dataframe` の場合、クラスタ割り当て列とともにもとの入力フィールドを含めます。後続のステップでクラスタリング結果のみが必要な場合は、出力サイズを削減してスループットを向上させるためにこれを無効にします。デフォルト: `True`"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.aW5jbHVkZV9jZW50cm9pZF9kaXN0YW5jZXM.display_name": {
-          "source": "Include Centroid Distances",
+          "source": "Include centroid distances",
           "message": "セントロイド距離を含める"
         },
         "app.TUwtQW5hbHl0aWNz.action.a21lYW5zLWNsdXN0ZXJpbmc.option.aW5jbHVkZV9jZW50cm9pZF9kaXN0YW5jZXM.short_desc": {
@@ -300,7 +300,7 @@
           "message": "多数のフィールドをより少数の意味のある値に圧縮することで、可視化、ノイズ除去、および高速なダウンストリーム分析のために複雑なデータを簡素化します。たとえば、機械あたり50個のセンサー読み取り値を、分散の95%%を捉える3つの統合値に削減できるため、単一のグラフに機器の健全性をプロットすることが現実的になります。\n\nレコードはウィンドウに蓄積され、満杯になるとすべて変換されます。各レコードには以下が含まれます:\n- `pc1`、`pc2`、... — 主成分値\n- `explained_variance` — 保持されている情報量"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "フィールド名"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.ZmllbGRz.short_desc": {
@@ -312,7 +312,7 @@
           "message": "より少ない次元に圧縮する入力レコードの数値フィールド名のカンマ区切りリスト。たとえば、50個のセンサー測定値を最も重要なパターンを捉える3つの統合値に削減できます。少なくとも2つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "ウィンドウサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.d2luZG93X3NpemU.short_desc": {
@@ -324,7 +324,7 @@
           "message": "すべてのフィールドにわたるパターンを分析し、縮小された出力を生成する前に収集するレコード数。2以上である必要があります。\n\n**サイズ設定のガイダンス**: 信頼性の高い次元削減を行うには少なくとも `50` を、高次元データ（入力フィールドが多い場合）には `200` 以上を使用してください"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.bl9jb21wb25lbnRz.display_name": {
-          "source": "Number of Output Dimensions",
+          "source": "Number of output dimensions",
           "message": "出力次元数"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.bl9jb21wb25lbnRz.short_desc": {
@@ -336,7 +336,7 @@
           "message": "保持する出力次元の正確な数。設定されていない場合、アルゴリズムは分散しきい値に基づいて数を自動的に決定します。たとえば、これを `3` に設定すると、入力フィールドの数に関係なくレコードごとに3つの値が生成されます"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.dmFyaWFuY2VfdGhyZXNob2xk.display_name": {
-          "source": "Information Preservation",
+          "source": "Information preservation",
           "message": "情報の保持"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.dmFyaWFuY2VfdGhyZXNob2xk.short_desc": {
@@ -348,7 +348,7 @@
           "message": "保持する必要がある合計情報（分散）の割合を指定する `0.0` から `1.0` までの値。アルゴリズムはこの閾値を満たすのに十分な出力次元数のみを保持します。`0.95` は情報の95%%を保持することを意味します。出力次元数が明示的に設定されていない場合にのみ使用されます。デフォルト: `0.95`"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.b3V0cHV0X21vZGU.display_name": {
-          "source": "Output Mode",
+          "source": "Output mode",
           "message": "出力モード"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.b3V0cHV0X21vZGU.short_desc": {
@@ -360,15 +360,15 @@
           "message": "出力表現を制御します。`events` は、ネストされた `record_values` ハッシュを使用して既存の1レコード1イベント構造を保持します。`dataframe` は、入力フィールド、`component_<n>` 列、および `total_explained_variance` を含むフラットなDataFrameブロックを返します。これはカラムナ分析パイプラインでより高速かつ使いやすくなります。デフォルト: `events`"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmV2ZW50cw.display_name": {
-          "source": "Event Records",
+          "source": "Event records",
           "message": "イベントレコード"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmRhdGFmcmFtZQ.display_name": {
-          "source": "DataFrame Columns",
+          "source": "DataFrame columns",
           "message": "DataFrame列"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.display_name": {
-          "source": "Include Input Fields",
+          "source": "Include input fields",
           "message": "入力フィールドを含める"
         },
         "app.TUwtQW5hbHl0aWNz.action.cGNh.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.short_desc": {
@@ -416,7 +416,7 @@
           "message": "各分析ウィンドウに蓄積するレコード数。ウィンドウ単位のプロセッサでは、ウィンドウが満杯になるとイベントが送出されます。レコード単位のプロセッサでは、スライディングウィンドウのサイズを制御します。\n\n**サイズ設定の目安**: 迅速な応答が重要なリアルタイムアラートには `20`～`50`、一般的な傾向・統計分析には `100`～`500`、安定した長期統計が必要な高頻度データには `1000` 以上を使用します。検出対象のパターンについて、少なくとも1周期全体を含められるウィンドウサイズが必要です。"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.cGVyaW9k.display_name": {
-          "source": "Seasonal Period",
+          "source": "Seasonal period",
           "message": "季節周期"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.cGVyaW9k.short_desc": {
@@ -428,7 +428,7 @@
           "message": "1つの完全な繰り返しサイクルを構成するレコード数。たとえば、週単位のパターンを持つ日次データの場合は`7`、年単位のパターンを持つ月次データの場合は`12`、日単位のパターンを持つ時間単位データの場合は`24`です。2以上である必要があります"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.YWxwaGE.display_name": {
-          "source": "Level Sensitivity",
+          "source": "Level sensitivity",
           "message": "水準感度"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.YWxwaGE.short_desc": {
@@ -440,7 +440,7 @@
           "message": "ベースライン水準が新しいデータにどれだけ速く反応するかを制御します。`0.0`から`1.0`の間の値です。値が大きいほど最近の変化に素早く反応しますがノイズが多くなる可能性があり、値が小さいほど滑らかな予測が生成されます。\n\n**開始点**: 滑らかな予測には`0.1`～`0.3`、変動の速いデータには`0.5`以上。アルゴリズムに自動選択させる場合は未設定のままにしてください"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.YmV0YQ.display_name": {
-          "source": "Trend Sensitivity",
+          "source": "Trend sensitivity",
           "message": "トレンド感度"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.YmV0YQ.short_desc": {
@@ -452,7 +452,7 @@
           "message": "上昇または下降トレンドが新しいデータにどれだけ速く反応するかを制御します。`0.0`から`1.0`の間の値です。値が大きいほどトレンドの変化をより積極的に追従します。\n\n**開始点**: 安定したトレンドには`0.01`～`0.1`、急激に変化するトレンドには`0.2`以上。アルゴリズムに自動選択させる場合は未設定のままにしてください"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.Z2FtbWE.display_name": {
-          "source": "Seasonal Sensitivity",
+          "source": "Seasonal sensitivity",
           "message": "季節性感度"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.Z2FtbWE.short_desc": {
@@ -464,7 +464,7 @@
           "message": "繰り返される季節パターンが新しい観測データにどれだけ速く適応するかを制御します。`0.0`から`1.0`の間の値です。値が大きいほど季節パターンが時間の経過とともにより速く変化します。\n\n**開始点**: 安定した季節パターンには`0.05`～`0.2`、進化するパターンには`0.3`以上。アルゴリズムに自動選択させる場合は未設定のままにしてください"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.Zm9yZWNhc3Rfc3RlcHM.display_name": {
-          "source": "Forecast Steps",
+          "source": "Forecast steps",
           "message": "予測ステップ数"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.Zm9yZWNhc3Rfc3RlcHM.short_desc": {
@@ -476,7 +476,7 @@
           "message": "各レコードに対して予測する将来のタイムステップ数。たとえば、日次データで`forecast_steps` = `7`の場合、次の7日間を予測します。デフォルト: `1`"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.c2Vhc29uYWxfdHlwZQ.display_name": {
-          "source": "Seasonal Type",
+          "source": "Seasonal type",
           "message": "季節タイプ"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.c2Vhc29uYWxfdHlwZQ.short_desc": {
@@ -504,7 +504,7 @@
           "message": "季節変動は全体的な水準に比例して増減します。たとえば、基準水準に関係なく12月には売上が常に20%%増加します"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZGFtcGVk.display_name": {
-          "source": "Damped Trend",
+          "source": "Damped trend",
           "message": "減衰トレンド"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZGFtcGVk.short_desc": {
@@ -516,7 +516,7 @@
           "message": "有効にすると、トレンドが無期限に成長する代わりに遠い将来の予測に対して徐々に平坦化されます。これにより、より控えめな長期予測が生成されます。デフォルト: `False` (無効)"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.cGhp.display_name": {
-          "source": "Damping Strength",
+          "source": "Damping strength",
           "message": "減衰強度"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.cGhp.short_desc": {
@@ -540,7 +540,7 @@
           "message": "入力フィールドと目標値の間の最適な直線関係を学習することで、床面積と立地から物件価格を予測したり、距離と荷物の重量から配達時間を推定したり、広告費から需要を予測したりします。\n\nレコードはウィンドウ内に蓄積され、満杯になるとモデルが学習して予測を生成します。各レコードは以下を受け取ります:\n- `prediction` — 推定された目標値\n- `r_squared` — モデル精度（例: `0.92` は分散の92%%が説明されることを意味します）\n- `coefficients` — 各入力の重要度"
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.ZmllbGRz.display_name": {
-          "source": "Input Fields",
+          "source": "Input fields",
           "message": "入力フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.ZmllbGRz.short_desc": {
@@ -552,7 +552,7 @@
           "message": "モデルが目標値を予測するために使用する数値フィールド名のカンマ区切りリスト。たとえば、価格を予測する場合、入力フィールドは \"square_feet,bedrooms,bathrooms\" のようになります。少なくとも1つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Target Field",
+          "source": "Target field",
           "message": "対象フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -564,7 +564,7 @@
           "message": "モデルが予測を学習する数値フィールドの名前（例: \"price\" や \"sales_volume\"）。このフィールドは入力レコードに存在する必要があります"
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "ウィンドウサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.d2luZG93X3NpemU.short_desc": {
@@ -576,7 +576,7 @@
           "message": "モデルを適合させて予測を生成する前に収集するレコードの数。モデルはこのバッチから入力フィールドと目標値の関係を学習します。2以上である必要があります。\n\n**サイジングの目安**: 信頼性の高い回帰を行うには、入力フィールドごとに少なくとも `20` 〜 `30` 件を使用してください。たとえば、3つの入力フィールドがある場合は、少なくとも `60` 〜 `100` 件のレコードを使用します"
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.Zml0X2ludGVyY2VwdA.display_name": {
-          "source": "Fit Intercept",
+          "source": "Fit intercept",
           "message": "切片の適合"
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.Zml0X2ludGVyY2VwdA.short_desc": {
@@ -588,7 +588,7 @@
           "message": "有効にすると、モデルにベースライン定数（切片）が含まれます。すべての入力がゼロのときに目標値がゼロであることがわかっている場合を除き、ほぼ常に有効にする必要があります。デフォルト: `True`（有効）"
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.bm9ybWFsaXpl.display_name": {
-          "source": "Normalize Input",
+          "source": "Normalize input",
           "message": "入力を正規化"
         },
         "app.TUwtQW5hbHl0aWNz.action.bGluZWFyLXJlZ3Jlc3Npb24.option.bm9ybWFsaXpl.short_desc": {
@@ -612,7 +612,7 @@
           "message": "特定の顧客セグメントにとって異常な取引や、特定の機器タイプにとって異常なセンサー測定値を検出します（すべてのデータ全体では正常に見える場合でも）。たとえば、$200 の購入はプレミアム顧客にとっては正常ですが、予算重視の顧客にとっては疑わしいものです。LOF は各ポイントの密度を近傍と比較することでこれを捕捉します。\n\nレコードはウィンドウに蓄積され、満杯になるとすべてがスコアリングされます。各レコードは以下を受け取ります:\n- `lof_score` — `1.0` = 正常、値が高いほど異常\n- `is_anomaly` — しきい値に基づく `True`/`False`"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9m.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "フィールド名"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9m.option.ZmllbGRz.short_desc": {
@@ -624,7 +624,7 @@
           "message": "分析する入力レコードからの数値フィールド名のカンマ区切りリスト。アルゴリズムは各ポイントの局所的な近傍密度を比較して外れ値を検出します。例: \"temperature,pressure\"。少なくとも1つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9m.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "ウィンドウサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9m.option.d2luZG93X3NpemU.short_desc": {
@@ -636,7 +636,7 @@
           "message": "局所的な異常を分析する前に収集するレコード数。ウィンドウ内のすべてのレコードが互いに比較されます。近傍数より大きくする必要があります。2以上である必要があります。\n\n**サイズ設定のガイダンス**: 少なくとも `50` を使用してください。信頼性の高い結果を得るには、`k`（近傍サイズ）の数倍にする必要があります"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9m.option.aw.display_name": {
-          "source": "Neighborhood Size",
+          "source": "Neighborhood size",
           "message": "近傍サイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9m.option.aw.short_desc": {
@@ -648,7 +648,7 @@
           "message": "各ポイントの局所的な近傍を定義するために使用される最も近いデータポイントの数。値を大きくするとより広い近傍が考慮され、小さな局所的変動に対するアルゴリズムの感度が低下します。ウィンドウサイズより小さくする必要があります。\n\n**一般的な値**: ほとんどのユースケースで `10`～`20`。ノイズの多いデータの場合は増やし、小規模データセットの場合は減らします。デフォルト: `20`"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9m.option.dGhyZXNob2xk.display_name": {
-          "source": "Anomaly Threshold",
+          "source": "Anomaly threshold",
           "message": "異常しきい値"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9m.option.dGhyZXNob2xk.short_desc": {
@@ -672,7 +672,7 @@
           "message": "重複する顧客セグメントの特定、不確実性を含むデータの分類、または混合母集団の検出を行います。各レコードには確定的な割り当てではなく、各グループへの所属確率が付与されます。たとえば、ある顧客が「節約志向の買い物客」70%%、「衝動買いの買い物客」30%% と判定され、実際の重複傾向が反映されます。\n\nレコードはウィンドウに蓄積され、満杯になるとすべてのレコードが確率付きでグループ化されます。各レコードには以下が付与されます:\n- `cluster` — 最も可能性の高いグループ\n- `max_probability` — 信頼度（例: `0.70`）\n- `probabilities` — すべてのグループの詳細な内訳"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z21t.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "フィールド名"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z21t.option.ZmllbGRz.short_desc": {
@@ -684,7 +684,7 @@
           "message": "グループ化に使用する入力レコードの数値フィールド名のカンマ区切りリスト（例: \"revenue,frequency,recency\"）。少なくとも1つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z21t.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "ウィンドウサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z21t.option.d2luZG93X3NpemU.short_desc": {
@@ -696,7 +696,7 @@
           "message": "確率スコア付きでグループに割り当てるまでに収集するレコード数。2以上である必要があります。\n\n**サイズ設定の目安**: GMM で安定した結果を得るには k-means よりも多くのデータが必要です。`2`～`3` グループの場合は `100` 件以上、`5` グループ以上の場合は `500` 件以上を使用してください。`full` 共分散を使用する場合はさらに多くのデータが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z21t.option.bl9jb21wb25lbnRz.display_name": {
-          "source": "Number of Groups",
+          "source": "Number of groups",
           "message": "グループ数"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z21t.option.bl9jb21wb25lbnRz.short_desc": {
@@ -708,7 +708,7 @@
           "message": "アルゴリズムがデータ内で検出するグループ（クラスタ）の数。k-means とは異なり、各レコードには確定的な割り当てではなく、各グループへの所属確率が付与されます。`1` 以上かつウィンドウ内のレコード数以下である必要があります。\n\n**選び方**: `2`～`3` グループから開始し、確率が均等に分散しすぎている（明確なグループ構造がない）場合は増やします。たとえば、2値分類の場合は `2`、マルチセグメント分析の場合は `3`～`5` を指定します"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z21t.option.Y292YXJpYW5jZV90eXBl.display_name": {
-          "source": "Covariance Type",
+          "source": "Covariance type",
           "message": "共分散タイプ"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z21t.option.Y292YXJpYW5jZV90eXBl.short_desc": {
@@ -748,7 +748,7 @@
           "message": "Python や R でトレーニングされた事前学習済みニューラルネットワーク、勾配ブースティングモデル、またはその他の複雑なモデルを実行します（実行時にこれらのツールは不要です）。たとえば、scikit-learn でトレーニングされた信用スコアリングモデルを ONNX 形式にエクスポートし、ここでローン申請のリアルタイムスコアリング用にデプロイできます。レコードはバッチに蓄積され、満杯になるとすべてがモデルに渡されます。出力フィールドは特定のモデルによって異なります（例: クラス確率、回帰値、埋め込み）。選択した ONNX 出力のみを実体化するには `output_names` を使用します。"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.bW9kZWxfcGF0aA.display_name": {
-          "source": "Model File Path",
+          "source": "Model file path",
           "message": "モデルファイルパス"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.bW9kZWxfcGF0aA.short_desc": {
@@ -760,7 +760,7 @@
           "message": "事前学習済み ONNX モデルファイル（.onnx）へのファイルシステムパス。ONNX は PyTorch、scikit-learn、TensorFlow などのフレームワークからエクスポートできる機械学習モデルの標準形式です"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.d2luZG93X3NpemU.short_desc": {
@@ -772,7 +772,7 @@
           "message": "推論のためにバッチとしてモデルに送信する前に収集するレコード数。バッチが大きいほど効率的になる可能性がありますが、より多くのメモリを使用します。1以上である必要があります。\n\n**サイズ設定のガイダンス**: リアルタイム推論には `1`、バッチ効率には `10`～`100`、GPU での最大スループットには `1000` 以上"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.ZmllbGRz.display_name": {
-          "source": "Input Field Names",
+          "source": "Input field names",
           "message": "入力フィールド名"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.ZmllbGRz.short_desc": {
@@ -784,7 +784,7 @@
           "message": "入力特徴量としてモデルに渡す入力レコードからの数値フィールド名のカンマ区切りリスト。フィールドはリストされた順序でモデルに提供されます。例: \"feature1,feature2,feature3\"。単一の ONNX 入力テンソルの場合は `fields` を、複数の入力テンソルを持つモデルの場合は `input_map` を使用してください"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW5wdXRfbWFw.display_name": {
-          "source": "Input Tensor Field Map",
+          "source": "Input tensor field map",
           "message": "入力テンソルフィールドマップ"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW5wdXRfbWFw.short_desc": {
@@ -796,7 +796,7 @@
           "message": "ONNX 入力テンソル名をフィールドリストにマッピングするハッシュ。`{\"ids\": \"token_ids\", \"mask\": \"attention_mask\"}` や `{ \"features\": (\"x\", \"y\") }` などの複数の入力を持つモデルにこれを使用します。`input_map` が設定されている場合、マップされた各テンソルはその設定されたフィールドから構築され、`input_tensor` は無視されます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW5wdXRfdGVuc29y.display_name": {
-          "source": "Input Tensor Name",
+          "source": "Input tensor name",
           "message": "入力テンソル名"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW5wdXRfdGVuc29y.short_desc": {
@@ -808,7 +808,7 @@
           "message": "データを入力する特定のモデル入力の名前。複数の入力を持つモデルでのみ必要です。指定しない場合、モデルの最初の入力が自動的に使用され、ほとんどのモデルでこれが適切です"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.ZXhlY3V0aW9uX3Byb3ZpZGVycw.display_name": {
-          "source": "Execution Providers",
+          "source": "Execution providers",
           "message": "実行プロバイダー"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.ZXhlY3V0aW9uX3Byb3ZpZGVycw.short_desc": {
@@ -820,7 +820,7 @@
           "message": "優先順位順の ONNX 実行プロバイダー名のカンマ区切りリスト。プロバイダーは順に試行され、利用可能な最初のプロバイダーが使用されます。フォールバックとして CPU は常に利用可能です。例: \"CUDA,CPU\" または \"TensorRT,CUDA\"。指定しない場合、CPU のみが使用されます"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.Y3VkYV9kZXZpY2VfaWQ.display_name": {
-          "source": "CUDA Device ID",
+          "source": "CUDA device ID",
           "message": "CUDA デバイス ID"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.Y3VkYV9kZXZpY2VfaWQ.short_desc": {
@@ -832,7 +832,7 @@
           "message": "CUDA 実行プロバイダーで使用する GPU デバイスインデックス。`execution_providers` に「CUDA」がリストされている場合にのみ使用されます。デフォルト: `\"0\"`"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW50cmFfb3BfdGhyZWFkcw.display_name": {
-          "source": "Intra-Op Threads",
+          "source": "Intra-op threads",
           "message": "操作内スレッド数"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW50cmFfb3BfdGhyZWFkcw.short_desc": {
@@ -844,7 +844,7 @@
           "message": "個々のモデル操作（例: 単一の行列乗算）を高速化するために使用されるスレッド数。これを増やすと、大きな操作を持つ大規模モデルで役立ちます。デフォルト: `1`"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW50ZXJfb3BfdGhyZWFkcw.display_name": {
-          "source": "Inter-Op Threads",
+          "source": "Inter-op threads",
           "message": "操作間スレッド数"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW50ZXJfb3BfdGhyZWFkcw.short_desc": {
@@ -856,7 +856,7 @@
           "message": "独立したモデル操作を並行して実行するために使用されるスレッド数（例: 互いに依存しないニューラルネットワークの2つのブランチ）。`0` はランタイムが自動的に選択することを意味します。デフォルト: `0`"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.Z3JhcGhfb3B0aW1pemF0aW9uX2xldmVs.display_name": {
-          "source": "Graph Optimization",
+          "source": "Graph optimization",
           "message": "グラフの最適化"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.Z3JhcGhfb3B0aW1pemF0aW9uX2xldmVs.short_desc": {
@@ -884,7 +884,7 @@
           "message": "すべて（デフォルト）"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.bG9nX3NldmVyaXR5.display_name": {
-          "source": "Log Severity",
+          "source": "Log severity",
           "message": "ログの重大度"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.bG9nX3NldmVyaXR5.short_desc": {
@@ -916,7 +916,7 @@
           "message": "致命的"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.b3V0cHV0X25hbWVz.display_name": {
-          "source": "Output Tensor Names",
+          "source": "Output tensor names",
           "message": "出力テンソル名"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.b3V0cHV0X25hbWVz.short_desc": {
@@ -928,7 +928,7 @@
           "message": "ONNX Runtime に要求するオプションの出力テンソル名。下流のステップで特定の出力のみが必要なマルチ出力モデル（例: `(\"probabilities\",)` や `\"label,probabilities\"`）でこれを使用します。すべてのモデル出力を返すには、このオプションを省略します。"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.b3V0cHV0X21vZGU.display_name": {
-          "source": "Output Mode",
+          "source": "Output mode",
           "message": "出力モード"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.b3V0cHV0X21vZGU.short_desc": {
@@ -940,23 +940,23 @@
           "message": "出力表現を制御します。`events` はネストされた `record_values` および `model_output` ハッシュを持つ既存のレコードあたり1イベント構造を維持します。`columns` / `dataframe` は行ごとのイベントハッシュ実体化なしでフラットな出力列を返します。`tensor` はテンソル結果を直接消費できる呼び出し元向けに生の `ML::Tensor` 出力を返します。デフォルト: `events`"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmV2ZW50cw.display_name": {
-          "source": "Event Records",
+          "source": "Event records",
           "message": "イベントレコード"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmNvbHVtbnM.display_name": {
-          "source": "Column Output",
+          "source": "Column output",
           "message": "列出力"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmRhdGFmcmFtZQ.display_name": {
-          "source": "DataFrame Columns",
+          "source": "DataFrame columns",
           "message": "DataFrame列"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOnRlbnNvcg.display_name": {
-          "source": "Tensor Output",
+          "source": "Tensor output",
           "message": "テンソル出力"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.display_name": {
-          "source": "Include Input Fields",
+          "source": "Include input fields",
           "message": "入力フィールドを含める"
         },
         "app.TUwtQW5hbHl0aWNz.action.b25ueC1tb2RlbA.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.short_desc": {
@@ -980,7 +980,7 @@
           "message": "モデルレジストリから名前で学習済みMLモデルを読み込み、レコードの各バッチで推論を実行します。レジストリに登録されている任意のモデルタイプ（KMeans、LinearRegression、IsolationForestなど）をサポートします。モデルは一度読み込まれると、以降のすべてのバッチで再利用されます。タグ付けされた特定のバージョン（例: 'production'）を読み込むには `tag` を、特定のバージョンIDを読み込むには `version` を指定します。レジストリに基づくONNXモデルの場合、`output_names` を使用して選択した出力テンソルのみを具体化します。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.cmVnaXN0cnlfcGF0aA.display_name": {
-          "source": "Registry Path",
+          "source": "Registry path",
           "message": "レジストリパス"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.cmVnaXN0cnlfcGF0aA.short_desc": {
@@ -992,7 +992,7 @@
           "message": "ファイルシステムベースのモデルレジストリのベースディレクトリパス。backend_type が 'filesystem' の場合に必須です。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.bW9kZWxfbmFtZQ.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "モデル名"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.bW9kZWxfbmFtZQ.short_desc": {
@@ -1004,7 +1004,7 @@
           "message": "推論のために読み込む登録済みモデル名。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "ウィンドウサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.d2luZG93X3NpemU.short_desc": {
@@ -1016,7 +1016,7 @@
           "message": "処理前に蓄積するレコード数。デフォルト: 100。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.ZmllbGRz.display_name": {
-          "source": "Input Fields",
+          "source": "Input fields",
           "message": "入力フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.ZmllbGRz.short_desc": {
@@ -1028,7 +1028,7 @@
           "message": "モデルに入力特徴量として渡す、各レコードのフィールド名リスト。ネイティブのQore MLモデルはこれらのフィールドを持つレコードハッシュを受け取ります。ONNXモデルは `input_tensor` の下で行優先の特徴量行列としてフィールドを受け取ります。単一のONNX入力テンソルには `fields` を、複数の入力テンソルを持つモデルには `input_map` を使用してください。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.aW5wdXRfbWFw.display_name": {
-          "source": "Input Tensor Field Map",
+          "source": "Input tensor field map",
           "message": "入力テンソルフィールドマップ"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.aW5wdXRfbWFw.short_desc": {
@@ -1076,7 +1076,7 @@
           "message": "レジストリアクセスのスコープを設定するためのテナント識別子（オプション）。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.aW5wdXRfdGVuc29y.display_name": {
-          "source": "Input Tensor Name",
+          "source": "Input tensor name",
           "message": "入力テンソル名"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.aW5wdXRfdGVuc29y.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "特徴量行列を受け取るONNX入力テンソルの名前。省略した場合、ONNXモデルメタデータの最初の入力テンソルが使用されます。このオプションはネイティブQore MLモデルでは無視されます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.b3V0cHV0X25hbWVz.display_name": {
-          "source": "Output Tensor Names",
+          "source": "Output tensor names",
           "message": "出力テンソル名"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.b3V0cHV0X25hbWVz.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "レジストリに基づくONNX Runtimeモデルに要求するオプションのONNX出力テンソル名。パイプラインが特定のテンソルのみを必要とするマルチ出力パッケージ（例: `(\"probabilities\",)` や `\"label,probabilities\"`）に使用します。すべてのモデル出力を返すには、このオプションを省略します。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.b3V0cHV0X21vZGU.display_name": {
-          "source": "Output Mode",
+          "source": "Output mode",
           "message": "出力モード"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.b3V0cHV0X21vZGU.short_desc": {
@@ -1112,23 +1112,23 @@
           "message": "出力表現を制御します。`events` はネストされた `record_values` および `prediction` ハッシュを持つ既存の1レコード1イベント構造を保持します。ONNXモデルの場合、`columns` / `dataframe` は行ごとのイベントハッシュの具体化を行わずにフラットな出力列を返し、`tensor` は生の `ML::Tensor` 出力を返します。デフォルト: `events`。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmV2ZW50cw.display_name": {
-          "source": "Event Records",
+          "source": "Event records",
           "message": "イベントレコード"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmNvbHVtbnM.display_name": {
-          "source": "Column Output",
+          "source": "Column output",
           "message": "列出力"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmRhdGFmcmFtZQ.display_name": {
-          "source": "DataFrame Columns",
+          "source": "DataFrame columns",
           "message": "DataFrame列"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOnRlbnNvcg.display_name": {
-          "source": "Tensor Output",
+          "source": "Tensor output",
           "message": "テンソル出力"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.display_name": {
-          "source": "Include Input Fields",
+          "source": "Include input fields",
           "message": "入力フィールドを含める"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.short_desc": {
@@ -1140,7 +1140,7 @@
           "message": "`output_mode` が `columns` または `dataframe` の場合、ONNX出力列とともにもとの入力特徴量列を含めます。後続のステップでモデルの出力のみが必要な場合は、これを無効にして出力サイズを削減しスループットを向上させてください。デフォルト: `False`。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.cHJvbXB0X2ZpZWxk.display_name": {
-          "source": "Prompt Field",
+          "source": "Prompt field",
           "message": "プロンプトフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.cHJvbXB0X2ZpZWxk.short_desc": {
@@ -1152,7 +1152,7 @@
           "message": "`causal-lm` タスクを宣言するレジストリ ONNX パッケージのプロンプトとして使用される入力レコードフィールド。省略した場合、プロセッサはパッケージ実行プランの `prompt_field` または最初の `fields` エントリを使用します。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.bWF4X25ld190b2tlbnM.display_name": {
-          "source": "Maximum New Tokens",
+          "source": "Maximum new tokens",
           "message": "最大新規トークン数"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.bWF4X25ld190b2tlbnM.short_desc": {
@@ -1164,7 +1164,7 @@
           "message": "レジストリ ONNX `causal-lm` の実行時に生成するトークンの最大数です。省略した場合、レジストリの実行プランから読み取られるか、デフォルトの `32` になります。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.c3RvcF90b2tlbl9pZHM.display_name": {
-          "source": "Stop Token IDs",
+          "source": "Stop token IDs",
           "message": "停止トークン ID"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.c3RvcF90b2tlbl9pZHM.short_desc": {
@@ -1176,7 +1176,7 @@
           "message": "レジストリ ONNX `causal-lm` の生成を停止するトークン ID のオプションリスト。省略した場合は実行プランの値が使用され、設定されている場合はトークナイザーの EOS トークンが使用されます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.cmVnaXN0cnlfdG9rZW5pemVyX2FydGlmYWN0X25hbWU.display_name": {
-          "source": "Tokenizer Artifact Name",
+          "source": "Tokenizer artifact name",
           "message": "トークナイザーアーティファクト名"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVnaXN0cnktbW9kZWw.option.cmVnaXN0cnlfdG9rZW5pemVyX2FydGlmYWN0X25hbWU.short_desc": {
@@ -1224,7 +1224,7 @@
           "message": "各分析ウィンドウに蓄積するレコード数。ウィンドウ単位のプロセッサでは、ウィンドウが満杯になるとイベントが送出されます。レコード単位のプロセッサでは、スライディングウィンドウのサイズを制御します。\n\n**サイズ設定の目安**: 迅速な応答が重要なリアルタイムアラートには `20`～`50`、一般的な傾向・統計分析には `100`～`500`、安定した長期統計が必要な高頻度データには `1000` 以上を使用します。検出対象のパターンについて、少なくとも1周期全体を含められるウィンドウサイズが必要です。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.cGVyaW9k.display_name": {
-          "source": "Seasonal Period",
+          "source": "Seasonal period",
           "message": "季節周期"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.cGVyaW9k.short_desc": {
@@ -1236,7 +1236,7 @@
           "message": "1つの完全な反復サイクルを構成するレコード数。たとえば、週単位のパターンを持つ日次データの場合は `7`、年単位のパターンを持つ月次データの場合は `12`。ウィンドウサイズはこの値の少なくとも2倍である必要があります。2以上にする必要があります"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.dHlwZQ.display_name": {
-          "source": "Decomposition Type",
+          "source": "Decomposition type",
           "message": "分解タイプ"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.dHlwZQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "範囲が異なるフィールドを直接比較できるようにします。たとえば、「年齢」が18〜65の範囲で「収入」が20,000〜200,000の範囲である場合、それらを直接比較すると収入の影響が支配的になります。このプロセッサは各フィールドを調整し、すべてが同様のばらつきで `0` を中心に集まるようにします。\n\n**使用するタイミング**: クラスタリング（自然なグループの検出）、異常検知（異常なデータポイントの検出）、次元削減（データの複雑さの削減）の前など、フィールドの単位や範囲が異なる場合。\n\n**例**: 顧客セグメンテーションの前に `age`、`income`、`credit_score` を標準化することで、各要素が均等に寄与するようにします。\n\nレコードはウィンドウに蓄積されます。最初のウィンドウで各フィールドの代表的な値を学習し、以降のウィンドウで同じ調整を適用します。各レコードには以下が含まれます:\n- `scaled_values` — 調整されたフィールド値（`0` を中心とする）\n- `record_values` — 比較用の元の値"
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.ZmllbGRz.display_name": {
-          "source": "Fields to Scale",
+          "source": "Fields to scale",
           "message": "スケーリングするフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.ZmllbGRz.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "共通のスケールに調整するデータ内の数値フィールド。たとえば、顧客をグループ化する前に比較可能にするため、`age`、`income`、`credit_score` を選択します。\n\n少なくとも1つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.d2luZG93X3NpemU.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "バッチとして処理する前に収集するレコード数。最初のバッチを使用して各フィールドの典型的な範囲を学習し、以降のすべてのバッチはそれらの学習された値を使用して調整されます。\n\n**ヒント**: 信頼性の高い結果を得るには少なくとも `50` を使用してください。フィールド数が多い場合やノイズの多いデータの場合は `200` 以上を使用してください"
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.b3V0cHV0X21vZGU.display_name": {
-          "source": "Output Mode",
+          "source": "Output mode",
           "message": "出力モード"
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.b3V0cHV0X21vZGU.short_desc": {
@@ -1312,15 +1312,15 @@
           "message": "出力表現を制御します。`events` は、ネストされた `record_values` および `scaled_values` ハッシュを含む既存の1レコード1イベント構造を保持します。`dataframe` は、入力フィールドと `scaled_<field>` 列を含むフラットなDataFrameブロックを返します。これはカラムナ分析パイプラインでの処理が高速で扱いやすくなります。デフォルト: `events`"
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmV2ZW50cw.display_name": {
-          "source": "Event Records",
+          "source": "Event records",
           "message": "イベントレコード"
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmRhdGFmcmFtZQ.display_name": {
-          "source": "DataFrame Columns",
+          "source": "DataFrame columns",
           "message": "DataFrame列"
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.display_name": {
-          "source": "Include Input Fields",
+          "source": "Include input fields",
           "message": "入力フィールドを含める"
         },
         "app.TUwtQW5hbHl0aWNz.action.c3RhbmRhcmQtc2NhbGVy.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.short_desc": {
@@ -1344,7 +1344,7 @@
           "message": "フィールド値を特定の範囲（デフォルトは `0.0` から `1.0`）に収まるように変換します。たとえば、-20°Cから45°Cの範囲の温度は `0.0` から `1.0` に変換され、湿度（0%%〜100%%）や風速（0〜150 km/h）と簡単に比較できるようになります。\n\n**使用する場面**: 固定された境界間の値を必要とするスコアリングモデル、ヒートマップ、またはプログレスバー用のデータを準備する場合。正規化された入力を想定している事前トレーニング済みのONNXモデルにデータを渡す前にも役立ちます。\n\n**例**: 製品の類似度スコアを表示する前に、`price`、`quantity`、`weight` を `0` 〜 `1` に正規化します。\n\nレコードはウィンドウ内に蓄積されます。最初のウィンドウで各フィールドの最小値と最大値を学習し、後続のウィンドウで同じ正規化を適用します。各レコードは以下を受け取ります:\n- `scaled_values` — 対象範囲に変換されたフィールド値\n- `record_values` — 比較用の元の値\n\nネストされたイベントハッシュの代わりにDataFrame分析パイプライン用のフラットな `scaled_<field>` 列を返すには、`output_mode` を `dataframe` に設定します。"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.ZmllbGRz.display_name": {
-          "source": "Fields to Normalize",
+          "source": "Fields to normalize",
           "message": "正規化するフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.ZmllbGRz.short_desc": {
@@ -1356,7 +1356,7 @@
           "message": "正規化するデータ内の数値フィールド。たとえば、`temperature`、`humidity`、`wind_speed` を選択すると、比較しやすいようにすべて同じ範囲に変換されます。\n\n少なくとも1つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.d2luZG93X3NpemU.short_desc": {
@@ -1368,7 +1368,7 @@
           "message": "バッチとして処理する前に収集するレコード数。最初のバッチを使用して各フィールドの最小値と最大値を学習し、後続のすべてのバッチは学習された値を使用して正規化されます。\n\n**ヒント**: 信頼性の高い結果を得るには少なくとも `50` を使用してください。データに極端な値（外れ値）が時々含まれる場合は `200` 以上を使用してください"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.ZmVhdHVyZV9taW4.display_name": {
-          "source": "Target Minimum",
+          "source": "Target minimum",
           "message": "目標最小値"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.ZmVhdHVyZV9taW4.short_desc": {
@@ -1380,7 +1380,7 @@
           "message": "正規化された出力が持つ最小値。たとえば、すべての値をゼロから開始するには `0.0` に設定し、ゼロを中心とする範囲にするには `-1.0` に設定します。デフォルト: `0.0`"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.ZmVhdHVyZV9tYXg.display_name": {
-          "source": "Target Maximum",
+          "source": "Target maximum",
           "message": "目標最大値"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.ZmVhdHVyZV9tYXg.short_desc": {
@@ -1392,7 +1392,7 @@
           "message": "正規化された出力が持つ最大値。たとえば、0から1の範囲にするには `1.0` に設定し、パーセンテージスケールにするには `100.0` に設定します。目標の最小値より大きい必要があります。デフォルト: `1.0`"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.b3V0cHV0X21vZGU.display_name": {
-          "source": "Output Mode",
+          "source": "Output mode",
           "message": "出力モード"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.b3V0cHV0X21vZGU.short_desc": {
@@ -1404,15 +1404,15 @@
           "message": "出力表現を制御します。`events` は、ネストされた `record_values` および `scaled_values` ハッシュを含む既存の1レコード1イベント構造を保持します。`dataframe` は、入力フィールドと `scaled_<field>` 列を含むフラットなDataFrameブロックを返します。これはカラムナ分析パイプラインでの処理が高速で扱いやすくなります。デフォルト: `events`"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmV2ZW50cw.display_name": {
-          "source": "Event Records",
+          "source": "Event records",
           "message": "イベントレコード"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmRhdGFmcmFtZQ.display_name": {
-          "source": "DataFrame Columns",
+          "source": "DataFrame columns",
           "message": "DataFrame列"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.display_name": {
-          "source": "Include Input Fields",
+          "source": "Include input fields",
           "message": "入力フィールドを含める"
         },
         "app.TUwtQW5hbHl0aWNz.action.bWluLW1heC1zY2FsZXI.option.aW5jbHVkZV9pbnB1dF9maWVsZHM.short_desc": {
@@ -1436,7 +1436,7 @@
           "message": "後続の分析や機械学習ステップが完全なレコードを処理できるように、データの欠損値を自動的に補完します。たとえば、接続の問題によりセンサーの読み取り値の5%%が欠損している場合、このプロセッサは利用可能なデータに基づいて妥当な値で補完します。\n\n**戦略**:\n- **平均値**: 代表的な値で補完します (気温などの正規分布データに最適)\n- **中央値**: 中央値で補完します (取引額など外れ値が存在する場合に有効)\n- **最頻値**: 最も頻繁に出現する値で補完します (ステータスコードなどのカテゴリのようなデータに最適)\n- **固定値**: 選択した特定の数値で補完します (センチネルとしての`0`または`-1`など)\n\nレコードはウィンドウに蓄積されます。最初のウィンドウは欠損のないデータから補完値を学習し、後続のウィンドウは同じ補完値を適用します。各レコードは以下を受け取ります:\n- `imputed_values` — ギャップが補完された完全なレコード\n- `missing_count` — このレコードで欠損していたフィールド数\n- `record_values` — 比較用の元の値 (欠損を含む)"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.ZmllbGRz.display_name": {
-          "source": "Fields to Fill",
+          "source": "Fields to fill",
           "message": "補完するフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.ZmllbGRz.short_desc": {
@@ -1448,7 +1448,7 @@
           "message": "ギャップ (欠損値) が存在する可能性のあるデータの数値フィールド。たとえば、一部のセンサー読み取り値が時々欠損している場合は、`temperature`、`humidity`、`pressure`を選択します。\n\n少なくとも1つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.d2luZG93X3NpemU.short_desc": {
@@ -1460,7 +1460,7 @@
           "message": "バッチとして処理する前に収集するレコード数。最初のバッチは補完する値 (例: 平均気温) を学習するために使用され、後続のすべてのバッチで同じ補完値が使用されます。\n\n**ヒント**: 補完値が代表的なものになるよう、少なくとも`50`を使用してください。多くのレコードに欠損がある場合は`200`以上を使用してください"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.display_name": {
-          "source": "Fill Method",
+          "source": "Fill method",
           "message": "補完方法"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.short_desc": {
@@ -1472,7 +1472,7 @@
           "message": "欠損値をどのように補完するか。この方法は最初のレコードバッチから学習され、すべてのデータに一貫して適用されます"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm1lYW4.display_name": {
-          "source": "Average Value",
+          "source": "Average value",
           "message": "平均値"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm1lYW4.desc": {
@@ -1480,7 +1480,7 @@
           "message": "利用可能な値の平均値 (mean) でギャップを補完します。日次の気温や応答時間など、ほぼ対称的なデータに最適です"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm1lZGlhbg.display_name": {
-          "source": "Middle Value",
+          "source": "Middle value",
           "message": "中央値"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm1lZGlhbg.desc": {
@@ -1488,7 +1488,7 @@
           "message": "中央値 (median) でギャップを補完します。データに極端な値が含まれる場合 (たとえば、いくつかの大きな購入が平均を歪めるような取引金額) に平均値よりも優れています"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm1vc3RfZnJlcXVlbnQ.display_name": {
-          "source": "Most Common Value",
+          "source": "Most common value",
           "message": "最頻値"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOm1vc3RfZnJlcXVlbnQ.desc": {
@@ -1496,7 +1496,7 @@
           "message": "最も頻繁に出現する値でギャップを補完します。ステータスコードや評価スコアなど、特定の数値周辺に集中しやすいデータに最適です"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmNvbnN0YW50.display_name": {
-          "source": "Fixed Value",
+          "source": "Fixed value",
           "message": "固定値"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmNvbnN0YW50.desc": {
@@ -1504,7 +1504,7 @@
           "message": "選択した特定の数値 (「定数補完値」オプションで設定) でギャップを補完します。データが欠損していた場所を示すために`0`や`-1`などのセンチネル値を使用したい場合に利用します"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.Y29uc3RhbnRfdmFsdWU.display_name": {
-          "source": "Constant Fill Value",
+          "source": "Constant fill value",
           "message": "定数補完値"
         },
         "app.TUwtQW5hbHl0aWNz.action.aW1wdXRlcg.option.Y29uc3RhbnRfdmFsdWU.short_desc": {
@@ -1528,7 +1528,7 @@
           "message": "モデルの予測結果と実際の正解を比較することで、モデルがアイテムを正しいカテゴリにどれだけ適切に割り当てられているかを測定します。例えば、スパムフィルターが1,000件のメールを「spam」または「not spam」とラベル付けした場合、正しく判定できた頻度を示します。\n\n**得られる結果**:\n- `accuracy` — 正しい予測の割合（例: `0.92` は92%%正解を意味します）\n- `per_class` — 各カテゴリにおけるモデルの信頼性: 誤検知（適合率）を抑えつつ、実際のケースの多くを捉えられているか（再現率）？\n- `macro_f1` — 頻度の低いカテゴリも含め、すべてのカテゴリを均等に扱う総合品質スコア（`0.0` 〜 `1.0` の範囲、高いほど良好）\n- `weighted_f1` — 各カテゴリの出現頻度で重み付けされた総合品質スコア\n\nレコードはバッチに蓄積され、満杯になると単一のスコアカードが出力されます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2xhc3NpZmljYXRpb24tbWV0cmljcw.option.cHJlZGljdGVkX2ZpZWxk.display_name": {
-          "source": "Predicted Category Field",
+          "source": "Predicted category field",
           "message": "予測カテゴリフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2xhc3NpZmljYXRpb24tbWV0cmljcw.option.cHJlZGljdGVkX2ZpZWxk.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "モデルが予測した内容を含む各レコード内のフィールド。例えば、スパムフィルターが `\"spam\"` や `\"not_spam\"` のような値を持つ `predicted_category` というフィールドに予測を書き出す場合は、ここに `predicted_category` を入力します"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2xhc3NpZmljYXRpb24tbWV0cmljcw.option.dHJ1ZV9maWVsZA.display_name": {
-          "source": "Correct Answer Field",
+          "source": "Correct answer field",
           "message": "正解フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2xhc3NpZmljYXRpb24tbWV0cmljcw.option.dHJ1ZV9maWVsZA.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "正解（実際のカテゴリ）が含まれている各レコードのフィールド。たとえば、人間のレビュアーが `true_category` フィールドで各メールにラベルを付けた場合は、ここに `true_category` を入力します"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2xhc3NpZmljYXRpb24tbWV0cmljcw.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2xhc3NpZmljYXRpb24tbWV0cmljcw.option.d2luZG93X3NpemU.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "モデルの予測数値が実際の値とどれだけ近いかを測定します。たとえば、モデルが住宅価格を予測する場合、予測が平均してどれくらいずれているか、またモデルが価格のばらつきをどれだけ捉えているかがわかります。\n\n**取得できる指標**:\n- `mae` — データと同じ単位での平均予測誤差（例: 「平均して 12,000 ドルのずれ」）\n- `rmse` — MAE と似ていますが、大きな誤差により大きなペナルティを与えます\n- `r2` — モデルがばらつきをどれだけ説明できているか（`1.0` = 完璧、`0.0` = 常に平均値を予測するのと同等）\n- `mse` — 平均二乗誤差（多くのアルゴリズムで内部的に使用されます）\n- `explained_variance` — R² に似ていますが、系統的バイアスも検出します\n\nレコードはバッチに蓄積され、満杯になると 1 つのスコアカードが出力されます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVncmVzc2lvbi1tZXRyaWNz.option.cHJlZGljdGVkX2ZpZWxk.display_name": {
-          "source": "Predicted Number Field",
+          "source": "Predicted number field",
           "message": "予測値フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVncmVzc2lvbi1tZXRyaWNz.option.cHJlZGljdGVkX2ZpZWxk.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "モデルが予測した数値を含む各レコードのフィールド。たとえば、モデルが価格予測を `predicted_price` に書き込む場合は、ここに `predicted_price` と入力します"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVncmVzc2lvbi1tZXRyaWNz.option.dHJ1ZV9maWVsZA.display_name": {
-          "source": "Correct Answer Field",
+          "source": "Correct answer field",
           "message": "正解フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVncmVzc2lvbi1tZXRyaWNz.option.dHJ1ZV9maWVsZA.short_desc": {
@@ -1600,7 +1600,7 @@
           "message": "正解（実際の数値）を含む各レコードのフィールド。たとえば、実際の販売価格が `actual_price` に保存されている場合は、ここに `actual_price` と入力します"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVncmVzc2lvbi1tZXRyaWNz.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVncmVzc2lvbi1tZXRyaWNz.option.d2luZG93X3NpemU.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "データ内のグループが明確に分離されているか、重複しすぎていないかを測定します。例えば、顧客を「budget」、「regular」、「premium」グループにセグメント化した後、グループが真に区別されているか、あるいは多くの顧客がグループ間の境界上に位置しているかを示します。\n\n**得られる結果**:\n- `silhouette_score` — `-1.0`（グループが著しく重複）から `1.0`（完全に分離）の範囲。`0.5` 以上であれば一般的に良好です\n- `davies_bouldin_score` — グループが互いにどれだけ重なり合っているかを測定します。低いほど良好です（`0.0` = 重複が全くない）\n- `calinski_harabasz_score` — グループ間の距離に対して各グループがどれだけ緊密であるかを測定します。高いほど良好です\n\nレコードはバッチに蓄積され、満杯になると単一のスコアカードが出力されます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2x1c3RlcmluZy1tZXRyaWNz.option.ZmllbGRz.display_name": {
-          "source": "Data Fields Used for Grouping",
+          "source": "Data fields used for grouping",
           "message": "グループ化に使用されたデータフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2x1c3RlcmluZy1tZXRyaWNz.option.ZmllbGRz.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "データのグループ化に使用された数値フィールド。例えば、顧客が `age`、`income`、`spending_score` でグループ化された場合、品質スコアでグループが妥当かどうかを検証できるように、ここで同じフィールドを選択します。\n\n少なくとも1つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2x1c3RlcmluZy1tZXRyaWNz.option.Y2x1c3Rlcl9maWVsZA.display_name": {
-          "source": "Group Assignment Field",
+          "source": "Group assignment field",
           "message": "グループ割り当てフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2x1c3RlcmluZy1tZXRyaWNz.option.Y2x1c3Rlcl9maWVsZA.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "各レコードがどのグループに割り当てられたかを示すフィールド（例: `cluster`、`segment`、`group_id`）。通常はパイプラインの前のグループ化ステップで割り当てられた `0`、`1`、`2` などの数値です"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2x1c3RlcmluZy1tZXRyaWNz.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2x1c3RlcmluZy1tZXRyaWNz.option.d2luZG93X3NpemU.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "ラベル付きの例から学習することで、レコードをスパムと非スパム、リスクレベル、製品タイプなどのカテゴリに分類します。たとえば、年齢、収入、支出スコアなどの顧客属性が与えられると、モデルは各顧客がどのセグメントに属しているかを学習し、新しいレコードのセグメントを予測します。\n\nレコードはウィンドウに蓄積され、満杯になるとモデルが学習して予測を生成します。各レコードは以下を受け取ります:\n- `predicted_class` — カテゴリラベル\n- `max_probability` — 予測の信頼度（例: `0.92` は 92%% の確信度を意味します）\n- `probabilities` — すべてのカテゴリの内訳"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.ZmllbGRz.display_name": {
-          "source": "Fields to Analyze",
+          "source": "Fields to analyze",
           "message": "分析するフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.ZmllbGRz.short_desc": {
@@ -1684,7 +1684,7 @@
           "message": "各レコードがどのカテゴリに属するかをモデルが判断するために使用する数値フィールド。たとえば、ローン申請を承認/拒否として分類する場合は、`income`、`credit_score`、`debt_ratio` などのフィールドを選択します。\n\n少なくとも1つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Category Field",
+          "source": "Category field",
           "message": "カテゴリフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -1696,7 +1696,7 @@
           "message": "各レコードの**数値**カテゴリコードを含むフィールド。たとえば、値が `1`、`2`、`3` である `risk_level`、または値が `0`（拒否）および `1`（承認）である `approved`。\n\n**注意**: カテゴリは数値である必要があります。テキストカテゴリには数値コードを使用してください（例: `0` = 拒否、`1` = 承認）"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.d2luZG93X3NpemU.short_desc": {
@@ -1708,7 +1708,7 @@
           "message": "モデルが学習して予測を開始するまでに収集するラベル付きレコード数。モデルはこれらの例を学習して、入力フィールドとカテゴリ間のパターンを理解します。\n\n**ヒント**: 入力フィールドごとに少なくとも20〜30件のレコードを使用してください。たとえば、4フィールドの場合は少なくとも `80` 〜 `120` 件のレコードを使用します"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.bGVhcm5pbmdfcmF0ZQ.display_name": {
-          "source": "Learning Speed",
+          "source": "Learning speed",
           "message": "学習速度"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.bGVhcm5pbmdfcmF0ZQ.short_desc": {
@@ -1720,7 +1720,7 @@
           "message": "モデルが各例から学習する際のステップの大きさ。小さい値は安全ですが遅くなり、大きい値は速いですが最適な解を見逃す可能性があります。ほとんどのユーザーはデフォルトのままにすることをお勧めします。\n\nデフォルト: `0.01`"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.bWF4X2l0ZXJhdGlvbnM.display_name": {
-          "source": "Maximum Learning Passes",
+          "source": "Maximum learning passes",
           "message": "最大学習パス数"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.bWF4X2l0ZXJhdGlvbnM.short_desc": {
@@ -1732,7 +1732,7 @@
           "message": "モデルが理解を深めるためにデータを見直す最大回数。パスを増やすと精度が向上する可能性がありますが、時間がかかります。モデルがすでに十分な解を見つけた場合は早期終了します。\n\nデフォルト: `1000`"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.cmVndWxhcml6YXRpb24.display_name": {
-          "source": "Overfitting Prevention",
+          "source": "Overfitting prevention",
           "message": "過学習防止"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.cmVndWxhcml6YXRpb24.short_desc": {
@@ -1744,7 +1744,7 @@
           "message": "一般的なパターンを学習する代わりに、モデルがトレーニングデータを暗記するのをどの程度抑制するかを制御します。値が大きいほど、よりシンプルで汎用的なモデルが生成されます。値が小さいほど、モデルはトレーニングデータにより密接に適合します。\n\nデフォルト: `0.01`"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.cGVuYWx0eQ.display_name": {
-          "source": "Overfitting Prevention Method",
+          "source": "Overfitting prevention method",
           "message": "過学習防止方法"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.cGVuYWx0eQ.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "過学習防止なし。フィールド数に対して非常に大きなデータセットがある場合のみ使用してください"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.Zml0X2ludGVyY2VwdA.display_name": {
-          "source": "Include Baseline",
+          "source": "Include baseline",
           "message": "ベースラインを含める"
         },
         "app.TUwtQW5hbHl0aWNz.action.bG9naXN0aWMtcmVncmVzc2lvbg.option.Zml0X2ludGVyY2VwdA.short_desc": {
@@ -1796,7 +1796,7 @@
           "message": "トレーニングデータ内の最も類似したレコードを見つけ、多数決を使用してレコードを分類します。たとえば、花の種類を分類する場合、モデルはトレーニングセット内の最も類似した5つの花を見つけ、それらの中で最も一般的な種類を選択します。\n\nレコードはウィンドウに蓄積され、満杯になるとモデルが学習して予測を生成します。各レコードは以下を受け取ります:\n- `predicted_class` — 多数決によるカテゴリラベル\n- `confidence` — 一致した近傍レコードの割合（例: `0.80` は5つの近傍レコードのうち4つが同じ投票をしたことを意味します）"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.ZmllbGRz.display_name": {
-          "source": "Comparison Fields",
+          "source": "Comparison fields",
           "message": "比較フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.ZmllbGRz.short_desc": {
@@ -1808,7 +1808,7 @@
           "message": "どのレコードが最も類似しているかを判断するために使用される数値フィールド。たとえば、顧客を分類するには `age`、`income`、`spending_score` を選択します。モデルは最も類似した過去の顧客を見つけてカテゴリを予測します。\n\n1つ以上のフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Category Field",
+          "source": "Category field",
           "message": "カテゴリフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -1820,7 +1820,7 @@
           "message": "各レコードの**数値**カテゴリコードを含むフィールド。たとえば、値 `0`、`1`、`2` を持つ `risk_level` や、値 `1`、`2`、`3` を持つ `segment_id` などです。モデルは最も類似したレコードのこのフィールドを調べ、最も一般的な値を選択します。\n\n**注意**: カテゴリは数値（整数）である必要があります。テキストカテゴリには数値コードを使用してください（例: `0` = 低、`1` = 中、`2` = 高）。"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.d2luZG93X3NpemU.short_desc": {
@@ -1832,7 +1832,7 @@
           "message": "参照セットとして収集するラベル付きレコードの数。新しいレコードはこれらのサンプルと比較され、最も類似したものが特定されます。近傍数より大きい必要があります。\n\n**ヒント**: 信頼性の高い結果を得るには、少なくとも `50`–`200` を使用してください"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.aw.display_name": {
-          "source": "Number of Neighbors",
+          "source": "Number of neighbors",
           "message": "近傍数"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.aw.short_desc": {
@@ -1844,7 +1844,7 @@
           "message": "予測を行う際に参照する最も類似したレコードの数。たとえば、`5` は「最も類似した過去5件のレコードを確認し、多数決に従う」ことを意味します。\n\n**ヒント**: `5`–`10` から始めてください。値が小さいほど個々のレコードに敏感に反応し、値が大きいほどより滑らかな予測が得られます"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.bWV0cmlj.display_name": {
-          "source": "Similarity Method",
+          "source": "Similarity method",
           "message": "類似度計算法"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.bWV0cmlj.short_desc": {
@@ -1856,7 +1856,7 @@
           "message": "レコード間の類似度の計算方法"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.bWV0cmlj.allowed-value.c3RyaW5nOmV1Y2xpZGVhbg.display_name": {
-          "source": "Straight-Line Distance (default)",
+          "source": "Straight-line distance (default)",
           "message": "直線距離 (デフォルト)"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.bWV0cmlj.allowed-value.c3RyaW5nOmV1Y2xpZGVhbg.desc": {
@@ -1864,7 +1864,7 @@
           "message": "2つのレコード値間の直線距離を測定します。すべてのフィールドが同様のスケール（例: すべて金額、すべて年数）の場合に適しています"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.bWV0cmlj.allowed-value.c3RyaW5nOm1hbmhhdHRhbg.display_name": {
-          "source": "Block Distance",
+          "source": "Block distance",
           "message": "街区距離"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.bWV0cmlj.allowed-value.c3RyaW5nOm1hbmhhdHRhbg.desc": {
@@ -1872,7 +1872,7 @@
           "message": "各フィールドの差を個別に合計して距離を測定します。極端に大きな差を持つ単一フィールドの影響を受けにくくなります"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.bWV0cmlj.allowed-value.c3RyaW5nOmNvc2luZQ.display_name": {
-          "source": "Direction Similarity",
+          "source": "Direction similarity",
           "message": "方向類似度"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.bWV0cmlj.allowed-value.c3RyaW5nOmNvc2luZQ.desc": {
@@ -1880,7 +1880,7 @@
           "message": "レコードの大きさ（マグニチュード）が同じかどうかではなく、同じ方向を向いているかどうかを測定します。絶対値ではなく比率やパターンの比較に最適です"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.d2VpZ2h0X2Z1bmM.display_name": {
-          "source": "Neighbor Influence",
+          "source": "Neighbor influence",
           "message": "近傍の影響力"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.d2VpZ2h0X2Z1bmM.short_desc": {
@@ -1892,7 +1892,7 @@
           "message": "すべての類似レコードを均等に評価するか、より近いレコードの予測への影響力を大きくするか"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.d2VpZ2h0X2Z1bmM.allowed-value.c3RyaW5nOnVuaWZvcm0.display_name": {
-          "source": "Equal Influence (default)",
+          "source": "Equal influence (default)",
           "message": "等しい影響力 (デフォルト)"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.d2VpZ2h0X2Z1bmM.allowed-value.c3RyaW5nOnVuaWZvcm0.desc": {
@@ -1900,7 +1900,7 @@
           "message": "近さに関係なく、すべての近傍レコードが等しい投票権を持ちます"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.d2VpZ2h0X2Z1bmM.allowed-value.c3RyaW5nOmRpc3RhbmNl.display_name": {
-          "source": "Closer = More Influence",
+          "source": "Closer = more influence",
           "message": "近いほど影響大"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLWNsYXNzaWZpY2F0aW9u.option.d2VpZ2h0X2Z1bmM.allowed-value.c3RyaW5nOmRpc3RhbmNl.desc": {
@@ -1920,7 +1920,7 @@
           "message": "トレーニングデータ内の最も類似したレコードのターゲット値を平均することにより、各レコードの数値を予測します。たとえば、住宅価格を推定する場合、モデルは最も類似した5軒の住宅を見つけてその価格を平均します。\n\nレコードはウィンドウに蓄積され、満杯になるとモデルが学習して予測を生成します。各レコードは以下を受け取ります:\n- `prediction` — 推定数値（近傍レコードの加重平均）"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.ZmllbGRz.display_name": {
-          "source": "Comparison Fields",
+          "source": "Comparison fields",
           "message": "比較フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.ZmllbGRz.short_desc": {
@@ -1932,7 +1932,7 @@
           "message": "どのレコードが最も類似しているかを判断するために使用される数値フィールド。たとえば、住宅価格を予測するには `sqft`、`bedrooms`、`bathrooms` を選択します。モデルは最も類似した過去の住宅を見つけてその価格を平均します。\n\n1つ以上のフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Value to Predict",
+          "source": "Value to predict",
           "message": "予測する値"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -1944,7 +1944,7 @@
           "message": "モデルが新しいレコードに対して予測する数値フィールド。例: `price`、`delivery_days`、`temperature`。モデルは最も類似した過去のレコードからこのフィールドを平均します"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.d2luZG93X3NpemU.short_desc": {
@@ -1956,7 +1956,7 @@
           "message": "参照セットとして収集するレコードの数。新しいレコードはこれらのサンプルと比較され、最も類似したものが特定されます。近傍数より大きい必要があります。\n\n**ヒント**: 信頼性の高い結果を得るには、少なくとも `50`–`200` を使用してください"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.aw.display_name": {
-          "source": "Number of Neighbors",
+          "source": "Number of neighbors",
           "message": "近傍数"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.aw.short_desc": {
@@ -1968,7 +1968,7 @@
           "message": "予測を行う際に平均する最も類似したレコードの数。たとえば、`5` は「最も類似した過去5軒の住宅を見つけてその価格を平均する」ことを意味します。\n\n**ヒント**: `5`–`10` から始めてください。値が小さいほど個々のレコードに敏感に反応し、値が大きいほどより滑らかな予測が得られます"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.bWV0cmlj.display_name": {
-          "source": "Similarity Method",
+          "source": "Similarity method",
           "message": "類似度計算法"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.bWV0cmlj.short_desc": {
@@ -1980,7 +1980,7 @@
           "message": "レコード間の類似度の計算方法"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.bWV0cmlj.allowed-value.c3RyaW5nOmV1Y2xpZGVhbg.display_name": {
-          "source": "Straight-Line Distance (default)",
+          "source": "Straight-line distance (default)",
           "message": "直線距離 (デフォルト)"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.bWV0cmlj.allowed-value.c3RyaW5nOmV1Y2xpZGVhbg.desc": {
@@ -1988,7 +1988,7 @@
           "message": "2つのレコード値間の直線距離を測定します。すべてのフィールドが同様のスケールの場合に適しています"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.bWV0cmlj.allowed-value.c3RyaW5nOm1hbmhhdHRhbg.display_name": {
-          "source": "Block Distance",
+          "source": "Block distance",
           "message": "街区距離"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.bWV0cmlj.allowed-value.c3RyaW5nOm1hbmhhdHRhbg.desc": {
@@ -1996,7 +1996,7 @@
           "message": "各フィールドの差を個別に合計して距離を測定します。極端に大きな差を持つ単一フィールドの影響を受けにくくなります"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.bWV0cmlj.allowed-value.c3RyaW5nOmNvc2luZQ.display_name": {
-          "source": "Direction Similarity",
+          "source": "Direction similarity",
           "message": "方向類似度"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.bWV0cmlj.allowed-value.c3RyaW5nOmNvc2luZQ.desc": {
@@ -2004,7 +2004,7 @@
           "message": "レコードの大きさ（マグニチュード）が同じかどうかではなく、同じ方向を向いているかどうかを測定します。比率やパターンの比較に最適です"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.d2VpZ2h0X2Z1bmM.display_name": {
-          "source": "Neighbor Influence",
+          "source": "Neighbor influence",
           "message": "近傍の影響力"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.d2VpZ2h0X2Z1bmM.short_desc": {
@@ -2016,7 +2016,7 @@
           "message": "すべての類似レコードを均等に評価するか、より近いレコードの予測への影響力を大きくするか"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.d2VpZ2h0X2Z1bmM.allowed-value.c3RyaW5nOnVuaWZvcm0.display_name": {
-          "source": "Equal Influence (default)",
+          "source": "Equal influence (default)",
           "message": "等しい影響力 (デフォルト)"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.d2VpZ2h0X2Z1bmM.allowed-value.c3RyaW5nOnVuaWZvcm0.desc": {
@@ -2024,7 +2024,7 @@
           "message": "すべての近傍レコードが平均に対して等しく寄与します"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.d2VpZ2h0X2Z1bmM.allowed-value.c3RyaW5nOmRpc3RhbmNl.display_name": {
-          "source": "Closer = More Influence",
+          "source": "Closer = more influence",
           "message": "近いほど影響大"
         },
         "app.TUwtQW5hbHl0aWNz.action.a25uLXJlZ3Jlc3Npb24.option.d2VpZ2h0X2Z1bmM.allowed-value.c3RyaW5nOmRpc3RhbmNl.desc": {
@@ -2044,7 +2044,7 @@
           "message": "if/then ルールのツリーを学習してレコードを分類します（例: 「収入 > 50,000 かつ信用スコア > 700 の場合はローンを承認」）。モデルは完全に解釈可能であり、各決定に至ったルールを正確に確認できます。\n\nレコードはウィンドウに蓄積され、一杯になるとモデルが学習して予測を生成します。各レコードは以下を受け取ります:\n- `predicted_class` — ルールによって割り当てられたカテゴリ\n- `confidence` — 一致したグループの純度（例: `0.95` は類似レコードの 95%% がこのラベルを持っていたことを意味します）"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.ZmllbGRz.display_name": {
-          "source": "Input Fields",
+          "source": "Input fields",
           "message": "入力フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.ZmllbGRz.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "ツリーが決定ルールを学習するために使用する数値フィールド。たとえば、ローン申請を分類するには、`income`、`credit_score`、`debt_ratio` を選択します。ツリーは「income > 50000 かつ credit_score > 700 の場合は承認」のようなルールを学習します。\n\n少なくとも 1 つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Category Field",
+          "source": "Category field",
           "message": "カテゴリフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "各レコードの**数値**カテゴリコードを含むフィールド。たとえば、値が `0`、`1`、`2` である `risk_level` や、値が `0`（拒絶）および `1`（承認）である `approved` です。\n\n**注意**: カテゴリは数値（整数）である必要があります。テキストカテゴリには数値コードを使用してください（例: `0` = 低、`1` = 中、`2` = 高）"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.d2luZG93X3NpemU.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "ツリーが決定ルールを学習して予測を開始する前に収集するラベル付きレコードの数。ツリーはこれらの例を学習して最適な分割を見つけます。\n\n**ヒント**: 信頼できる結果を得るには、少なくとも `50`–`200` を使用してください"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Tree Depth",
+          "source": "Maximum tree depth",
           "message": "最大ツリー深度"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.bWF4X2RlcHRo.short_desc": {
@@ -2092,7 +2092,7 @@
           "message": "決定ツリーの最大階層数。ツリーが深いほど複雑なパターンを捉えることができますが、一般的なルールを学習する代わりにトレーニングデータを暗記してしまう可能性があります。\n\n**ヒント**: `5`–`15` から始めます。精度が低すぎる場合は増やし、モデルが過学習する場合は減らします\n\nデフォルト: `10`"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.Y3JpdGVyaW9u.display_name": {
-          "source": "Split Quality Measure",
+          "source": "Split quality measure",
           "message": "分割品質測定基準"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.Y3JpdGVyaW9u.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "ツリー内の各ノードで分割の品質を測定するために使用される関数です。ほとんどの場合、どちらのオプションも同様の結果を生成します"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.Y3JpdGVyaW9u.allowed-value.c3RyaW5nOmdpbmk.display_name": {
-          "source": "Gini Impurity (default)",
+          "source": "Gini impurity (default)",
           "message": "ジニ不純度 (デフォルト)"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.Y3JpdGVyaW9u.allowed-value.c3RyaW5nOmdpbmk.desc": {
@@ -2112,7 +2112,7 @@
           "message": "ランダムに選択されたレコードが誤分類される頻度を測定します。高速で、ほとんどの分類タスクに効果的です"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.Y3JpdGVyaW9u.allowed-value.c3RyaW5nOmVudHJvcHk.display_name": {
-          "source": "Information Gain (Entropy)",
+          "source": "Information gain (entropy)",
           "message": "情報利得 (エントロピー)"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1jbGFzc2lmaWNhdGlvbg.option.Y3JpdGVyaW9u.allowed-value.c3RyaW5nOmVudHJvcHk.desc": {
@@ -2132,7 +2132,7 @@
           "message": "決定ルールのツリーを学習して数値を予測します（例: 「面積 > 2000 かつ寝室 >= 3 の場合は価格を約 450,000 ドルと推定」）。シンプルで高速、かつ完全に解釈可能です。\n\nレコードはウィンドウに蓄積され、一杯になるとモデルが学習して予測を生成します。各レコードは以下を受け取ります:\n- `prediction` — 一致するリーフノードからの推定数値"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1yZWdyZXNzaW9u.option.ZmllbGRz.display_name": {
-          "source": "Input Fields",
+          "source": "Input fields",
           "message": "入力フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1yZWdyZXNzaW9u.option.ZmllbGRz.short_desc": {
@@ -2144,7 +2144,7 @@
           "message": "ツリーが数値を予測するための決定ルールを学習する際に使用する数値フィールド。たとえば、住宅価格を予測するには、`sqft`、`bedrooms`、`bathrooms` を選択します。ツリーは「sqft > 2000 かつ bedrooms > 3 の場合は 450,000 ドルと予測」のようなルールを学習します。\n\n少なくとも 1 つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1yZWdyZXNzaW9u.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Value to Predict",
+          "source": "Value to predict",
           "message": "予測する値"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1yZWdyZXNzaW9u.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -2156,7 +2156,7 @@
           "message": "モデルが新しいレコードに対して予測する数値フィールド。たとえば、`price`、`delivery_days`、または `temperature` です。ツリーは入力フィールドからこの値を推定するための決定ルールを学習します"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1yZWdyZXNzaW9u.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1yZWdyZXNzaW9u.option.d2luZG93X3NpemU.short_desc": {
@@ -2168,7 +2168,7 @@
           "message": "ツリーが決定ルールを学習して予測を開始する前に収集するレコードの数。ツリーはこれらの例を学習して最適な分割を見つけます。\n\n**ヒント**: 信頼できる結果を得るには、少なくとも `50`–`200` を使用してください"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1yZWdyZXNzaW9u.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Tree Depth",
+          "source": "Maximum tree depth",
           "message": "最大ツリー深度"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGVjaXNpb24tdHJlZS1yZWdyZXNzaW9u.option.bWF4X2RlcHRo.short_desc": {
@@ -2192,7 +2192,7 @@
           "message": "データのランダムなサブセット上で多数の決定木を構築し、それらの投票を組み合わせることでレコードを分類します。個々の木の誤りが相殺されるため、単一の木よりも正確です（1人ではなく専門家パネルに意見を求めるようなものです）。\n\nレコードはウィンドウに蓄積され、一杯になるとモデルが学習して予測を生成します。各レコードは以下を受け取ります:\n- `predicted_class` — 最多の木が投票したカテゴリ\n- `confidence` — 一致した木の割合（例: `0.85` は木の85%%が同じ投票をしたことを意味します）"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.ZmllbGRz.display_name": {
-          "source": "Input Fields",
+          "source": "Input fields",
           "message": "入力フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.ZmllbGRz.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "フォレストがレコードを分類するために使用する数値フィールド。たとえば、メールをスパムか非スパムかに分類するには、`word_count`、`link_count`、`caps_ratio` を選択します。フォレスト内の各木が異なるルールを学習し、最終カテゴリに投票します。\n\n少なくとも1つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Category Field",
+          "source": "Category field",
           "message": "カテゴリフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -2216,7 +2216,7 @@
           "message": "各レコードの**数値**カテゴリコードを含むフィールド。たとえば、値 `0`（スパム以外）および `1`（スパム）を持つ `spam`、または値 `0`、`1`、`2` を持つ `quality` です。\n\n**注意**: カテゴリは数値（整数）である必要があります。テキストカテゴリには数値コードを使用してください（例: `0` = 低、`1` = 中、`2` = 高）。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.d2luZG93X3NpemU.short_desc": {
@@ -2228,7 +2228,7 @@
           "message": "フォレストが学習して予測を開始する前に収集するラベル付きレコード数。フォレスト内の各木はこれらのレコードのランダムなサブセットで学習します。\n\n**ヒント**: 信頼性の高い結果を得るには、少なくとも `100`〜`500` 件を使用してください"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bl90cmVlcw.display_name": {
-          "source": "Number of Trees",
+          "source": "Number of trees",
           "message": "ツリー数"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bl90cmVlcw.short_desc": {
@@ -2240,7 +2240,7 @@
           "message": "構築する決定木の数。木が多いほど一般に精度が向上しますが、計算時間が増加します。各木はデータと特徴量のランダムなサブセットを参照し、最終的な予測に投票します。\n\n**ヒント**: ほとんどのタスクでは `50`〜`200` 本の木が効果的です\n\nデフォルト: `100`"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Tree Depth",
+          "source": "Maximum tree depth",
           "message": "最大ツリー深度"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bWF4X2RlcHRo.short_desc": {
@@ -2252,7 +2252,7 @@
           "message": "各決定木の最大の深さ（レベル数）。木が深いほど複雑なパターンを捉えることができますが、過学習する可能性があります。\n\n**ヒント**: `5`〜`15` から始めてください\n\nデフォルト: `10`"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bWF4X2ZlYXR1cmVz.display_name": {
-          "source": "Features per Tree",
+          "source": "Features per tree",
           "message": "木あたりの特徴量数"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bWF4X2ZlYXR1cmVz.short_desc": {
@@ -2264,7 +2264,7 @@
           "message": "各ノードで分岐方法を決定する際に、各決定木が考慮する入力フィールドの数。木あたりの特徴量を少なくすると木同士の多様性が高まり、通常は精度が向上します"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bWF4X2ZlYXR1cmVz.allowed-value.c3RyaW5nOnNxcnQ.display_name": {
-          "source": "Square Root of Fields (default)",
+          "source": "Square root of fields (default)",
           "message": "フィールド数の平方根（デフォルト）"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bWF4X2ZlYXR1cmVz.allowed-value.c3RyaW5nOnNxcnQ.desc": {
@@ -2272,7 +2272,7 @@
           "message": "各決定木は各分岐で全フィールド数の平方根を考慮します。分類における標準的な選択肢です"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bWF4X2ZlYXR1cmVz.allowed-value.c3RyaW5nOmxvZzI.display_name": {
-          "source": "Log2 of Fields",
+          "source": "Log2 of fields",
           "message": "フィールド数のLog2"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1jbGFzc2lmaWNhdGlvbg.option.bWF4X2ZlYXR1cmVz.allowed-value.c3RyaW5nOmxvZzI.desc": {
@@ -2292,7 +2292,7 @@
           "message": "データのランダムなサブセット上で多数の決定木を構築し、それらの予測を平均化することで数値を予測します。複数の鑑定士から見積もりを取得して平均化するようなもので、単一の木よりも正確です。\n\nレコードはウィンドウに蓄積され、一杯になるとモデルが学習して予測を生成します。各レコードは以下を受け取ります:\n- `prediction` — すべての木にわたる平均予測値"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.ZmllbGRz.display_name": {
-          "source": "Input Fields",
+          "source": "Input fields",
           "message": "入力フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.ZmllbGRz.short_desc": {
@@ -2304,7 +2304,7 @@
           "message": "フォレストが数値を予測するために使用する数値フィールド。たとえば、住宅価格を予測するには、`sqft`、`bedrooms`、`neighborhood_score` を選択します。フォレスト内の各木が異なるルールを学習し、それらの予測が平均化されます。\n\n少なくとも1つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Value to Predict",
+          "source": "Value to predict",
           "message": "予測する値"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -2316,7 +2316,7 @@
           "message": "モデルが新しいレコードに対して予測する数値フィールド（例: `price`、`delivery_days`、`temperature`）。フォレストは複数の決定木からの予測を平均化して堅牢な推定値を出します"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.d2luZG93X3NpemU.short_desc": {
@@ -2328,7 +2328,7 @@
           "message": "フォレストが学習して予測を開始する前に収集するレコード数。フォレスト内の各木はこれらのレコードのランダムなサブセットで学習します。\n\n**ヒント**: 信頼性の高い結果を得るには、少なくとも `100`〜`500` 件を使用してください"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bl90cmVlcw.display_name": {
-          "source": "Number of Trees",
+          "source": "Number of trees",
           "message": "ツリー数"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bl90cmVlcw.short_desc": {
@@ -2340,7 +2340,7 @@
           "message": "構築する決定木の数。木が多いほど一般に精度が向上しますが、計算時間が増加します。各木はデータと特徴量のランダムなサブセットを参照し、それらの予測が平均化されます。\n\n**ヒント**: ほとんどのタスクでは `50`〜`200` 本の木が効果的です\n\nデフォルト: `100`"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Tree Depth",
+          "source": "Maximum tree depth",
           "message": "最大ツリー深度"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bWF4X2RlcHRo.short_desc": {
@@ -2352,7 +2352,7 @@
           "message": "各決定木の最大の深さ（レベル数）。木が深いほど複雑なパターンを捉えることができますが、過学習する可能性があります。\n\n**ヒント**: `5`〜`15` から始めてください\n\nデフォルト: `10`"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bWF4X2ZlYXR1cmVz.display_name": {
-          "source": "Features per Tree",
+          "source": "Features per tree",
           "message": "木あたりの特徴量数"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bWF4X2ZlYXR1cmVz.short_desc": {
@@ -2364,7 +2364,7 @@
           "message": "各ノードで分岐方法を決定する際に、各決定木が考慮する入力フィールドの数。木あたりの特徴量を少なくすると木同士の多様性が高まり、通常は精度が向上します"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bWF4X2ZlYXR1cmVz.allowed-value.c3RyaW5nOnNxcnQ.display_name": {
-          "source": "Square Root of Fields (default)",
+          "source": "Square root of fields (default)",
           "message": "フィールド数の平方根（デフォルト）"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bWF4X2ZlYXR1cmVz.allowed-value.c3RyaW5nOnNxcnQ.desc": {
@@ -2372,7 +2372,7 @@
           "message": "各決定木は各分岐で全フィールド数の平方根を考慮します。ほとんどのタスクに適したデフォルトです"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bWF4X2ZlYXR1cmVz.allowed-value.c3RyaW5nOmxvZzI.display_name": {
-          "source": "Log2 of Fields",
+          "source": "Log2 of fields",
           "message": "フィールド数のLog2"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmFuZG9tLWZvcmVzdC1yZWdyZXNzaW9u.option.bWF4X2ZlYXR1cmVz.allowed-value.c3RyaW5nOmxvZzI.desc": {
@@ -2392,7 +2392,7 @@
           "message": "勾配ブースティング（表形式データにおける不正検出、チャーン予測、信用スコアリングなどの業界標準）を使用してレコードを分類します。各ツリーは前のツリーの誤りを修正することに特化し、高精度の予測を生成します。\n\nレコードはウィンドウに蓄積され、満杯になるとモデルが学習して予測を生成します。各レコードには以下が付与されます:\n- `predicted_class` — 予測されたカテゴリ\n- `confidence` — 予測クラスに対するモデルの確率推定値"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.ZmllbGRz.display_name": {
-          "source": "Input Fields",
+          "source": "Input fields",
           "message": "入力フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.ZmllbGRz.short_desc": {
@@ -2404,7 +2404,7 @@
           "message": "モデルがレコードを分類するために使用する数値フィールド。たとえば、不正トランザクションを検出するには `amount`、`hour`、`merchant_category` を選択します。モデルは一連のツリーを構築し、それぞれが前のツリーの誤りを修正します。\n\n少なくとも1つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Category Field",
+          "source": "Category field",
           "message": "カテゴリフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -2416,7 +2416,7 @@
           "message": "各レコードの**数値**カテゴリコードを含むフィールド。たとえば、値 `0`（正常）と `1`（不正）を持つ `is_fraud`、または値 `0`、`1`、`2` を持つ `severity` などです。\n\n**注意**: カテゴリは数値（整数）である必要があります。テキストカテゴリには数値コードを使用してください（例: `0` = 正常、`1` = 疑わしい、`2` = 不正）"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.d2luZG93X3NpemU.short_desc": {
@@ -2428,7 +2428,7 @@
           "message": "モデルが学習して予測を開始するまでに収集するラベル付きレコード数。勾配ブースティングでは、過学習を避けるためにより多くのデータを用意することが有益です。\n\n**ヒント**: 信頼性の高い結果を得るには、少なくとも `100`～`500` 件を使用してください"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bl9lc3RpbWF0b3Jz.display_name": {
-          "source": "Number of Boosting Rounds",
+          "source": "Number of boosting rounds",
           "message": "ブースティングラウンド数"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bl9lc3RpbWF0b3Jz.short_desc": {
@@ -2440,7 +2440,7 @@
           "message": "順次構築するツリーの数。新しいツリーはそれぞれ、前のツリーの誤りを修正することに特化します。ラウンド数を増やすと精度が向上する可能性がありますが、計算時間が増加し、過学習のリスクが高まります。\n\n**ヒント**: ほとんどのタスクでは `50`～`200` ラウンドが良好に動作します\n\nデフォルト: `100`"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bGVhcm5pbmdfcmF0ZQ.display_name": {
-          "source": "Step Size",
+          "source": "Step size",
           "message": "ステップサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bGVhcm5pbmdfcmF0ZQ.short_desc": {
@@ -2452,7 +2452,7 @@
           "message": "新しいツリーが前のツリーの誤りをどれだけ修正するかを制御します。「慎重さのダイヤル」と考えてください。値が小さいほど慎重になり（低速ですが高精度）、値が大きいほど積極的になります（高速ですが目標を行き過ぎる可能性があります）"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bGVhcm5pbmdfcmF0ZQ.allowed-value.ZmxvYXQ6MC4wMQ.display_name": {
-          "source": "Very Cautious (0.01)",
+          "source": "Very cautious (0.01)",
           "message": "極めて慎重 (0.01)"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bGVhcm5pbmdfcmF0ZQ.allowed-value.ZmxvYXQ6MC4wMQ.desc": {
@@ -2484,7 +2484,7 @@
           "message": "ツリーごとにより大きな修正を行います。トレーニングは高速ですが、小規模なデータセットでは過学習する可能性があります。50～100本のツリーでお試しください"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bGVhcm5pbmdfcmF0ZQ.allowed-value.ZmxvYXQ6MC4z.display_name": {
-          "source": "Very Aggressive (0.3)",
+          "source": "Very aggressive (0.3)",
           "message": "極めて積極的 (0.3)"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bGVhcm5pbmdfcmF0ZQ.allowed-value.ZmxvYXQ6MC4z.desc": {
@@ -2492,7 +2492,7 @@
           "message": "各ツリーが大きな修正を行います。過学習のリスクがあるため、大規模なデータセットまたは少数のツリーでのみ使用してください"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Tree Depth",
+          "source": "Maximum tree depth",
           "message": "最大ツリー深度"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LWNsYXNzaWZpY2F0aW9u.option.bWF4X2RlcHRo.short_desc": {
@@ -2516,7 +2516,7 @@
           "message": "勾配ブースティング（表形式データの業界標準）を使用して数値を予測します。各ツリーは前のツリーの残差誤差を修正し、高精度の推定値を生成します。価格予測、需要予測、リスクスコアリングに最適です。\n\nレコードはウィンドウに蓄積され、満杯になるとモデルが学習して予測を生成します。各レコードには以下が付与されます:\n- `prediction` — 推定された数値"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.ZmllbGRz.display_name": {
-          "source": "Input Fields",
+          "source": "Input fields",
           "message": "入力フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.ZmllbGRz.short_desc": {
@@ -2528,7 +2528,7 @@
           "message": "モデルが数値を予測するために使用する数値フィールド。たとえば、エネルギー消費量を予測するには `temperature`、`humidity`、`time_of_day` を選択します。モデルは一連のツリーを構築し、それぞれが前のツリーの残差誤差を修正します。\n\n少なくとも1つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.dGFyZ2V0X2ZpZWxk.display_name": {
-          "source": "Value to Predict",
+          "source": "Value to predict",
           "message": "予測する値"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.dGFyZ2V0X2ZpZWxk.short_desc": {
@@ -2540,7 +2540,7 @@
           "message": "モデルが新しいレコードに対して予測する数値フィールド（例: `energy_kwh`、`sales_amount`、または `response_time`）。モデルは順次構築されたツリーからの予測を組み合わせて、正確な推定値を生成します"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.d2luZG93X3NpemU.short_desc": {
@@ -2552,7 +2552,7 @@
           "message": "モデルが学習して予測を開始するまでに収集するレコード数。勾配ブースティングでは、過学習を避けるためにより多くのデータを用意することが有益です。\n\n**ヒント**: 信頼性の高い結果を得るには、少なくとも `100`～`500` 件を使用してください"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bl9lc3RpbWF0b3Jz.display_name": {
-          "source": "Number of Boosting Rounds",
+          "source": "Number of boosting rounds",
           "message": "ブースティングラウンド数"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bl9lc3RpbWF0b3Jz.short_desc": {
@@ -2564,7 +2564,7 @@
           "message": "順次構築するツリーの数。新しいツリーはそれぞれ、前のツリーの残差誤差を修正することに特化します。ラウンド数を増やすと精度が向上する可能性がありますが、計算時間が増加し、過学習のリスクが高まります。\n\n**ヒント**: ほとんどのタスクでは `50`～`200` ラウンドが良好に動作します\n\nデフォルト: `100`"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bGVhcm5pbmdfcmF0ZQ.display_name": {
-          "source": "Step Size",
+          "source": "Step size",
           "message": "ステップサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bGVhcm5pbmdfcmF0ZQ.short_desc": {
@@ -2576,7 +2576,7 @@
           "message": "新しいツリーが前のツリーの誤りをどれだけ修正するかを制御します。「慎重さのダイヤル」と考えてください。値が小さいほど慎重になり（低速ですが高精度）、値が大きいほど積極的になります（高速ですが目標を行き過ぎる可能性があります）"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bGVhcm5pbmdfcmF0ZQ.allowed-value.ZmxvYXQ6MC4wMQ.display_name": {
-          "source": "Very Cautious (0.01)",
+          "source": "Very cautious (0.01)",
           "message": "極めて慎重 (0.01)"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bGVhcm5pbmdfcmF0ZQ.allowed-value.ZmxvYXQ6MC4wMQ.desc": {
@@ -2608,7 +2608,7 @@
           "message": "ツリーごとにより大きな修正を行います。トレーニングは高速ですが、小規模なデータセットでは過学習する可能性があります。50～100本のツリーでお試しください"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bGVhcm5pbmdfcmF0ZQ.allowed-value.ZmxvYXQ6MC4z.display_name": {
-          "source": "Very Aggressive (0.3)",
+          "source": "Very aggressive (0.3)",
           "message": "極めて積極的 (0.3)"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bGVhcm5pbmdfcmF0ZQ.allowed-value.ZmxvYXQ6MC4z.desc": {
@@ -2616,7 +2616,7 @@
           "message": "各ツリーが大きな修正を行います。過学習のリスクがあるため、大規模なデータセットまたは少数のツリーでのみ使用してください"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bWF4X2RlcHRo.display_name": {
-          "source": "Maximum Tree Depth",
+          "source": "Maximum tree depth",
           "message": "最大ツリー深度"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z2J0LXJlZ3Jlc3Npb24.option.bWF4X2RlcHRo.short_desc": {
@@ -2640,7 +2640,7 @@
           "message": "直近のレコードのスライディングウィンドウで移動統計を計算することにより、時系列データのトレンドの監視、異常の検出、ボラティリティの追跡を行います。たとえば `window_size=20` の場合、各レコードは監視対象フィールドごとに直近20個の値の平均、標準偏差、最小値、最大値、または合計を取得します。\n\n**ユースケース**:\n- センサー温度の20期間移動平均を追跡してノイズを除去\n- 株価の移動標準偏差を監視してボラティリティの急上昇を検出\n- 移動最小値/最大値を監視してストリーミングデータの新高値または新安値を検出\n\n各レコードは `{field}_{stat}`（例: `temperature_mean`、`price_std`）という名前の計算フィールドでエンリッチされて渡されます"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.ZmllbGRz.display_name": {
-          "source": "Numeric Fields to Monitor",
+          "source": "Numeric fields to monitor",
           "message": "監視する数値フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.ZmllbGRz.short_desc": {
@@ -2652,7 +2652,7 @@
           "message": "移動統計を計算するデータ内の数値フィールド。たとえば、スライディングウィンドウで移動平均、標準偏差、その他の統計を追跡するには、`temperature`、`pressure`、`flow_rate` を選択します。\n\n少なくとも1つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "ウィンドウサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.d2luZG93X3NpemU.short_desc": {
@@ -2664,7 +2664,7 @@
           "message": "移動統計を計算する際に使用する直近のレコード数。たとえば `window_size=20` の場合、各レコードの統計は直近20件のレコード（自身を含む）に基づいて計算されます。\n\n**ヒント**: 応答性の高いシグナルには `10`〜50 を、より滑らかで安定した統計には `100` 以上を使用してください"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.display_name": {
-          "source": "Statistics to Compute",
+          "source": "Statistics to compute",
           "message": "計算する統計"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.short_desc": {
@@ -2676,7 +2676,7 @@
           "message": "各フィールドのスライディングウィンドウで計算する統計。各統計は `{field}_{stat}`（例: `temperature_mean`、`price_std`）という名前の新しいフィールドとして追加されます。\n\n指定しない場合、デフォルトでは `mean` のみが計算されます"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOm1lYW4.display_name": {
-          "source": "Rolling Average",
+          "source": "Rolling average",
           "message": "移動平均"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOm1lYW4.desc": {
@@ -2684,7 +2684,7 @@
           "message": "現在のウィンドウ内のフィールド値の平均。ノイズの平滑化やトレンドの特定に役立ちます"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOnN0ZA.display_name": {
-          "source": "Rolling Standard Deviation",
+          "source": "Rolling standard deviation",
           "message": "移動標準偏差"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOnN0ZA.desc": {
@@ -2692,7 +2692,7 @@
           "message": "現在のウィンドウ内の値のばらつき度合い。ボラティリティの増加や不安定性の検出に役立ちます"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOm1pbg.display_name": {
-          "source": "Rolling Minimum",
+          "source": "Rolling minimum",
           "message": "移動最小値"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOm1pbg.desc": {
@@ -2700,7 +2700,7 @@
           "message": "現在のウィンドウ内の最小値。下限の追跡や新しい安値の検出に役立ちます"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOm1heA.display_name": {
-          "source": "Rolling Maximum",
+          "source": "Rolling maximum",
           "message": "移動最大値"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOm1heA.desc": {
@@ -2708,7 +2708,7 @@
           "message": "現在のウィンドウ内の最大値。上限の追跡や新しいピークの検出に役立ちます"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOnN1bQ.display_name": {
-          "source": "Rolling Sum",
+          "source": "Rolling sum",
           "message": "移動合計"
         },
         "app.TUwtQW5hbHl0aWNz.action.cm9sbGluZy1zdGF0cw.option.c3RhdGlzdGljcw.allowed-value.c3RyaW5nOnN1bQ.desc": {
@@ -2728,7 +2728,7 @@
           "message": "指定された数値フィールドの指数加重移動平均（EWMA）を計算することで、ノイズの多い信号を平滑化しトレンドを追跡します。単純移動平均とは異なり、EWMAは直近の値により重きを置くため、ノイズを除去しつつ変化に対する反応性を高めます。\n\n**ユースケース**:\n- CPU使用率の測定値を平滑化し、実際の負荷スパイクとノイズを区別する\n- 応答時間のトレンドを追跡して段階的な低下を検出する\n- 生の値とEWMAを比較して異常検出のベースラインを作成する\n\n各レコードは `{field}_ewma` フィールド（例: `temperature_ewma`、`cpu_usage_ewma`）でエンリッチされて渡されます"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXdtYQ.option.ZmllbGRz.display_name": {
-          "source": "Numeric Fields to Smooth",
+          "source": "Numeric fields to smooth",
           "message": "平滑化する数値フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXdtYQ.option.ZmllbGRz.short_desc": {
@@ -2740,7 +2740,7 @@
           "message": "指数加重移動平均を計算するデータ内の数値フィールド。例えば、各信号の平滑化バージョンを追跡するには `temperature`、`cpu_usage`、`response_time` を選択します。\n\n少なくとも1つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXdtYQ.option.YWxwaGE.display_name": {
-          "source": "Smoothing Factor",
+          "source": "Smoothing factor",
           "message": "平滑化係数"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXdtYQ.option.YWxwaGE.short_desc": {
@@ -2784,7 +2784,7 @@
           "message": "変化に素早く反応 — 過去の値よりも直近の値が重要な場合に有用"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXdtYQ.option.YWxwaGE.allowed-value.ZmxvYXQ6MC45.display_name": {
-          "source": "Very Reactive (0.9)",
+          "source": "Very reactive (0.9)",
           "message": "極めて反応的 (0.9)"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXdtYQ.option.YWxwaGE.allowed-value.ZmxvYXQ6MC45.desc": {
@@ -2804,7 +2804,7 @@
           "message": "指定された各フィールドのデータ品質プロファイルを計算します（欠損率、型分布、値の範囲、カーディナリティ、外れ値検出）。モデルを構築する前にデータを理解したり、本番パイプラインでデータ品質を監視したりするために使用します。\n\n**フィールドごとに取得できる情報**:\n- `missing_rate` — null/欠損値を含むレコードの割合\n- `type` — 検出された最も一般的なQore型（string、int、floatなど）\n- `cardinality` — 一意な値の数\n- 数値フィールドの場合: `min`、`max`、`mean`、`std`（標準偏差）\n- `outlier_count` — Q1/Q3から1.5*IQRを超えている値（10個以上の値を持つ数値フィールド）\n\nレコードはバッチに蓄積され、満杯になるとフィールドごとに1つのプロファイルイベントが出力されます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGF0YS1wcm9maWxl.option.ZmllbGRz.display_name": {
-          "source": "Fields to Profile",
+          "source": "Fields to profile",
           "message": "プロファイル対象フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGF0YS1wcm9maWxl.option.ZmllbGRz.short_desc": {
@@ -2816,7 +2816,7 @@
           "message": "プロファイリングするデータ内のフィールド。プロセッサは各フィールドについて、欠損率、型分布、値の範囲、カーディナリティ、外れ値の数を計算します。\n\n少なくとも1つのフィールドが必要です"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGF0YS1wcm9maWxl.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZGF0YS1wcm9maWxl.option.d2luZG93X3NpemU.short_desc": {
@@ -2840,7 +2840,7 @@
           "message": "処理前にデータ品質ルールを適用 — マイナスの価格を持つ注文の拒否、`customer_id` が常に存在することの確認、またはステータスコードの既知の値への制限など。各レコードはユーザー定義スキーマに対して検証され、エラー詳細が付加される（デフォルト）か、警告なしで破棄されるか、例外が発生します。\n\n**フィールドごとの検証ルール**:\n- `type` — 期待される型（例: 注文数量には `\"int\"`、名前には `\"string\"`）\n- `required` — フィールドが存在しnullでないこと（例: すべての注文に `customer_id` が必要）\n- `min` / `max` — 数値の境界（例: マイナスの価格を拒否するための `min: 0`）\n- `min_length` / `max_length` — 文字列長の境界（例: 空の名前を拒否するための `min_length: 1`）\n- `allowed_values` — 有効な値の列挙（例: アカウントステータス用の `(\"active\", \"inactive\", \"suspended\")`）\n\n各レコードは個別に通過します。**enrich** モードでは、すべてのレコードに `_is_valid`（bool）および `_validation_errors`（文字列のリスト）が付加されます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.c2NoZW1h.display_name": {
-          "source": "Validation Rules",
+          "source": "Validation rules",
           "message": "検証ルール"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.c2NoZW1h.short_desc": {
@@ -2852,7 +2852,7 @@
           "message": "各キーがフィールド名であり、値がそのフィールドに適用する検証ルールのハッシュであるハッシュ:\n\n- **`type`** (*string*): 期待されるデータ型 — 数量や件数には `\"int\"`、価格や測定値には `\"float\"`、名前やコードには `\"string\"`、フラグには `\"bool\"`、タイムスタンプには `\"date\"` を使用\n- **`required`** (*bool*): 必須フィールドには `required: True` を使用 — 例: `customer_id`、`order_date`\n- **`min`** / **`max`** (*float*): 数値範囲 — データ入力エラーを検出するために年齢に `min: 0, max: 150` を使用するか、負の金額を拒否するために価格に `min: 0` を使用\n- **`min_length`** / **`max_length`** (*int*): 文字列長の制限 — 空文字列を拒否するために `min_length: 1` を使用するか、データベース列の制限を適用するために `max_length: 255` を使用\n- **`allowed_values`** (*list\\<auto>*): 列挙値チェック — ステータスコードには `allowed_values: (\"active\", \"inactive\")`、評価フィールドには `allowed_values: (1, 2, 3, 4, 5)` を使用\n\n**例**:\n`{\"age\": {\"type\": \"int\", \"required\": True, \"min\": 0, \"max\": 150}, \"name\": {\"type\": \"string\", \"required\": True, \"min_length\": 1}, \"status\": {\"allowed_values\": (\"active\", \"inactive\")}}`"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.b25fdmlvbGF0aW9u.display_name": {
-          "source": "On Violation",
+          "source": "On violation",
           "message": "違反時の処理"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.b25fdmlvbGF0aW9u.short_desc": {
@@ -2864,7 +2864,7 @@
           "message": "レコードの検証が失敗したときの動作を制御します:\n- **enrich**: `_validation_errors` および `_is_valid` フィールドを追加してレコードを通過させる（デフォルト）\n- **drop**: 無効なレコードを通知なしで破棄する\n- **throw**: 違反のリストとともに VALIDATION-ERROR 例外をスローする"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.b25fdmlvbGF0aW9u.allowed-value.c3RyaW5nOmVucmljaA.display_name": {
-          "source": "Enrich Record",
+          "source": "Enrich record",
           "message": "レコードをエンリッチ"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.b25fdmlvbGF0aW9u.allowed-value.c3RyaW5nOmVucmljaA.desc": {
@@ -2872,7 +2872,7 @@
           "message": "無効なレコードに `_validation_errors`（エラー文字列のリスト）フィールドおよび `_is_valid`（bool）フィールドを追加して通過させます。有効なレコードにも空のエラーリストとともに `_is_valid` = True が付加されます"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.b25fdmlvbGF0aW9u.allowed-value.c3RyaW5nOmRyb3A.display_name": {
-          "source": "Drop Invalid Records",
+          "source": "Drop invalid records",
           "message": "無効なレコードを破棄"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.b25fdmlvbGF0aW9u.allowed-value.c3RyaW5nOmRyb3A.desc": {
@@ -2880,7 +2880,7 @@
           "message": "検証に失敗したレコードを通知なしで破棄します。有効なレコードのみが次のパイプラインステップに渡されます"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.b25fdmlvbGF0aW9u.allowed-value.c3RyaW5nOnRocm93.display_name": {
-          "source": "Throw Exception",
+          "source": "Throw exception",
           "message": "例外をスロー"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2NoZW1hLXZhbGlkYXRpb24.option.b25fdmlvbGF0aW9u.allowed-value.c3RyaW5nOnRocm93.desc": {
@@ -2900,7 +2900,7 @@
           "message": "後続の処理の前に乱雑なテキストをクリーンアップします（例: Web スクレイピングされたコンテンツからの HTML 除去、検索の一貫性を保つための商品説明の小文字化、インポートされたデータ内の余分な空白の圧縮など）。\n\n1 つ以上のクリーンアップステップを選択すると、順序どおりに実行されます。各レコードは、クリーンアップされた結果を含む新しい `{field}_normalized` フィールドとともに出力されます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.dGV4dC1ub3JtYWxpemU.option.dGV4dF9maWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "テキストフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.dGV4dC1ub3JtYWxpemU.option.dGV4dF9maWVsZA.short_desc": {
@@ -2912,7 +2912,7 @@
           "message": "正規化する各レコードのテキストフィールドの名前。正規化された結果は `{text_field}_normalized` という名前の新しいフィールドに格納されます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.dGV4dC1ub3JtYWxpemU.option.b3BlcmF0aW9ucw.display_name": {
-          "source": "Normalization Operations",
+          "source": "Normalization operations",
           "message": "正規化操作"
         },
         "app.TUwtQW5hbHl0aWNz.action.dGV4dC1ub3JtYWxpemU.option.b3BlcmF0aW9ucw.short_desc": {
@@ -2940,7 +2940,7 @@
           "message": "HTML タグを削除し、一般的な HTML エンティティ（&amp;、&lt;、&gt;、&quot;）をデコード"
         },
         "app.TUwtQW5hbHl0aWNz.action.dGV4dC1ub3JtYWxpemU.option.b3BlcmF0aW9ucw.allowed-value.c3RyaW5nOmNvbGxhcHNlX3doaXRlc3BhY2U.display_name": {
-          "source": "Collapse Whitespace",
+          "source": "Collapse whitespace",
           "message": "空白の圧縮"
         },
         "app.TUwtQW5hbHl0aWNz.action.dGV4dC1ub3JtYWxpemU.option.b3BlcmF0aW9ucw.allowed-value.c3RyaW5nOmNvbGxhcHNlX3doaXRlc3BhY2U.desc": {
@@ -2948,7 +2948,7 @@
           "message": "連続する空白を単一のスペースに圧縮してトリム"
         },
         "app.TUwtQW5hbHl0aWNz.action.dGV4dC1ub3JtYWxpemU.option.b3BlcmF0aW9ucw.allowed-value.c3RyaW5nOnN0cmlwX3B1bmN0dWF0aW9u.display_name": {
-          "source": "Strip Punctuation",
+          "source": "Strip punctuation",
           "message": "句読点を除去"
         },
         "app.TUwtQW5hbHl0aWNz.action.dGV4dC1ub3JtYWxpemU.option.b3BlcmF0aW9ucw.allowed-value.c3RyaW5nOnN0cmlwX3B1bmN0dWF0aW9u.desc": {
@@ -2976,7 +2976,7 @@
           "message": "AI モデルが使用するのと同じトークナイザーを使用して、テキストフィールド内のトークン数をカウントします。各レコードは新しい `{field}_token_count` フィールドが付加されて渡されます。\n\n主な用途:\n- **コスト管理** — テキストを LLM に送信する前に API コストを見積もる\n- **サイズフィルタリング** — 短すぎる、または長すぎるレコードを除外する\n- **コンテキストバジェット管理** — プロンプトがモデルの制限内に収まるか確認する"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dGV4dF9maWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "テキストフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dGV4dF9maWVsZA.short_desc": {
@@ -2988,7 +2988,7 @@
           "message": "トークン化する各レコードのテキストフィールドの名前。トークン数は `{text_field}_token_count` という名前の新しいフィールドに格納されます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.display_name": {
-          "source": "Tokenizer Config Location",
+          "source": "Tokenizer config location",
           "message": "トークナイザー設定の場所"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.short_desc": {
@@ -3000,7 +3000,7 @@
           "message": "`FileLocationHandler::getTextFileFromLocation()` で読み取られる HuggingFace `tokenizer.json` 構成ファイルの場所（プレーンパスまたは登録されたスキーム: `file://`、`http(s)://`、`sftp://` など）。このファイルは、特定のモデルのトークンを正確にカウントするために使用される語彙とトークン化ルールを定義します。QoreModelRegistry からトークナイザーを読み込むには、このオプションまたは `tokenizer_model_name` のいずれかを指定してください。"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dG9rZW5pemVyX21vZGVsX25hbWU.display_name": {
-          "source": "Tokenizer Model Name",
+          "source": "Tokenizer model name",
           "message": "トークナイザーモデル名"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dG9rZW5pemVyX21vZGVsX25hbWU.short_desc": {
@@ -3012,7 +3012,7 @@
           "message": "`tokenizer.json` アーティファクトを含む QoreModelRegistry モデル/パッケージ名。トークナイザーファイルがファイルシステム上に個別にデプロイされず、モデルパッケージに登録されている場合に使用します。"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dG9rZW5pemVyX21vZGVsX3ZlcnNpb24.display_name": {
-          "source": "Tokenizer Model Version",
+          "source": "Tokenizer model version",
           "message": "トークナイザーモデルバージョン"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dG9rZW5pemVyX21vZGVsX3ZlcnNpb24.short_desc": {
@@ -3024,7 +3024,7 @@
           "message": "任意のモデルバージョン ID。最新の登録済みトークナイザーパッケージを読み込む場合は、省略するか `latest` を使用してください。"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dG9rZW5pemVyX2FydGlmYWN0X25hbWU.display_name": {
-          "source": "Tokenizer Artifact Name",
+          "source": "Tokenizer artifact name",
           "message": "トークナイザーアーティファクト名"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.dG9rZW5pemVyX2FydGlmYWN0X25hbWU.short_desc": {
@@ -3036,7 +3036,7 @@
           "message": "読み込む任意の名前付きアーティファクト。デフォルトはパッケージマニフェストの `tokenizer.json` アーティファクトです。"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.display_name": {
-          "source": "Registry Backend Type",
+          "source": "Registry backend type",
           "message": "レジストリバックエンドタイプ"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.short_desc": {
@@ -3060,7 +3060,7 @@
           "message": "REST API"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfcGF0aA.display_name": {
-          "source": "Registry Path",
+          "source": "Registry path",
           "message": "レジストリパス"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfcGF0aA.short_desc": {
@@ -3072,7 +3072,7 @@
           "message": "ファイルシステムバックエンドのモデルパッケージのベースディレクトリ。"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.display_name": {
-          "source": "Registry Datasource",
+          "source": "Registry datasource",
           "message": "レジストリデータソース"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.short_desc": {
@@ -3084,7 +3084,7 @@
           "message": "データベースバックエンドのレジストリストレージ用の AbstractDatasource オブジェクト。"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.display_name": {
-          "source": "Registry Table Prefix",
+          "source": "Registry table prefix",
           "message": "レジストリテーブルプレフィックス"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.short_desc": {
@@ -3096,7 +3096,7 @@
           "message": "データベースレジストリテーブルのプレフィックス。デフォルトは `ml_` です。"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.display_name": {
-          "source": "Registry REST Client",
+          "source": "Registry REST client",
           "message": "レジストリ REST クライアント"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.short_desc": {
@@ -3108,7 +3108,7 @@
           "message": "モデルレジストリエンドポイントを持つ REST クライアントオブジェクト。"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.display_name": {
-          "source": "Registry REST Base Path",
+          "source": "Registry REST base path",
           "message": "レジストリ REST ベースパス"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.short_desc": {
@@ -3120,7 +3120,7 @@
           "message": "レジストリ REST エンドポイントのベース URL パス。"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfdGVuYW50X2lk.display_name": {
-          "source": "Registry Tenant ID",
+          "source": "Registry tenant ID",
           "message": "レジストリテナント ID"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.cmVnaXN0cnlfdGVuYW50X2lk.short_desc": {
@@ -3132,7 +3132,7 @@
           "message": "レジストリモデルアーティファクトをスコープするための任意のテナント識別子。"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.YWRkX3NwZWNpYWxfdG9rZW5z.display_name": {
-          "source": "Add Special Tokens",
+          "source": "Add special tokens",
           "message": "特殊トークンを追加"
         },
         "app.TUwtQW5hbHl0aWNz.action.dG9rZW5pemU.option.YWRkX3NwZWNpYWxfdG9rZW5z.short_desc": {
@@ -3156,7 +3156,7 @@
           "message": "AIモデルの入力制限に収まるように、長いテキストを重複部分を含むチャンクに分割します。各入力レコードから、`chunk_text`、`chunk_index`、`chunk_token_count` フィールドを持つ1つ以上の出力レコードが生成されます。\n\nこれは、ドキュメントをAIで検索可能にするための最初のステップです。チャンクに分割し、各チャンクをベクトルとして埋め込みます。\n\nたとえば、20ページの契約書は、境界で文が途切れないようにわずかな重複を含め、それぞれ約512トークンの約80個のチャンクに分割されます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dGV4dF9maWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "テキストフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dGV4dF9maWVsZA.short_desc": {
@@ -3168,7 +3168,7 @@
           "message": "チャンクに分割する各レコード内のテキストフィールドの名前。各出力レコードには元のレコードフィールドに加えて `chunk_text`、`chunk_index`、`chunk_token_count` が含まれます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.display_name": {
-          "source": "Tokenizer Config Location",
+          "source": "Tokenizer config location",
           "message": "トークナイザー設定の場所"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.short_desc": {
@@ -3180,7 +3180,7 @@
           "message": "HuggingFace `tokenizer.json` 設定ファイルの場所。`FileLocationHandler::getTextFileFromLocation()`（プレーンパスまたは登録済みのスキーム: `file://`、`http(s)://`、`sftp://`、...）で読み込まれます。このファイルは、特定のモデルに合わせてチャンク境界を正確に測定するために使用される語彙とトークン化ルールを定義します。このオプションまたは `tokenizer_model_name` のいずれかを指定して、QoreModelRegistry からトークナイザーを読み込みます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dG9rZW5pemVyX21vZGVsX25hbWU.display_name": {
-          "source": "Tokenizer Model Name",
+          "source": "Tokenizer model name",
           "message": "トークナイザーモデル名"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dG9rZW5pemVyX21vZGVsX25hbWU.short_desc": {
@@ -3192,7 +3192,7 @@
           "message": "`tokenizer.json` アーティファクトを含む QoreModelRegistry モデル/パッケージ名。"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dG9rZW5pemVyX21vZGVsX3ZlcnNpb24.display_name": {
-          "source": "Tokenizer Model Version",
+          "source": "Tokenizer model version",
           "message": "トークナイザーモデルバージョン"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dG9rZW5pemVyX21vZGVsX3ZlcnNpb24.short_desc": {
@@ -3204,7 +3204,7 @@
           "message": "任意のモデルバージョン ID。最新の登録済みトークナイザーパッケージを読み込む場合は、省略するか `latest` を使用してください。"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dG9rZW5pemVyX2FydGlmYWN0X25hbWU.display_name": {
-          "source": "Tokenizer Artifact Name",
+          "source": "Tokenizer artifact name",
           "message": "トークナイザーアーティファクト名"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.dG9rZW5pemVyX2FydGlmYWN0X25hbWU.short_desc": {
@@ -3216,7 +3216,7 @@
           "message": "読み込む任意の名前付きアーティファクト。デフォルトはパッケージマニフェストの `tokenizer.json` アーティファクトです。"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.display_name": {
-          "source": "Registry Backend Type",
+          "source": "Registry backend type",
           "message": "レジストリバックエンドタイプ"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.short_desc": {
@@ -3240,7 +3240,7 @@
           "message": "REST API"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfcGF0aA.display_name": {
-          "source": "Registry Path",
+          "source": "Registry path",
           "message": "レジストリパス"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfcGF0aA.short_desc": {
@@ -3252,7 +3252,7 @@
           "message": "ファイルシステムバックエンドのモデルパッケージのベースディレクトリ。"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.display_name": {
-          "source": "Registry Datasource",
+          "source": "Registry datasource",
           "message": "レジストリデータソース"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.short_desc": {
@@ -3264,7 +3264,7 @@
           "message": "データベースバックエンドのレジストリストレージ用の AbstractDatasource オブジェクト。"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.display_name": {
-          "source": "Registry Table Prefix",
+          "source": "Registry table prefix",
           "message": "レジストリテーブルプレフィックス"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.short_desc": {
@@ -3276,7 +3276,7 @@
           "message": "データベースレジストリテーブルのプレフィックス。デフォルトは `ml_` です。"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.display_name": {
-          "source": "Registry REST Client",
+          "source": "Registry REST client",
           "message": "レジストリ REST クライアント"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.short_desc": {
@@ -3288,7 +3288,7 @@
           "message": "モデルレジストリエンドポイントを持つ REST クライアントオブジェクト。"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.display_name": {
-          "source": "Registry REST Base Path",
+          "source": "Registry REST base path",
           "message": "レジストリ REST ベースパス"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.short_desc": {
@@ -3300,7 +3300,7 @@
           "message": "レジストリ REST エンドポイントのベース URL パス。"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfdGVuYW50X2lk.display_name": {
-          "source": "Registry Tenant ID",
+          "source": "Registry tenant ID",
           "message": "レジストリテナント ID"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.cmVnaXN0cnlfdGVuYW50X2lk.short_desc": {
@@ -3312,7 +3312,7 @@
           "message": "レジストリモデルアーティファクトをスコープするための任意のテナント識別子。"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.Y2h1bmtfc2l6ZQ.display_name": {
-          "source": "Chunk Size",
+          "source": "Chunk size",
           "message": "チャンクサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.Y2h1bmtfc2l6ZQ.short_desc": {
@@ -3348,7 +3348,7 @@
           "message": "チャンクごとにより多くの周囲のコンテキストを保持します — 段落が長くコンテキストが重要なドキュメントに有用です"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.Y2h1bmtfb3ZlcmxhcA.display_name": {
-          "source": "Chunk Overlap",
+          "source": "Chunk overlap",
           "message": "チャンクのオーバーラップ"
         },
         "app.TUwtQW5hbHl0aWNz.action.Y2h1bmstdGV4dA.option.Y2h1bmtfb3ZlcmxhcA.short_desc": {
@@ -3404,7 +3404,7 @@
           "message": "テキストの意味を捉えた数値ベクトル（埋め込み）に変換し、類似したテキストがベクトル空間上で近くに配置されるようにします。効率化のためにレコードはバッチ処理され、各レコードにはベクトルを含む `embedding` フィールドが付与されます。\n\nチャンキング後にこれを使用してドキュメントを検索可能にします。Qdrant や pgvector などのデータベースにベクトルを保存し、ベクトルを比較して関連する文章を検索します。\n\nOpenAI 互換の埋め込みエンドポイント（SGLang、vLLM、OpenAI、Azure OpenAI）またはローカル ONNX モデルをサポートしています。マルチ出力 ONNX 埋め込みモデルの場合、`output_names` はプーリングに必要な隠れ状態テンソルのみを要求できます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.dGV4dF9maWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "テキストフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.dGV4dF9maWVsZA.short_desc": {
@@ -3416,7 +3416,7 @@
           "message": "埋め込みを生成する各レコード内のテキストフィールドの名前。埋め込みベクトルは各レコードの新しい `embedding` フィールドに保存されます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGU.display_name": {
-          "source": "Embedding Mode",
+          "source": "Embedding mode",
           "message": "埋め込みモード"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGU.short_desc": {
@@ -3428,7 +3428,7 @@
           "message": "埋め込みの生成に使用するバックエンド:\n\n- `http` — OpenAI 互換の `/v1/embeddings` HTTP エンドポイントを呼び出す\n- `onnx` — ローカル ONNX 埋め込みモデルを実行する（ml モジュールが必要）"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGU.allowed-value.c3RyaW5nOmh0dHA.display_name": {
-          "source": "HTTP Endpoint",
+          "source": "HTTP endpoint",
           "message": "HTTP エンドポイント"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGU.allowed-value.c3RyaW5nOmh0dHA.desc": {
@@ -3436,7 +3436,7 @@
           "message": "OpenAI 互換の埋め込みエンドポイント（SGLang、vLLM、OpenAI など）を呼び出す"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGU.allowed-value.c3RyaW5nOm9ubng.display_name": {
-          "source": "Local ONNX Model",
+          "source": "Local ONNX model",
           "message": "ローカル ONNX モデル"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGU.allowed-value.c3RyaW5nOm9ubng.desc": {
@@ -3456,7 +3456,7 @@
           "message": "埋め込みサービスエンドポイントのベース URL。`embedding_mode` が `http` の場合に必須です。\n\n例: `http://localhost:30000`"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGVs.display_name": {
-          "source": "Embedding Model Name",
+          "source": "Embedding model name",
           "message": "埋め込みモデル名"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGVs.short_desc": {
@@ -3468,7 +3468,7 @@
           "message": "HTTP 埋め込みリクエストで渡すモデル名。モデルを選択するためにこれが必要なエンドポイントもあります。\n\n例: `bge-m3`, `text-embedding-3-small`"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX2FwaV9rZXk.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX2FwaV9rZXk.short_desc": {
@@ -3480,7 +3480,7 @@
           "message": "埋め込みエンドポイントで認証するためのオプションの Bearer トークン。OpenAI などのクラウドホスト型サービスで必須です。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.d2luZG93X3NpemU.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.d2luZG93X3NpemU.short_desc": {
@@ -3492,7 +3492,7 @@
           "message": "バッチ埋め込みリクエストを送信するまでに蓄積するレコード数。バッチサイズを大きくするとスループットが向上しますが、より多くのメモリを使用します。\n\n**ヒント**: `32` が適切なデフォルト値です。高スループットパイプラインの場合は増やしてください。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGVsX3BhdGg.display_name": {
-          "source": "ONNX Model Path",
+          "source": "ONNX model path",
           "message": "ONNX モデルパス"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.ZW1iZWRkaW5nX21vZGVsX3BhdGg.short_desc": {
@@ -3504,7 +3504,7 @@
           "message": "ローカル ONNX 埋め込みモデルへのファイルシステムパス。`registry_model_name` が指定されていない場合、`onnx` モードで必須です。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.display_name": {
-          "source": "Tokenizer Config Location",
+          "source": "Tokenizer config location",
           "message": "トークナイザー設定の場所"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.short_desc": {
@@ -3516,7 +3516,7 @@
           "message": "`FileLocationHandler::getTextFileFromLocation()`（ベアパスまたは登録済みのスキーム: `file://`、`http(s)://`、`sftp://` など）で読み込まれるHuggingFace `tokenizer.json` ファイルの場所。トークナイザーがQoreModelRegistryから読み込まれない限り、`onnx` モードで必要です。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
+          "source": "Max tokens",
           "message": "最大トークン数"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.bWF4X3Rva2Vucw.short_desc": {
@@ -3528,7 +3528,7 @@
           "message": "ONNX モードにおけるテキストあたりの最大トークン数。より長い入力は推論前に切り捨てられます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cG9vbGluZ19zdHJhdGVneQ.display_name": {
-          "source": "Pooling Strategy",
+          "source": "Pooling strategy",
           "message": "プーリング戦略"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cG9vbGluZ19zdHJhdGVneQ.short_desc": {
@@ -3544,7 +3544,7 @@
           "message": "平均"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cG9vbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOmNscw.display_name": {
-          "source": "CLS Token",
+          "source": "CLS token",
           "message": "CLS トークン"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cG9vbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOm1heA.display_name": {
@@ -3552,7 +3552,7 @@
           "message": "最大"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.b3V0cHV0X25hbWVz.display_name": {
-          "source": "Output Tensor Names",
+          "source": "Output tensor names",
           "message": "出力テンソル名"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.b3V0cHV0X25hbWVz.short_desc": {
@@ -3564,7 +3564,7 @@
           "message": "埋め込みプーリングの前に ONNX Runtime に要求するオプションの出力テンソル名。隠れ状態テンソルのみが必要なマルチ出力埋め込みモデルの場合に使用します（例: `(\"last_hidden_state\",)`）。すべてのモデル出力を要求する場合は、このオプションを省略します。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.b3V0cHV0X21vZGU.display_name": {
-          "source": "Output Mode",
+          "source": "Output mode",
           "message": "出力モード"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.b3V0cHV0X21vZGU.short_desc": {
@@ -3576,7 +3576,7 @@
           "message": "整形された一括出力での埋め込みベクトルの表現方法を制御します:\n\n- `vector` — 行ごとに 1 つのベクトルを含む既存の `embedding` フィールドを保持します\n- `columns` — 分析パイプラインおよび DataFrame 処理用に次元をフラットな密集 `embedding_0`、`embedding_1`、... 列に分割します\n\n入力形状が `DataFrameBlock` または `BufferColumns` の場合、`columns` モードはローカル ONNX 埋め込みにおけるネストされたベクトルリストの実体化を回避します。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOnZlY3Rvcg.display_name": {
-          "source": "Vector Field",
+          "source": "Vector field",
           "message": "ベクトルフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOnZlY3Rvcg.desc": {
@@ -3584,7 +3584,7 @@
           "message": "各埋め込みを `embedding` フィールドにベクトルとして保存"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmNvbHVtbnM.display_name": {
-          "source": "Dense Columns",
+          "source": "Dense columns",
           "message": "密集列"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.b3V0cHV0X21vZGU.allowed-value.c3RyaW5nOmNvbHVtbnM.desc": {
@@ -3592,7 +3592,7 @@
           "message": "埋め込み次元をフラットな密集列に分割"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfbW9kZWxfbmFtZQ.display_name": {
-          "source": "Registry Model Name",
+          "source": "Registry model name",
           "message": "レジストリモデル名"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfbW9kZWxfbmFtZQ.short_desc": {
@@ -3604,7 +3604,7 @@
           "message": "ONNX モードでロードする QoreModelRegistry モデル/パッケージ名。パッケージには ONNX モデルアーティファクトと `tokenizer.json` アーティファクトが含まれている必要があります。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfbW9kZWxfdmVyc2lvbg.display_name": {
-          "source": "Registry Model Version",
+          "source": "Registry model version",
           "message": "レジストリモデルバージョン"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfbW9kZWxfdmVyc2lvbg.short_desc": {
@@ -3616,7 +3616,7 @@
           "message": "オプションのレジストリモデルバージョンID。省略するか、`latest` を使用して最新のパッケージバージョンを読み込みます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfbW9kZWxfYXJ0aWZhY3RfbmFtZQ.display_name": {
-          "source": "Registry ONNX Artifact",
+          "source": "Registry ONNX artifact",
           "message": "レジストリ ONNX アーティファクト"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfbW9kZWxfYXJ0aWZhY3RfbmFtZQ.short_desc": {
@@ -3628,7 +3628,7 @@
           "message": "オプションの名前付き ONNX アーティファクト。デフォルトはパッケージ実行エントリアーティファクトです。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfdG9rZW5pemVyX2FydGlmYWN0X25hbWU.display_name": {
-          "source": "Registry Tokenizer Artifact",
+          "source": "Registry tokenizer artifact",
           "message": "レジストリトークナイザーアーティファクト"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfdG9rZW5pemVyX2FydGlmYWN0X25hbWU.short_desc": {
@@ -3640,7 +3640,7 @@
           "message": "オプションのトークナイザーアーティファクト名。デフォルトはパッケージマニフェストの `tokenizer.json` アーティファクトです。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.display_name": {
-          "source": "Registry Backend Type",
+          "source": "Registry backend type",
           "message": "レジストリバックエンドタイプ"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.short_desc": {
@@ -3664,7 +3664,7 @@
           "message": "REST API"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfcGF0aA.display_name": {
-          "source": "Registry Path",
+          "source": "Registry path",
           "message": "レジストリパス"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfcGF0aA.short_desc": {
@@ -3676,7 +3676,7 @@
           "message": "ファイルシステムバックエンドのモデルパッケージのベースディレクトリ。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.display_name": {
-          "source": "Registry Datasource",
+          "source": "Registry datasource",
           "message": "レジストリデータソース"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.short_desc": {
@@ -3688,7 +3688,7 @@
           "message": "データベースバックエンドのレジストリストレージ用の AbstractDatasource オブジェクト。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.display_name": {
-          "source": "Registry Table Prefix",
+          "source": "Registry table prefix",
           "message": "レジストリテーブルプレフィックス"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.short_desc": {
@@ -3700,7 +3700,7 @@
           "message": "データベースレジストリテーブルのプレフィックス。デフォルトは `ml_` です。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.display_name": {
-          "source": "Registry REST Client",
+          "source": "Registry REST client",
           "message": "レジストリ REST クライアント"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.short_desc": {
@@ -3712,7 +3712,7 @@
           "message": "モデルレジストリエンドポイントを持つ REST クライアントオブジェクト。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.display_name": {
-          "source": "Registry REST Base Path",
+          "source": "Registry REST base path",
           "message": "レジストリ REST ベースパス"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.short_desc": {
@@ -3724,7 +3724,7 @@
           "message": "レジストリ REST エンドポイントのベース URL パス。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfdGVuYW50X2lk.display_name": {
-          "source": "Registry Tenant ID",
+          "source": "Registry tenant ID",
           "message": "レジストリテナント ID"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZW1iZWQtdGV4dA.option.cmVnaXN0cnlfdGVuYW50X2lk.short_desc": {
@@ -3748,7 +3748,7 @@
           "message": "LLMを使用してテキストフィールドから型付き構造化データを抽出します（例: メールから名前や住所、請求書から品目明細、記事からエンティティ、レビューから感情を抽出）。\n\n組み込みスキーマテンプレート（NER、請求書、連絡先、感情）を選択するか、カスタムスキーマを定義します。各レコードは以下でエンリッチされます:\n- `_extracted` — スキーマに一致する構造化データ\n- `_extraction_valid` — 出力が検証に合格したかどうか\n- `_extraction_usage` — LLMトークン使用量\n- `_extraction_errors` — 検証エラー（存在する場合）"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.dGV4dF9maWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "テキストフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.dGV4dF9maWVsZA.short_desc": {
@@ -3760,7 +3760,7 @@
           "message": "抽出を実行する各レコード内のテキストフィールドの名前。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.bGxtX21vZGU.display_name": {
-          "source": "LLM Mode",
+          "source": "LLM mode",
           "message": "LLMモード"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.bGxtX21vZGU.short_desc": {
@@ -3788,7 +3788,7 @@
           "message": "Anthropic Messages APIに接続"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.display_name": {
-          "source": "Schema Template",
+          "source": "Schema template",
           "message": "スキーマテンプレート"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.short_desc": {
@@ -3800,7 +3800,7 @@
           "message": "組み込みスキーマテンプレート名。`schema_template` または `custom_schema` のいずれかを指定する必要があります。\n\n利用可能なテンプレート:\n- `ner` — 固有表現認識（タイプ、テキスト、位置、信頼度を含むエンティティ）\n- `invoice` — 請求書データ（番号、日付、ベンダー、品目明細、合計）\n- `contact` — 連絡先情報（氏名、メールアドレス、電話番号、会社名）\n- `sentiment` — 感情分析（全体的な感情、スコア、アスペクト）"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.allowed-value.c3RyaW5nOm5lcg.display_name": {
-          "source": "Named Entity Recognition",
+          "source": "Named entity recognition",
           "message": "固有表現認識"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.allowed-value.c3RyaW5nOm5lcg.desc": {
@@ -3808,7 +3808,7 @@
           "message": "タイプ、テキスト、文字オフセット、信頼度を含むエンティティを抽出"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.allowed-value.c3RyaW5nOmludm9pY2U.display_name": {
-          "source": "Invoice Data",
+          "source": "Invoice data",
           "message": "請求書データ"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.allowed-value.c3RyaW5nOmludm9pY2U.desc": {
@@ -3816,7 +3816,7 @@
           "message": "請求書番号、日付、ベンダー、品目明細、合計を抽出"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.allowed-value.c3RyaW5nOmNvbnRhY3Q.display_name": {
-          "source": "Contact Information",
+          "source": "Contact information",
           "message": "連絡先情報"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.allowed-value.c3RyaW5nOmNvbnRhY3Q.desc": {
@@ -3824,7 +3824,7 @@
           "message": "氏名、メールアドレス、電話番号、会社名、役職、住所を抽出"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.allowed-value.c3RyaW5nOnNlbnRpbWVudA.display_name": {
-          "source": "Sentiment Analysis",
+          "source": "Sentiment analysis",
           "message": "感情分析"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.c2NoZW1hX3RlbXBsYXRl.allowed-value.c3RyaW5nOnNlbnRpbWVudA.desc": {
@@ -3832,7 +3832,7 @@
           "message": "全体的な感情、スコア、アスペクトごとの内訳を抽出"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.Y3VzdG9tX3NjaGVtYQ.display_name": {
-          "source": "Custom Schema",
+          "source": "Custom schema",
           "message": "カスタムスキーマ"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.Y3VzdG9tX3NjaGVtYQ.short_desc": {
@@ -3856,7 +3856,7 @@
           "message": "LLMサービスのベースURL。`http` および `anthropic` モードで必要です（例: `http://localhost:8080` または `https://api.anthropic.com`）。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.bGxtX21vZGVs.display_name": {
-          "source": "LLM Model",
+          "source": "LLM model",
           "message": "LLMモデル"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.bGxtX21vZGVs.short_desc": {
@@ -3868,7 +3868,7 @@
           "message": "LLMリクエストで渡すモデル名（例: `gpt-4o`、`claude-sonnet-4-20250514`）。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.bGxtX2FwaV9rZXk.display_name": {
-          "source": "LLM API Key",
+          "source": "LLM API key",
           "message": "LLM APIキー"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.bGxtX2FwaV9rZXk.short_desc": {
@@ -3892,7 +3892,7 @@
           "message": "LLMサンプリング温度。決定論的な抽出には 0.0 を使用します（推奨）。値を大きくするとランダム性が増加します。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.bWF4X3JldHJpZXM.display_name": {
-          "source": "Max Retries",
+          "source": "Max retries",
           "message": "最大再試行回数"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZXh0cmFjdC1zdHJ1Y3R1cmVk.option.bWF4X3JldHJpZXM.short_desc": {
@@ -3916,7 +3916,7 @@
           "message": "クロスエンコーダーモデルを使用してクエリに対して各候補パッセージをスコアリングすることにより、検索精度を向上させます。クエリとパッセージを個別にエンコードする埋め込みベースの検索とは異なり、クロスエンコーダーは両方に同時にアテンションを向けることで、より正確な関連性スコアリングを行います。\n\nすべての候補レコードを蓄積してスコアリングし、次の情報が付加された上位 k 件の最も関連性の高いレコードを出力します:\n- `reranker_score` — 関連性スコア（0.0 〜 1.0）\n- `reranker_rank` — 順位（1 = 最も関連性が高い）\n\nマルチ出力 ONNX リランカーモデルの場合、`output_names` を使用してスコアリングに必要なロジットテンソルのみを要求できます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cXVlcnlfZmllbGQ.display_name": {
-          "source": "Query Field",
+          "source": "Query field",
           "message": "クエリフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cXVlcnlfZmllbGQ.short_desc": {
@@ -3928,7 +3928,7 @@
           "message": "ランク付けの基準となる検索クエリを含む各レコードのフィールド名。バッチ内のすべてのレコードは同じクエリを持つ必要があります。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cGFzc2FnZV9maWVsZA.display_name": {
-          "source": "Passage Field",
+          "source": "Passage field",
           "message": "パッセージフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cGFzc2FnZV9maWVsZA.short_desc": {
@@ -3940,7 +3940,7 @@
           "message": "クエリに対してスコアリングするテキストパッセージを含む各レコードのフィールド名。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfbW9kZQ.display_name": {
-          "source": "Reranker Mode",
+          "source": "Reranker mode",
           "message": "リランカーモード"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfbW9kZQ.short_desc": {
@@ -3952,7 +3952,7 @@
           "message": "リランカーのバックエンドモード:\n- `http` — HTTP リランカーエンドポイントを呼び出す\n- `onnx` — ローカルの ONNX クロスエンコーダーモデルを実行"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfbW9kZQ.allowed-value.c3RyaW5nOmh0dHA.display_name": {
-          "source": "HTTP Endpoint",
+          "source": "HTTP endpoint",
           "message": "HTTP エンドポイント"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfbW9kZQ.allowed-value.c3RyaW5nOmh0dHA.desc": {
@@ -3960,7 +3960,7 @@
           "message": "HTTP リランカー API エンドポイントを呼び出す"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfbW9kZQ.allowed-value.c3RyaW5nOm9ubng.display_name": {
-          "source": "Local ONNX Model",
+          "source": "Local ONNX model",
           "message": "ローカル ONNX モデル"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfbW9kZQ.allowed-value.c3RyaW5nOm9ubng.desc": {
@@ -3992,7 +3992,7 @@
           "message": "リランカーエンドポイントの URL。`http` モードで必須です。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfYXBpX2tleQ.display_name": {
-          "source": "Reranker API Key",
+          "source": "Reranker API key",
           "message": "リランカー API キー"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfYXBpX2tleQ.short_desc": {
@@ -4004,7 +4004,7 @@
           "message": "リランカーエンドポイントで認証するための API キー（オプション）。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfbW9kZWxfcGF0aA.display_name": {
-          "source": "ONNX Model Path",
+          "source": "ONNX model path",
           "message": "ONNX モデルパス"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVyYW5rZXJfbW9kZWxfcGF0aA.short_desc": {
@@ -4016,7 +4016,7 @@
           "message": "ONNX クロスエンコーダーモデルファイルへのファイルシステムパス。`onnx` モードで必須です。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.display_name": {
-          "source": "Tokenizer Config Location",
+          "source": "Tokenizer config location",
           "message": "トークナイザー設定の場所"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.short_desc": {
@@ -4028,7 +4028,7 @@
           "message": "HuggingFace `tokenizer.json` ファイルの場所（`FileLocationHandler::getTextFileFromLocation()` で読み取り。単純なパスまたは登録済みスキーム: `file://`、`http(s)://`、`sftp://` など）。`registry_model_name` が指定されていない場合、`onnx` モードで必須です。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.bWF4X2xlbmd0aA.display_name": {
-          "source": "Max Sequence Length",
+          "source": "Max sequence length",
           "message": "最大シーケンス長"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.bWF4X2xlbmd0aA.short_desc": {
@@ -4040,7 +4040,7 @@
           "message": "クエリとパッセージのトークン化における最大シーケンス長。これより長いペアは切り詰められます。デフォルトは 512 です。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.b3V0cHV0X25hbWVz.display_name": {
-          "source": "Output Tensor Names",
+          "source": "Output tensor names",
           "message": "出力テンソル名"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.b3V0cHV0X25hbWVz.short_desc": {
@@ -4052,7 +4052,7 @@
           "message": "スコア抽出前に ONNX Runtime から要求する出力テンソル名（オプション）。`(\"logits\",)` など、ロジットテンソルのみが必要なマルチ出力リランカーモデルに使用します。すべてのモデル出力を要求する場合は、このオプションを省略してください。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfbW9kZWxfbmFtZQ.display_name": {
-          "source": "Registry Model Name",
+          "source": "Registry model name",
           "message": "レジストリモデル名"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfbW9kZWxfbmFtZQ.short_desc": {
@@ -4064,7 +4064,7 @@
           "message": "ONNX クロスエンコーダーモデルおよび `tokenizer.json` アーティファクトを含む QoreModelRegistry のモデル/パッケージ名。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfbW9kZWxfdmVyc2lvbg.display_name": {
-          "source": "Registry Model Version",
+          "source": "Registry model version",
           "message": "レジストリモデルバージョン"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfbW9kZWxfdmVyc2lvbg.short_desc": {
@@ -4076,7 +4076,7 @@
           "message": "オプションのレジストリモデルバージョンID。省略するか、`latest` を使用して最新のパッケージバージョンを読み込みます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfbW9kZWxfYXJ0aWZhY3RfbmFtZQ.display_name": {
-          "source": "Registry ONNX Artifact",
+          "source": "Registry ONNX artifact",
           "message": "レジストリ ONNX アーティファクト"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfbW9kZWxfYXJ0aWZhY3RfbmFtZQ.short_desc": {
@@ -4088,7 +4088,7 @@
           "message": "オプションの名前付き ONNX アーティファクト。デフォルトはパッケージ実行エントリアーティファクトです。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfdG9rZW5pemVyX2FydGlmYWN0X25hbWU.display_name": {
-          "source": "Registry Tokenizer Artifact",
+          "source": "Registry tokenizer artifact",
           "message": "レジストリトークナイザーアーティファクト"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfdG9rZW5pemVyX2FydGlmYWN0X25hbWU.short_desc": {
@@ -4100,7 +4100,7 @@
           "message": "オプションのトークナイザーアーティファクト名。デフォルトはパッケージマニフェストの `tokenizer.json` アーティファクトです。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.display_name": {
-          "source": "Registry Backend Type",
+          "source": "Registry backend type",
           "message": "レジストリバックエンドタイプ"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.short_desc": {
@@ -4124,7 +4124,7 @@
           "message": "REST API"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfcGF0aA.display_name": {
-          "source": "Registry Path",
+          "source": "Registry path",
           "message": "レジストリパス"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfcGF0aA.short_desc": {
@@ -4136,7 +4136,7 @@
           "message": "ファイルシステムバックエンドのモデルパッケージのベースディレクトリ。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.display_name": {
-          "source": "Registry Datasource",
+          "source": "Registry datasource",
           "message": "レジストリデータソース"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.short_desc": {
@@ -4148,7 +4148,7 @@
           "message": "データベースバックエンドのレジストリストレージ用の AbstractDatasource オブジェクト。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.display_name": {
-          "source": "Registry Table Prefix",
+          "source": "Registry table prefix",
           "message": "レジストリテーブルプレフィックス"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.short_desc": {
@@ -4160,7 +4160,7 @@
           "message": "データベースレジストリテーブルのプレフィックス。デフォルトは `ml_` です。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.display_name": {
-          "source": "Registry REST Client",
+          "source": "Registry REST client",
           "message": "レジストリ REST クライアント"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.short_desc": {
@@ -4172,7 +4172,7 @@
           "message": "モデルレジストリエンドポイントを持つ REST クライアントオブジェクト。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.display_name": {
-          "source": "Registry REST Base Path",
+          "source": "Registry REST base path",
           "message": "レジストリ REST ベースパス"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.short_desc": {
@@ -4184,7 +4184,7 @@
           "message": "レジストリ REST エンドポイントのベース URL パス。"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfdGVuYW50X2lk.display_name": {
-          "source": "Registry Tenant ID",
+          "source": "Registry tenant ID",
           "message": "レジストリテナント ID"
         },
         "app.TUwtQW5hbHl0aWNz.action.cmVyYW5rLXRleHQ.option.cmVnaXN0cnlfdGVuYW50X2lk.short_desc": {
@@ -4208,7 +4208,7 @@
           "message": "任意のトークン数ではなく、意味の境界でテキストをチャンクに分割します。連続するセグメント間の埋め込み類似度を比較することで関連する文をグループ化し、類似度がしきい値を下回ると新しいチャンクが開始されます。\n\n各入力レコードから、以下を含む1つ以上の出力レコードが生成されます:\n- `chunk_text` — セマンティックチャンクのテキスト\n- `chunk_index` — チャンクの0ベースのインデックス\n- `chunk_token_count` — チャンク内のトークン数\n\n文をまたいで意味が流れるナラティブドキュメント（記事、レポート、文字起こしなど）に最適です。明確な見出しを持つ構造化ドキュメントの場合は、代わりに標準の `chunk-text` プロセッサを使用してください。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.dGV4dF9maWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "テキストフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.dGV4dF9maWVsZA.short_desc": {
@@ -4220,7 +4220,7 @@
           "message": "セマンティックチャンクに分割する各レコードのテキストフィールドの名前。各出力レコードには、元のレコードフィールドに加えて `chunk_text`、`chunk_index`、`chunk_token_count` が含まれます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGU.display_name": {
-          "source": "Embedding Mode",
+          "source": "Embedding mode",
           "message": "埋め込みモード"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGU.short_desc": {
@@ -4232,7 +4232,7 @@
           "message": "セマンティック類似度の埋め込みバックエンドモード:\n- `http` — HTTP埋め込みエンドポイントを呼び出す\n- `onnx` — ローカルのONNX埋め込みモデルを実行する"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGU.allowed-value.c3RyaW5nOmh0dHA.display_name": {
-          "source": "HTTP Endpoint",
+          "source": "HTTP endpoint",
           "message": "HTTP エンドポイント"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGU.allowed-value.c3RyaW5nOmh0dHA.desc": {
@@ -4240,7 +4240,7 @@
           "message": "OpenAI互換の埋め込みAPIエンドポイントを呼び出し"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGU.allowed-value.c3RyaW5nOm9ubng.display_name": {
-          "source": "Local ONNX Model",
+          "source": "Local ONNX model",
           "message": "ローカル ONNX モデル"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGU.allowed-value.c3RyaW5nOm9ubng.desc": {
@@ -4248,7 +4248,7 @@
           "message": "ローカルのONNX埋め込みモデルを実行"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.Y2h1bmtfc2l6ZQ.display_name": {
-          "source": "Chunk Size",
+          "source": "Chunk size",
           "message": "チャンクサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.Y2h1bmtfc2l6ZQ.short_desc": {
@@ -4260,7 +4260,7 @@
           "message": "セマンティックチャンクあたりの最大トークン数。意味の境界が優先されますが、チャンクがこの制限を超えることはありません。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.Y2h1bmtfb3ZlcmxhcA.display_name": {
-          "source": "Chunk Overlap",
+          "source": "Chunk overlap",
           "message": "チャンクのオーバーラップ"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.Y2h1bmtfb3ZlcmxhcA.short_desc": {
@@ -4272,7 +4272,7 @@
           "message": "連続するチャンク間で重複するトークンの数。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.display_name": {
-          "source": "Similarity Threshold",
+          "source": "Similarity threshold",
           "message": "類似度しきい値"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.c2ltaWxhcml0eV90aHJlc2hvbGQ.short_desc": {
@@ -4284,7 +4284,7 @@
           "message": "意味の境界が検出される基準となるコサイン類似度のしきい値。値を小さくすると、より少数の大きなチャンクが作成されます。範囲: 0.0〜1.0。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.c2VnbWVudF9zaXpl.display_name": {
-          "source": "Segment Size",
+          "source": "Segment size",
           "message": "セグメントサイズ"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.c2VnbWVudF9zaXpl.short_desc": {
@@ -4308,7 +4308,7 @@
           "message": "埋め込みサービスのベースURL。`http` モードで必須です。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "埋め込みモデル"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGVs.short_desc": {
@@ -4320,7 +4320,7 @@
           "message": "埋め込みリクエストで渡すモデル名（例: `bge-m3`）。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX2FwaV9rZXk.display_name": {
-          "source": "Embedding API Key",
+          "source": "Embedding API key",
           "message": "埋め込みAPIキー"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX2FwaV9rZXk.short_desc": {
@@ -4332,7 +4332,7 @@
           "message": "埋め込みエンドポイントで認証するためのオプションのAPIキー。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGVsX3BhdGg.display_name": {
-          "source": "Embedding ONNX Model Path",
+          "source": "Embedding ONNX model path",
           "message": "埋め込みONNXモデルパス"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.ZW1iZWRkaW5nX21vZGVsX3BhdGg.short_desc": {
@@ -4344,7 +4344,7 @@
           "message": "ONNX埋め込みモデルファイルへのファイルシステムパス。`registry_model_name` が指定されていない限り、`onnx` モードで必須です。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.display_name": {
-          "source": "Tokenizer Config Location",
+          "source": "Tokenizer config location",
           "message": "トークナイザー設定の場所"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.dG9rZW5pemVyX2NvbmZpZ19wYXRo.short_desc": {
@@ -4356,7 +4356,7 @@
           "message": "トークンカウントと文のセグメンテーションに使用されるHuggingFace `tokenizer.json` ファイルの場所。`FileLocationHandler::getTextFileFromLocation()` で読み取られます（単純なパスまたは登録済みのスキーム: `file://`、`http(s)://`、`sftp://`、...）。このオプションまたは `registry_model_name` のいずれかを指定して、QoreModelRegistryからトークナイザーを読み込みます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfbW9kZWxfbmFtZQ.display_name": {
-          "source": "Registry Model Name",
+          "source": "Registry model name",
           "message": "レジストリモデル名"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfbW9kZWxfbmFtZQ.short_desc": {
@@ -4368,7 +4368,7 @@
           "message": "`tokenizer.json` と、ONNX埋め込みモード用のONNX埋め込みモデルアーティファクトを含むQoreModelRegistryのモデル/パッケージ名。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfbW9kZWxfdmVyc2lvbg.display_name": {
-          "source": "Registry Model Version",
+          "source": "Registry model version",
           "message": "レジストリモデルバージョン"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfbW9kZWxfdmVyc2lvbg.short_desc": {
@@ -4380,7 +4380,7 @@
           "message": "オプションのレジストリモデルバージョンID。省略するか、`latest` を使用して最新のパッケージバージョンを読み込みます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfbW9kZWxfYXJ0aWZhY3RfbmFtZQ.display_name": {
-          "source": "Registry ONNX Artifact",
+          "source": "Registry ONNX artifact",
           "message": "レジストリ ONNX アーティファクト"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfbW9kZWxfYXJ0aWZhY3RfbmFtZQ.short_desc": {
@@ -4392,7 +4392,7 @@
           "message": "オプションの名前付き ONNX アーティファクト。デフォルトはパッケージ実行エントリアーティファクトです。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfdG9rZW5pemVyX2FydGlmYWN0X25hbWU.display_name": {
-          "source": "Registry Tokenizer Artifact",
+          "source": "Registry tokenizer artifact",
           "message": "レジストリトークナイザーアーティファクト"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfdG9rZW5pemVyX2FydGlmYWN0X25hbWU.short_desc": {
@@ -4404,7 +4404,7 @@
           "message": "オプションのトークナイザーアーティファクト名。デフォルトはパッケージマニフェストの `tokenizer.json` アーティファクトです。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.display_name": {
-          "source": "Registry Backend Type",
+          "source": "Registry backend type",
           "message": "レジストリバックエンドタイプ"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfYmFja2VuZF90eXBl.short_desc": {
@@ -4428,7 +4428,7 @@
           "message": "REST API"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfcGF0aA.display_name": {
-          "source": "Registry Path",
+          "source": "Registry path",
           "message": "レジストリパス"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfcGF0aA.short_desc": {
@@ -4440,7 +4440,7 @@
           "message": "ファイルシステムバックエンドのモデルパッケージのベースディレクトリ。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.display_name": {
-          "source": "Registry Datasource",
+          "source": "Registry datasource",
           "message": "レジストリデータソース"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfZGF0YXNvdXJjZQ.short_desc": {
@@ -4452,7 +4452,7 @@
           "message": "データベースバックエンドのレジストリストレージ用の AbstractDatasource オブジェクト。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.display_name": {
-          "source": "Registry Table Prefix",
+          "source": "Registry table prefix",
           "message": "レジストリテーブルプレフィックス"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfdGFibGVfcHJlZml4.short_desc": {
@@ -4464,7 +4464,7 @@
           "message": "データベースレジストリテーブルのプレフィックス。デフォルトは `ml_` です。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.display_name": {
-          "source": "Registry REST Client",
+          "source": "Registry REST client",
           "message": "レジストリ REST クライアント"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfcmVzdF9jbGllbnQ.short_desc": {
@@ -4476,7 +4476,7 @@
           "message": "モデルレジストリエンドポイントを持つ REST クライアントオブジェクト。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.display_name": {
-          "source": "Registry REST Base Path",
+          "source": "Registry REST base path",
           "message": "レジストリ REST ベースパス"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfcmVzdF9iYXNlX3BhdGg.short_desc": {
@@ -4488,7 +4488,7 @@
           "message": "レジストリ REST エンドポイントのベース URL パス。"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfdGVuYW50X2lk.display_name": {
-          "source": "Registry Tenant ID",
+          "source": "Registry tenant ID",
           "message": "レジストリテナント ID"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2VtYW50aWMtY2h1bmstdGV4dA.option.cmVnaXN0cnlfdGVuYW50X2lk.short_desc": {
@@ -4512,7 +4512,7 @@
           "message": "各レコードのテキストフィールドを設定されたガードレールルールと照合して評価し、不合格となったレコードを破棄します。LLM呼び出しの前に使用することで、個人情報（PII）、プロンプトインジェクション、または論点から外れたクエリがモデルに到達するのを防ぎます。\n\nすべてのルールを通過したレコードはそのままパイプラインを通過します。いずれかのルールで不合格となったレコードは自動的に破棄されます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z3VhcmRyYWlsLWZpbHRlcg.option.dGV4dF9maWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "テキストフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z3VhcmRyYWlsLWZpbHRlcg.option.dGV4dF9maWVsZA.short_desc": {
@@ -4524,7 +4524,7 @@
           "message": "ガードレールルールと照合して評価する、各レコード内のテキストフィールドの名前。"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z3VhcmRyYWlsLWZpbHRlcg.option.cnVsZXM.display_name": {
-          "source": "Guardrail Rules",
+          "source": "Guardrail rules",
           "message": "ガードレールルール"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z3VhcmRyYWlsLWZpbHRlcg.option.cnVsZXM.short_desc": {
@@ -4548,7 +4548,7 @@
           "message": "各レコードのテキストフィールドを設定されたガードレールルールと照合して評価し、レコードに結果を付加します。（フィルタープロセッサとは異なり）レコードは常に通過します。\n\n各レコードには以下が付加されます:\n- `_guardrail_passed` — テキストがすべてのルールを通過したかどうか\n- `_guardrail_violations` — 検出された違反のリスト\n\nPIIの墨消し（リダクション）が設定されている場合、テキストフィールドは墨消しされたバージョンに置き換えられます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z3VhcmRyYWlsLXRyYW5zZm9ybQ.option.dGV4dF9maWVsZA.display_name": {
-          "source": "Text Field",
+          "source": "Text field",
           "message": "テキストフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z3VhcmRyYWlsLXRyYW5zZm9ybQ.option.dGV4dF9maWVsZA.short_desc": {
@@ -4560,7 +4560,7 @@
           "message": "ガードレールルールと照合して評価する、各レコード内のテキストフィールドの名前。"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z3VhcmRyYWlsLXRyYW5zZm9ybQ.option.cnVsZXM.display_name": {
-          "source": "Guardrail Rules",
+          "source": "Guardrail rules",
           "message": "ガードレールルール"
         },
         "app.TUwtQW5hbHl0aWNz.action.Z3VhcmRyYWlsLXRyYW5zZm9ybQ.option.cnVsZXM.short_desc": {
@@ -4584,7 +4584,7 @@
           "message": "PDFファイル、文書の写真、スキャン画像、スクリーンショットなど、ユーザーがアップロードする可能性のあるあらゆる文書形式からテキストを抽出します。\n\nプロセッサはファイルタイプを自動的に検出し、最適な抽出戦略を適用します:\n- **PDF**: デジタルテキストレイヤーを抽出（高速）。スキャンされたページは自動的にラスタライズされてOCR処理されます\n- **画像** (PNG、JPEG、TIFF、BMP、GIF、WebP): OCRを直接実行\n- **SVGファイル**: 最初に画像へレンダリングしてからOCRを実行\n\n各レコードには以下が付加されます:\n- `document_text` — 抽出された完全なテキスト\n- `document_format` — 検出された形式 (`PDF`、`JPEG`、`TIFF` など)\n- `document_pages` — ページ数\n- `document_ocr_pages` — OCRが必要だったページ数\n- `document_confidence` — ページの平均スコア（デジタルテキストは 1.0、OCR は認識スコア、空白または完全に読み取れなかった PDF ページは 0.0）\n- `document_page_results` — 各ページのテキスト、状態、信頼度、および診断情報（ある場合）\n- `document_review_pages` — 部分的にしか読み取れなかったページまたは読み取れなかったページの 0 始まりのインデックス\n\n**オプションのモジュール:** `pdf` (PDF用)、`imagemagick` (WebP、HEIC、その他100以上の形式用)、`cairo` (SVG用)。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZG9jdW1lbnRfZmllbGQ.display_name": {
-          "source": "Document Field",
+          "source": "Document field",
           "message": "文書フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZG9jdW1lbnRfZmllbGQ.short_desc": {
@@ -4596,7 +4596,7 @@
           "message": "文書がバイナリデータとして格納されている、各レコード内のフィールド名。サポートされる形式: PDF、PNG、JPEG、TIFF、BMP、GIF、WebP、SVG、および ImageMagick がサポートするその他のすべての形式。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWltZV90eXBlX2ZpZWxk.display_name": {
-          "source": "MIME Type Field",
+          "source": "MIME type field",
           "message": "MIMEタイプフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWltZV90eXBlX2ZpZWxk.short_desc": {
@@ -4608,7 +4608,7 @@
           "message": "文書のMIMEタイプ（例: `application/pdf`、`image/tiff`）を含むオプションのフィールド名。指定すると、形式の検出に役立ちます。指定しない場合、ファイルの内容から形式が自動的に検出されます。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bGFuZ3VhZ2U.display_name": {
-          "source": "OCR Language",
+          "source": "OCR language",
           "message": "OCR言語"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bGFuZ3VhZ2U.short_desc": {
@@ -4620,7 +4620,7 @@
           "message": "OCR用のTesseract言語コード。複数の言語を組み合わせるには `+` を使用します（例: 英語とドイツ語の場合は `eng+deu`）。デフォルト: `eng`。"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZHBp.display_name": {
-          "source": "Scan Resolution (DPI)",
+          "source": "Scan resolution (DPI)",
           "message": "スキャン解像度 (DPI)"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZHBp.short_desc": {
@@ -4648,7 +4648,7 @@
           "message": "ほとんどの文書に推奨"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZHBp.allowed-value.aW50OjYwMA.display_name": {
-          "source": "High Quality (600 DPI)",
+          "source": "High quality (600 DPI)",
           "message": "高品質 (600 DPI)"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZHBp.allowed-value.aW50OjYwMA.desc": {
@@ -4656,7 +4656,7 @@
           "message": "小さなテキストや低品質なスキャンに最適 — 処理速度は遅くなります"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.c2Nhbm5lZF90aHJlc2hvbGQ.display_name": {
-          "source": "Scanned Page Threshold",
+          "source": "Scanned page threshold",
           "message": "スキャンページしきい値"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.c2Nhbm5lZF90aHJlc2hvbGQ.short_desc": {
@@ -4680,7 +4680,7 @@
           "message": "分析のために画像をビジョン対応 LLM（GPT-4o、Claude）に送信します。OCR 単体では処理できない複雑なレイアウト、グラフ、図表、または理解を必要とする視覚コンテンツを処理する場合に便利です。\n\n抽出タイプ:\n- `describe` — 詳細な画像の説明\n- `extract_table` — マークダウン形式のテーブル\n- `extract_text` — レイアウトを維持したすべての可視テキスト\n\n各レコードには以下が付加されます:\n- `vision_text` — 抽出されたコンテンツ\n- `vision_format` — 使用された出力形式"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.aW1hZ2VfZmllbGQ.display_name": {
-          "source": "Image Field",
+          "source": "Image field",
           "message": "画像フィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.aW1hZ2VfZmllbGQ.short_desc": {
@@ -4692,7 +4692,7 @@
           "message": "分析する画像バイナリデータを含む各レコードのフィールド名。"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.ZXh0cmFjdGlvbl90eXBl.display_name": {
-          "source": "Extraction Type",
+          "source": "Extraction type",
           "message": "抽出タイプ"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.ZXh0cmFjdGlvbl90eXBl.short_desc": {
@@ -4704,7 +4704,7 @@
           "message": "実行する抽出タイプ:\n- `describe` — 画像の詳細な説明を生成\n- `extract_table` — マークダウンとしてテーブルを抽出\n- `extract_text` — レイアウトを維持して可視テキストを抽出"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.ZXh0cmFjdGlvbl90eXBl.allowed-value.c3RyaW5nOmRlc2NyaWJl.display_name": {
-          "source": "Describe Image",
+          "source": "Describe image",
           "message": "画像の説明"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.ZXh0cmFjdGlvbl90eXBl.allowed-value.c3RyaW5nOmRlc2NyaWJl.desc": {
@@ -4712,7 +4712,7 @@
           "message": "画像コンテンツの詳細な説明を生成"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.ZXh0cmFjdGlvbl90eXBl.allowed-value.c3RyaW5nOmV4dHJhY3RfdGFibGU.display_name": {
-          "source": "Extract Tables",
+          "source": "Extract tables",
           "message": "テーブルを抽出"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.ZXh0cmFjdGlvbl90eXBl.allowed-value.c3RyaW5nOmV4dHJhY3RfdGFibGU.desc": {
@@ -4720,7 +4720,7 @@
           "message": "マークダウン形式でテーブルを抽出"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.ZXh0cmFjdGlvbl90eXBl.allowed-value.c3RyaW5nOmV4dHJhY3RfdGV4dA.display_name": {
-          "source": "Extract Text",
+          "source": "Extract text",
           "message": "テキストを抽出"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.ZXh0cmFjdGlvbl90eXBl.allowed-value.c3RyaW5nOmV4dHJhY3RfdGV4dA.desc": {
@@ -4728,7 +4728,7 @@
           "message": "レイアウトを維持してすべての可視テキストを抽出"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.dmlzaW9uX21vZGU.display_name": {
-          "source": "Vision Mode",
+          "source": "Vision mode",
           "message": "ビジョンモード"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.dmlzaW9uX21vZGU.short_desc": {
@@ -4768,7 +4768,7 @@
           "message": "ビジョン LLM サービスのベース URL（例: `https://api.openai.com` または `https://api.anthropic.com`）。"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.dmlzaW9uX21vZGVs.display_name": {
-          "source": "Vision Model",
+          "source": "Vision model",
           "message": "ビジョンモデル"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.dmlzaW9uX21vZGVs.short_desc": {
@@ -4780,7 +4780,7 @@
           "message": "モデル名（例: `gpt-4o`、`claude-sonnet-4-20250514`）。"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.bWltZV90eXBlX2ZpZWxk.display_name": {
-          "source": "MIME Type Field",
+          "source": "MIME type field",
           "message": "MIMEタイプフィールド"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.bWltZV90eXBlX2ZpZWxk.short_desc": {
@@ -4792,7 +4792,7 @@
           "message": "画像の MIME タイプを含むフィールドの名前（例: `image/png`、`image/jpeg`）。指定しない場合のデフォルトは `image/png` です。"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.dmlzaW9uX2FwaV9rZXk.display_name": {
-          "source": "Vision API Key",
+          "source": "Vision API key",
           "message": "ビジョン API キー"
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.option.dmlzaW9uX2FwaV9rZXk.short_desc": {

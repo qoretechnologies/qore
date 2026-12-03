@@ -31,13 +31,13 @@ public class WooCommerceSystemStatusSecurityDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "secure_connection": {
-                "display_name": "Secure Connection",
+                "display_name": "Secure connection",
                 "short_desc": "HTTPS connection status",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, the store is using a secure HTTPS connection",
             },
             "hide_errors": {
-                "display_name": "Hide Errors",
+                "display_name": "Hide errors",
                 "short_desc": "PHP errors hidden from visitors",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, PHP errors are hidden from store visitors",

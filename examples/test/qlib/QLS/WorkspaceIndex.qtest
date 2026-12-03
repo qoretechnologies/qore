@@ -352,14 +352,16 @@ class WorkspaceIndexTest inherits QUnit::Test {
         WorkspaceIndexTest::writeFile(root + "/other/Empty.qc", "");
         string script = root + "/find-std-modules.q";
         WorkspaceIndexTest::writeFile(script, sprintf("%%new-style\n%%prepend-module-path \"%s\"\n%%requires QLS\n"
-            "printf(\"%%y\\n\", QLS::Files::find_std_modules(<QLS::Files::FileScanOptions>{\"maxFileSize\": 1}));\n",
-            normalize_dir(get_script_dir() + "/../../../../qlib")));
+            "list<string> all = QLS::Files::find_std_modules();\n"
+            "printf(\"all=%%y extra=%%y limited=%%y\\n\", all.size() > 0, "
+            "inlist(%y, all), QLS::Files::find_std_modules(<QLS::Files::FileScanOptions>{\"maxFileSize\": 1}));\n",
+            normalize_dir(get_script_dir() + "/../../../../qlib"), root + "/other/Empty.qc"));
         string module_dir = root + "/other" + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
         int rc;
         string out = backquote(sprintf("QORE_MODULE_DIR=%s %s -b %s 2>&1", shellQuote(module_dir),
             shellQuote(TestInterpreter::qore_interpreter()), shellQuote(script)), \rc);
         assertEq(0, rc, out);
-        assertEq("[]\n", out, "the size limit applies to standard modules");
+        assertEq("all=True extra=False limited=[]\n", out, "only the first module source directory is searched");
     }
 
     #! Quotes a value for the shell

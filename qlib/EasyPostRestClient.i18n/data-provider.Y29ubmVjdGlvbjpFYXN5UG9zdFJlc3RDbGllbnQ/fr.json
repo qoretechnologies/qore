@@ -8,7 +8,7 @@
           "message": "Une connexion à l’API REST d’EasyPost pour la génération d’étiquettes d’expédition, le suivi, la vérification d’adresses, la comparaison de tarifs et la livraison multi-opérateurs.\n\nEasyPost propose une API unifiée pour plus de 100 transporteurs (USPS, UPS, FedEx, DHL, etc.).\n\n**Authentification :** Une clé API unique est utilisée comme nom d’utilisateur pour l’authentification HTTP Basic (avec un mot de passe vide).\n\n**Clés de test vs. production :**\n- Les clés de test (précédées de `EZTK...`) ne retournent que des données simulées pour les étiquettes et les suivi, et sont gratuites\n- Les clés de production (précédées de `EZAK...`) facturent le portefeuille EasyPost pour les expéditions réelles"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "EasyPost REST Connection",
+          "source": "EasyPost REST connection",
           "message": "Connexion REST EasyPost"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

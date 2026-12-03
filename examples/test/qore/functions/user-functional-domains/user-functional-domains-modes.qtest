@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes whose restricted child Programs set their own execution modes
-# test-platform: macos - AOT module code generation and loading, module trust by module path, and JIT execution of the domain checks
 
 # Copyright 2026 Qore Technologies, s.r.o.
 

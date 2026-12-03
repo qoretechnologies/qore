@@ -23,7 +23,7 @@ sub fail_next_allocation() {
 sub disarm() {
     call_function("dbg_fail_allocation", 0);
     call_function("dbg_fail_allocation", 0, -1);
-    call_function("dbg_fail_allocation", 0, -3);
+    call_function("dbg_fail_allocation", 0, -4);
 }
 
 #! makes the \a n th creation of a hash member that follows in this thread fail; 0: none
@@ -522,7 +522,7 @@ int sub cmp_counted(Counted a, Counted b) {
 }
 
 #! makes a call of the shape \a name with the \a n th allocation of the kind \a kind failing from the start of the
-#! call: -3 for an allocation of the setup of a call, otherwise the minimum size of an allocation of a string's or a
+#! call: -4 for an allocation of the setup of a call, otherwise the minimum size of an allocation of a string's or a
 #! list's storage (see dbg_fail_allocation()); the call is made in a function of its own: compiled code ends the
 #! function in which an allocation fails with the exception (see compiled())
 int sub call_setup_call(string name, int kind, MethodListTarget mt, list<Counted> l, int n) {
@@ -541,7 +541,7 @@ int sub call_setup_call(string name, int kind, MethodListTarget mt, list<Counted
         case "method-list":
             return get_method_list(mt).size();
         # min() calls the comparison with an argument list made by do_args(), which took the references of the values
-        # before the list's storage was allocated (dbg_fail_allocation(n, -3) fails its allocation)
+        # before the list's storage was allocated (dbg_fail_allocation(n, -4) fails its allocation)
         case "min": {
             *Counted c = min(l, \cmp_counted());
             return c ? 1 : 0;
@@ -871,7 +871,7 @@ class AllocFailureChild {
 
     #! the setup of calls that fails for lack of memory: each allocation of the setup of a call (the copy of a call
     #! node, the argument list of a comparison;
-    #! dbg_fail_allocation(n, -3)), or for get_method_list() each allocation of a string's or a list's storage of more
+    #! dbg_fail_allocation(n, -4)), or for get_method_list() each allocation of a string's or a list's storage of more
     #! than 256 bytes, fails in turn; the call fails with the exception and releases what it held: as many lists exist
     #! as before, and as many objects are destroyed as were created (qore#8071); for each call, whether an allocation
     #! failed is printed with the result
@@ -879,10 +879,10 @@ class AllocFailureChild {
         MethodListTarget mt();
         # name: the kind of the allocations that fail (see call_setup_call())
         hash<string, int> calls = {
-            "min": -3,
+            "min": -4,
             "method-list": 257,
             # last: a background call whose objects are left behind would be counted by the calls after it
-            "background": -3,
+            "background": -4,
         };
         # the background call is not made here: its thread releases the call's argument list some time after the
         # objects, which the lists counted while it runs would count

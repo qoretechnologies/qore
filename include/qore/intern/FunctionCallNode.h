@@ -156,7 +156,7 @@ protected:
     DLLLOCAL void copyExplicitParseTypeArgs(const ptype_vec_t& src);
 
 #ifdef DEBUG
-    //! the debug hook of a failed allocation of the setup of a call (dbg_fail_allocation(n, -3); debug builds only) in a
+    //! the debug hook of a failed allocation of the setup of a call (dbg_fail_allocation(n, -4); debug builds only) in a
     //! copy of the call: fails the copy with std::bad_alloc as a failed allocation of the storage of a member that the
     //! copy copied would (qore#8071)
     DLLLOCAL void dbgFailCopy() const;
@@ -878,6 +878,15 @@ protected:
     DLLLOCAL QoreValue execReusableTmpArgs(LexicalSemanticPolicy policy, const QoreMethod& target,
             RuntimeConfig& rc, QoreObject* o, const qore_class_private* ctx,
             const AbstractQoreFunctionVariant* call_variant, ExceptionSink* xsink) const;
+
+    //! the dynamic dispatch of execByNameImpl() with pre-evaluated arguments for a lookup that may hand a Program
+    //! entry over to the call (qore_class_private::mayNeedCrossProgramDispatchEntry(), qore#8207)
+    /** Out of line, so that the dispatch entry, which lives until the call returns, does not enlarge the frame of
+        exec(), which is on the per-call path of interpreted code (tools/stack-usage-budgets.txt)
+    */
+    template <bool Lexical>
+    DLLLOCAL QoreValue execByNameTmpArgsDispatchEntry(LexicalSemanticPolicy policy, QoreObject* o, const char* c_str,
+            const qore_class_private* ctx, RuntimeConfig& rc, ExceptionSink* xsink) const;
 
 public:
     DLLLOCAL AbstractMethodCallNode(const QoreProgramLocation* loc, qore_type_t t, QoreParseListNode* n_args,

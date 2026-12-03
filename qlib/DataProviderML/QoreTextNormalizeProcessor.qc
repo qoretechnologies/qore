@@ -52,7 +52,7 @@ public class QoreTextNormalizeProcessor inherits AbstractDataProviderMLProcessor
         #! Constructor options
         const ConstructorOptions = {
             "text_field": <DataProviderOptionInfo>{
-                "display_name": "Text Field",
+                "display_name": "Text field",
                 "short_desc": "Which text field to normalize",
                 "desc": "The name of the text field in each record to normalize. The normalized "
                     "result is stored in a new field named `{text_field}_normalized`.",
@@ -61,7 +61,7 @@ public class QoreTextNormalizeProcessor inherits AbstractDataProviderMLProcessor
                 "input_field_names": True,
             },
             "operations": <DataProviderOptionInfo>{
-                "display_name": "Normalization Operations",
+                "display_name": "Normalization operations",
                 "short_desc": "Operations to apply in order",
                 "desc": "A list of normalization operations to apply to the text field, in the "
                     "order specified. Available operations:\n\n"
@@ -88,12 +88,12 @@ public class QoreTextNormalizeProcessor inherits AbstractDataProviderMLProcessor
                     },
                     <AllowedValueInfo>{
                         "value": "collapse_whitespace",
-                        "display_name": "Collapse Whitespace",
+                        "display_name": "Collapse whitespace",
                         "desc": "Collapse runs of whitespace to a single space and trim",
                     },
                     <AllowedValueInfo>{
                         "value": "strip_punctuation",
-                        "display_name": "Strip Punctuation",
+                        "display_name": "Strip punctuation",
                         "desc": "Remove all non-word, non-space characters",
                     },
                     <AllowedValueInfo>{

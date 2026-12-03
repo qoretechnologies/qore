@@ -280,18 +280,21 @@ private:
 //! the ThreadCancelInfo hashdecl (ql_thread.qpp); set in StaticSystemNamespace::StaticSystemNamespace()
 DLLLOCAL extern const TypedHashDecl* hashdeclThreadCancelInfo;
 
-//! Returns the hash of a cancellation request delivered as THREAD-CANCELLED (hash<ThreadCancelInfo>)
+//! Returns the hash of a cancellation request: the \c arg of THREAD-CANCELLED, or a hash<ThreadCancelInfo>
 /** @param scope the scope of the request, or nullptr for an external request (cancel_thread())
     @param reason the reason of an external request, or nullptr
     @param tid the TID of the thread
     @param full for a scope: true to give the reason and the ID of the scope, which only the code of the Program
     that created it sees
+    @param typed true for a hash<ThreadCancelInfo> (thread_cancel_info()), false for the untyped hash with the same
+    keys that is the \c arg of THREAD-CANCELLED (qore#8313: handlers of any exception read keys of \c arg that other
+    errors have, which raise INVALID-MEMBER on a hashdecl)
 */
 DLLLOCAL QoreHashNode* qore_make_thread_cancel_info(const qore_cancel_scope* scope, const QoreStringNode* reason,
-        int tid, bool full = true);
+        int tid, bool full = true, bool typed = false);
 
 //! Returns the cancellation request that the current thread's next cancellation point outside a deferral would raise
-//! as THREAD-CANCELLED (hash<ThreadCancelInfo>), or nullptr if there is none
+//! as THREAD-CANCELLED, as a hash<ThreadCancelInfo>, or nullptr if there is none
 DLLLOCAL QoreHashNode* qore_thread_cancel_info();
 
 //! Returns true if the exception's error is THREAD-CANCELLED and its argument is that of the scope's request

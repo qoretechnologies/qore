@@ -6,7 +6,6 @@
 # stream on any path: an interactive stream request's status is refused as sendReply() refuses it, and the HTTP/2 and
 # HTTP/3 sessions refuse it at the lowest layer; the other streams of the connection are not affected
 # (qoretechnologies/qore#7212, #7222)
-# test-platform: macos - HTTP/2 and HTTP/3 (QUIC) server streams over TLS and the client connections that share them
 
 %modern
 

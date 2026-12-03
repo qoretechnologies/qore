@@ -48,16 +48,37 @@
 %exec-class HttpServerAsyncHttp2MultiplexedTest
 
 #! prints log messages, except those of the errors that a test case raises in its handler, unless all are requested
+/** It also keeps the messages that report an exception in a callback of the async I/O controller, which the
+    controller logs instead of raising, so that the test fails with them (see
+    HttpServerAsyncHttp2MultiplexedTest::globalTearDown()).
+*/
 class MuxLogAppender inherits StdoutAppender {
     private {
         bool all;
+
+        #! the messages of the exceptions raised in async I/O callbacks
+        list<string> callback_errors = ();
+
+        #! protects callback_errors
+        Mutex lck();
     }
 
     constructor(bool all) {
         self.all = all;
     }
 
+    #! returns the messages of the exceptions raised in async I/O callbacks
+    list<string> getCallbackErrors() {
+        AutoLock al(lck);
+        return callback_errors;
+    }
+
     processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params.typeCode() == NT_STRING
+            && params =~ /QoreCallDispatcher::workerLoop\(\) .* exception: /) {
+            AutoLock al(lck);
+            callback_errors += params;
+        }
         if (!all && type == EVENT_LOG && params =~ /intentional handler error/) {
             return;
         }
@@ -237,6 +258,7 @@ class HttpServerAsyncHttp2MultiplexedTest inherits QUnit::Test {
         string mSslUrl;
         MultiplexedWsHandler mWsHandler();
         Logger mLogger;
+        MuxLogAppender mAppender;
 
         #! How long the concurrency tests wait for all their background operations to finish
         const OperationWait = 60s;
@@ -307,7 +329,8 @@ class HttpServerAsyncHttp2MultiplexedTest inherits QUnit::Test {
         mLogger = new Logger("http2-mux-test", m_options.verbose > 2
             ? LoggerLevel::getLevelInfo()
             : LoggerLevel::getLevelWarn());
-        mLogger.addAppender(new MuxLogAppender(m_options.verbose > 2));
+        mAppender = new MuxLogAppender(m_options.verbose > 2);
+        mLogger.addAppender(mAppender);
         if (m_options.verbose > 2) {
             mWsHandler.debug = True;
         }
@@ -345,6 +368,10 @@ class HttpServerAsyncHttp2MultiplexedTest inherits QUnit::Test {
 
     globalTearDown() {
         delete mServer;
+        # the async I/O controller logs an exception raised in one of its callbacks (such as the onStreamData()
+        # dispatch of an HTTP/2 client connection) instead of raising it, so no test case sees it; the server's
+        # logger is the controller's while the server runs
+        assertEq((), mAppender.getCallbackErrors(), "no exception was raised in an async I/O callback");
     }
 
     #! Returns the expected operation keys that never recorded a result

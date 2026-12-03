@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # HttpServerH3StreamQueueRelease.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# test-platform: macos - HTTP/3 (QUIC) WebSocket streams and the registrations of the listener's poll operation
 #
 # qoretechnologies/qore#7802: the poll operation of an HTTP/3 listener kept the Queue object of every extended CONNECT
 # stream (an HTTP/3 WebSocket connection, RFC 9220) for the life of the listener, and the listener of each WebSocket

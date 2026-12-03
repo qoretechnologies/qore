@@ -33,6 +33,8 @@
 
 #define _QORE_ABSTRACTHTTPPOLLCONNECTION_H
 
+#include <qore/QoreLib.h>
+
 #include <qore/AbstractPrivateData.h>
 #include <qore/QoreThreadLock.h>
 #include <qore/QoreCondition.h>

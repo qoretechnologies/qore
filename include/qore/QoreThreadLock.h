@@ -33,6 +33,8 @@
 
 #define _QORE_QORETHREADLOCK_H
 
+#include <qore/common.h>
+
 #include <cassert>
 #include <csignal>
 #include <cstdio>

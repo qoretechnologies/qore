@@ -1,0 +1,69 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own --exec-mode
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+
+%exec-class FrameBoundaryAllocFailureTest
+
+#! A call whose frame boundary cannot get its entry on the thread's local or closure variable stack fails with
+#! MEMORY-ALLOCATION-ERROR and leaves the stacks as they were (qore#8106)
+/** The allocation of a block of the stacks fails with dbg_fail_allocation(1, -3) (debug builds only) in recursions of
+    each depth, and dbg_stack_block_failures() gives the frame boundaries whose push failed.  In the AST mode, with
+    empty stacks, the local variable stack reaches new blocks first: its frame boundaries and the parameters of the
+    calls fail; with spare blocks of the local variable stack that the recursions do not go beyond, the closure
+    variable stack does: its frame boundaries fail after those of the local variable stack were pushed, which are
+    popped again.  Before the fix, the frame count of a stack was incremented before the entry was allocated, and the
+    boundary on the local variable stack stayed when the one on the closure variable stack failed; the AST child ended
+    with the frame_marker_id assertion of popFrameBoundary().  The IR interpreter binds the calls of the recursions
+    without frame boundaries on the stacks: there the allocations of its other entries fail, those of the parameters
+    of probe() among them, which uses argv so that the IR interpreter binds them on its runtime stack (it binds the
+    parameters of a function without argv directly, with no entries that could fail, qore#8300).  JIT code ends the
+    process on an allocation that no runtime helper handles (see alloc-failure.qtest).
+*/
+class FrameBoundaryAllocFailureTest inherits QUnit::Test {
+    public {
+        #! what the child prints in each mode
+        const Expected = {
+            "ast": "empty stacks: local frame boundary: yes, closure frame boundary: no, other entries: yes\n"
+                "result: 306\nagain: 306\n"
+                "spare local blocks: local frame boundary: no, closure frame boundary: yes, other entries: no\n"
+                "result: 306\n",
+            "ir": "empty stacks: local frame boundary: no, closure frame boundary: no, other entries: yes\n"
+                "result: 306\nagain: 306\n"
+                "spare local blocks: local frame boundary: no, closure frame boundary: no, other entries: yes\n"
+                "result: 306\n",
+        };
+    }
+
+    private {
+        string child = get_script_dir() + "/frame-boundary-child.q";
+    }
+
+    constructor() : QUnit::Test("FrameBoundaryAllocFailureTest", "1.0") {
+        addTestCase("frame boundary allocation failure", \frameBoundaryTest());
+        set_return_value(main());
+    }
+
+    frameBoundaryTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        foreach string mode in (Expected.keyIterator()) {
+            int rc;
+            string out = backquote(sprintf("ulimit -c 0; %s --exec-mode=%s %s 2>&1",
+                quote(TestInterpreter::qore_interpreter()), mode, quote(child)), \rc);
+            assertEq(0, rc, sprintf("%s: the process goes on: %s", mode, out));
+            assertEq(Expected{mode}, out, mode);
+        }
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+}

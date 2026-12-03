@@ -20,7 +20,7 @@ public class KatanaPurchaseOrderRowsDataProvider inherits KatanaDataProviderBase
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Purchase order row ID to retrieve"},
             "purchase_order_id": <DataProviderOptionInfo>{
-                "display_name": "Purchase Order ID",
+                "display_name": "Purchase order ID",
                 "short_desc": "Filter by purchase order",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Filter by parent purchase order ID",

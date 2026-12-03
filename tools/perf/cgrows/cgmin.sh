@@ -41,6 +41,13 @@
 #   CGROW_VERBOSE    1: also print "layout <k> <value>" for each layout on stderr
 #   CGROW_VALGRIND   the valgrind command (default: valgrind)
 #   CGROW_KEEP       a directory to copy each layout's script to (layout-<k>.q), to inspect them
+#
+# A script that requires modules of the "modules" directory beside it ("%requires <name>" for a modules/<name>.qm, ex:
+# bench-module.q) runs with QORE_MODULE_DIR set to that directory alone, so that the modules load from their sources in
+# the ast, ir, jit and tiered modes; in the aot modes the build's qcc compiles each of them with the mode's -O<n> into
+# the temporary directory, once for all layouts (the layouts change only the script), and the executable and its runs
+# get that directory instead.  QORE_MODULE_DIR is left as the caller's for the other scripts, whose environment, and so
+# layouts, are unchanged.
 B=$1
 S=$2
 L=$3
@@ -104,12 +111,41 @@ O=$(mktemp -d "${TMPDIR:-/tmp}/cgmin.XXXXXX") || exit 1
 trap 'rm -rf "$O"' EXIT
 trap 'exit 1' HUP INT TERM
 
+# the modules of the modules directory that the script requires (see above)
+MD=$(cd "$(dirname "$S")" && pwd)/modules
+MODS=
+for m in $(sed -n 's/^%requires[[:space:]]\{1,\}\([A-Za-z0-9_]\{1,\}\)[[:space:]]*$/\1/p' "$S"); do
+    if [ -f "$MD/$m.qm" ]; then
+        MODS="$MODS $m"
+    fi
+done
+MDIR=
+if [ -n "$MODS" ]; then
+    case $M in
+        aot*) MDIR=$O/modules
+              mkdir "$MDIR" || exit 1
+              for m in $MODS; do
+                  if ! QORE_MODULE_DIR=$MDIR LD_LIBRARY_PATH=$B "$B/qcc" -O"${M#aot}" -m -o "$MDIR/$m.qmod" \
+                          "$MD/$m.qm" > "$O/qcc.log" 2>&1; then
+                      cat "$O/qcc.log" >&2
+                      exit 1
+                  fi
+              done ;;
+        *) MDIR=$MD ;;
+    esac
+fi
+
 # run <n>: the instructions of a run of the layout's script (or executable) with N=<n>
 run() {
     if [ "$PAD" = 1 ]; then
         # the environment pad (in a subshell: command substitution); the rest of the environment is the caller's
         CGROW_ENV_PAD=$envpad
         export CGROW_ENV_PAD
+    fi
+    if [ -n "$MDIR" ]; then
+        # the modules of the script (in the subshell as well)
+        QORE_MODULE_DIR=$MDIR
+        export QORE_MODULE_DIR
     fi
     case $M in
         aot*) L=$L N=$1 LD_LIBRARY_PATH=$B $VG --tool=callgrind --fair-sched=yes \
@@ -154,8 +190,10 @@ while [ $k -lt "$LAYOUTS" ]; do
         mkdir -p "$CGROW_KEEP" && cp "$O/bench.q" "$CGROW_KEEP/layout-$k.q" || exit 1
     fi
     case $M in
+        # the script's modules, if any, in a subshell
         aot*) # shellcheck disable=SC2086
-              if ! LD_LIBRARY_PATH=$B "$B/qcc" $CGROW_QCC_FLAGS -O"${M#aot}" -o "$O/exe" "$O/bench.q" > "$O/qcc.log" 2>&1; then
+              if ! (if [ -n "$MDIR" ]; then QORE_MODULE_DIR=$MDIR; export QORE_MODULE_DIR; fi
+                    LD_LIBRARY_PATH=$B exec "$B/qcc" $CGROW_QCC_FLAGS -O"${M#aot}" -o "$O/exe" "$O/bench.q") > "$O/qcc.log" 2>&1; then
                   cat "$O/qcc.log" >&2
                   exit 1
               fi ;;

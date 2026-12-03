@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own --exec-mode and in qcc executables
-# test-platform: macos - std::bad_alloc in JIT and qcc native frames and the C++ runtime's terminate handler
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

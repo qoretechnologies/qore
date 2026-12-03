@@ -35,6 +35,15 @@
 
 #define _QORE_QORENET_H
 
+class QoreString;
+
+class QoreStringNode;
+class QoreHashNode;
+class QoreListNode;
+class ExceptionSink;
+
+#include <qore/common.h>
+
 #include <sys/types.h>
 
 //! Get host's IP address (struct in_addr*) from name.

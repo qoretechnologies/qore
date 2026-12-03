@@ -166,7 +166,7 @@
 - `run_tests.sh` passes `examples/test/valgrind.supp` to every valgrind that a test starts (`VALGRIND_OPTS`); give it
   to a manual run with `--suppressions=examples/test/valgrind.supp`.  It suppresses the reports of LLVM 21's JIT that
   are not errors (each by its exact frames, with the standalone reproduction in the file), never a report of Qore's own
-  code (`qore/misc/valgrind-suppressions.qtest` checks it); add a library false positive there only with such a
+  code (`qore/misc/ValgrindSuppressions-*.qtest` checks it); add a library false positive there only with such a
   reproduction.
 - Disable signal handling with `-b` (`--disable-signals`), for example
   `QORE_PCRE2_NO_JIT=1 valgrind qore -b --exec-mode=ir --enable-debug <test>`.  Qore wakes its signal handling thread
@@ -175,6 +175,11 @@
   code 159; the valgrind log shows "Process terminating with default action of signal 31 (SIGSYS)").  This happens
   with or without a Qore signal handler, at any wake-up including the one at exit; seen with valgrind 3.25.1 (musl)
   and 3.26.0 (glibc).
+- The same applies to an executable that `qcc` built from a script: give it `-b` before the program's own arguments
+  (`valgrind ./prog -b --enable-debug <args>`; the AOT runtime reads its `-b`, `-d` and `--enable-debug` flags before
+  the first other argument, see `qore_aot_run_program()` in `lib/QoreAOTRuntime.cpp`).  An executable linked from
+  `.qo` objects (or from several sources) has a generated `main()` that reads no flags and runs with signal handling.
+  `qcc` itself always runs without signal handling.
 - With glibc 2.42 or later on Linux 6.13 or later, valgrind (up to at least 3.26.0) can report an invalid access "on
   thread N's stack, in frame #0, created by F" at the first store into the frame of a function with a large frame,
   just below a page boundary, rarely and mostly under load.  That is not a Qore error: glibc installs the guard pages

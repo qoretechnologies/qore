@@ -42,18 +42,21 @@ public class StreamPipeTest inherits QUnit::Test {
     }
 
     finishClose() {
-        StreamPipe pipe();
+        StreamPipe pipe(True, 10s);
         string s = "";
 
-        background sub() {
-            usleep(100ms);
-            s += "X";
+        int reader = background sub() {
+            InputStream input = pipe.getInputStream();
+            if (input.read(1) == NOTHING) {
+                s += "X";
+            }
             pipe.getInputStream().finishClose();
         }();
 
         s += "A";
         pipe.getOutputStream().close();
         s += "B";
+        assertTrue(thread_join(reader, 10s));
         assertEq("AXB", s);
     }
 

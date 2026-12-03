@@ -295,6 +295,9 @@ public class WooCommerceDataProviderTest inherits QUnit::Test {
         assertTrue(fields.hasKey("billing"), "order has billing field");
         assertTrue(fields.hasKey("line_items"), "order has line_items field");
 
+        assertEq("Order key", fields.order_key.getDisplayName());
+        assertEq("Date created", fields.date_created.getDisplayName());
+
         # Test Product data type
         WooCommerceDataProvider::WooCommerceProductDataType productType();
         fields = productType.getFields();
@@ -476,7 +479,7 @@ public class WooCommerceDataProviderTest inherits QUnit::Test {
         checkJson();
         # Test connection scheme is registered
         hash<auto> scheme = ConnectionSchemeCache::getScheme("woocommerce");
-        assertEq("WooCommerce REST Connection", scheme.display_name);
+        assertEq("WooCommerce REST connection", scheme.display_name);
         assertTrue(scheme.options.hasKey("store_url"), "has store_url option");
         assertTrue(scheme.options.hasKey("consumer_key"), "has consumer_key option");
         assertTrue(scheme.options.hasKey("consumer_secret"), "has consumer_secret option");

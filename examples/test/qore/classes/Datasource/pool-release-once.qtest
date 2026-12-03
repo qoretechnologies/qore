@@ -42,6 +42,16 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         string recovery = "rollback";
         #! the exception that the recovery raised, if any
         *hash<ExceptionInfo> recovery_ex;
+        #! if True, the observer runs statements of its own through the pool before each statement is executed, as a
+        #! write fence does (it takes a lock and reads a row on the statement's connection); a lost connection is taken
+        #! by the first of them
+        bool observer_statements = False;
+        #! the number of lost-connection outcomes of executed statements that the observer received
+        int lost_outcomes = 0;
+        #! the number of the observer's own statement runs
+        int observer_statement_runs = 0;
+        #! the exception that the observer's own statements raised, if any
+        *hash<ExceptionInfo> observer_statement_ex;
     }
 
     constructor() : Test("DatasourcePoolReleaseOnceTest", "1.0", \ARGV) {
@@ -52,11 +62,38 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
             \statementRecoveryOpenFailsTest());
         addTestCase("a lost connection with no recovery", \noRecoveryTest());
         addTestCase("the pool is usable after a recovery", \poolUsableTest());
+        addTestCase("smoke: plain vexec recovery when connection cannot reopen (fresh and in-transaction)",
+            \vexecRecoveryOpenFailsTest());
+        addTestCase("smoke: pool exhaustion timeout and concurrent lost-connection recovery (max 2, 3 contenders)",
+            \poolExhaustionTimeoutAndRecoveryTest());
+        addTestCase("warning callback releasing connection and throwing does not double-free",
+            \warningCallbackReleasesAndThrowsTest());
+        addTestCase("warning callback releasing connection without throwing does not use unowned connection",
+            \warningCallbackReleasesWithoutThrowingTest());
+        addTestCase("a lost connection in the observer's own statement of a call that allocates the connection",
+            \observerStatementNewConnectionTest());
+        addTestCase("a lost connection in the observer's own statement of a call in a transaction",
+            \observerStatementInTransactionTest());
         set_return_value(main());
     }
 
     #! the observer: on the outcome of the lost connection, the recovery runs through the pool
     *hash<SqlMutationDecisionInfo> event(hash<SqlMutationEventInfo> ev) {
+        if (ev.event == SQL_MUTATION_EVENT_PRE_EXEC && observer_statements) {
+            ++observer_statement_runs;
+            try {
+                # on the connection of the statement being admitted, as the observer's own statements raise no events
+                dsp.exec("lock table fence in share mode");
+                dsp.selectRow("select epoch from fence where id = 1");
+            } catch (hash<ExceptionInfo> ex) {
+                observer_statement_ex = ex;
+                rethrow;
+            }
+            return NOTHING;
+        }
+        if (ev.event == SQL_MUTATION_EVENT_POST_EXEC && ev.outcome == SQL_MUTATION_OUTCOME_LOST_CONNECTION) {
+            ++lost_outcomes;
+        }
         if (ev.event == SQL_MUTATION_EVENT_POST_EXEC && ev.outcome == SQL_MUTATION_OUTCOME_LOST_CONNECTION
             && recovery != "none") {
             ++recoveries;
@@ -81,6 +118,10 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         recoveries = 0;
         recovery = rec;
         remove recovery_ex;
+        observer_statements = False;
+        observer_statement_runs = 0;
+        remove observer_statement_ex;
+        lost_outcomes = 0;
         # a request that no open consumed does not fail the open of this test
         Qore::DbiTest::fail_next_open(False);
         try {
@@ -130,6 +171,10 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
 
     #! the statement of a pool releases the connection with the same rule
     statementRecoveryOpenFailsTest() {
+        # the statement takes a connection before the abort is armed, so the case is skipped first in a release build
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_ds_arm_connection_abort()");
+        }
         init("rollback-open-fails");
         SQLStatement stmt(dsp);
         stmt.prepare("insert into t values (%v)");
@@ -166,6 +211,60 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         assertFalse(dsp.inTransaction(), "the interrupted call released the connection");
     }
 
+    #! the observer's own statement on the call's connection takes the lost connection (here: the abort armed for the
+    #! call's operation, whose declaration its statements run under) and releases the connection; the interrupted call
+    #! must not release it again (qore#8226: the second release erased the end of the pool's thread map)
+    observerStatementNewConnectionTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_ds_arm_connection_abort()");
+        }
+        init("none");
+        observer_statements = True;
+        abortedExec();
+        checkObserverStatementLost();
+    }
+
+    #! as observerStatementNewConnectionTest(), with the call made in a transaction that the thread holds the
+    #! connection for
+    observerStatementInTransactionTest() {
+        # the transaction is started before the abort is armed, so the case is skipped first in a release build
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_ds_arm_connection_abort()");
+        }
+        init("none");
+        observer_statements = True;
+        dsp.beginTransaction();
+        assertTrue(dsp.inTransaction());
+        abortedExec();
+        checkObserverStatementLost();
+    }
+
+    #! checks the pool after a call whose observer's own statement lost the connection
+    private checkObserverStatementLost() {
+        assertEq(1, observer_statement_runs);
+        # the connection was lost in the observer's statement, before the call's statement ran
+        assertEq("DBI:DBG:CONNECTION-ABORTED", observer_statement_ex.err);
+        # the call's own statement did not run: no executed statement lost its connection
+        assertEq(0, lost_outcomes);
+        assertFalse(dsp.inTransaction(), "no connection is allocated to the thread");
+        # the connection was released once: no thread holds a connection, and each connection that the pool opened is
+        # free, once
+        string desc = dsp.toString();
+        assertRegex("thread_map = \\(\\)", desc);
+        *list<*string> cmax = desc.regexExtract("cmax: ([0-9]+),");
+        assertEq(1, cmax.size(), desc);
+        *list<*string> free = desc.regexExtract("free_list = \\(([^)]*)\\)");
+        assertEq(1, free.size(), desc);
+        # (a string "0" is False as a condition)
+        list<string> ids = (free[0] ?? "") != "" ? (map trim($1), free[0].split(",")) : ();
+        assertEq((map $1.toString(), xrange(cmax[0].toInt())), sort(ids), desc);
+        # the pool is usable
+        dsp.beginTransaction();
+        assertTrue(dsp.inTransaction());
+        dsp.rollback();
+        assertFalse(dsp.inTransaction());
+    }
+
     poolUsableTest() {
         init("rollback");
         abortedExec();
@@ -174,5 +273,322 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         assertTrue(dsp.inTransaction());
         dsp.rollback();
         assertFalse(dsp.inTransaction());
+    }
+
+    #! plain recovery path via vexec() (fresh acquisition and existing transaction) when reopen fails
+    vexecRecoveryOpenFailsTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_ds_arm_connection_abort()");
+        }
+        # fresh acquisition
+        init("rollback-open-fails");
+        {
+            SqlMutationDeclaration decl(dsp, OpInfo);
+            call_function("dbg_ds_arm_connection_abort", dsp, OpInfo.op_id, FaultAfterExec);
+            assertThrows("DBI:DBG:CONNECTION-ABORTED", \dsp.vexec(), ("insert into t values (%v)", (1,)));
+        }
+        assertEq(1, recoveries);
+        assertEq("DBI-TEST-OPEN-ERROR", recovery_ex.err);
+        assertFalse(dsp.inTransaction());
+
+        # already in a transaction before vexec()
+        init("rollback-open-fails");
+        dsp.beginTransaction();
+        assertTrue(dsp.inTransaction());
+        {
+            SqlMutationDeclaration decl(dsp, OpInfo);
+            call_function("dbg_ds_arm_connection_abort", dsp, OpInfo.op_id, FaultAfterExec);
+            assertThrows("DBI:DBG:CONNECTION-ABORTED", \dsp.vexec(), ("insert into t values (%v)", (2,)));
+        }
+        assertEq(1, recoveries);
+        assertEq("DBI-TEST-OPEN-ERROR", recovery_ex.err);
+        assertFalse(dsp.inTransaction());
+        # pool remains usable
+        dsp.beginTransaction();
+        assertTrue(dsp.inTransaction());
+        dsp.rollback();
+        assertFalse(dsp.inTransaction());
+    }
+
+    #! smoke test for #8226: pool exhaustion (max N=2, N+k=5 threads) acquire timeout and concurrent lost-connection recovery
+    poolExhaustionTimeoutAndRecoveryTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_dsp_wait_for_waiters() and dbg_ds_arm_connection_abort()");
+        }
+        init("rollback");
+        # Part 1: max=2 held by 2 threads until all k=3 contenders time out on vexec(); no timing race because
+        # holders stay blocked until waiters_done reaches 0, so every contender is guaranteed to hit DATASOURCEPOOL-TIMEOUT
+        dsp.setErrorTimeout(50);
+        Counter holders_ready(2);
+        Counter release_holders(1);
+        Counter holders_done(2);
+        list<*hash<ExceptionInfo>> holder_errs = (NOTHING, NOTHING);
+        on_exit {
+            if (release_holders.getCount() > 0) {
+                release_holders.dec();
+            }
+            holders_done.waitForZero(30000);
+        }
+        for (int idx = 0; idx < 2; ++idx) {
+            int i = idx;
+            background sub () {
+                on_exit holders_done.dec();
+                try {
+                    dsp.beginTransaction();
+                    holders_ready.dec();
+                    release_holders.waitForZero(30000);
+                    dsp.rollback();
+                } catch (hash<ExceptionInfo> ex) {
+                    holder_errs[i] = ex;
+                    if (holders_ready.getCount() > 0) {
+                        holders_ready.dec();
+                    }
+                }
+            }();
+        }
+        assertEq(0, holders_ready.waitForZero(30000), "both holder threads acquired connections");
+
+        int k = 3;
+        Counter waiters_done(k);
+        list<*string> waiter_errs = (NOTHING, NOTHING, NOTHING);
+        list<bool> waiter_in_tx = (True, True, True);
+        on_exit waiters_done.waitForZero(30000);
+        for (int idx = 0; idx < k; ++idx) {
+            int i = idx;
+            background sub () {
+                on_exit waiters_done.dec();
+                try {
+                    dsp.vexec("insert into t values (%v)", (i,));
+                } catch (hash<ExceptionInfo> ex) {
+                    waiter_errs[i] = ex.err;
+                }
+                waiter_in_tx[i] = dsp.inTransaction();
+            }();
+        }
+        assertEq(0, waiters_done.waitForZero(30000), "all k contender threads finished timing out");
+        release_holders.dec();
+        assertEq(0, holders_done.waitForZero(30000), "holder threads released connections");
+
+        for (int i = 0; i < 2; ++i) {
+            assertNothing(holder_errs[i], sprintf("holder %d had no error", i));
+        }
+        for (int i = 0; i < k; ++i) {
+            assertEq("DATASOURCEPOOL-TIMEOUT", waiter_errs[i], sprintf("contender %d timed out", i));
+            assertFalse(waiter_in_tx[i], sprintf("contender %d holds no connection after timeout", i));
+        }
+
+        # Part 2: max=2 held, 2 contenders waiting, holder 0 hits lost-connection abort whose observer rolls back
+        # and immediately hands the freed connection to a waiting contender while holder 0 exits ~DatasourcePoolActionHelper
+        dsp.setErrorTimeout(30000);
+        Counter p2_holders_ready(2);
+        Counter p2_abort_trigger(1);
+        Counter p2_h0_done(1);
+        Counter p2_release_h1(1);
+        Counter p2_done(4);
+        *string h0_err;
+        bool h0_in_tx = True;
+        *hash<ExceptionInfo> h1_err;
+        list<*hash<ExceptionInfo>> c_errs = (NOTHING, NOTHING);
+        list<bool> c_in_tx = (True, True);
+        on_exit {
+            if (p2_abort_trigger.getCount() > 0) {
+                p2_abort_trigger.dec();
+            }
+            if (p2_release_h1.getCount() > 0) {
+                p2_release_h1.dec();
+            }
+            p2_done.waitForZero(30000);
+        }
+
+        background sub () {
+            on_exit {
+                p2_h0_done.dec();
+                p2_done.dec();
+            }
+            try {
+                dsp.beginTransaction();
+                p2_holders_ready.dec();
+                p2_abort_trigger.waitForZero(30000);
+                SqlMutationDeclaration decl(dsp, OpInfo);
+                call_function("dbg_ds_arm_connection_abort", dsp, OpInfo.op_id, FaultAfterExec);
+                dsp.vexec("insert into t values (%v)", (10,));
+            } catch (hash<ExceptionInfo> ex) {
+                h0_err = ex.err;
+            }
+            h0_in_tx = dsp.inTransaction();
+        }();
+
+        background sub () {
+            on_exit p2_done.dec();
+            try {
+                dsp.beginTransaction();
+                p2_holders_ready.dec();
+                p2_release_h1.waitForZero(30000);
+                dsp.rollback();
+            } catch (hash<ExceptionInfo> ex) {
+                h1_err = ex;
+            }
+        }();
+
+        assertEq(0, p2_holders_ready.waitForZero(30000), "part 2 holders acquired both connections");
+
+        for (int idx = 0; idx < 2; ++idx) {
+            int i = idx;
+            background sub () {
+                on_exit p2_done.dec();
+                try {
+                    dsp.vexec("insert into t values (%v)", (20 + i,));
+                    dsp.rollback();
+                } catch (hash<ExceptionInfo> ex) {
+                    c_errs[i] = ex;
+                }
+                c_in_tx[i] = dsp.inTransaction();
+            }();
+        }
+        assertTrue(call_function("dbg_dsp_wait_for_waiters", dsp, 2, 30000), "both part 2 contenders entered wait");
+        # Trigger holder 0 first and wait for it to finish before releasing holder 1, forcing a contender to take
+        # holder 0's freed connection immediately while holder 0 unwinds ~DatasourcePoolActionHelper()
+        p2_abort_trigger.dec();
+        assertEq(0, p2_h0_done.waitForZero(30000), "holder 0 finished aborted vexec and recovery");
+        p2_release_h1.dec();
+        assertEq(0, p2_done.waitForZero(30000), "all part 2 threads completed");
+
+        assertEq("DBI:DBG:CONNECTION-ABORTED", h0_err);
+        assertFalse(h0_in_tx);
+        assertNothing(h1_err);
+        assertEq(1, recoveries);
+        for (int i = 0; i < 2; ++i) {
+            assertNothing(c_errs[i], sprintf("part 2 contender %d succeeded", i));
+            assertFalse(c_in_tx[i], sprintf("part 2 contender %d released connection", i));
+        }
+    }
+
+    #! warning callback that releases the thread's connection and throws must not double-free in getDS()
+    warningCallbackReleasesAndThrowsTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_dsp_wait_for_waiters() and dbg_dsp_add_next_wait()");
+        }
+        Qore::DbiTest::fail_next_open(False);
+        DatasourcePool pool;
+        try {
+            pool = new DatasourcePool("dbitest:u/p@db{min=1,max=1}");
+            pool.getServerVersion();
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("dbitest driver not available: " + ex.err + ": " + ex.desc);
+        }
+        on_exit pool.clearWarningCallback();
+        pool.setWarningCallback(1, sub (string desc, int time, int thresh, auto arg) {
+            pool.rollback();
+            throw "WARN-CB-ERR", "released and threw";
+        });
+
+        Counter holder_ready(1);
+        Counter release_holder(1);
+        Counter holder_done(1);
+        Counter waiter_done(1);
+        on_exit {
+            if (release_holder.getCount() > 0) {
+                release_holder.dec();
+            }
+            waiter_done.waitForZero(30000);
+            holder_done.waitForZero(30000);
+        }
+        background sub () {
+            on_exit holder_done.dec();
+            pool.beginTransaction();
+            holder_ready.dec();
+            release_holder.waitForZero(30000);
+            pool.rollback();
+        }();
+        assertEq(0, holder_ready.waitForZero(30000));
+
+        *string waiter_err;
+        bool waiter_in_tx = True;
+        background sub () {
+            on_exit waiter_done.dec();
+            try {
+                pool.exec("insert into t values (1)");
+            } catch (hash<ExceptionInfo> ex) {
+                waiter_err = ex.err;
+            }
+            waiter_in_tx = pool.inTransaction();
+        }();
+        assertTrue(call_function("dbg_dsp_wait_for_waiters", pool, 1, 30000));
+        call_function("dbg_dsp_add_next_wait", pool, 50000);
+        release_holder.dec();
+        assertEq(0, waiter_done.waitForZero(30000));
+        assertEq(0, holder_done.waitForZero(30000));
+
+        assertEq("WARN-CB-ERR", waiter_err);
+        assertFalse(waiter_in_tx);
+        # pool remains usable
+        pool.beginTransaction();
+        assertTrue(pool.inTransaction());
+        pool.rollback();
+        assertFalse(pool.inTransaction());
+    }
+
+    #! warning callback that releases the thread's connection without throwing must not hand an unowned connection to caller
+    warningCallbackReleasesWithoutThrowingTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_dsp_wait_for_waiters() and dbg_dsp_add_next_wait()");
+        }
+        Qore::DbiTest::fail_next_open(False);
+        DatasourcePool pool;
+        try {
+            pool = new DatasourcePool("dbitest:u/p@db{min=1,max=1}");
+            pool.getServerVersion();
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("dbitest driver not available: " + ex.err + ": " + ex.desc);
+        }
+        on_exit pool.clearWarningCallback();
+        pool.setWarningCallback(1, sub (string desc, int time, int thresh, auto arg) {
+            pool.rollback();
+        });
+
+        Counter holder_ready(1);
+        Counter release_holder(1);
+        Counter holder_done(1);
+        Counter waiter_done(1);
+        on_exit {
+            if (release_holder.getCount() > 0) {
+                release_holder.dec();
+            }
+            waiter_done.waitForZero(30000);
+            holder_done.waitForZero(30000);
+        }
+        background sub () {
+            on_exit holder_done.dec();
+            pool.beginTransaction();
+            holder_ready.dec();
+            release_holder.waitForZero(30000);
+            pool.rollback();
+        }();
+        assertEq(0, holder_ready.waitForZero(30000));
+
+        *string waiter_err;
+        bool waiter_in_tx = True;
+        background sub () {
+            on_exit waiter_done.dec();
+            try {
+                pool.exec("insert into t values (1)");
+            } catch (hash<ExceptionInfo> ex) {
+                waiter_err = ex.err;
+            }
+            waiter_in_tx = pool.inTransaction();
+        }();
+        assertTrue(call_function("dbg_dsp_wait_for_waiters", pool, 1, 30000));
+        call_function("dbg_dsp_add_next_wait", pool, 50000);
+        release_holder.dec();
+        assertEq(0, waiter_done.waitForZero(30000));
+        assertEq(0, holder_done.waitForZero(30000));
+
+        assertEq("DATASOURCEPOOL-ERROR", waiter_err);
+        assertFalse(waiter_in_tx);
+        # pool remains usable
+        pool.beginTransaction();
+        assertTrue(pool.inTransaction());
+        pool.rollback();
+        assertFalse(pool.inTransaction());
     }
 }

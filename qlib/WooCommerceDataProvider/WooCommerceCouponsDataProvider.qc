@@ -73,7 +73,7 @@ public class WooCommerceCouponsDataProvider inherits WooCommerceDataProviderBase
                 "desc": "Limit response to coupons created before the given date",
             },
             "per_page": <DataProviderOptionInfo>{
-                "display_name": "Per Page",
+                "display_name": "Per page",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Maximum number of items to return per page (max 100)",
@@ -95,7 +95,7 @@ public class WooCommerceCouponsDataProvider inherits WooCommerceDataProviderBase
                 ),
             },
             "orderby": <DataProviderOptionInfo>{
-                "display_name": "Order By",
+                "display_name": "Order by",
                 "short_desc": "Sort by field",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Sort collection by the given attribute",

@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Fireworks AI REST Connection",
-          "message": "Fireworks AI REST Connection"
+          "source": "Fireworks AI REST connection",
+          "message": "Fireworks AI REST connection"
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Fireworks AI REST API",

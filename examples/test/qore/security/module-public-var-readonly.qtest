@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - global and static variable writes in JIT and qcc-compiled native code, sandbox governance
 
 # Copyright 2026 Qore Technologies, s.r.o.
 

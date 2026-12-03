@@ -272,12 +272,20 @@ void qore_init(qore_license_t license, const char* def_charset, bool show_module
         }
     }
 
-    // load default provider
+    // Load the default and legacy providers.  A provider that cannot be loaded is a condition of the
+    // environment, not a programming error (qore#8222): the legacy provider is a module that OpenSSL
+    // loads from its modules directory, which an OpenSSL built with "no-legacy" does not have and
+    // which distributions may package separately.  Qore then runs without it, and the algorithms
+    // that only it implements raise their errors where they are used.  The default provider is
+    // built into libcrypto, so its load fails only when OpenSSL itself cannot work (ex: no memory);
+    // Qore then continues as well, and the algorithms fail where they are used.
+    //
+    // A failed load leaves its reason on this thread's error queue, where the next OpenSSL call that
+    // reads the queue would report it as its own failure, so the errors of the loads are removed.
+    ERR_set_mark();
     ssl_prov_default = OSSL_PROVIDER_load(nullptr, "default");
-    assert(ssl_prov_default);
-    // load legacy provider
     ssl_prov_legacy = OSSL_PROVIDER_load(nullptr, "legacy");
-    assert(ssl_prov_legacy);
+    ERR_pop_to_mark();
 
     qore_ssl_data_index = SSL_get_ex_new_index(0, (void*)"qore data index", NULL, NULL, NULL);
 
@@ -602,10 +610,15 @@ void qore_cleanup() {
         // Provider unload is best-effort during process teardown. OpenSSL can reject an unload
         // while references owned by third-party modules are still being released; aborting here
         // turns an otherwise successful debug process into a failure without improving cleanup.
-        OSSL_PROVIDER_unload(ssl_prov_legacy);
-        ssl_prov_legacy = nullptr;
-        OSSL_PROVIDER_unload(ssl_prov_default);
-        ssl_prov_default = nullptr;
+        // A provider that could not be loaded at startup (qore#8222) has nothing to unload.
+        if (ssl_prov_legacy) {
+            OSSL_PROVIDER_unload(ssl_prov_legacy);
+            ssl_prov_legacy = nullptr;
+        }
+        if (ssl_prov_default) {
+            OSSL_PROVIDER_unload(ssl_prov_default);
+            ssl_prov_default = nullptr;
+        }
     }
 
     printd(5, "qore_cleanup() exiting cleanly\n");

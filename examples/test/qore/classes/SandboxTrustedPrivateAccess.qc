@@ -1,20 +1,10 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT and AOT code generation of the member and method accesses of sandboxed classes
-
 # Copyright 2026 Qore Technologies, s.r.o.
 
-%modern
-%no-child-restrictions
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
-%requires ../../TestInterpreter.qm
-%requires FsUtil
-%requires ../../ExecModeHarness.qm
-
-%exec-class SandboxTrustedPrivateAccessTest
+# The cases of the SandboxTrustedPrivateAccess-<n>.qtest tests: each runs one part of them so that each part stays well
+# under run_tests.sh's 300 s limit in debug builds (all 13 programs across ast/ir/jit/tiered/tiered-ir and qcc -O0/-O3
+# plus testStaleModule() took >200 s even without library-hooks/testStaleModule() and >300 s with them in debug builds
+# under ExecModeHarness::TraceEnv: qore#8232), and together they run every case (see addPartCase()).
 
 #! a class that sandboxed code declares cannot use the private declarations of a class that trusted code declares
 #! (qore#6843)
@@ -51,14 +41,16 @@
 
     The programs are in \c sandbox-trusted-private-access/.
 */
-class SandboxTrustedPrivateAccessTest inherits QUnit::Test {
+class SandboxTrustedPrivateAccessBase inherits QUnit::Test {
     private {
+        #! the part of the cases that this test runs (see addPartCase())
+        int part;
         string qore_bin = TestInterpreter::qore_interpreter();
         string dir = get_script_dir() + "/sandbox-trusted-private-access";
 
-        const Modes = ("ast", "ir", "jit", "tiered");
-        const Programs = ("probe", "lookalike", "lookalike-internal", "library-hooks", "public-hooks", "stream-request",
-            "final-hooks", "variants-ctors", "super-call", "super-call-variant", "private-inheritance", "copy", "abstract-impl");
+        const NonAstModes = ("ir", "jit", "tiered");
+        const CorePrograms = ("probe", "lookalike", "lookalike-internal", "variants-ctors", "super-call",
+            "super-call-variant", "private-inheritance", "copy", "abstract-impl");
 
         #! the programs that need the sqlite3 driver, which they leave out when it cannot be loaded
         const Sqlite3Programs = ("library-hooks",);
@@ -74,30 +66,75 @@ class SandboxTrustedPrivateAccessTest inherits QUnit::Test {
         *string sqlite3_missing;
     }
 
-    constructor() : QUnit::Test("SandboxTrustedPrivateAccessTest", "1.0", \ARGV) {
-        # the driver is loaded in a child process, as the programs load it
-        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b -l sqlite3 -e 'exit(0);'",
-            qore_bin));
-        if (r.rc) {
-            sqlite3_missing = sprintf("the sqlite3 driver cannot be loaded (%s): %y are not run",
-                trim(r.out) ?: sprintf("exit status %d", r.rc), Sqlite3Programs);
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        self.part = part;
+        if (part == 6 || part == 7) {
+            # the driver is loaded in a child process, as library-hooks.q loads it
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+                sprintf("%s -b -l sqlite3 -e 'exit(0);'", qore_bin));
+            if (r.rc) {
+                sqlite3_missing = sprintf("the sqlite3 driver cannot be loaded (%s): %y are not run",
+                    trim(r.out) ?: sprintf("exit status %d", r.rc), Sqlite3Programs);
+            }
         }
-        addTestCase("the AST interpreter prints the expected output", \testAst());
-        addTestCase("IR, JIT, tiered and IR-tier execution print the output of the AST", \testModes());
-        addTestCase("qcc executables print the output of the AST", \testCompiled());
-        addTestCase("a module loaded from its source in place of its out-of-date AOT module refuses the same accesses",
-            \testStaleModule());
+        # Part 1: the 9 lightweight standalone programs
+        addPartCase(1, "core programs: AST interpreter prints the expected output", \testAst(), (CorePrograms,));
+        addPartCase(1, "core programs: IR, JIT, tiered and IR-tier execution print the output of the AST",
+            \testModes(), (CorePrograms,));
+        addPartCase(1, "core programs: qcc executables print the output of the AST", \testCompiled(), (CorePrograms,));
+
+        # Part 2: public-hooks (loads FtpPoller, DataProvider, RestHandler, FsUtil, Util)
+        addPartCase(2, "public-hooks: AST interpreter prints the expected output", \testAst(), (("public-hooks",),));
+        addPartCase(2, "public-hooks: IR, JIT, tiered and IR-tier execution print the output of the AST",
+            \testModes(), (("public-hooks",),));
+        addPartCase(2, "public-hooks: qcc executables print the output of the AST", \testCompiled(),
+            (("public-hooks",),));
+
+        # Part 3: stream-request (loads HttpServerUtil, HttpServer, reflection) — interpreted/JIT modes
+        addPartCase(3, "stream-request: AST interpreter prints the expected output", \testAst(),
+            (("stream-request",),));
+        addPartCase(3, "stream-request: IR, JIT, tiered and IR-tier execution print the output of the AST",
+            \testModes(), (("stream-request",),));
+
+        # Part 4: stream-request — qcc compiled executables (-O0, -O3)
+        addPartCase(4, "stream-request: qcc executables print the output of the AST", \testCompiled(),
+            (("stream-request",),));
+
+        # Part 5: final-hooks (loads FtpPoller, DataProvider, HttpServerUtil, RestHandler)
+        addPartCase(5, "final-hooks: AST interpreter prints the expected output", \testAst(), (("final-hooks",),));
+        addPartCase(5, "final-hooks: IR, JIT, tiered and IR-tier execution print the output of the AST",
+            \testModes(), (("final-hooks",),));
+        addPartCase(5, "final-hooks: qcc executables print the output of the AST", \testCompiled(),
+            (("final-hooks",),));
+
+        # Part 6: library-hooks (loads DataProvider, Schema, Sqlite3SqlUtil, RestHandler)
+        addPartCase(6, "library-hooks: AST interpreter prints the expected output", \testAst(), (("library-hooks",),));
+        addPartCase(6, "library-hooks: IR, JIT, tiered and IR-tier execution print the output of the AST",
+            \testModes(), (("library-hooks",),));
+        addPartCase(6, "library-hooks: qcc executables print the output of the AST", \testCompiled(),
+            (("library-hooks",),));
+
+        # Part 7: stale AOT module fallback check with library-hooks
+        addPartCase(7, "a module loaded from its source in place of its out-of-date AOT module refuses the same "
+            "accesses", \testStaleModule());
         set_return_value(main());
     }
 
-    #! the programs that can run here
-    private list<string> programs() {
-        return sqlite3_missing ? (select Programs, !inlist($1, Sqlite3Programs)) : Programs;
+    #! adds a case if it is in the part that this test runs
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
+    }
+
+    #! the programs from @p list that can run here
+    private list<string> runnablePrograms(list<string> prog_list) {
+        return sqlite3_missing ? (select prog_list, !inlist($1, Sqlite3Programs)) : prog_list;
     }
 
     #! ends a test case with a skip when programs were left out
-    private skipIfLeftOut() {
-        if (sqlite3_missing) {
+    private skipIfLeftOut(list<string> prog_list) {
+        if (sqlite3_missing && (select prog_list, inlist($1, Sqlite3Programs))) {
             testSkip(sqlite3_missing);
         }
     }
@@ -116,22 +153,22 @@ class SandboxTrustedPrivateAccessTest inherits QUnit::Test {
         return r.stdout;
     }
 
-    testAst() {
-        foreach string name in (programs()) {
+    testAst(list<string> prog_list) {
+        foreach string name in (runnablePrograms(prog_list)) {
             assertEq(expected(name), run(name, "ast"), name + " ast");
         }
-        skipIfLeftOut();
+        skipIfLeftOut(prog_list);
     }
 
-    testModes() {
-        foreach string name in (programs()) {
-            foreach string mode in (Modes) {
+    testModes(list<string> prog_list) {
+        foreach string name in (runnablePrograms(prog_list)) {
+            foreach string mode in (NonAstModes) {
                 assertEq(expected(name), run(name, mode), name + " " + mode);
             }
             # the IR tier of tiered execution runs the calls in the IR interpreter
             assertEq(expected(name), run(name, "tiered", True), name + " " + ExecModeHarness::IRTierName);
         }
-        skipIfLeftOut();
+        skipIfLeftOut(prog_list);
     }
 
     #! returns the qcc of the test
@@ -167,16 +204,16 @@ class SandboxTrustedPrivateAccessTest inherits QUnit::Test {
         return r;
     }
 
-    testCompiled() {
+    testCompiled(list<string> prog_list) {
         TmpDir tmp("qore-sandbox-trusted-private-access-");
-        foreach string name in (programs()) {
+        foreach string name in (runnablePrograms(prog_list)) {
             foreach string opt in (("0", "3")) {
                 string exe = sprintf("%s/%s-O%s", tmp.path, name, opt);
                 compile(sprintf("%s/%s.q", dir, name), exe, opt);
                 runCompiled(name, exe, sprintf("%s -O%s", name, opt));
             }
         }
-        skipIfLeftOut();
+        skipIfLeftOut(prog_list);
     }
 
     #! writes a file

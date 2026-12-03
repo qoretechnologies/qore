@@ -662,6 +662,10 @@ ExceptionSink xsink;
     - to read the environment with the C library directly (iterate \c environ, pass \c environ to \c posix_spawn()
       or \c execve(), or call a third-party function that reads the environment): QoreEnvironmentReadLock, which
       excludes changes to the environment for its lifetime
+    - to read a setting that code running later must not be able to change (for example a security-relevant setting
+      of the administrator): qore_get_startup_environment_value() or qore_get_startup_environment(), the read-only
+      copy of the environment that the library made when it was initialized, which needs no lock and is available on
+      every platform (\c _QORE_HAS_STARTUP_ENVIRONMENT)
 
     @code{.cpp}
 // a setting read from the environment: the value is copied under the lock

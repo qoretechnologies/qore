@@ -33,6 +33,31 @@
 
 #define _QORE_QORECLASS_H
 
+class BinaryNode;
+class DateTimeNode;
+class QoreNumberNode;
+
+class QoreProgram;
+class QoreNamespace;
+class QoreHashNode;
+class QoreListNode;
+class QoreString;
+class QoreStringNode;
+class QoreValue;
+class QoreTypeInfo;
+class ExceptionSink;
+class RuntimeConfig;
+class QoreObject;
+class AbstractPrivateData;
+class TypedHashDecl;
+class QoreExternalProgramLocation;
+class QoreExternalMemberBase;
+class QoreExternalConstant;
+
+#include <qore/common.h>
+#include <qore/Restrictions.h>
+#include <qore/QoreLib.h>
+
 #include <cstdarg>
 #include <memory>
 #include <string>

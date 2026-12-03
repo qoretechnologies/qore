@@ -3547,6 +3547,13 @@ printf(\"after=%d\\n\", destroyed);
         string code = "%modern
 
 our int destroyed = 0;
+# the thread resources of a background thread are released after the thread has released its call, its arguments and
+# its object, so the counter reaches zero after every reference that the thread held has been released
+our Counter exited(1);
+
+sub signal_at_thread_exit() {
+    set_thread_resource(sub (auto arg) { exited.dec(); }, NOTHING);
+}
 
 class Helper {
     start(Counter sync) {
@@ -3554,6 +3561,7 @@ class Helper {
     }
 
     private worker(Counter sync) {
+        signal_at_thread_exit();
         sync.dec();
     }
 
@@ -3570,7 +3578,7 @@ sub launch() {
 }
 
 launch();
-usleep(100ms);
+exited.waitForZero();
 printf(\"destroyed=%d\\n\", destroyed);
 ";
         hash<auto> result = compileCheckAndRun(code);
@@ -3613,6 +3621,13 @@ b.g();
         string code = "%modern
 
 our int destroyed = 0;
+# the thread resources of a background thread are released after the thread has released its call, its arguments and
+# its object, so the counter reaches zero after every reference that the thread held has been released
+our Counter exited(1);
+
+sub signal_at_thread_exit() {
+    set_thread_resource(sub (auto arg) { exited.dec(); }, NOTHING);
+}
 
 class Helper {
     start(Counter sync) {
@@ -3620,6 +3635,7 @@ class Helper {
     }
 
     private worker(Counter sync, Helper h) {
+        signal_at_thread_exit();
         sync.dec();
     }
 
@@ -3636,7 +3652,7 @@ sub launch() {
 }
 
 launch();
-usleep(100ms);
+exited.waitForZero();
 printf(\"destroyed=%d\\n\", destroyed);
 ";
         hash<auto> result = compileCheckAndRun(code);
@@ -3650,6 +3666,13 @@ printf(\"destroyed=%d\\n\", destroyed);
         string code = "%modern
 
 our int destroyed = 0;
+# the thread resources of a background thread are released after the thread has released its call, its arguments and
+# its object, so the counter reaches zero after every reference that the thread held has been released
+our Counter exited(1);
+
+sub signal_at_thread_exit() {
+    set_thread_resource(sub (auto arg) { exited.dec(); }, NOTHING);
+}
 
 class Guard {
     destructor() {
@@ -3665,6 +3688,7 @@ class Dispatcher {
     }
 
     private worker(Counter sync, *list<auto> args) {
+        signal_at_thread_exit();
         sync.dec();
     }
 }
@@ -3692,7 +3716,7 @@ sub launch() {
 }
 
 launch();
-usleep(100ms);
+exited.waitForZero();
 printf(\"after=%d\\n\", destroyed);
 ";
         hash<auto> result = compileCheckAndRun(code);
@@ -3706,6 +3730,13 @@ printf(\"after=%d\\n\", destroyed);
         string code = "%modern
 
 our int destroyed = 0;
+# the thread resources of a background thread are released after the thread has released its call, its arguments and
+# its object, so the counter reaches zero after every reference that the thread held has been released
+our Counter exited(1);
+
+sub signal_at_thread_exit() {
+    set_thread_resource(sub (auto arg) { exited.dec(); }, NOTHING);
+}
 
 class Guard {
     destructor() {
@@ -3724,6 +3755,7 @@ class Dispatcher {
     }
 
     private worker(Counter sync, code call, *list<auto> args) {
+        signal_at_thread_exit();
         on_exit sync.dec();
         call_function_args(call, args);
     }
@@ -3752,7 +3784,7 @@ sub launch() {
 }
 
 launch();
-usleep(100ms);
+exited.waitForZero();
 printf(\"after=%d\\n\", destroyed);
 ";
         hash<auto> result = compileCheckAndRun(code);
@@ -3767,6 +3799,13 @@ printf(\"after=%d\\n\", destroyed);
         string code = "%modern
 
 our int destroyed = 0;
+# the thread resources of a background thread are released after the thread has released its call, its arguments and
+# its object, so the counter reaches zero after every reference that the thread held has been released
+our Counter exited(1);
+
+sub signal_at_thread_exit() {
+    set_thread_resource(sub (auto arg) { exited.dec(); }, NOTHING);
+}
 
 sub use(Helper helper) {
 }
@@ -3779,6 +3818,7 @@ class Helper {
     }
 
     private worker(Counter sync, code call, *list<auto> args) {
+        signal_at_thread_exit();
         on_exit sync.dec();
         call_function_args(call, args);
     }
@@ -3809,7 +3849,7 @@ sub launch() {
 }
 
 launch();
-usleep(100ms);
+exited.waitForZero();
 printf(\"after=%d\\n\", destroyed);
 ";
         hash<auto> result = compileCheckAndRun(code);
@@ -11586,11 +11626,6 @@ public namespace TzPathMod {
         list<list<string>> cases = (
             # a sandbox without a time zone path budget governs the library module's code as it governs the Program
             (env, "SB=" + dir, "the %set-time-zone directive cannot name a zoneinfo file path in a restricted Program"),
-            # code that a sandbox governs names the module in the module path by its path: the module takes the
-            # Program's restrictions; with a budget, a Program that ignores the module's directive still cannot use
-            # the path of its literals, which is not its own zone
-            (env, "SB=" + dir + " BUDGET=1 NLC=1 MODPATH=" + mod, "the time zone of a date literal is the zoneinfo "
-                "file path '" + path + "', which cannot be loaded in a restricted Program"),
             # the module outside the module path, which the module search does not find, named by its path: the
             # module takes the restrictions of the Program that loads it
             (outside_env, "MODPATH=" + mod, "the %set-time-zone directive cannot name a zoneinfo file path in a "
@@ -11610,6 +11645,19 @@ public namespace TzPathMod {
             assertRegex("^MODULE-LOAD-ERROR: ", out, name);
             assertTrue(out.find(c[2]) >= 0, name + ": " + out);
             # no date at all, in the zone's offsets or in UTC
+            assertNRegex("[0-9]T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[-+][0-9]{2}:[0-9]{2})", out, name);
+        }
+
+        # code that a sandbox governs names the module in the module path by its path: the load would register the
+        # module under the name of the module in the module path for every later user, so it is refused before the
+        # module is loaded at all (qore#7908), and the module's zone path is never reached
+        {
+            string c = "SB=" + dir + " BUDGET=1 NLC=1 MODPATH=" + mod;
+            string out = backquote(sprintf("%s %s %s -b %s/restricted.q 2>&1", env, c, qore_bin, dir));
+            string name = "restricted Program [" + c + "]";
+            assertRegex("^LOAD-MODULE-ERROR: ", out, name);
+            assertTrue(out.find("cannot load module 'TzPathMod' from path") >= 0, name + ": " + out);
+            assertTrue(out.find("under the name of module") >= 0, name + ": " + out);
             assertNRegex("[0-9]T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[-+][0-9]{2}:[0-9]{2})", out, name);
         }
     }
@@ -11789,9 +11837,12 @@ class Holder {
         Program p = new Program(PO_NEW_STYLE);
         p.setThreadInit(sub () {Target::check(self);});
         p.parse(\"%modern
+# the thread initialization code runs in the new thread before its code
+Counter started(1);
 background sub () {
+    started.dec();
 }();
-sleep(100ms);
+started.waitForZero();
 \", \"child\");
         p.run();
     }

@@ -28,6 +28,60 @@ string sub run_executable(string cmd) {
     return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1").out;
 }
 
+#! the output of a command on stdout and on stderr, kept apart (see run_streams())
+hashdecl StreamOutput {
+    #! the output on stdout
+    string out;
+    #! the output on stderr
+    string err;
+}
+
+#! runs a shell command and returns its output on stdout and on stderr separately (qore#8354)
+/** The streams must not be merged (\c 2>&1): the JIT compiles the program's functions on a background thread, which
+    writes its optimization statistics (\c QORE_IR_OPT_STATS) to stderr while the program writes its output to
+    stdout, and the C library writes a long line to the unbuffered stderr with more than one write() (glibc: a line of
+    more than 128 bytes), so the program's output can land in the middle of a statistics line
+*/
+hash<StreamOutput> sub run_streams(string cmd) {
+    TmpFile err("qore-aot-noop-decref-prune-", ".err");
+    # the command is grouped, so that the redirection applies to all of it
+    string out = backquote(sprintf("{ %s; } 2>%s", cmd, err.path));
+    return <StreamOutput>{
+        "out": out,
+        "err": ReadOnlyFile::readTextFile(err.path) ?? "",
+    };
+}
+
+#! returns an error message if the JIT run is not as expected, or @ref nothing if it is
+/** @param r the output of the run
+    @param pruned if the run prunes no-op decrements: its statistics report pruned calls; if not, they report none
+*/
+*string sub check_jit_run(hash<StreamOutput> r, bool pruned) {
+    if (r.out != "10000\n") {
+        return sprintf("unexpected output: %y", r.out);
+    }
+    if (pruned) {
+        if (r.err !~ /IR-OPT-LLVM: pruned-noop-decrefs=[1-9][0-9]*/) {
+            return sprintf("the statistics report no pruned no-op decrements: %y", r.err);
+        }
+    } else if (r.err =~ /pruned-noop-decrefs=/) {
+        return sprintf("the statistics report pruned no-op decrements: %y", r.err);
+    }
+}
+
+# the check of a JIT run does not depend on how the program's output and the statistics that the compile thread
+# writes meanwhile interleave (qore#8354): a child that writes its output in the middle of a statistics line, as the
+# program's thread can while the compile thread writes the line with two write() calls
+{
+    hash<StreamOutput> interleaved = run_streams("printf 'IR-OPT-LLVM: temp-exit-cleanup f' >&2; printf '10000\\n'; "
+        "printf 'unction=main temps=6\\nIR-OPT-LLVM: pruned-noop-decrefs=6\\n' >&2");
+    *string error = check_jit_run(interleaved, True);
+    if (error) {
+        printf("the check of a JIT run depends on the interleaving of its streams: %s\n", error);
+        test_exit(2);
+    }
+}
+
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
 string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
@@ -85,12 +139,12 @@ if (enabled_compile !~ /IR-OPT-AOT-LLVM: pruned-noop-decrefs=[1-9][0-9]*/
 
 # the qore run that the executables' output is compared with runs the same way
 string ast = run_executable(sprintf("%s %s %s", env, qore_bin, source_path));
-string jit = backquote(sprintf(
-    "%s QORE_IR_OPT_STATS=1 %s --exec-mode=jit %s 2>&1",
+hash<StreamOutput> jit = run_streams(sprintf(
+    "%s QORE_IR_OPT_STATS=1 %s --exec-mode=jit %s",
     env, qore_bin, source_path));
-string jit_disabled = backquote(sprintf(
+hash<StreamOutput> jit_disabled = run_streams(sprintf(
     "%s QORE_IR_OPT_STATS=1 QORE_DISABLE_IR_NOOP_DECREF_PRUNE=1"
-        " %s --exec-mode=jit %s 2>&1",
+        " %s --exec-mode=jit %s",
     env, qore_bin, source_path));
 string enabled = run_executable(sprintf("%s %s", env, enabled_exe));
 string disabled = run_executable(sprintf("%s %s", env, disabled_exe));
@@ -99,12 +153,14 @@ if (ast != "10000\n" || enabled != ast || disabled != ast) {
         ast, enabled, disabled);
     test_exit(2);
 }
-if (jit !~ /IR-OPT-LLVM: pruned-noop-decrefs=[1-9][0-9]*/
-        || jit !~ /\n10000\n/ || jit_disabled !~ /\n10000\n/
-        || jit_disabled =~ /pruned-noop-decrefs=/) {
-    printf("unexpected JIT execution:\nenabled:\n%sdisabled:\n%s",
-        jit, jit_disabled);
-    test_exit(2);
+{
+    *string enabled_error = check_jit_run(jit, True);
+    *string disabled_error = check_jit_run(jit_disabled, False);
+    if (enabled_error || disabled_error) {
+        printf("unexpected JIT execution:\nenabled: %s\ndisabled: %s\n", enabled_error ?? "OK",
+            disabled_error ?? "OK");
+        test_exit(2);
+    }
 }
 
 unlink(enabled_exe);

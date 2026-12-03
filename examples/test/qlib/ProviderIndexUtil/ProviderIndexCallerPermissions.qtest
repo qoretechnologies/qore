@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - sandboxed Programs, lazy index reads and qcc native executable linking
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"

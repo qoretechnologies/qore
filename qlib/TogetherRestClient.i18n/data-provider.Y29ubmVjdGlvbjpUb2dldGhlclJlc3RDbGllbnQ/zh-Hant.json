@@ -8,7 +8,7 @@
           "message": "連接到 [Together AI](https://www.together.ai) REST API 的連接。\n\nTogether 提供開放原始碼聊天模型（Llama、Qwen、DeepSeek、Mixtral）、嵌入模型 (`BAAI/bge-*`, `togethercomputer/m2-bert-*`)，以及影像生成模型（FLUX、Stable Diffusion XL），皆透過 OpenAI 兼容 API 提供。\n\n需要 API 金鑰進行 Bearer 認證。請至 [Together AI 控制台](https://api.together.ai/settings/api-keys) 取得您的 API 金鑰。"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Together AI REST Connection",
+          "source": "Together AI REST connection",
           "message": "Together AI REST 連接"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {
@@ -24,7 +24,7 @@
           "message": "Together 聊天模型名稱"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {
-          "source": "V1",
+          "source": "v1",
           "message": "V1"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.YXBp.desc": {

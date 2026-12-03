@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - EventNotifier watches of the async I/O controller and the context that ThreadPool tasks run with
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

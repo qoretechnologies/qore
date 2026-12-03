@@ -87,6 +87,10 @@ functions under API 2.4 (#5578): the push of an exact int to a fresh list<int> i
 weakly in the same way (strongly in an executable linked statically, qcc -S), and pushes with the generic in-place
 helper if they are not defined.
 
+`qore_get_startup_environment()` and `qore_get_startup_environment_value()`, with their feature macro
+`_QORE_HAS_STARTUP_ENVIRONMENT` (qore/SystemEnvironment.h), add exported functions under API 2.4 (#8215); no
+existing declaration or layout changes.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

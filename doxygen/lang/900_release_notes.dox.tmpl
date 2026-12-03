@@ -53,9 +53,6 @@
       trusted code cannot be made to apply an option that sandboxed code set, and a trusted
       @ref Qore::SQL::DatasourcePool "DatasourcePool" that grows on a sandboxed caller's thread keeps its own
       configuration (see @ref sandbox_datasource_options)
-    - a sandboxed %Program loads a compiled (\c qcc) module whose source has a \c %module-cmd directive as it loads
-      the module's source: the replayed command is the module's own, not a command that the loader issues to another
-      %Program
 
     <i>Networking and I/O:</i>
     - all I/O runs through the asynchronous I/O controller (@ref Qore::AsyncIoController "AsyncIoController"), so a
@@ -93,21 +90,22 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Reloading Modules During Process Shutdown Raises LOAD-MODULE-ERROR on Cycles
+    Loading a module from a destructor during process teardown now tears down late-loaded modules in dependency order
+    before their providers, and refuses reloading a module currently being unloaded or reloading an already-unloaded
+    module name a second time with \c LOAD-MODULE-ERROR (see @ref module_teardown_loading;
+    <a href="https://github.com/qoretechnologies/qore/issues/5578">issue 5578</a>).
+
     @par A Backslash at the End of a Line Continues a String
     A backslash directly before the end of a line in a double-quoted string now removes the line break, so that a long
     string can be continued on the next line; it was kept as a newline before (see @ref string_escape_chars;
     <a href="https://github.com/qoretechnologies/qore/issues/786">issue 786</a>).
-
-    @par Rebuilding AOT Artifacts from Earlier 3.0 Development Builds
-    Rebuild executables, <tt>.qmod</tt> modules and <tt>.qo</tt> objects generated in AOT format v55 or earlier
-    with the current @ref qcc_tool "qcc" compiler. The runtime and linker require format v56.
 
     @par Restricted Code Cannot Give a Module It Chose a Library Module's Name
     A module that restricted or sandboxed code chooses, by its name in a module directory that it added itself or by its
     path in its own parse directives, cannot take a library module's name and is private to that code, also when trusted
     code loads it for that code; load library modules by their name (see @ref program_creator_restrictions;
     <a href="https://github.com/qoretechnologies/qore/issues/7908">issue 7908</a>).
-
 
     @par Library Modules Set Their Own Parse Options
     A library module on the process-wide module path sets its own parse options regardless of which %Program loads it first.
@@ -273,9 +271,6 @@
     its cached apps, or claim the modules of its apps (see @ref providerindexutil_published_index;
     <a href="https://github.com/qoretechnologies/qore/issues/7611">issue 7611</a>).
 
-    @par Streamed HTTP/2 and HTTP/3 Responses End for a Client That Takes Too Little Data
-    A streamed HTTP/2 or HTTP/3 response is ended for a client that takes less than 1 KiB/s while the server waits, also
-    one that the I/O thread sends, so that a very slow client cannot hold it; see
     @par HTTP/2 and HTTP/3 Responses End for a Client That Takes Too Little Data
     An HTTP/2 or HTTP/3 response is ended for a client that takes less than 1 KiB/s while the server waits, streamed or
     buffered, until the client has taken it, so that a very slow client cannot hold it; see
@@ -463,6 +458,17 @@
     methods of @ref HttpServer::HttpListenerInterface "HttpListenerInterface", one per listener
     (<a href="https://github.com/qoretechnologies/qore/issues/6921">issue 6921</a>).
 
+    @par Concurrent Steps of a Socket Poll Operation
+    On a native socket or accept operation, @ref Qore::SocketPollOperation::continuePoll() "continuePoll()" raises
+    \c SOCKET-POLL-OPERATION-ERROR if another step is running and \c SOCKET-POLL-OPERATION-ENDED after a failure or
+    an abort request, and the active step finishes a deferred @ref Qore::SocketPollOperationBase::abort() "abort()"
+    (issues #8298 and #8311).
+
+    @par DatasourcePool Connection Limits
+    All constructors use @ref datasourcepool_min_max "defaults that fit the supplied limit" for a missing,
+    @ref null or @ref nothing limit and reject a minimum or maximum greater than 2147483647
+    (<a href="https://github.com/qoretechnologies/qore/issues/8316">issue 8316</a>).
+
     @par The DatasourcePool Warning Callback Gets a Masked Description of the Pool
     The description of the pool passed to a
     @ref Qore::SQL::DatasourcePool::setWarningCallback() "DatasourcePool warning callback" shows the driver name, host
@@ -477,8 +483,14 @@
 
     @par Sandboxed Code Cannot Disturb Other Callers Through Shared Runtime State
     Sandboxed code cannot move the process-wide fast clock, set the clock or waiter of a shared embedder rate limiter,
-    get or place an EDIFACT release in the process-wide registry, or see the locks of standard module classes
-    (see @ref sandbox_module_state; <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
+    get or place an EDIFACT release in the process-wide registry, see the locks of standard module classes, or see or
+    act on the threads and asynchronous I/O work of other tenants (see @ref sandbox_module_state,
+    @ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
+
+    @par Library Code Gives Code Restricted from Thread Information Only Its Own Threads
+    Library code that reports on the threads of the process for a %Program restricted with
+    @ref Qore::PO_NO_THREAD_INFO "PO_NO_THREAD_INFO" gives it only its own thread and the threads that run its code
+    (see @ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
 
     @par Subclasses of Restricted Code Do Not Reach the Private State of Lent Objects
     The code of a class that code restricted from the file system, the network or external information declared, also
@@ -1020,11 +1032,6 @@
     for such a character, as @ref Qore::convert_encoding() "convert_encoding()" does, instead of transliterating it;
     the \c ICONV_TRANSLIT build option is removed (qoretechnologies/qore#5479).
 
-    @par An Upsert of a List of Records Raises the Error Its Provider Raised
-    @ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "AbstractDataProvider::upsertRecordsBulk()" with a
-    list of records raises the error the provider raised, as for every other shape of records, instead of
-    \c CREATE-RECORD-ERROR; a record in the list that is not a hash raises \c UPSERT-RECORD-ERROR.
-
     @par The Opacity of an RGB Color Is a Number From 0 to 1
     The \c a member of @ref DataProvider::RgbColorDataType "RgbColorDataType" is an opacity from \c 0 to \c 1 (default
     \c 1), returned as a \c float; a value outside of this range, such as \c 255, raises \c TYPE-VALUE-ERROR.
@@ -1318,6 +1325,8 @@
       threads at once (see "Data of a Module in a Program" in the module development guide)
     - a value returned by builtin code together with an exception is released, so API callers receive no value
       with an exception (see \c q_func_t)
+    - the three-argument @ref q_get_data(const QoreValue&,const char*&,size_t&) "q_get_data()" overload
+      is deprecated in favor of the overload that takes caller-owned string storage
     - \c QoreFile::write() returns \c int64
     - \c QoreProgram::deref() without an \c ExceptionSink releases the Program's own dependency reference with the last
       reference, and the Program is destroyed once nothing depends on it, instead of at once, so a Program must first
@@ -1619,7 +1628,19 @@
     selecting those variants as a call in that code does, instead of the public variant of the object's class's method
     (<a href="https://github.com/qoretechnologies/qore/issues/7456">issue 7456</a>).
 
+    @par Datasources Chosen for Code Restricted from Databases Are Refused at Open
+    A datasource whose connection target was chosen for code restricted with @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE",
+    also by library code that it calls, raises \c DATASOURCE-ACCESS-DENIED when it opens; hosts create the datasources
+    that they serve to such code beforehand (see @ref sandbox_raw_datasource_host_duties;
+    <a href="https://github.com/qoretechnologies/qore/issues/8320">issue 8320</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Strict List and Hash Element Reads
+    @ref <list>::at() "<list>::at()" and @ref <hash>::at() "<hash>::at()" raise \c LIST-INDEX-ERROR or
+    \c HASH-KEY-ERROR for a missing element instead of returning @ref nothing, and @ref <list>::get() "<list>::get()"
+    and @ref <hash>::get() "<hash>::get()" return a default value instead (see @ref hash_key_presence;
+    <a href="https://github.com/qoretechnologies/qore/issues/2703">issue 2703</a>).
+
     @par Integer Bit Length and Bit Count
     @ref <int>::bitLength() "<int>::bitLength()" and @ref <int>::bitCount() "<int>::bitCount()" return the minimal
     two's-complement bit length excluding the sign bit and the count of bits differing from the sign bit
@@ -1629,11 +1650,6 @@
     An AOT module compiled with a module that it requests with \c %try-module is loaded without that module from its
     variant compiled with <tt>qcc --without-module</tt>, instead of from its source (see
     @ref qcc_optional_module_variants; <a href="https://github.com/qoretechnologies/qore/issues/7005">issue 7005</a>).
-
-    @par JIT Optimization and Debug Information
-    The JIT generates machine code at the @ref jit_optimization_level "selected optimization level", and debugger support
-    is off by default unless you enable @ref jit_debugging "QORE_JIT_DEBUG_INFO" to let gdb and lldb show compiled
-    functions and their source lines (<a href="https://github.com/qoretechnologies/qore/issues/8142">issue 8142</a>).
 
     @par Password Hashing and Key Derivation
     @ref password_hashing "Password hashing functions" generate and verify Argon2id, scrypt, bcrypt and PBKDF2
@@ -1735,6 +1751,18 @@
     @ref Qore::rename_no_replace() "rename_no_replace()" renames a path only if the target does not exist, checking
     and renaming atomically, so that of concurrent renames to one absent target exactly one succeeds
     (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>).
+
+    @par Unnamed Files
+    @ref Qore::File::openUnnamed() "File::openUnnamed()" creates an unnamed file in a directory (Linux), which
+    @ref Qore::File::linkUnnamed() "File::linkUnnamed()" links to an absent path atomically, so that a complete file can
+    be published where a sandbox policy allows creating but not deleting files (see @ref sandbox_unnamed_files;
+    <a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>).
+
+    @par Filesystem Policy Query and the Mode of an Open File
+    @ref Qore::SandboxManager::isFilesystemAccessAllowed() "SandboxManager::isFilesystemAccessAllowed()" tells code
+    whether the filesystem policy in force for it allows an access to a path, and
+    @ref Qore::File::chmod() "File::chmod()" sets the mode of an open file
+    (<a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>).
 
     @par Calls Confined to a Directory
     @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()" confines the
@@ -2227,6 +2255,11 @@
     whoever configures a datasource decides what its options may do; see @ref sandbox_datasource_options
     (<a href="https://github.com/qoretechnologies/qore/issues/5741">issue 5741</a>).
 
+    @par DBI Drivers Can Identify Options That Choose the Connection Destination
+    Drivers that declare @ref Qore::SQL::DBI_CAP_DESTINATION_OPTIONS "DBI_CAP_DESTINATION_OPTIONS" mark the options
+    that choose a connection target with \c QDBI_OPT_DESTINATION so that %Qore checks their setters when opening the
+    connection (see @ref sandbox_datasource_connect_choosers, <a href="https://github.com/qoretechnologies/qore/issues/8343">issue 8343</a>).
+
     @par Library Code Restricts the Connections That It Chooses for Restricted Callers
     A datasource also records the functional domains of the code that library code acts for when it chooses a
     connection, and the new @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" creates datasources
@@ -2457,7 +2490,12 @@
     A builtin variant with the code flag \c QCF_NO_PARTIAL_ARGS (\c NO_PARTIAL_ARGS in qpp) matches a call with none or
     all of its parameters without a default value, but not one with only some of them, so that modules mapping methods
     whose parameters accept no value keep the overload of the call's arity (\c _QORE_HAS_QCF_NO_PARTIAL_ARGS;
-    (<a href="https://github.com/qoretechnologies/qore/issues/7990">issue 7990</a>).
+    <a href="https://github.com/qoretechnologies/qore/issues/7990">issue 7990</a>).
+
+    @par Read-Only Copy of the Startup Environment
+    @ref Qore::get_startup_environment() "get_startup_environment()" and the C++ functions
+    \c qore_get_startup_environment() and \c qore_get_startup_environment_value() return the environment as it was
+    when the library was initialized, which later changes do not affect (issue #8215).
 
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
@@ -2490,6 +2528,8 @@
     - @ref asyncsocketiointro "AsyncSocketIo" module (version 3.0)
       - runs its operations in the native @ref Qore::AsyncIoController "AsyncIoController"; \c submit() requires an
         \c owner and \c exec() is removed (see @ref qore_3_0_0_compatibility)
+      - in debug builds, @ref AsyncSocketIo::AsyncSocketIoController::waitForNotifier() "waitForNotifier()" logs
+        a warning when the waiter receives a completion more than two seconds after the operation's timeout
       - see @ref asyncsocketio_3_0 for all changes
 
     - @ref awsrestclientintro "AwsRestClient" module
@@ -3277,7 +3317,6 @@
     - @ref onerecordclientintro "OneRecordClient": IATA ONE Record client for air cargo data sharing
     - @ref onerecordserverhandlerintro "OneRecordServerHandler": IATA ONE Record server handler
     - @ref openapi3intro "OpenApi3": OpenAPI 3.x schemas for REST APIs
-      - @ref OpenApi3::OpenApi3Schema "OpenApi3Schema" builds schema objects faster while validating them eagerly
     - @ref openapi3dataproviderintro "OpenApi3DataProvider": data provider API for OpenAPI 3.0 / 3.1 schemas
     - @ref opensearchdataproviderintro "OpenSearchDataProvider": data provider and vector store for OpenSearch
     - @ref opensearchloggerappenderintro "OpenSearchLoggerAppender": logger appender for OpenSearch
@@ -3300,8 +3339,7 @@
     - @ref qorecryptointro "QoreCrypto": envelope encryption for sensitive long-lived records
     - @ref qoreguardrailsintro "QoreGuardrails": input/output guardrails for AI chat endpoints
     - @ref qorehistoryintro "QoreHistory": history management for %Qore tools
-    - @ref qorellmtypesintro "QoreLlmTypes": provider-neutral LLM types, abstract provider classes and an
-      @ref QoreLlmUtils::LlmThreadPoolExecutor "executor" whose tasks run in the submitting call's context (<a href="https://github.com/qoretechnologies/qore/issues/8157">issue 8157</a>)
+    - @ref qorellmtypesintro "QoreLlmTypes": provider-neutral LLM types and abstract provider classes
     - @ref qorellmutilsintro "QoreLlmUtils": pluggable LLM backend abstraction for chat completions
     - @ref qoremediautilsintro "QoreMediaUtils": provider-neutral generative media (image and video)
     - @ref qoremlutilsintro "QoreMLUtils": hyperparameter optimization and model explainability
@@ -3361,7 +3399,8 @@
     - @ref unleashedrestclientintro "UnleashedRestClient": REST client for the Unleashed API
     - @ref unstructureddataproviderintro "UnstructuredDataProvider": Unstructured.io document, workflow and
       @ref unstructureddataproviderextract "structured data extraction" actions with processing
-      locality and billing metadata (issue #8146)
+      locality and billing metadata (issue #8146), including optional @ref unstructureddataproviderpartition
+      "expansion of typographic ligatures in partitioned text" (issue #8370)
     - @ref unstructuredrestclientintro "UnstructuredRestClient": REST client for the Unstructured.io APIs
     - @ref urldownloaderintro "UrlDownloader": URL downloads with progress, time limits and cancellation; the
       engine of \c qget
@@ -3393,6 +3432,20 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - integer arithmetic and shifts @ref integer_overflow "wrap" in every execution mode, a @ref range_operator "range"
+      (<tt>..</tt>), @ref Qore::range() "range()", @ref Qore::xrange() "xrange()" and a list slice can end at the smallest or
+      the largest integer instead of running out of memory, and @ref <int>::toBase() "<int>::toBase()" converts the
+      smallest integer instead of crashing (<a href="https://github.com/qoretechnologies/qore/issues/8330">issue 8330</a>)
+
+    - a @ref Qore::SQL::DatasourcePool "DatasourcePool" allocates memory for its connections as it opens them, not for
+      its @ref datasourcepool_min_max "maximum" when it is created, and @ref Qore::SQL::DatasourcePool::copy() "copy()"
+      raises the error of a copy whose connections cannot be opened without attaching the copy
+      (<a href="https://github.com/qoretechnologies/qore/issues/8328">issue 8328</a>)
+
+    - a @ref Qore::SQL::DatasourcePool::setWarningCallback() "DatasourcePool warning callback" that releases the
+      thread's connection now raises \c DATASOURCEPOOL-ERROR instead of double-freeing or using an unowned connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/8226">issue 8226</a>)
+
     - @ref Qore::parse_base64_string() "parse_base64_string()" accepts a line break directly before the padding, as
       @ref Qore::make_base64_string() "make_base64_string()" writes with a maximum line length, and
       @ref Qore::parse_base64_url_string() "parse_base64_url_string()" a line break at the end of the data
@@ -3409,14 +3462,33 @@
       local time in a gap or an overlap as date construction does
       (<a href="https://github.com/qoretechnologies/qore/issues/8184">issue 8184</a>)
 
+    - a failed or abandoned TLS handshake clears the socket's pending TLS state for both
+      @ref Qore::Socket::startPollUpgradeClientToSSL() "client" and @ref Qore::Socket::startPollUpgradeServerToSSL()
+      "server" upgrades (<a href="https://github.com/qoretechnologies/qore/issues/8305">issue 8305</a>)
+
+    - public C++ headers for @ref binary_modules "binary modules", including \c qore/QoreObject.h and
+      \c qore/QoreString.h, can be included directly in a C++20 translation unit
+      (<a href="https://github.com/qoretechnologies/qore/issues/8279">issue 8279</a>)
+
+    - if %Qore cannot allocate the parameters for a @ref background "background thread", it releases the reserved
+      thread ID and raises an @ref exception_memory "allocation exception"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8324">issue 8324</a>)
+
+    - OpenSSL crypto, certificate, key and TLS wrappers now scope and drain the thread's OpenSSL error queue so failed
+      operations no longer pollute subsequent @ref Qore::SSLCertificate "SSLCertificate" and
+      @ref Qore::SSLPrivateKey "SSLPrivateKey" error messages
+      (<a href="https://github.com/qoretechnologies/qore/issues/8271">issue 8271</a>)
     - @ref Qore::Program::findFunctionVariants() "Program::findFunctionVariants()" could return variants of
       \c copy() when asked for \c methodGate() on a class without that gate (issue #8102).
+    - @ref Qore::Program::existsFunction() "Program::existsFunction()" and @ref Qore::exists_function() "exists_function()"
+      now find a function by any name, including a namespace-qualified one, under which
+      @ref Qore::Program::callFunction() "Program::callFunction()" can call it; such names previously returned
+      @ref False (<a href="https://github.com/qoretechnologies/qore/issues/8293">issue 8293</a>)
 
     - the type in the declaration of a global variable is resolved in the namespace of the variable, before the code
       that uses the variable, not in the namespace of the code that used it first; a use with the namespace path
       aborted a debug build (see @ref global_variable_type_resolution;
       <a href="https://github.com/qoretechnologies/qore/issues/8047">issue 8047</a>)
-
 
     - a read of <tt>self.</tt><em>member</em> in a method of a deleted object raises \c OBJECT-ALREADY-DELETED, as a
       read of the member by its name does, instead of giving no value after running the class's member gate on the
@@ -3432,7 +3504,6 @@
       @ref Qore::Reflection::AbstractReflectionFunction::getCodeFlagList() "getCodeFlagList()" now return the flags
       common to visible user variants (such as \c CF_DEPRECATED and \c CF_USES_EXTRA_ARGS), and
       @ref Qore::Reflection::AbstractReflectionFunction::getDomain() "getDomain()" uses the defining Program's parse options (<a href="https://github.com/qoretechnologies/qore/issues/8201">issue 8201</a>)
-
 
     - a closure declared with a modifier other than \c synchronized, such as <tt>deprecated sub () {}</tt>, is no longer
       created as synchronized (@ref closure_modifiers; <a href="https://github.com/qoretechnologies/qore/issues/8202">issue 8202</a>)
@@ -3701,10 +3772,6 @@
       released is refused with \c OBJECT-ALREADY-DELETED instead of running while the object's members are deleted
       (see @ref weak_assignment_operator; <a href="https://github.com/qoretechnologies/qore/issues/7509">issue
       7509</a>)
-    - an HTTP/2 stream that the application resets with @ref Qore::Socket::resetHttp2Stream()
-      "Socket::resetHttp2Stream()" (as @ref WebSocketHandler::WebSocketHandler "WebSocketHandler" does for a connection
-      that it stops) releases its buffered data when the call returns, where the stream kept it until the I/O thread
-      next sent the session's frames (<a href="https://github.com/qoretechnologies/qore/issues/7532">issue 7532</a>)
     - the Doxygen search indexes of the documentation of a user module leave out the imported modules that its pages
       do not link to, which made up 29% of their size
       (<a href="https://github.com/qoretechnologies/qore/issues/6376">issue 6376</a>)
@@ -3718,16 +3785,10 @@
       resolved the call from another type, and the code of a pseudo-class refuses a value of another type with an
       exception (see the note on pseudo-classes in @ref qore_classes;
       <a href="https://github.com/qoretechnologies/qore/issues/7363">issue 7363</a>)
-    - AOT-compiled code that calls methods by name no longer makes memory grow without bound in a process that keeps
-      creating and destroying @ref Qore::Program "Program" objects (for example by reloading services): the method
-      lookups that a call site replaces are now freed
-      (<a href="https://github.com/qoretechnologies/qore/issues/7459">issue 7459</a>)
     - an access to a member or an element of a reference held in a container (<tt>h.a.n</tt>, <tt>l[0][1]</tt>) reads
       the referenced value, as does a typed assignment of it (<tt>int i = l[0]</tt>); they gave no value or raised a
       \c RUNTIME-TYPE-ERROR exception (see @ref reference_elements,
       <a href="https://github.com/qoretechnologies/qore/issues/6662">issue 6662</a>)
-    - @ref RestClient::AbstractRestConnection::getAsync() "RestConnection::getAsync(False, rtopts)" accepts
-      string-valued runtime options when it adds the default \c skip_login flag (issue #7408).
     - code that may not receive the host's secrets no longer gets the host's connections and datasources from the
       provider modules of @ref connectionprovider_caller_scoped "ConnectionProvider" and
       @ref datasourceprovider_caller_scoped "DatasourceProvider", only from those that resolve names for the calling
@@ -3892,24 +3953,12 @@
     - @ref httpserverintro "HttpServer" answers a handler's informational response (1xx) other than 101 with an error
       instead of sending it as the final response
       (<a href="https://github.com/qoretechnologies/qore/issues/7222">issue 7222</a>)
-    - the HTTP/2 and HTTP/3 response methods of the @ref Qore::Socket "Socket" class and the interactive stream requests
-      of @ref httpserverintro "HttpServer" refuse an informational status (1xx) as a final response, which made the
-      client fail the connection with its other streams or wait for the response forever
-      (<a href="https://github.com/qoretechnologies/qore/issues/7212">issue 7212</a>)
-    - AOT format v52 preserves symbolic wildcard bounds in @ref union_type "union types" and requires
-      rebuilding all v51 and older executables and modules with the updated qcc (issue #7184).
-    - generic specialization and compiled programs retain all declared alternatives of a @ref union_type "union type"
-      that begins with a parameterized class, and code compiled with such a union before this fix must be recompiled
-      (<a href="https://github.com/qoretechnologies/qore/issues/7147">issue 7147</a>)
     - @ref providerindexutilintro "ProviderIndexUtil" applies @ref providerindexutil_sandbox "caller permissions"
       to process-wide logging and initialization
       (<a href="https://github.com/qoretechnologies/qore/issues/7060">issue 7060</a> and
       <a href="https://github.com/qoretechnologies/qore/issues/7061">issue 7061</a>)
     - fixed a crash when a debugger paused or terminated a debugged Program while it was being torn down and one of its
       threads had just ended (<a href="https://github.com/qoretechnologies/qore/issues/7103">issue 7103</a>)
-    - \c qcc reads the block of a module as the module loader does, so that it compiles a module whose block has a
-      brace or an escaped quote in a string, a single-quoted string or a closure, and refuses the blocks that the
-      loader refuses with the loader's diagnostics (see @ref qcc_modules; issue #7315)
     - a Program that the code of a user module creates does not inherit the module mark (\c PO_IN_MODULE) from the
       module's Program, so it is not taken for module code; see @ref Qore::Program "Program"
       (<a href="https://github.com/qoretechnologies/qore/issues/7067">issue 7067</a>)
@@ -3933,9 +3982,6 @@
       under its directory by their real paths, also against a concurrent change of a path, and its directory cannot
       be changed by code restricted from the file system; see @ref filepoller_confinement
       (<a href="https://github.com/qoretechnologies/qore/issues/7873">issue 7873</a>)
-    - \c qcc refuses a user module for the warnings that the module loader refuses it for, with the loader's
-      diagnostics, so that a module that \c qcc compiles also loads from source (see @ref qcc_module_warnings;
-      issue #7314)
     - fixed a crash when the members of a deleted object are merged into another object with the
       @ref plus_equals_operator "+= operator", which now raises an \c OBJECT-ALREADY-DELETED exception, as does a
       merge into a deleted object also when there is nothing to merge
@@ -4016,10 +4062,6 @@
       that @ref sandboxing "sandboxed" code built for the other callers (the OpenApi3, Swagger, RestSchema and
       AsyncApi request providers, the record table provider and RestSchemaActions actions;
       <a href="https://github.com/qoretechnologies/qore/issues/7104">issue 7104</a>)
-    - substituting type arguments in nullable declarations preserves the \c NOTHING alternative of a
-      @ref generic_class_type "parameterized class" and the signature of a @ref code_complex_type "typed callable"
-      (<a href="https://github.com/qoretechnologies/qore/issues/7135">issue 7135</a>,
-      <a href="https://github.com/qoretechnologies/qore/issues/7144">issue 7144</a>)
 
     - @ref <object>::keys(), @ref <object>::size(), @ref <object>::empty() and the @ref elements "elements operator"
       report the same members as the @ref keys "keys operator", where they gave private members to code outside the
@@ -4221,17 +4263,11 @@
     - an FTP PORT accept poll operation keeps the accept operation that it is given, so one created with a temporary
       accept operation accepts a connection instead of failing its first step, and a socket accept or HTTP keep-alive
       poll operation step no longer returns poll information together with an exception (issue #6525)
-    - a channel or server-sent events completion action releases its notifier objects after its lock, so the
-      destructor of a user notifier class can no longer block on the action (issue #6465)
     - @ref httpserverintro "HttpServer" module: a server whose last reference is released while a request runs in it
       stops without waiting for that request, so the process no longer hangs when it ends (issue #6507)
     - an exception that a destructor raises when a break, continue or return statement releases a block's locals,
       when a for statement's initializer locals are released, or when a store replaces a value goes to the enclosing
       try statement in every execution mode, as in the AST interpreter (issues #6084 and #6244)
-    - in native code (JIT and qcc), the value of push and unshift on a member or an element is the list, as in the
-      interpreters, instead of \c NOTHING (issue #6244)
-    - performance: a run-time check of an object against a parameterized class type visits each ancestor once, so
-      its cost grows linearly with the depth of a diamond class hierarchy instead of exponentially (issue #6449)
     - @ref include "%include" resolves quoted relative filenames using the same search order as unquoted filenames
       (issue #6833)
     - the conditional parse directives (<tt>%%ifdef</tt>, <tt>%%ifndef</tt>, <tt>%%if</tt>, <tt>%%elif</tt>) on a line
@@ -4295,8 +4331,6 @@
     - when more than one class of a hierarchy declares a member with an initialization expression, the value that a
       later one replaces is released, so that an object that a base class stored there is destroyed (see
       @ref member_initialization; issue #6411)
-    - argument and parameter values are released in the same order in every execution mode; compiled code released
-      some of them only at the end of the statement (issue #6262)
     - in the functional operators (@ref map "map", @ref select "select", @ref foldl "foldl", @ref foldr "foldr" and
       the others), the temporary values created for an element are released at the end of that element in every
       execution mode, so their destructors run once per element instead of after the whole operation (issue #6288)
@@ -4445,13 +4479,6 @@
       precision above 9 or below -9, an int or number at a precision out of the range of a 32-bit int, and a number
       at a precision above 308 or below -308 (it gave NaN); an int result out of range is the largest or smallest int
       (\c round(9223372036854775807, -1) ended the process, and \c ceil(5, -25) gave 0) (issue #6212)
-    - a @ref find "find expression" nested in the result, in-expression or where expression of another one can now be
-      compiled with @ref qcc_tool "qcc"; it was refused as an unsupported expression (issue #5974)
-    - @ref qcc_tool "qcc" no longer crashes compiling a user module whose header has a \c del closure, and the compiled
-      module now runs the closure when it is unloaded, as the source module does (issue #6015)
-    - the @ref astparserintro "astparser" module parses the explicit type arguments of a generic function call that
-      contain an or-nothing type or a nested callable type, such as \c id<code<*hash<auto>(int)>>(c), so that
-      \c qdx and the documentation builds accept it (issue #6024)
     - a value whose type or member types name a class, hashdecl or enum of a deleted @ref Qore::Program "Program"
       (such as \c list<*Foo>), and a class imported from such a Program, used the freed types of the Program and could
       crash; the declarations are now kept while anything can read them (see @ref program_deletion_types) (issues
@@ -4463,14 +4490,6 @@
       or abort the process (issue #5930)
     - a temporary rejected by a typed list's @ref plus_equals_operator "plus-equals operator" was released under
       the lvalue lock, causing a deadlock if its destructor read or modified the target list (issue #6009)
-    - a statically linked AOT module registered for sandboxed or restricted code could take the name of a library
-      module or be given to other code, and a static registration of a module that was already loaded could crash at
-      exit; it is now checked as a load of the module by path and is never library code (see
-      @ref sandbox_static_modules) (<a href="https://github.com/qoretechnologies/qore/issues/5986">issue 5986</a>)
-    - in the IR, JIT and tiered @ref execution_modes "execution modes" and in programs compiled with qcc, a call
-      through a method call reference held as the value of a hash key (<tt>h.r(...)</tt>) whose object had been
-      deleted evaluated its arguments before it raised \c OBJECT-ALREADY-DELETED
-      (<a href="https://github.com/qoretechnologies/qore/issues/6225">issue 6225</a>)
     - a call through \c self of an @ref abstract "abstract method" that another parent class implements raised
       \c RUNTIME-OVERLOAD-ERROR instead of calling the implementation, except in programs compiled with qcc
       (<a href="https://github.com/qoretechnologies/qore/issues/3070">issue 3070</a>)
@@ -4485,13 +4504,6 @@
     - a call of a pseudo-method or of a static method through an object whose arguments deleted the object called
       the method; it now raises \c OBJECT-ALREADY-DELETED (see @ref method_call_deleted_object;
       <a href="https://github.com/qoretechnologies/qore/issues/6056">issue 6056</a>)
-    - a program compiled with qcc called a \c private:internal method of another parent class that implements an
-      @ref abstract "abstract method" through \c self, where the interpreters raise \c METHOD-IS-PRIVATE
-      (<a href="https://github.com/qoretechnologies/qore/issues/6158">issue 6158</a>)
-    - in the IR, JIT and tiered @ref execution_modes "execution modes", a call through \c self on an object that had
-      already been deleted and was looked up by name named the class of the method found instead of the class of the
-      object in the \c OBJECT-ALREADY-DELETED error
-      (<a href="https://github.com/qoretechnologies/qore/issues/6168">issue 6168</a>)
     - a block whose @ref on_exit "on_exit" or @ref on_success "on_success" handler raised a
       @ref thread_exit "thread_exit" ran its @ref on_error "on_error" handlers with no exception, which crashed the
       process
@@ -4501,10 +4513,6 @@
     - a @ref closure "closure" in a member initializer or in the default value of a method's parameter ran in the class
       context of the caller or of the object's class instead of the class that declares it, so it read a subclass's
       \c private:internal member with the same name or raised \c PRIVATE-MEMBER for a member read at run time
-    - in the IR, JIT and AOT @ref execution_modes "execution modes", a method call or a call through a method call
-      reference evaluated its arguments before it raised \c OBJECT-ALREADY-DELETED for an object that had been
-      deleted, or \c PSEUDO-METHOD-DOES-NOT-EXIST for a value without the method; as in the AST interpreter, no
-      argument is evaluated then
     - a @ref closure "closure" whose parameter's default value used a local variable of the code that created it
       (for example in a closure as the default value) crashed when it was called after that variable's scope was left;
       the closure now captures the variables that its default values use
@@ -4527,10 +4535,6 @@
       background in programs compiled with \c qcc, and \c METHOD-DOES-NOT-EXIST for an abstract method; it calls the
       method of the class that it names, or that the object's class implements for an abstract method; programs
       compiled with \c qcc before must be recompiled (issue #5933)
-    - a background call of a method of the object that compiled code dispatches by name (a call that the AOT runtime
-      could not resolve when it loaded the code) aborted a debug build when the thread was started, and a qualified
-      such call crashed when it was made; the thread now holds the object unless the name resolves only to a static
-      method, and a qualified call calls the method of the class that it names (issue #5917)
     - the default values of a @ref closure "closure" created in a method did not see the closure's object in qcc code
       or in a closure that they created; they are now in the object's context, as the closure's code is (see
       @ref closure_default_values "closure default values")
@@ -4540,23 +4544,12 @@
     - a @ref closure "closure" in a namespace constant whose value was first evaluated for a class constant or a static
       member initializer, or in a member initializer of a hashdecl first used in a class's code, ran in the class
       context of that class, so it could access the class's private members
-    - a sandboxed Program could not load a compiled (qcc) library module whose source has a \c %%module-cmd directive
-      (\c MODULE-LOAD-ERROR: "AOT module-command replay error"), although it could load the module's source, as the
-      recorded directive was replayed as a command from the sandboxed loader to another Program; it now runs in the
-      module's Program, with its sandbox (see @ref module-cmd and @ref Qore::Program::issueModuleCmd(); issue #5905)
-    - a compiled (qcc) module that sandboxed code loaded from outside the module path (by path, for example) ran
-      without the sandbox of that code, both its own code and the \c %%module-cmd directives replayed in its
-      Program, whereas the source module is governed by that sandbox; the compiled module's Program now gets the
-      sandbox that its source module's Program gets (issue #5913)
     - an object collected with a reference cycle could be freed while it was still in use, which could crash the
       process, when another thread released the last reference to it through a weak reference (or C++ code through
       an internal one, such as an HTTP/2 client connection's poll operation) while the object was being collected
     - \c $2 and the following implicit arguments had the type of the element in the code of every operator, so
       <tt>map ($2,), l</tt> over a typed list raised \c RUNTIME-TYPE-ERROR; only foldl and foldr, whose \c $2 is the
       next element, now give it that type
-    - a hash or list whose value type is \c date&lt;absolute&gt; or \c date&lt;relative&gt; took a container of
-      \c date values without checking them and then had the value type \c date; it now checks each value and has
-      its declared type (see @ref date_literal_subtypes)
     - a @ref call_reference "call reference" to a method of a builtin object (<tt>\\o.write()</tt>) ran with the
       parse options of the object's @ref Qore::Program "Program", and one to an inherited method with those of the
       Program calling it, so restricted code could use a privileged Program's object past the checks that a direct
@@ -4595,12 +4588,6 @@
       module that loaded another module failed to parse; a failed module load now always releases its dependency
       records, and an AOT module compiled by an older \c qcc no longer keeps the modules that its initialization
       loads (<a href="https://github.com/qoretechnologies/qore/issues/5953">issue 5953</a>)
-    - in native AOT code (qcc), a closure in an @ref on_error "on_error", @ref on_exit "on_exit" or
-      @ref on_success "on_success" handler that captured a variable the handler declares (a catch or foreach variable)
-      and a local of the function made a later read of that local raise LVALUE-ERROR, or read NOTHING; the output
-      now matches the AST interpreter
-    - qcc (and <tt>qore --compile</tt>) now fails the build when the top-level code of a program cannot be lowered to
-      native code, as it does for a function; it wrote an executable that did nothing and exited with status 0
     - the AST interpreter added a @ref timeout_type "timeout" variable to a @ref date_type "date" of no declared type
       (such as the argument of a @ref map "map" expression) as seconds instead of milliseconds with the \c + operator,
       unlike the \c - operator and the IR, JIT and AOT modes; a \c *timeout operand counts as milliseconds too, in every
@@ -4632,8 +4619,6 @@
       crash; it now raises a \c PROGRAM-ERROR exception, as documented
     - a thread running the code of a @ref Qore::Program "Program" whose deletion waited for it could not call into the
       Program again through the code of another Program (\c PROGRAM-ERROR); see @ref threads_and_program_deletion
-    - in the IR, JIT and tiered execution modes, leaving the scope of a variable holding a reference to a lvalue that
-      was gone, such as a member of a deleted object, raised an exception that the AST interpreter does not raise
     - Qore did not compile with OpenSSL 4, and libqore did not link when the Brotli and LZ4 library directories that
       pkg-config gives were not on the linker's default search path (as with Homebrew on Apple Silicon); libqore now
       links them by their full paths
@@ -4645,13 +4630,6 @@
       @ref Qore::Thread::Mutex "Mutex", @ref Qore::Thread::RWLock "RWLock" or @ref Qore::Thread::Gate "Gate" woken
       without what it waited for (another waiter took it first, or another %Program's interrupt woke it) waited for
       its whole timeout again; it now waits only for the rest of it
-    - in the IR, JIT and tiered execution modes and in AOT-compiled code, a list of selectors with ranges
-      (ex: <tt>l[f(), 1..g()]</tt>) iterated by \c foreach or by the @ref map "map", @ref select "select", @ref foldl
-      "foldl" or a streaming operator was evaluated as a whole before the first value was used; each selector is now
-      evaluated when the values of the previous ones have been used, as with the AST interpreter
-    - in the IR, JIT and tiered execution modes and in AOT-compiled code, @ref remove "remove" and @ref delete "delete"
-      with a list of selectors whose later selector raised an exception removed nothing; they now remove what the
-      earlier selectors selected, as with the AST interpreter
     - iterating a list of selectors with a range (ex: <tt>foreach x in (l[0, 1..-1])</tt>) with negative offsets gave
       other elements than the same expression as a value; it now gives the same elements
     - with the AST interpreter, @ref remove "remove" and @ref delete "delete" with a list of selectors whose later
@@ -4681,59 +4659,10 @@
     - a reference to an undeclared member of a class with a public member declaration raised two parse exceptions
       when types are required (as with @ref modern "%modern"): the illegal access and the missing type information;
       only the illegal access is now reported
-    - in the IR, JIT and tiered execution modes and in AOT-compiled code, a loop condition comparing \c int locals
-      one of which is a \c reference<int> local or parameter (ex: <tt>while (i < n)</tt>) kept using the first value
-      of the reference when its target changed in the loop; it now reads the reference each time, as with the AST
-      interpreter
-    - in the IR execution mode, and where the JIT and tiered modes use the IR interpreter, a local variable or
-      parameter holding a reference could keep giving an old value after the referenced lvalue changed; it now
-      gives the current value, as with the AST interpreter (see @ref lvalue_references)
     - the result of \c *= and \c /= is the value stored in the lvalue, as for an assignment, where the computed value
       was returned with a \c float operand on an lvalue that stores it converted, and with an \c int operand on a
       \c float or \c number lvalue with no value (in the IR, JIT, tiered and AOT modes also with a \c number operand on
       a \c softint local or \c thread_local; see @ref multiply_equals_operator and @ref divide_equals_operator)
-    - the IR, JIT and tiered execution modes run code holding objects faster: loops declaring locals and member
-      assignments allocate no memory, and method and constructor calls take fewer references to their receivers and
-      arguments, which for objects in recursive graphs saves garbage-collection work
-    - in the IR, JIT and tiered execution modes and in AOT-compiled code, an untyped or \c auto local variable holding
-      a reference obtained from a container, a call or an argument could give an old value, and an assignment to it
-      could be lost; it now reads and writes the referenced lvalue, as with the AST interpreter (see
-      @ref lvalue_references)
-    - in the IR, JIT and tiered execution modes and in AOT-compiled code, a reference stored as a value (ex: an
-      element <tt>h.r</tt> holding <tt>\\x</tt>) is now handled as with the AST interpreter when it is added to an
-      empty variable, is the value of an assignment, is an element of a list iterated by \c foreach, or is held by a
-      global or \c thread_local variable (see @ref lvalue_references)
-    - in the IR, JIT and tiered execution modes and in AOT-compiled code, when an exception left a function, objects
-      held by local variables could be destroyed in a different order than with the AST interpreter, and an
-      exception raised by a destructor could be lost; local variables are now released last declared first, and the
-      value a \c foreach statement iterates when the statement ends, as with the AST interpreter
-    - in the JIT and tiered execution modes, the loop variable of a \c foreach statement bound by a closure was
-      released only when the function returned, after its \c on_exit and \c on_error handlers, instead of when the
-      statement ended
-    - in the JIT and tiered execution modes and in AOT-compiled code, when \c break left a \c foreach statement
-      whose loop variable had been reassigned, the element that the loop variable held before was released after the
-      loop variable instead of with the value the statement iterates, before the loop variable, as with the AST
-      interpreter
-    - in the IR, JIT and tiered execution modes and in AOT-compiled code, \c remove and \c delete on a global,
-      \c thread_local or static class variable holding a reference now remove the variable's own value instead of
-      the referenced value, as with the AST interpreter (see @ref lvalue_references)
-    - in the JIT and tiered execution modes and in AOT-compiled code, a value read through a reference held by a local
-      variable (ex: <tt>auto v = \\o; v.name();</tt>) is now released at the end of the statement instead of when the
-      function returns (see @ref lvalue_references)
-    - in the JIT and tiered execution modes, an exception raised by the destructor of the value that the loop
-      variable of \c foreach held when an iterator's next element was assigned could crash the program
-    - in the IR, JIT and tiered execution modes and in AOT-compiled code, a type error assigning an element to the
-      loop variable of \c foreach is now described as a <tt>&lt;foreach lvalue assignment&gt;</tt> error, as with
-      the AST interpreter
-    - the IR execution mode runs <tt>i += v</tt> on an \c int local with an \c auto local \c v as fast as with an
-      \c int local again
-    - in the IR, JIT and tiered execution modes and in AOT-compiled code, an operator, a container access or an
-      iteration given a reference that arrives as a value (ex: an element <tt>h.r</tt> holding <tt>\\x</tt>) takes it
-      as it is, as the AST interpreter does, instead of reading the referenced lvalue (as <tt>NOTHING + h.r</tt>,
-      <tt>foreach</tt> and \c select did; see @ref reference_elements)
-    - the IR, JIT and tiered execution modes and AOT-compiled code keep the locals of an object type (a class,
-      \c object) out of the runtime stack as they keep other locals, with the same garbage-collection behavior: a loop
-      assigning an object to such a local runs up to 1.4 times faster
     - a method call whose argument assigns the variable holding the receiver (ex: <tt>o.m(o = new T())</tt>), or a
       call whose argument assigns a variable read for an earlier argument (ex: <tt>f(t, t = x)</tt>), could crash the
       program in some execution modes; the call now runs with the values read before the assignment
@@ -4741,79 +4670,6 @@
       <tt>[]</tt>, <tt>{}</tt> or a slice whose index assigns or removes the container's variable (ex:
       <tt>l[(l = x).size() - 1]</tt>), could crash the program; they now use the value that the variable held, as in
       every other execution mode
-    - in the IR, JIT and tiered execution modes and in AOT-compiled code, <tt>map $1.key, l</tt> gave \c NOTHING for
-      each object in the list instead of its member, and \c map, \c select and \c foldl over an object that is not
-      an iterator gave a list of one value instead of the value, as the AST interpreter gives it
-    - in the IR, JIT and tiered execution modes and in AOT-compiled code, the objects created for an expression that an
-      exception left were destroyed in another order than with the AST interpreter (ex:
-      <tt>f(new T("a"), new T("b"), thr())</tt> destroyed \c b first); they are now released in the AST interpreter's
-      order
-    - in AOT-compiled code, a function called directly from compiled code left an entry on the runtime stack for each
-      local variable of its own that is visible to the runtime at each call, so a loop of such calls in top-level code
-      took time quadratic in the number of iterations, and memory grew with it
-    - in the IR, JIT and tiered execution modes and in AOT-compiled code, the objects created for the sequence of a
-      slice, for the source of a functional operator and for the elements of a list or hash literal were destroyed
-      when the statement ended (ex: <tt>f(map $1.n, mk(), g())</tt> destroyed them after \c g() ran); they are now
-      destroyed when they have been used, as with the AST interpreter
-    - in the IR execution mode, the last element of a \c map or \c select over an iterator was destroyed when the
-      statement ended, and in every compiled mode an exception that left a fused pipeline of functional operators for
-      a \c catch block released the pipeline's source after the block; both are now released as with the AST
-      interpreter
-    - in the IR execution mode, an exception raised by a destructor while an exception left an expression (ex: when
-      the arguments of a call were released) was lost, and a debug build aborted; it is now added to the exception
-      raised, as with the AST interpreter
-    - in the IR, JIT and tiered execution modes and in AOT-compiled code, the objects created for the arguments of a
-      call are now destroyed last argument first when the call returns, as with the AST interpreter, also in calls of
-      closures, static methods and constructors and from top-level code, and for an argument given by an expression
-      such as <tt>c ? new T() : new T()</tt>
-    - in AOT-compiled code, an object that a local variable held when it was assigned another value in a loop was
-      destroyed only at the next assignment or when the function returned instead of at the assignment
-    - in the IR, JIT and tiered execution modes and in AOT-compiled code, assigning an element of a local hash or
-      list whose key or index expression assigns the variable (ex: <tt>h{(h = x).firstKey()} = v</tt>) stored into
-      the container the variable held before, and could crash the program in the IR execution mode; it now stores into
-      the container assigned, as with the AST interpreter
-    - the IR, JIT and tiered execution modes and AOT-compiled code mark an object held by a local of no type
-      (\c auto) as reachable from the stack, as they mark one held by a local of an object type
-    - in the IR execution mode and wherever the JIT and tiered execution modes run a function with the IR
-      interpreter, the first call of a large function in a thread with a pending cancellation (ex: in code that
-      caught a \c THREAD-CANCELLED exception) raised the exception before the function ran; it is now raised at the
-      program's next cancellation check point, as with the AST interpreter
-    - in the JIT and tiered execution modes, a local variable of no reference type (\c auto, \c any or no type)
-      assigned a reference (ex: <tt>auto r = \\x;</tt>) kept reading as the value of the referenced lvalue when it
-      was assigned after the lvalue changed (ex: <tt>int x = 2; auto r = \\x; x = 10;</tt> then \c r read as \c 2);
-      it now reads as the referenced lvalue, as with the AST interpreter
-    - in AOT-compiled code, a class with a public member declaration but no public members, and its subclasses,
-      accepted undeclared members; they are now refused with \c INVALID-MEMBER, as in the other execution modes;
-      modules compiled before this release keep the old behavior until they are recompiled (see
-      @ref public_members)
-    - in the IR execution mode, and where the JIT and tiered execution modes ran a function with the IR interpreter,
-      <tt>i += v</tt> on an \c int or \c softint local \c i changed the value of a local \c v to an integer (ex: a
-      \c string local holding \c "3" then held \c 3, and an \c int local with no value held \c 0), and so did a
-      loop condition <tt>i < n</tt> on \c int locals with no value
-    - in the IR, JIT and tiered execution modes and in AOT-compiled code, \c += on an \c auto lvalue with no value
-      or holding \c NULL lost the complex type of a hash or list operand (ex: <tt>auto v; v += <StatInfo>{};</tt>
-      gave a plain \c hash), and so did Mapper::mapData() with a hashdecl input value; the lvalue now holds the
-      operand with its type, as with the AST interpreter (\c hash<StatInfo> in the example)
-    - in the IR, JIT and tiered execution modes and in AOT-compiled code, the result of \c += and \c -= on a variable
-      could be a value that the variable's type does not store (ex: <tt>any v; (v += <StatInfo>{}).fullType()</tt>
-      gave \c "hash<StatInfo>" while \c v holds a plain \c hash); the result is now the value the variable holds, as
-      with the AST interpreter
-    - in the IR, JIT and tiered execution modes, a closure of an @ref Qore::Expression "Expression" or a
-      @ref Qore::Program "Program" created after another one had been deleted could run the freed closure's code,
-      giving wrong results, exceptions or a crash; a closure now runs its own code (see @ref closure)
-    - in the IR execution mode, and where the JIT and tiered modes use the IR interpreter, a \c thread_local variable
-      read after an assignment or an in-place change in the same function could give a value it does not hold, such
-      as the unconverted value assigned or its value before the change; the variable's value is now given, as with
-      the AST interpreter (see @ref thread_local_variables)
-    - in the IR, JIT and tiered execution modes and in AOT-compiled code, \c ++ and \c -- on a value of a hash typed
-      with float or number values (ex: <tt>hash<string, float> h = {"v": 2.5}; ++h.v</tt>) gave an integer and
-      stored a truncated value; they now give the same results as the AST interpreter (\c 3.5 in the example)
-    - an AOT-compiled module loaded with a module older than the one it was compiled against, which lacks an enum or
-      an enum member that the module uses, failed with only "unsupported AOT slot metadata"; the error now names the
-      missing symbol and the modules loaded
-    - a cast in an AOT-compiled module to a class that is not declared where the module is loaded, as when it is
-      loaded with a module older than the one it was compiled against, let the value through unchecked; it now raises
-      an \c IR-CAST-ERROR naming the type
     - fixed a deadlock when a user module failed to load while another thread used a binary module, such as the jni
       module, whose program cleanup code calls the module manager: the failed module is now destroyed without the
       module manager's lock, which every thread loading a module afterwards also waited for
@@ -4842,26 +4698,10 @@
       \c BinaryNode and \c QoreString that take a source (such as \c writeTo(), \c concat(), \c insert(),
       \c sprintf() and \c set()) give the correct result when the source is part of the value being modified, also
       when the value is a view of another string (issue #6312)
-    - an AOT module refused by the restrictions of the @ref Qore::Program "Program" loading it now raises
-      \c AOT-MODULE-RESTRICTED instead of the generic \c MODULE-LOAD-ERROR (see @ref module_parse_option_masks)
-    - when an AOT module could not be loaded (for example, refused by the restrictions of the
-      @ref Qore::Program "Program" loading it) and its source module failed as well, only the source error was
-      reported; the AOT module's error now follows it in the exception chain (see @ref aot_module_source_fallback)
     - \c BINARY-MODULE-SOURCE-FALLBACK and the @ref user_module_children "child module" warnings of a module loaded
       by \c %%requires or \c %%try-module are now parse warnings at the directive, returned by Program::parse(),
       instead of being written to stderr; a broken child is still always reported (see
       @ref aot_module_source_fallback)
-    - when an AOT module of a build tree was out of date with its sources and its source module failed to load, only
-      the source error was reported; an \c AOT-MODULE-STALE error now follows it in the exception chain
-    - an AOT module in a build tree that is a regular file with the dependency file written by \c qcc next to it is
-      now checked against its sources like a linked module, so an out-of-date module is no longer used; installed
-      modules are not checked (see @ref aot_module_build_tree_staleness)
-    - an AOT module of a build tree was not found out of date, nor compiled again by an incremental build, when a file
-      that it includes with \c %%include, or a module that one of its dependencies requires or re-exports, changed:
-      \c qcc now lists them in the module's dependency file (see @ref aot_module_build_tree_staleness)
-    - an AOT module of a build tree was loaded when a module it requires (directly or not, or re-exported) was loaded
-      from another file than the one it was compiled against, such as a module that appeared in a directory of the
-      module path that is searched first; it is now out of date (see @ref aot_module_build_tree_staleness)
     - a @ref thread_local "thread_local" variable declared in a user module was refused when the module inherited
       @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL": thread-local storage is not thread control (see
       @ref module_parse_option_masks)
@@ -5357,9 +5197,6 @@
       (which a child program does not get when its parent does not have it) lost the classes, constants and other
       symbols that it had inherited from its parent, so a new parse could not find them; only what the failed parse
       added is removed now
-    - after a failed parse, a @ref Qore::Program "Program" with @ref Qore::PO_ALLOW_REPARSE "PO_ALLOW_REPARSE" kept
-      the classes, constants, hashdecls, enums and namespaces that the failed parse had declared, so a new parse could
-      not declare them again
     - a function first referenced in a method was parse-initialized in the method's class, namespace and local
       variables, so its body and default argument values could call the class's private methods or read the
       method's locals, also when called from elsewhere; see @ref private_methods
@@ -5507,11 +5344,6 @@
       derives from the data of its caller, such as the request body defaults of a REST client, is kept in the
       @ref Qore::SandboxManager::setProgramCacheValue() "per-Program cache" of the caller (see
       @ref sandbox_shared_objects; <a href="https://github.com/qoretechnologies/qore/issues/6843">issue 6843</a>)
-    - sandboxed code cannot copy a @ref sandbox_shared_objects "shared object" unless a class of the copy declares a
-      \c copy() method, which resets what the class guards for a shared object
-      (<a href="https://github.com/qoretechnologies/qore/issues/7667">issue 7667</a>)
-    - sandboxed code cannot serialize a @ref sandbox_shared_objects "shared object"
-      (<a href="https://github.com/qoretechnologies/qore/issues/7673">issue 7673</a>)
     - @ref Qore::call_function() "call_function()" and @ref Qore::call_function_args() "call_function_args()" give
       their arguments to the call, which releases the extra arguments with its frame as a direct call does, also when
       an exception leaves the call after a return statement
@@ -5594,6 +5426,9 @@
       @ref Qore::MD2_bin() "MD2_bin()" can use their digest when it is available, and
       @ref Qore::Option::HAVE_MDC2 "HAVE_MDC2" reports whether OpenSSL was built with MDC2 support
       (<a href="https://github.com/qoretechnologies/qore/issues/8217">issue 8217</a>)
+    - when the OpenSSL legacy provider could not be loaded, the next OpenSSL error that the main thread reported was
+      that of the failed load (see @ref openssl_legacy_provider)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8222">issue 8222</a>)
 
     @section qore_2_2_1 Qore 2.2.1
 

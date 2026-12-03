@@ -711,7 +711,7 @@ public class ChargebeeDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify connection scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("chargebee");
-        assertEq("Chargebee REST Connection", scheme.display_name);
+        assertEq("Chargebee REST connection", scheme.display_name);
         assertTrue(scheme.options.hasKey("api_key"));
         assertTrue(scheme.options.hasKey("site"));
         assertTrue(scheme.options."api_key".sensitive);

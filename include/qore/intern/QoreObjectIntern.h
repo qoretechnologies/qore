@@ -1283,6 +1283,21 @@ public:
             const qore_class_private* member_class_ctx,
             ExceptionSink* xsink) const;
 
+    //! Reads the member as getReferencedMemberNoMethodResolvedPrehashed() does for a comparison with the value of
+    //! the bits \a bits (qore#8233)
+    /** The value is compared under the read lock without a reference, so that the comparison needs no reference of
+        its own when the value is identical to the other one: the same bits, not a float (whose NaN compares unequal
+        to itself) and not a value that a read evaluates (a weak reference or a reference); any other value is given
+        to the caller with a reference in \a value, as getReferencedMemberNoMethodResolvedPrehashed() gives it, also
+        the value of an accessor member
+
+        @return 1 if the member holds the value of \a bits (\a value is not set), 0 if \a value holds the member's
+        value with a reference, -1 if an exception was raised (the deleted object)
+    */
+    DLLLOCAL int compareMemberBitsResolvedPrehashed(const char* mem, size_t hash,
+            const qore_class_private* member_class_ctx, uint64_t bits, QoreValue& value,
+            ExceptionSink* xsink) const;
+
     DLLLOCAL int getLValueResolved(const char* key,
             const QoreMemberInfo& info,
             const qore_class_private* class_ctx, LValueHelper& lvh,
@@ -1715,6 +1730,27 @@ public:
 
     //! the part of checkFastCallEntry() for an object that is not OS_OK
     DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD static int checkFastCallEntrySlow(int st);
+
+    //! Returns true if a call of a method of the object from \a caller_pgm that enters another Program must take the
+    //! generic call path
+    /** Such a call of a capability (\c capability_origin) from code that can be restricted marks the context that it
+        enters as a grant (ProgramThreadCountContextHelper::set()), whose frame snapshots the runtime parse options
+        override of the call (the restrictions of a sandboxed caller): the generic call path (CodeEvaluationHelper)
+        sets the override before the frame, but the fast method paths of the JIT runtime and the IR interpreter set it
+        after they have entered the Program, so the override's new generation would count the caller's restrictions
+        inside the frame, and the method would lend nothing (fails closed).  These paths therefore leave such calls to
+        the generic path (qore#7052, qore#5719).  In a process where no Program ever had a restriction, nothing is
+        lent (qore_program_restrictions_seen), calls within a Program never read the flag, and the calls that need no
+        frame (the host's own calls, calls from module code: qore_lent_method_fast_call_needs_frame(), out of line)
+        keep the fast paths.  The test of the calling code is made before the Program is entered, as set() makes it
+        after the entry; if the entry made a frame needed that this test did not find, the call would only fail
+        closed.
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE static bool fastMethodCallMayEnterCapability(const QoreObject* obj,
+            const QoreProgram* caller_pgm) {
+        return qore_program_restrictions_seen.load(std::memory_order_relaxed) && obj->priv->capability_origin
+            && qore_lent_method_fast_call_needs_frame(caller_pgm);
+    }
 
     //! takes a reference to the object for a call that runs without one if the object has been deleted
     /** For a call of a closure created in a method: the closure keeps its object through a weak reference, and a

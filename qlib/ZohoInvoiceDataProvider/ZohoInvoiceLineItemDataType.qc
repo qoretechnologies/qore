@@ -31,7 +31,7 @@ public class ZohoInvoiceLineItemDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "line_item_id": {
-                "display_name": "Line Item ID",
+                "display_name": "Line item ID",
                 "short_desc": "Unique identifier for the line item",
                 "desc": "The unique identifier for this line item",
                 "type": SoftStringOrNothingType,
@@ -74,7 +74,7 @@ public class ZohoInvoiceLineItemDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "item_total": {
-                "display_name": "Item Total",
+                "display_name": "Item total",
                 "short_desc": "Total for this line item",
                 "desc": "The total amount for this line item (quantity * rate)",
                 "type": SoftFloatOrNothingType,
@@ -86,7 +86,7 @@ public class ZohoInvoiceLineItemDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "discount_amount": {
-                "display_name": "Discount Amount",
+                "display_name": "Discount amount",
                 "short_desc": "Discount amount",
                 "desc": "The discount amount for this line item",
                 "type": SoftFloatOrNothingType,
@@ -98,13 +98,13 @@ public class ZohoInvoiceLineItemDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "tax_name": {
-                "display_name": "Tax Name",
+                "display_name": "Tax name",
                 "short_desc": "Name of the tax",
                 "desc": "The name of the tax applied",
                 "type": SoftStringOrNothingType,
             },
             "tax_percentage": {
-                "display_name": "Tax Percentage",
+                "display_name": "Tax percentage",
                 "short_desc": "Tax rate percentage",
                 "desc": "The tax percentage applied",
                 "type": SoftFloatOrNothingType,
