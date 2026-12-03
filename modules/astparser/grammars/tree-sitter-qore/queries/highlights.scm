@@ -118,7 +118,7 @@
 
 ["class" "namespace" "hashdecl" "typedef" "enum" "module" "inherits"] @keyword.type
 
-["abstract" "final" "static" "synchronized" "deprecated" "transient" "public" "private" "private:internal"
+["abstract" "final" "@override" "static" "synchronized" "deprecated" "transient" "public" "private" "private:internal"
  "private:hierarchy" "const" "our" "my" "thread_local" "reexport"] @keyword.modifier
 
 ["new" "cast" "background" "delete" "remove" "exists" "elements" "keys" "shift" "pop" "chomp" "trim" "push"
