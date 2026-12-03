@@ -134,6 +134,16 @@ class ComparedMemberReadsTest inherits QUnit::Test {
         assertLine(out, "derived own trust: null");
         assertLine(out, "wide kept: True");
         assertLine(out, "wide twice: [True, False, True]");
+        # a member that holds a reference is compared with the value of the reference, which a change of the local,
+        # of the member, of the hash member or of the other member of self that the reference refers to changes
+        assertLine(out, "ref local: [True, True, False, False, True, True, True, False, True, 3, True, True, True, "
+            "False, 4, True, False, False]");
+        assertLine(out, "ref member: [True, True, True, True, False, True, True, 3, True, False]");
+        assertLine(out, "ref key: [True, True, True, False, True, True, False, True, True, False]");
+        # the reference to a local that holds an object: the object, and nothing once it is deleted
+        assertLine(out, "ref object: [True, True, False, False, True, True, True, True, False]");
+        # a reference to a local of a frame that has ended
+        assertLine(out, "ref kept: [True, False, False, True]");
         # negative: the exceptions
         assertLine(out, "raises between: CM-ERROR: between");
         assertLine(out, "deleted member: False");
@@ -250,6 +260,15 @@ class ComparedMemberReadsTest inherits QUnit::Test {
                 control.name + " changedBetween");
             assertEq(on ? 1 : 0, countInMethod(dump, "changedBetween", "qore_rt_self_member_cached_hard_eq"),
                 control.name + " changedBetween fused");
+            # the comparisons of members that hold references are fused: the reference is evaluated after the read
+            foreach string method in (("refLocal", "refMember", "refKey", "refObject", "keptEq", "keptNe")) {
+                int fused = countInMethod(dump, method, "qore_rt_self_member_cached_hard_eq");
+                if (on) {
+                    assertGt(0, fused, control.name + " " + method);
+                } else {
+                    assertEq(0, fused, control.name + " " + method);
+                }
+            }
             # negative: a member that admits any value (a weak reference to a hash or a list) keeps its reference
             assertEq(0, countInMethod(dump, "anyMember", "qore_rt_hashdecl_member_peek_slot"),
                 control.name + " anyMember");
