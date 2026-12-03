@@ -25,7 +25,7 @@
 class AOTDebugRunningFrameStepTest inherits QUnit::Test {
     public {
         #! the output of the AST interpreter, the benchmark: 10 step events while worker() and the top-level code run
-        #! from the attach to the end of worker(), then 16, sorted
+        #! from the attach to the end of worker(), then 15, sorted
         const Expected = "rv=3 running=10 after=15\n"
             "step probe.q:29\n"
             "step probe.q:31\n"
