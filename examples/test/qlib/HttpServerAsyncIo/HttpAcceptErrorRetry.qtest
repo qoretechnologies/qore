@@ -133,7 +133,12 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
         server_draining = True;
     }
 
-    private submitAcceptOp(Socket listener, HttpAsyncTarget target, bool ssl,
+    #! records the submission instead of making it
+    /** The parameters are those of the base class's method, so that all of its calls reach this one: a method of the
+        same name with another parameter list is another overload, which the base class's calls with no listener or
+        target would not reach
+    */
+    private submitAcceptOp(*Socket listener, *HttpAsyncTarget target, bool ssl,
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
             string http_version, string owner, int registration = 0) {
         if (fail_submit) {
