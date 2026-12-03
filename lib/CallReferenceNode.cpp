@@ -1805,15 +1805,12 @@ int RunTimeObjectMethodReferenceNode::checkObject(ExceptionSink* xsink) const {
     // the status is read inline, without the exported call of QoreObject::isValid() (#5692)
     if (obj && qore_object_private::get(*obj)->status == OS_DELETED) {
         // the method that the call finds by name, as the call names it (qore_object_private::startCall()): looked up
-        // in the class context of the reference, as the call looks it up (evalMethod()), not in that of the caller;
-        // the object's class if there is none
-        const qore_class_private* class_ctx = qc;
-        if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*obj->getClass(), class_ctx)) {
-            class_ctx = nullptr;
-        }
+        // in the class context that the call looks it up in (evalMethod() with getLookupContext()), not in that of the
+        // caller, also for a reference to a method that the object's class does not have, which is looked up in the
+        // class context of the code that made it (qore#8371); the object's class if there is none
         ExceptionSink lookup_xsink;
         const QoreMethod* m = qore_class_private::get(*obj->getClass())->getMethodForEval(method.c_str(),
-            obj->getProgram(), class_ctx, &lookup_xsink);
+            obj->getProgram(), getLookupContext(), &lookup_xsink);
         // an error of the lookup is the call's own, which is not made
         lookup_xsink.clear();
         qore_object_private::get(*obj)->raiseDeletedCall(m ? qore_class_private::get(*m->getClass()) : nullptr,
@@ -1859,26 +1856,6 @@ int RunTimeObjectMethodReferenceNode::checkCallBeforeArgs(ExceptionSink* xsink) 
     return rc;
 }
 
-// documented in CallReferenceNode.h
-int RunTimeObjectMethodReferenceNode::checkCallAfterArgs(ExceptionSink* xsink) const {
-    if (!obj || qore_object_private::get(*obj)->status != OS_DELETED) {
-        return 0;
-    }
-    // the method that the call looked up before its arguments deleted the object (dispatchValue()): the call raises
-    // the error when it enters the method's code, naming the method's class (CodeEvaluationHelper)
-    ExceptionSink lookup_xsink;
-    const QoreMethod* m = qore_class_private::get(*obj->getClass())->getMethodForEval(method.c_str(),
-        obj->getProgram(), getLookupContext(), &lookup_xsink);
-    // an error of the lookup was raised before the arguments (checkCallBeforeArgs())
-    lookup_xsink.clear();
-    if (!m || m->isStatic()) {
-        return 0;
-    }
-    qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been deleted",
-        m->getClass()->getName(), m->getName());
-    return -1;
-}
-
 int qore_call_reference_check_target(const ResolvedCallReferenceNode* rcr, ExceptionSink* xsink, bool lookup) {
     // made for every call through a call reference: the classes are final, so they are tested by their exact type,
     // without the string comparisons of a dynamic_cast
@@ -1887,13 +1864,6 @@ int qore_call_reference_check_target(const ResolvedCallReferenceNode* rcr, Excep
     }
     if (const RunTimeObjectMethodReferenceNode* r = qore_exact_node_cast<RunTimeObjectMethodReferenceNode>(rcr)) {
         return lookup ? r->checkCallBeforeArgs(xsink) : r->checkObject(xsink);
-    }
-    return 0;
-}
-
-int qore_call_reference_check_target_after_args(const ResolvedCallReferenceNode* rcr, ExceptionSink* xsink) {
-    if (const RunTimeObjectMethodReferenceNode* r = qore_exact_node_cast<RunTimeObjectMethodReferenceNode>(rcr)) {
-        return r->checkCallAfterArgs(xsink);
     }
     return 0;
 }

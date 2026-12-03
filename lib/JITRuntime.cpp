@@ -2739,17 +2739,6 @@ int qore_check_call_target_after_args(const QoreValue& call, const QoreValue& ta
     if (!node) {
         return 0;
     }
-    if (node->getType() == NT_FUNCREFCALL) {
-        // a call with positional arguments of a reference to a method of an object: the arguments deleted the object
-        // after the method was looked up (qore#8371)
-        const AbstractQoreNode* target_node = target.hasNode() ? target.getInternalNode() : nullptr;
-        if (target_node && target_node->getType() == NT_FUNCREF
-                && !static_cast<const CallReferenceCallNode*>(node)->getRuntimeArgNames()) {
-            return qore_call_reference_check_target_after_args(
-                static_cast<const ResolvedCallReferenceNode*>(target_node), xsink);
-        }
-        return 0;
-    }
     if (node->getType() == NT_SELF_CALL) {
         const SelfFunctionCallNode* self_call = static_cast<const SelfFunctionCallNode*>(node);
         const bool qualified = qore_self_call_is_qualified(self_call);

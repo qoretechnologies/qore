@@ -19,8 +19,8 @@
     from the class context of that code finds, as the AST interpreter calls it, on an object of a subclass that
     inherits the class through a private:internal parent too: qcc code made the reference as one to a method that the
     object's class has, which is looked up without a class context.  A call with positional arguments looks the
-    method up before it evaluates the arguments, so an inaccessible method raises its error before them, and arguments
-    that delete the object raise the error of a call of the method that was found.  The values and the exceptions are
+    method up before it evaluates the arguments, so an inaccessible method raises its error before them, and a call
+    of a reference whose object has been deleted names the method that the call looks up.  The values and the exceptions are
     those of the AST interpreter in every execution mode and in qcc executables.
 */
 class SelfMethodRefPrivateInternalParentTest inherits QUnit::Test {
@@ -86,11 +86,12 @@ class SelfMethodRefPrivateInternalParentTest inherits QUnit::Test {
             assertLine(out, sprintf("%s pin args: OBJECT-ALREADY-DELETED: cannot call MrBase::pin() on an object "
                 "that has already been deleted", kind));
         }
-        # negative: the object deleted before the call
-        assertLine(out, "internal pin deleted: OBJECT-ALREADY-DELETED: cannot call MrBase::pin() on an object that "
-            "has already been deleted");
-        assertLine(out, "internal child pin deleted: OBJECT-ALREADY-DELETED: cannot call MrInternalChild::pin() on an "
-            "object that has already been deleted");
+        # negative: the object deleted before the call: the error names the method that the call looks up, also on
+        # an object of a class that the code of the method's class reaches only through a private:internal parent
+        foreach string kind in (("internal", "internal child")) {
+            assertLine(out, sprintf("%s pin deleted: OBJECT-ALREADY-DELETED: cannot call MrBase::pin() on an object "
+                "that has already been deleted", kind));
+        }
         # negative: a private method of the name of a class that the code of the base class cannot access is found
         # by name, and its error is raised before the arguments, which would delete the object
         foreach string name in (("pin", "pin args", "repeated")) {

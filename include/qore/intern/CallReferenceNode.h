@@ -770,13 +770,6 @@ public:
     */
     DLLLOCAL int checkCallBeforeArgs(ExceptionSink* xsink) const;
 
-    //! Raises the exception of a call whose arguments deleted the object, as the call raises it when it runs the
-    //! method that it looked up before the arguments, naming the class of that method (qore#8371)
-    /** @return -1 if the exception was raised, 0 if not (the object has not been deleted, or the lookup finds no
-        method, whose error the call raises itself)
-    */
-    DLLLOCAL int checkCallAfterArgs(ExceptionSink* xsink) const;
-
     //! creates the reference
     /** @param n_missing true if the class of the object has no method of the name, so that a call runs a member
         holding code or a pseudo-method of objects (issue #995): such a call runs in the class context of the code
@@ -1084,12 +1077,6 @@ DLLLOCAL void qore_raise_not_call_reference(ExceptionSink* xsink, const QoreProg
 DLLLOCAL int qore_call_reference_check_target(const ResolvedCallReferenceNode* rcr, ExceptionSink* xsink,
         bool lookup = false);
 
-//! Raises the exception that a call with positional arguments through @a rcr raises when its arguments deleted the
-//! object of a reference to a method of an object (qore#8371)
-/** @return -1 if the exception was raised, 0 if not
-*/
-DLLLOCAL int qore_call_reference_check_target_after_args(const ResolvedCallReferenceNode* rcr,
-        ExceptionSink* xsink);
 
 //! Gets the parse options of the Program whose code a call reference runs (see qore_call_reference_code_program())
 /** The Program of a user function is the Program that defined it, which can have been deleted while a Program that
