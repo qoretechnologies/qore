@@ -1171,6 +1171,57 @@ private:
     RuntimeConfig* rc = nullptr;
     QoreParseOptions old_rc_po;
 };
+
+//! The nested local variables of top-level code that its compiled code runs with (qore#8324)
+/** They are uninstantiated in reverse order when they are released.  An instantiation that fails (std::bad_alloc)
+    leaves none of the variables instantiated before it on the thread's stack: until all of them are instantiated
+    (instantiated()), they are uninstantiated when the instantiation is left with an exception; afterwards only
+    release() uninstantiates them, as the compiled code that runs with them leaves the stack as it found it only when
+    it returns
+*/
+class ToplevelNestedLocals {
+public:
+    ToplevelNestedLocals(ExceptionSink* xsink) : xsink(xsink) {
+    }
+
+    ~ToplevelNestedLocals() {
+        if (!complete) {
+            release();
+        }
+    }
+
+    //! instantiates the variable, which is uninstantiated with the others
+    /** @throw std::bad_alloc if the variable cannot be instantiated
+    */
+    void instantiate(LocalVar* lv, const QoreParseOptions& po) {
+        // recorded first, so that a vector that cannot grow leaves the variable uninstantiated
+        locals.push_back(lv);
+        try {
+            lv->instantiate(po);
+        } catch (...) {
+            locals.pop_back();
+            throw;
+        }
+    }
+
+    //! called when all of the variables are instantiated
+    void instantiated() {
+        complete = true;
+    }
+
+    //! uninstantiates the variables in reverse order
+    void release() {
+        for (size_t i = locals.size(); i; --i) {
+            locals[i - 1]->uninstantiate(xsink);
+        }
+        locals.clear();
+    }
+
+private:
+    std::vector<LocalVar*> locals;
+    ExceptionSink* xsink;
+    bool complete = false;
+};
 }
 
 int TopLevelStatementBlock::execImpl(QoreValue& return_value, ExceptionSink* xsink) {
@@ -1238,13 +1289,13 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                     toplevel_set.insert(toplevel_lvars->lv[i]);
                 }
             }
-            std::vector<LocalVar*> nested_locals;
+            ToplevelNestedLocals nested_locals(xsink);
             for (LocalVar* lv : cached_toplevel_aot_ctx->runtime_body_locals) {
                 if (toplevel_set.count(lv) == 0 && !lv->closureUse()) {
-                    lv->instantiate(runtime_parse_options);
-                    nested_locals.push_back(lv);
+                    nested_locals.instantiate(lv, runtime_parse_options);
                 }
             }
+            nested_locals.instantiated();
 
             uint64_t result_bits = 0;
             {
@@ -1263,9 +1314,7 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
             }
 
             // Uninstantiate nested locals after AOT execution (reverse order)
-            for (auto it = nested_locals.rbegin(); it != nested_locals.rend(); ++it) {
-                (*it)->uninstantiate(xsink);
-            }
+            nested_locals.release();
 
             QoreValue result;
             std::memcpy(&result, &result_bits, sizeof(result));
@@ -1584,13 +1633,13 @@ int TopLevelStatementBlock::execIR(QoreIRFunction* ir_func, bool use_jit, const 
             toplevel_set.insert(toplevel_lvars->lv[i]);
         }
     }
-    std::vector<LocalVar*> nested_locals;
+    ToplevelNestedLocals nested_locals(xsink);
     for (LocalVar* lv : ir_func->all_body_locals) {
         if (toplevel_set.count(lv) == 0 && !lv->closureUse()) {
-            lv->instantiate(runtime_parse_options);
-            nested_locals.push_back(lv);
+            nested_locals.instantiate(lv, runtime_parse_options);
         }
     }
+    nested_locals.instantiated();
 
     std::string error;
     if (use_jit) {
@@ -1611,9 +1660,7 @@ int TopLevelStatementBlock::execIR(QoreIRFunction* ir_func, bool use_jit, const 
     }
 
     // Uninstantiate nested locals after JIT execution (reverse order)
-    for (auto it = nested_locals.rbegin(); it != nested_locals.rend(); ++it) {
-        (*it)->uninstantiate(xsink);
-    }
+    nested_locals.release();
 
     if (ok && !*xsink) {
         return_value = ir_return_value;

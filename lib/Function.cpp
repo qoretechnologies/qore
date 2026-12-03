@@ -9588,12 +9588,15 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
             all_params_direct_safe = false;
         }
     }
-    // If function uses argv (variadic), inline direct path would always pass NOTHING for argv.
-    // Ineligible: must go through qore_rt_call_fast which builds argv from excess args.
-    // Direct params eligible: all params ir_only, all have slot IDs,
-    // none need TLS lvalue semantics, and not variadic.
+    // A function that uses argv (its argv variable, the implicit arguments, a closure that captures them, or a frame
+    // that a debugger can inspect: see getIRContextFlags()) binds its parameters on the runtime stack, where the call
+    // also binds argv from the excess arguments.  Every user function has an argv variable (see
+    // UserSignature::parseInitPushLocalVars()), so the variable's existence is not the test: it made the direct
+    // parameters of no parsed function eligible (qore#8300).
+    // Direct params eligible: all params ir_only, all have slot IDs, none need TLS lvalue semantics, and argv not
+    // used
     func->direct_params_eligible = all_params_ir_only && all_params_have_slots
-        && all_params_direct_safe && !signature.argvid;
+        && all_params_direct_safe && !getIRContextFlags(func).uses_argv;
     qore_ir_compute_param_take_over(*func, signature.lv.data(), signature.numParams());
 
     if (func->has_throw_dismissal) {
@@ -9963,6 +9966,16 @@ static bool jit_split_candidate(const QoreIRFunction& ir) {
     return handler_budget && ir.getHandlerCostEstimate() > handler_budget;
 }
 
+//! Returns true if the code of the Program can be compiled to native code: it runs in JIT or tiered mode (qore#8273)
+/** Code that has no Program (\a pgm is nullptr) is not restricted.
+*/
+static QORE_INTERN_ALWAYS_INLINE bool qore_program_compiles_native_code(const QoreProgram* pgm) {
+    // one comparison on the call path of every fast call (recordFastCallExecution()): JIT and tiered mode are the
+    // modes from QEM_JIT on
+    static_assert(QEM_AST < QEM_JIT && QEM_IR < QEM_JIT && QEM_TIERED > QEM_JIT, "JIT and tiered mode are the last");
+    return !pgm || pgm->getExecMode() >= QEM_JIT;
+}
+
 static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunction& func,
         QoreProgram* root_pgm, QoreProgramCodeHolds& callee_pgms) {
     constexpr size_t MAX_TRANSITIVE_BATCH_CALLEES = 64;
@@ -10105,6 +10118,12 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                 if (!uvb || !uvb->isStaticallyFastCallEligible()) {
                     continue;
                 }
+                // the code of a Program in AST or IR mode (a function or method of a parent Program that a child in
+                // JIT or tiered mode imported) is never compiled to native code, also not in the batch of a caller
+                // (qore#8273); the caller calls it through the runtime
+                if (!qore_program_compiles_native_code(uvb->pgm)) {
+                    continue;
+                }
 
                 // If the callee doesn't have cached IR yet, attempt IR lowering now.
                 // This enables batch compilation even when the callee hasn't been called yet
@@ -10225,10 +10244,13 @@ void UserVariantBase::attemptJITCompilation() const {
         ir = ir->native_throw_body.get();
     }
 
-    // --exec-mode=ir executes code with the IR interpreter only: its functions are never compiled to native code,
-    // whatever their execution count or the hot loops the interpreter detects.  Every native promotion of a
-    // function goes through this function, so this is the only check needed.
-    if (pgm && pgm->getExecMode() == QEM_IR) {
+    // only the code of a Program that runs in JIT or tiered mode is compiled to native code: --exec-mode=ir executes
+    // code with the IR interpreter only, whatever its execution count or the hot loops the interpreter detects, and
+    // the code of a Program in AST mode runs as IR only when the IR interpreter of another Program runs it inline (a
+    // method of a class imported by a child Program in IR mode, qore#8273), which does not make it native code
+    // either.  Every native promotion of a function goes through this function, except the batch compilation of a
+    // caller's callees, which collectBatchCallees() checks the same way.
+    if (!qore_program_compiles_native_code(pgm)) {
         return;
     }
 
@@ -10819,9 +10841,9 @@ void UserVariantBase::recordFastCallExecution() const {
     // reached only as a callee never accrues exec_count there and would never be
     // promoted by the threshold mechanism.  Mirror evalTiered()'s IR-tier
     // promotion tail here so hot tiered-mode functions still reach the JIT tier.
-    // --exec-mode=ir never compiles code to native code (see attemptJITCompilation()), so its calls, which include
-    // every call that the IR interpreter runs inline, are not counted
-    if (pgm && pgm->getExecMode() == QEM_IR) {
+    // the code of a Program in IR or AST mode is never compiled to native code (see attemptJITCompilation()), so its
+    // calls, which include every call that the IR interpreter runs inline, are not counted
+    if (!qore_program_compiles_native_code(pgm)) {
         return;
     }
     QoreIRFunction* ir = cached_ir.load(std::memory_order_acquire);

@@ -3549,18 +3549,12 @@ static void collectLocalsFromIRFunction(const QoreIRFunction& func,
 }
 
 bool QoreIRFunction::isDirectParamsRuntimeSafe() const {
-    if (!direct_params_eligible) {
-        return false;
-    }
-
-    for (const auto& i : param_local_vars) {
-        const LocalVar* lv = i.second;
-        if (lv && lv->closureUse()) {
-            return false;
-        }
-    }
-
-    return true;
+    // the runtime's fast calls (qore_rt_call_fast() and the other calls of user code in JITRuntime.cpp) bind the
+    // parameters on the runtime stack: when the IR body cannot run a call, they run it again on the AST interpreter
+    // (execJITWithDeopt()), which finds the parameters there; with direct parameters, which are only in the IR frame's
+    // slots, it would run without them.  Direct parameters are taken by the IR interpreter's inline calls, which make
+    // such a call again from its arguments (qore#8300)
+    return false;
 }
 
 // documented in QoreIR.h

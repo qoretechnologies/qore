@@ -33,6 +33,12 @@
 
 #define QORE_DATETIME_H
 
+#include <qore/common.h>
+
+class QoreString;
+class ExceptionSink;
+class DateTimeNode;
+
 #include <ctime>
 
 class AbstractQoreZoneInfo;

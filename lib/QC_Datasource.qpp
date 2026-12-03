@@ -343,6 +343,15 @@ const DBI_CAP_LOCAL_ONLY = DBI_CAP_LOCAL_ONLY;
     @since %Qore 3.0
 */
 const DBI_CAP_SENSITIVE_DBNAME = DBI_CAP_SENSITIVE_DBNAME;
+
+//! DBI capability constant: the driver declares the options that choose the connection target
+/** The setters of the options that such a driver declares as choosing the connection target count as code that chose
+    the connection in the open-time sandbox checks of a datasource; for a driver without this capability, the setter
+    of every option counts (see @ref sandbox_datasource_connect_choosers)
+
+    @since %Qore 3.0
+*/
+const DBI_CAP_DESTINATION_OPTIONS = DBI_CAP_DESTINATION_OPTIONS;
 ///@}
 
 /** @defgroup sql_mutation_effects SQL Mutation Declared Effect Constants

@@ -271,23 +271,29 @@ DLLLOCAL void qore_note_sandbox_seen();
 //! Counts a call of qore_program_private::setSandboxedFlag() (debug builds, tests; qore#7374)
 DLLLOCAL void qore_dbg_sandbox_mark_counted();
 
-//! Returns true once qore_dbg_sandbox_seen_clear() has cleared qore_sandbox_seen_flag in the process (debug builds,
-//! tests; qore#7374): the invariant that QORE_ASSERT_SANDBOX_SEEN() checks is then broken on purpose
+//! Returns true once qore_dbg_sandbox_seen_clear() has cleared qore_sandbox_seen_flag in the process with the
+//! exemption (debug builds, tests; qore#7374): the invariant that QORE_ASSERT_SANDBOX_SEEN() checks is then broken on
+//! purpose
 DLLLOCAL bool qore_dbg_sandbox_seen_was_cleared();
 #endif
 
 //! Asserts the invariant of qore_sandbox_seen_flag in debug builds: the flag is set while a sandbox manager exists
+//! and once a Program is marked sandboxed
 /** The trusted-only fast paths (qore#7374) and the fail-closed policy lookups (issue #6942) rest on it: the policy
     lookups refuse only the code of a Program that has a sandbox manager, and every manager sets the flag in its
     constructor before it can be published, so a fast path that answers while the flag is not set never answers for
-    code that a lookup would refuse.  Used where a manager is found or created; nothing in release builds.  A process
-    whose flag a test cleared (qore_dbg_sandbox_seen_clear()) breaks the invariant on purpose and is exempt.  See
-    design/sandbox-trusted-fast-path.md
+    code that a lookup would refuse; the classification of the calling code answers that the code is trusted while
+    the flag is not set, as qore_program_private::setSandboxedFlag() sets it before it marks a Program sandboxed.
+    Used where a manager is created or found and where a Program is marked or found sandboxed; nothing in release
+    builds.  A process whose flag a test cleared (qore_dbg_sandbox_seen_clear() with the exemption) breaks the
+    invariant on purpose and is exempt.  See design/sandbox-trusted-fast-path.md
+
+    @param site a string literal that names the check, which the message of a failed assertion shows
 */
 #ifdef DEBUG
-#define QORE_ASSERT_SANDBOX_SEEN() assert(qore_sandbox_seen() || qore_dbg_sandbox_seen_was_cleared())
+#define QORE_ASSERT_SANDBOX_SEEN(site) assert((qore_sandbox_seen() || qore_dbg_sandbox_seen_was_cleared()) && site)
 #else
-#define QORE_ASSERT_SANDBOX_SEEN()
+#define QORE_ASSERT_SANDBOX_SEEN(site)
 #endif
 
 //! Process-wide epoch incremented whenever a callable method table changes or a class or hashdecl is destroyed
@@ -4150,12 +4156,6 @@ public:
         reexport : 1,
         raw_accepts_parameterized : 1,
         raw_construction_defaults_to_auto : 1,
-        //! set when the parent namespace was destroyed while this class was still referenced
-        /** Distinguishes "the owning Program's namespace tree is gone" from "this class was
-            never assigned a namespace": both leave ns null, but only the former means the
-            class must no longer be executed.
-        */
-        ns_deleted : 1 = false,
         //! set when initializeHierarchy() has succeeded, so that it is not done again for each subclass
         /** The methods' inheritance lists are built there, and each subclass's hierarchy is initialized through its
             base classes (issue #6106)
@@ -4318,6 +4318,16 @@ public:
         was deleted, which would have been taken for it.
     */
     std::atomic<qore_program_id_t> released_spgm_id{0};
+
+    //! set when the parent namespace was destroyed while this class was still referenced
+    /** Distinguishes "the owning Program's namespace tree is gone" from "this class was never assigned a namespace":
+        both leave ns null, but only the former means the class must no longer be executed.  Set by the thread that
+        destroys the namespace tree while other threads call methods of objects of the class (which hold the class, not
+        its Program) and check it without a lock: an atomic of its own, not a bit of the class's flags, whose other bits
+        those threads read meanwhile; and those threads check it instead of the namespace pointer, which is cleared with
+        it (see namespaceDeleted())
+    */
+    std::atomic<bool> ns_deleted{false};
 
     //! true once a call has found that the source Program has module lifetime (see
     //! qore_program_has_module_lifetime()): it stays allocated while any code can run, so a call from another Program
@@ -4912,13 +4922,13 @@ public:
     DLLLOCAL void namespaceDeleted(const qore_ns_private* n) {
         if (ns == n) {
             ns = nullptr;
-            ns_deleted = true;
+            ns_deleted.store(true, std::memory_order_release);
         }
     }
 
     //! Returns true if the namespace that declared this class has been destroyed
     DLLLOCAL bool namespaceIsDeleted() const {
-        return ns_deleted;
+        return ns_deleted.load(std::memory_order_acquire);
     }
 
     //! resolves the copies of the base classes and of the classes in the method lists after all namespaces and classes

@@ -458,6 +458,17 @@
     methods of @ref HttpServer::HttpListenerInterface "HttpListenerInterface", one per listener
     (<a href="https://github.com/qoretechnologies/qore/issues/6921">issue 6921</a>).
 
+    @par Concurrent Steps of a Socket Poll Operation
+    On a native socket or accept operation, @ref Qore::SocketPollOperation::continuePoll() "continuePoll()" raises
+    \c SOCKET-POLL-OPERATION-ERROR if another step is running and \c SOCKET-POLL-OPERATION-ENDED after a failure or
+    an abort request, and the active step finishes a deferred @ref Qore::SocketPollOperationBase::abort() "abort()"
+    (issues #8298 and #8311).
+
+    @par DatasourcePool Connection Limits
+    All constructors use @ref datasourcepool_min_max "defaults that fit the supplied limit" for a missing,
+    @ref null or @ref nothing limit and reject a minimum or maximum greater than 2147483647
+    (<a href="https://github.com/qoretechnologies/qore/issues/8316">issue 8316</a>).
+
     @par The DatasourcePool Warning Callback Gets a Masked Description of the Pool
     The description of the pool passed to a
     @ref Qore::SQL::DatasourcePool::setWarningCallback() "DatasourcePool warning callback" shows the driver name, host
@@ -472,8 +483,14 @@
 
     @par Sandboxed Code Cannot Disturb Other Callers Through Shared Runtime State
     Sandboxed code cannot move the process-wide fast clock, set the clock or waiter of a shared embedder rate limiter,
-    get or place an EDIFACT release in the process-wide registry, or see the locks of standard module classes
-    (see @ref sandbox_module_state; <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
+    get or place an EDIFACT release in the process-wide registry, see the locks of standard module classes, or see or
+    act on the threads and asynchronous I/O work of other tenants (see @ref sandbox_module_state,
+    @ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
+
+    @par Library Code Gives Code Restricted from Thread Information Only Its Own Threads
+    Library code that reports on the threads of the process for a %Program restricted with
+    @ref Qore::PO_NO_THREAD_INFO "PO_NO_THREAD_INFO" gives it only its own thread and the threads that run its code
+    (see @ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
 
     @par Subclasses of Restricted Code Do Not Reach the Private State of Lent Objects
     The code of a class that code restricted from the file system, the network or external information declared, also
@@ -1729,6 +1746,18 @@
     and renaming atomically, so that of concurrent renames to one absent target exactly one succeeds
     (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>).
 
+    @par Unnamed Files
+    @ref Qore::File::openUnnamed() "File::openUnnamed()" creates an unnamed file in a directory (Linux), which
+    @ref Qore::File::linkUnnamed() "File::linkUnnamed()" links to an absent path atomically, so that a complete file can
+    be published where a sandbox policy allows creating but not deleting files (see @ref sandbox_unnamed_files;
+    <a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>).
+
+    @par Filesystem Policy Query and the Mode of an Open File
+    @ref Qore::SandboxManager::isFilesystemAccessAllowed() "SandboxManager::isFilesystemAccessAllowed()" tells code
+    whether the filesystem policy in force for it allows an access to a path, and
+    @ref Qore::File::chmod() "File::chmod()" sets the mode of an open file
+    (<a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>).
+
     @par Calls Confined to a Directory
     @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()" confines the
     file-system access of a call to a directory by real path, pinned against concurrent path changes, in addition to
@@ -2220,6 +2249,11 @@
     whoever configures a datasource decides what its options may do; see @ref sandbox_datasource_options
     (<a href="https://github.com/qoretechnologies/qore/issues/5741">issue 5741</a>).
 
+    @par DBI Drivers Can Identify Options That Choose the Connection Destination
+    Drivers that declare @ref Qore::SQL::DBI_CAP_DESTINATION_OPTIONS "DBI_CAP_DESTINATION_OPTIONS" mark the options
+    that choose a connection target with \c QDBI_OPT_DESTINATION so that %Qore checks their setters when opening the
+    connection (see @ref sandbox_datasource_connect_choosers, <a href="https://github.com/qoretechnologies/qore/issues/8343">issue 8343</a>).
+
     @par Library Code Restricts the Connections That It Chooses for Restricted Callers
     A datasource also records the functional domains of the code that library code acts for when it chooses a
     connection, and the new @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" creates datasources
@@ -2452,6 +2486,11 @@
     whose parameters accept no value keep the overload of the call's arity (\c _QORE_HAS_QCF_NO_PARTIAL_ARGS;
     <a href="https://github.com/qoretechnologies/qore/issues/7990">issue 7990</a>).
 
+    @par Read-Only Copy of the Startup Environment
+    @ref Qore::get_startup_environment() "get_startup_environment()" and the C++ functions
+    \c qore_get_startup_environment() and \c qore_get_startup_environment_value() return the environment as it was
+    when the library was initialized, which later changes do not affect (issue #8215).
+
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
       @ref Qore::ParseOptions, which holds all 128 option bits; the constants of options beyond bit 63 are \c 0
@@ -2483,6 +2522,8 @@
     - @ref asyncsocketiointro "AsyncSocketIo" module (version 3.0)
       - runs its operations in the native @ref Qore::AsyncIoController "AsyncIoController"; \c submit() requires an
         \c owner and \c exec() is removed (see @ref qore_3_0_0_compatibility)
+      - in debug builds, @ref AsyncSocketIo::AsyncSocketIoController::waitForNotifier() "waitForNotifier()" logs
+        a warning when the waiter receives a completion more than two seconds after the operation's timeout
       - see @ref asyncsocketio_3_0 for all changes
 
     - @ref awsrestclientintro "AwsRestClient" module
@@ -3384,10 +3425,20 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
-    - a @ref Qore::SQL::DatasourcePool "DatasourcePool" created with a maximum below 3 and no minimum, or a minimum
-      above 10 and no maximum, has a @ref datasourcepool_min_max "default minimum or maximum" that fits the other one,
-      instead of opening more connections than the pool had room for and corrupting memory
-      (<a href="https://github.com/qoretechnologies/qore/issues/8316">issue 8316</a>)
+    - the @ref string_type "string" form of a negative float NaN is \c "-nan.0" on every platform; on macOS, it was
+      \c "nan.0" (<a href="https://github.com/qoretechnologies/qore/issues/8391">issue 8391</a>)
+
+    - \c qdbg-remote ends a wait for an answer of its debug server at once when the connection ends, and
+      <tt>-w -1</tt> waits for answers without a time limit (see @ref debugging_remote)
+
+    - a @ref Qore::SQL::DatasourcePool "DatasourcePool" allocates memory for its connections as it opens them, not for
+      its @ref datasourcepool_min_max "maximum" when it is created, and @ref Qore::SQL::DatasourcePool::copy() "copy()"
+      raises the error of a copy whose connections cannot be opened without attaching the copy
+      (<a href="https://github.com/qoretechnologies/qore/issues/8328">issue 8328</a>)
+
+    - a @ref Qore::SQL::DatasourcePool::setWarningCallback() "DatasourcePool warning callback" that releases the
+      thread's connection now raises \c DATASOURCEPOOL-ERROR instead of double-freeing or using an unowned connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/8226">issue 8226</a>)
 
     - @ref Qore::parse_base64_string() "parse_base64_string()" accepts a line break directly before the padding, as
       @ref Qore::make_base64_string() "make_base64_string()" writes with a maximum line length, and
@@ -3405,6 +3456,22 @@
       local time in a gap or an overlap as date construction does
       (<a href="https://github.com/qoretechnologies/qore/issues/8184">issue 8184</a>)
 
+    - a failed or abandoned TLS handshake clears the socket's pending TLS state for both
+      @ref Qore::Socket::startPollUpgradeClientToSSL() "client" and @ref Qore::Socket::startPollUpgradeServerToSSL()
+      "server" upgrades (<a href="https://github.com/qoretechnologies/qore/issues/8305">issue 8305</a>)
+
+    - public C++ headers for @ref binary_modules "binary modules", including \c qore/QoreObject.h and
+      \c qore/QoreString.h, can be included directly in a C++20 translation unit
+      (<a href="https://github.com/qoretechnologies/qore/issues/8279">issue 8279</a>)
+
+    - if %Qore cannot allocate the parameters for a @ref background "background thread", it releases the reserved
+      thread ID and raises an @ref exception_memory "allocation exception"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8324">issue 8324</a>)
+
+    - OpenSSL crypto, certificate, key and TLS wrappers now scope and drain the thread's OpenSSL error queue so failed
+      operations no longer pollute subsequent @ref Qore::SSLCertificate "SSLCertificate" and
+      @ref Qore::SSLPrivateKey "SSLPrivateKey" error messages
+      (<a href="https://github.com/qoretechnologies/qore/issues/8271">issue 8271</a>)
     - @ref Qore::Program::findFunctionVariants() "Program::findFunctionVariants()" could return variants of
       \c copy() when asked for \c methodGate() on a class without that gate (issue #8102).
     - @ref Qore::Program::existsFunction() "Program::existsFunction()" and @ref Qore::exists_function() "exists_function()"

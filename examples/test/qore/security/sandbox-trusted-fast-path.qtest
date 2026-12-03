@@ -36,6 +36,11 @@
       uncontrolled APIs refuses them, and a policy that cannot be resolved (dbg_sandbox_drop_policy()) refuses them and
       denies the file system; with the invariant broken on purpose (the flag cleared while the sandboxes exist), the
       policy lookups of the governed code fail closed, as the fast path reports that it found no manager
+    - assertfires.q: the debug assertions of the invariant catch it when it is broken on purpose without the exemption
+      from them: the flag cleared while a sandbox exists, then the uncontrolled-API walk and the lookup of the
+      governing manager each find the manager, the classification of the calling code finds a sandboxed Program with
+      no manager of its own, and the fail-closed rule finds a governed Program; each check aborts its child process
+      with the assertion that names it, and with the exemption (the control) the same code returns
     - paths.q: every way of creating a sandbox manager, and every way of sandboxing a Program, sets the flag, and a
       way of sandboxing a Program does so itself (qore_program_private::setSandboxedFlag(), counted), without a new
       manager
@@ -198,6 +203,15 @@ after: answer kept: False
             "allowing, policy dropped: read: FILESYSTEM-ACCESS-DENIED",
         );
 
+        #! the checks of assertfires.q: check -> the name of the check in the message of its assertion, and the result
+        #! of the code with the exemption (the control)
+        const AssertChecks = {
+            "uncontrolled API lookup": ("uncontrolled API lookup found a manager", "\"ok\""),
+            "manager lookup": ("manager lookup found a manager", "\"ok\""),
+            "sandboxed Program": ("caller classification found a sandboxed Program", "False"),
+            "governed Program": ("governed Program", "\"denied\""),
+        };
+
         #! the answers of governed code in failclosed.q with the invariant broken: every check fails closed
         const FailClosedBroken = (
             "allowing: call: INVALID-FUNCTION-ACCESS",
@@ -228,6 +242,7 @@ after: answer kept: False
             addTestCase("governed held thread " + m, sub () { governedTest(sprintf("--exec-mode=%s", m)); });
             addTestCase("sandboxing paths " + m, sub () { pathsTest(m); });
             addTestCase("seen-flag invariant " + m, sub () { failClosedTest(m); });
+            addTestCase("seen-flag assertions " + m, sub () { assertFiresTest(m); });
         }
         addTestCase("equivalence qcc -O0", sub () { qccTest("equivalence", 0); });
         addTestCase("equivalence qcc -O3", sub () { qccTest("equivalence", 3); });
@@ -285,6 +300,24 @@ after: answer kept: False
         map expected += "broken: " + $1 + "\n", FailClosedBroken;
         assertEq(expected, ExecModeHarness::run_stdout(sprintf("%s %s -b --enable-debug --exec-mode=%s %s %s",
             libEnv(), shellQuote(qore_bin), mode, shellQuote(dir + "/failclosed.q"), mode)));
+    }
+
+    #! with the invariant broken without the exemption, each debug assertion of it aborts the process where the
+    #! invariant is relied on; with the exemption, the same code returns
+    assertFiresTest(string mode) {
+        checkDebug();
+        # no core file for the expected abort
+        string cmd = sprintf("ulimit -c 0; %s %s -b --enable-debug --exec-mode=%s %s %s", libEnv(),
+            shellQuote(qore_bin), mode, shellQuote(dir + "/assertfires.q"), mode);
+        foreach hash<auto> i in (AssertChecks.pairIterator()) {
+            string check = shellQuote(i.key);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", cmd, check));
+            assertEq("armed\n", r.stdout, i.key + ": the code ran to the check and not past it");
+            assertNeq(0, r.rc, i.key + ": the process aborted");
+            assertRegex("Assertion.*&& \"" + i.value[0] + "\"", r.stderr, i.key + ": the assertion of the check");
+            assertEq("armed\nnot caught: " + i.value[1] + "\n", ExecModeHarness::run_stdout(sprintf("%s %s exempt",
+                cmd, check)), i.key + ": with the exemption");
+        }
     }
 
     #! every way of creating a sandbox manager or sandboxing a Program sets the flag

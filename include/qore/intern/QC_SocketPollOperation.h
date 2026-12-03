@@ -137,8 +137,8 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            qore_socket_poll_claim::release(this);
             poll_state.reset();
+            qore_socket_poll_claim::release(this);
             sock->deref(xsink);
             delete this;
         }
@@ -506,6 +506,22 @@ constexpr int SPS_ACCEPTING = 1;
 constexpr int SPS_ACCEPTING_SSL = 2;
 constexpr int SPS_ACCEPTED = 3;
 
+//! the refusals of the begin of a step (beginStep() of a socket poll operation; 0: the step is admitted; qore#8311)
+enum : int {
+    //! the operation has ended, or an abort is pending or runs: it is never continued again
+    QORE_POLL_BEGIN_ENDED = -1,
+    //! another caller runs a step of the operation
+    QORE_POLL_BEGIN_BUSY = -2,
+};
+
+//! the outcome bits of the end of a step (endStep() of a socket poll operation; qore#8311)
+enum : int {
+    //! the operation was marked ended while the step ran
+    QORE_POLL_STEP_ENDED = 1,
+    //! an abort waits for the step: the step's end makes it
+    QORE_POLL_STEP_ABORT = 2,
+};
+
 class SocketAcceptPollSocketOperationBase : public SocketPollOperationBase, public SocketPollOperationMembers {
 public:
     DLLLOCAL SocketAcceptPollSocketOperationBase(QoreObject* self) : SocketPollOperationBase(self) {
@@ -548,8 +564,8 @@ public:
             return;
         }
         AutoLocker al(sock->priv->m);
-        // a step that runs in another thread decides for itself
-        if (step_active || (!error && !goalReached())) {
+        // a step that runs in another thread decides for itself, and a pending abort disposes of the claim
+        if (step_active || abort_pending || (!error && !goalReached())) {
             return;
         }
         releaseAcceptClaimLocked();
@@ -565,41 +581,98 @@ public:
             return 0;
         }
         AutoLocker al(sock->priv->m);
-        if (ended_with_error) {
+        if (ended_with_error || abort_pending) {
             raiseEnded(xsink);
-            return -1;
+            return QORE_POLL_BEGIN_ENDED;
         }
         if (step_active) {
             raiseStepActive(xsink);
-            return -1;
+            return QORE_POLL_BEGIN_BUSY;
         }
         step_active = true;
         return 0;
     }
 
-    //! ends a step under the socket's lock: an accept releases its claim when its step ends it (qore#8298)
-    DLLLOCAL void endStep(bool error) {
+    //! checks under the socket's lock whether the accept operation was marked ended after step admission (qore#8311)
+    DLLLOCAL int checkEnded(ExceptionSink* xsink) {
+        if (!sock) {
+            return 0;
+        }
+        AutoLocker al(sock->priv->m);
+        if (ended_with_error || abort_pending) {
+            raiseEnded(xsink);
+            return -1;
+        }
+        return 0;
+    }
+
+    //! ends a step under the socket's lock: an accept releases its claim when its step ends it or when
+    //! endWithError() marked it ended while the step was active, unless an abort waits for the step, which releases
+    //! it; returns the QORE_POLL_STEP_* outcome bits (qore#8298, qore#8311)
+    DLLLOCAL int endStep(bool error) {
+        if (!sock) {
+            return 0;
+        }
+        AutoLocker al(sock->priv->m);
+        step_active = false;
+        int outcome = 0;
+        if (error) {
+            ended_with_error = true;
+            if (!abort_pending) {
+                releaseAcceptClaimLocked();
+            }
+        } else if (ended_with_error) {
+            if (!abort_pending) {
+                releaseAcceptClaimLocked();
+            }
+            outcome |= QORE_POLL_STEP_ENDED;
+        } else if (!abort_pending && goalReached()) {
+            releaseAcceptClaimLocked();
+        }
+        if (abort_pending) {
+            outcome |= QORE_POLL_STEP_ABORT;
+        }
+        return outcome;
+    }
+
+    //! takes an abort for the shared abort entry: returns a QORE_POLL_ABORT_* outcome (see
+    //! qore_socket_poll_socket_operation_base_ops::requestAbortImpl(); qore#8311)
+    DLLLOCAL int requestAbort() {
+        if (!sock) {
+            return QORE_POLL_ABORT_NOW;
+        }
+        AutoLocker al(sock->priv->m);
+        if (abort_pending) {
+            return QORE_POLL_ABORT_COALESCED;
+        }
+        abort_pending = true;
+        return step_active ? QORE_POLL_ABORT_DEFERRED : QORE_POLL_ABORT_NOW;
+    }
+
+    //! ends an abort that requestAbort() took: the operation has ended (qore#8311)
+    DLLLOCAL void finishAbort() {
         if (!sock) {
             return;
         }
         AutoLocker al(sock->priv->m);
-        step_active = false;
-        if (error) {
-            ended_with_error = true;
-            releaseAcceptClaimLocked();
-        } else if (goalReached()) {
-            releaseAcceptClaimLocked();
-        }
+        // the claim that the abort did not release is released now
+        releaseAcceptClaimLocked();
+        abort_pending = false;
+        ended_with_error = true;
     }
 
-    //! ends the operation with an error without using the socket's descriptor (qore#8298)
+    //! ends the operation with an error without using the socket's descriptor; defers claim release to endStep()
+    //! if a step is currently active (qore#8298, qore#8311)
     DLLLOCAL void endWithError() {
         if (!sock) {
             return;
         }
         AutoLocker al(sock->priv->m);
-        releaseAcceptClaimLocked();
         ended_with_error = true;
+        // an active step's end releases the claim, and a pending abort disposes of it
+        if (!step_active && !abort_pending) {
+            releaseAcceptClaimLocked();
+        }
     }
 
     //! releaseAcceptClaimLocked() with the socket's lock taken here
@@ -616,11 +689,13 @@ public:
     //! true while a step of the operation runs (qore_socket_poll_op_continue()); with the socket's lock held
     //! (qore#8298)
     bool step_active = false;
+    //! true from an abort that qore_socket_poll_op_abort() took until it has ended (qore#8311)
+    bool abort_pending = false;
 
     //! raises SOCKET-POLL-OPERATION-ENDED (qore#8298)
     DLLLOCAL static void raiseEnded(ExceptionSink* xsink) {
-        xsink->raiseException("SOCKET-POLL-OPERATION-ENDED", "the socket poll operation ended with an error and "
-            "cannot be continued; start a new operation");
+        xsink->raiseException("SOCKET-POLL-OPERATION-ENDED", "the socket poll operation has ended (with an error or "
+            "by an abort) and cannot be continued; start a new operation");
     }
 
     //! raises SOCKET-POLL-OPERATION-ERROR for a step made while another thread runs one (qore#8298)
@@ -640,7 +715,7 @@ public:
         // a step that another caller runs now decides for itself when it ends (qore#8298)
         if (sock) {
             AutoLocker al(sock->priv->m);
-            if (!step_active) {
+            if (!step_active && !abort_pending) {
                 releaseAcceptClaimLocked();
             }
         }

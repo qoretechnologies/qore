@@ -180,20 +180,39 @@ class DatasourcePool : public AbstractThreadResource, public QoreCondition, publ
     friend class DatasourcePoolActionHelper;
 protected:
     //! the connections of the pool; the first \c cmax are created, and the destructor deletes them
-    /** owned by the pool, so that it is freed if the constructor fails before the pool is created
+    /** Has room for \c capacity connections: \c min when the pool is created, and grown with the connections that
+        the pool opens up to \c max (see reserveStorage()), so that a pool with a large maximum does not allocate it
+        up front (qore#8328).  Replaced when it grows, so it is read with the pool lock held, or when no other thread
+        can use the pool; the first connection, which never changes, is \c first_ds.
+
+        Owned by the pool, so that it is freed if the constructor fails before the pool is created
     */
     std::unique_ptr<Datasource*[]> pool;
-    //! the TID of the thread holding each connection, or 0 if the connection is free
+    //! the TID of the thread holding each connection, or 0 if the connection is free; room for \c capacity
     /** Kept beside tmap and free_list in an array of integers, so that it is consistent in a child process created
-        with fork() while a thread of the parent was changing them; see forkCheckUnlocked()
+        with fork() while a thread of the parent was changing them; see forkCheckUnlocked() and reserveStorage()
     */
     std::unique_ptr<int[]> tid_list;
-    thread_use_t tmap;        // map from tids to pool index
-    free_list_t free_list;
+    //! the first connection of the pool, opened by init(); nullptr if it could not be opened
+    /** Never changes once the pool is created, so it is read without the pool lock, unlike \c pool, which is
+        replaced when it grows
+    */
+    Datasource* first_ds = nullptr;
+    //! the pool index of the connection that each thread holds, by TID; protected by the pool lock
+    /** A child process created with fork() gives up the inherited map without any operation on it; mutable, as an
+        inherited map is given up when it is first read; see QoreDbiForkContainer
+    */
+    mutable QoreDbiForkContainer<thread_use_t> tmap;
+    //! the indexes of the free connections; protected by the pool lock
+    /** A child process created with fork() gives up the inherited list without any operation on it; see
+        QoreDbiForkContainer
+    */
+    QoreDbiForkContainer<free_list_t> free_list;
 
     unsigned min,
         max,
         cmax,                      // current max
+        capacity,                  // the connections that pool and tid_list have room for
         wait_count,
         wait_max,
         tl_warning_ms;
@@ -203,6 +222,9 @@ protected:
     QoreCondition dbg_waiter_cond;
     //! microseconds added to the measured time of the next wait for a free connection; see dbgAddNextWait()
     int64 dbg_next_wait_us = 0;
+    //! if true, the next growth of the storage of the connections fails with std::bad_alloc; see
+    //! dbgFailNextStorageGrowth()
+    bool dbg_fail_storage_growth = false;
 #endif
 
     int64 tl_timeout_ms,
@@ -300,6 +322,12 @@ protected:
     DLLLOCAL DatasourcePool(const DatasourcePool& old, const std::shared_ptr<const qore_ds_option_setter>& copier,
             ExceptionSink* xsink);
 
+    //! makes room in \c pool and \c tid_list for \a n connections (\c cmax < \a n <= \c max)
+    /** The pool lock must be held, or no other thread can use the pool.  The arrays are replaced with larger ones; an
+        allocation that fails throws std::bad_alloc and leaves them unchanged
+    */
+    DLLLOCAL void reserveStorage(unsigned n);
+
     DLLLOCAL Datasource* getAllocatedDS();
     //! returns the connection allocated to the current thread, or nullptr if it holds none
     DLLLOCAL Datasource* findAllocatedDS();
@@ -315,6 +343,9 @@ protected:
         release it again (qore#8226)
     */
     DLLLOCAL void freeDSIfHeld(Datasource* ds, ExceptionSink* xsink);
+    //! ends a DatasourcePoolActionHelper action if this thread still holds \a ds, checking ownership and release
+    //! conditions under one lock acquisition (qore#8226)
+    DLLLOCAL void endActionIfHeld(Datasource* ds, char cmd, bool new_ds, ExceptionSink* xsink);
     // share the code for exec() and execRaw()
     DLLLOCAL QoreValue exec_internal(bool doBind, const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink);
     DLLLOCAL int checkWait(int64 warn_total, ExceptionSink* xsink);
@@ -345,7 +376,22 @@ public:
 #endif
         QoreThreadLock::reinitAfterFork();
         wait_count = 0;
+        // a thread of the parent can have been changing them: they are given up when the pool is next used
+        tmap.markInherited();
+        free_list.markInherited();
     }
+
+#ifdef DEBUG
+    //! for tests: the pool index of the connection that each thread holds; see QoreDbiForkContainer
+    DLLLOCAL QoreDbiForkContainer<thread_use_t>& dbgThreadMap() {
+        return tmap;
+    }
+
+    //! for tests: the indexes of the free connections; see QoreDbiForkContainer
+    DLLLOCAL QoreDbiForkContainer<free_list_t>& dbgFreeList() {
+        return free_list;
+    }
+#endif
 
     using AbstractPrivateData::deref;
     DLLLOCAL virtual void deref(ExceptionSink* xsink) {
@@ -390,7 +436,7 @@ public:
     DLLLOCAL void appendMaskedPendingDesc(QoreString& str) const;
     DLLLOCAL const QoreEncoding* getQoreEncoding() const;
     DLLLOCAL const DBIDriver* getDriver() const {
-        return pool[0]->getDriver();
+        return first_ds->getDriver();
     }
     //! sets the name of the connection that the pool was created for, once (qore#7016)
     DLLLOCAL int setConnectionName(const QoreString& name, ExceptionSink* xsink) {
@@ -403,7 +449,7 @@ public:
     }
 
     DLLLOCAL const char* getDriverName() const {
-        return pool[0]->getDriverName();
+        return first_ds->getDriverName();
     }
 
     DLLLOCAL QoreListNode* getCapabilityList() const;
@@ -411,7 +457,7 @@ public:
 
     DLLLOCAL QoreValue getServerVersion(ExceptionSink* xsink);
     DLLLOCAL QoreValue getClientVersion(ExceptionSink* xsink) {
-        return pool[0]->getClientVersion(xsink);
+        return first_ds->getClientVersion(xsink);
     }
 
     DLLLOCAL QoreStringNode* getDriverRealName(ExceptionSink* xsink);
@@ -419,11 +465,11 @@ public:
     DLLLOCAL bool inTransaction();
 
     DLLLOCAL QoreHashNode* getOptionHash() const {
-        return pool[0]->getOptionHash();
+        return first_ds->getOptionHash();
     }
 
     DLLLOCAL QoreValue getOption(const char* opt, ExceptionSink* xsink) {
-        return pool[0]->getOption(opt, xsink);
+        return first_ds->getOption(opt, xsink);
     }
 
     // mutation observer API; the context is owned by the pool config and shared by every connection
@@ -451,6 +497,13 @@ public:
     /** The time is added once, by the next thread that ends a wait, and then reset
     */
     DLLLOCAL void dbgAddNextWait(int64 us);
+
+    //! returns the number of connections that the storage of the pool has room for and the number it created; see
+    //! lib/ql_debug.cpp
+    DLLLOCAL void dbgGetStorage(unsigned& cap, unsigned& connections) const;
+
+    //! makes the next growth of the storage of the connections fail with std::bad_alloc; see lib/ql_debug.cpp
+    DLLLOCAL void dbgFailNextStorageGrowth();
 #endif
 
     // functions supporting DatasourceStatementHelper
@@ -506,7 +559,8 @@ public:
         if (fork_generation != qore_fork_get_generation()) {
             return false;
         }
-        return tmap.find(q_gettid()) != tmap.end();
+        const thread_use_t* tm = tmap.peek();
+        return tm && tm->find(q_gettid()) != tm->end();
     }
 
     DLLLOCAL QoreHashNode* getConfigHash(ExceptionSink* xsink);

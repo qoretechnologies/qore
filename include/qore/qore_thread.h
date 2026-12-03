@@ -38,6 +38,8 @@
     Provides definitions relative to threading in Qore.
  */
 
+#include <qore/common.h>
+
 #include <cstdio>
 #include <pthread.h>
 
@@ -51,6 +53,16 @@ class AbstractThreadResource;
 struct QoreProgramLocation;
 class AbstractStatement;
 class QoreStackLocation;
+class ExceptionSink;
+class ResolvedCallReferenceNode;
+class QoreHashNode;
+class QoreListNode;
+class QoreObject;
+class QoreValue;
+class QoreString;
+class QoreStringNode;
+class QoreClass;
+class QoreSandboxManager;
 
 //! pointer to a qore thread destructor function
 typedef void (*qtdest_t)(void *);

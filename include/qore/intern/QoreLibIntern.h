@@ -1488,6 +1488,21 @@ DLLLOCAL bool node_has_effect(const AbstractQoreNode* n);
 DLLLOCAL QoreString* q_fix_decimal(QoreString* str, size_t offset);
 DLLLOCAL QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset);
 
+//! concatenates the string representation of a float to the given string
+/** The value is written with \c "%.9g", a NaN as \c "nan" or \c "-nan" by its sign bit: the C library of macOS writes
+    a negative NaN without its sign, so the C library's output for a NaN would differ by platform.  As with
+    q_fix_decimal(), \c ".0" is concatenated to a value without a decimal point or an exponent.
+
+    @param str the string to concatenate the value to
+    @param f the value to render
+
+    @return \a str
+*/
+DLLLOCAL QoreString& q_concat_float(QoreString& str, double f);
+
+//! returns a new string with the string representation of a float as written by q_concat_float()
+DLLLOCAL QoreStringNode* q_float_to_string_node(double f);
+
 //! returns true if the given format offset selects one of the YAML output formats (\c "%y" and \c "%Y")
 static inline bool q_yaml_format(int foff) {
     return foff == FMT_YAML_SHORT || foff <= FMT_YAML_LONG;
@@ -1812,8 +1827,11 @@ DLLLOCAL int qore_check_caller_terminal_io(const char* what, ExceptionSink* xsin
     resolved.
 
     @param what the method that changes the object, such as \c "File::open"
+    @param shared_descriptor true if the call is made with a File whose descriptor is, or shares the open file
+    description of, a standard stream rather than with the object of the stream (qore#8338, qore#8347); only changes
+    the message of the exception
 */
-DLLLOCAL int qore_check_system_object_change(const char* what, ExceptionSink* xsink);
+DLLLOCAL int qore_check_system_object_change(const char* what, ExceptionSink* xsink, bool shared_descriptor = false);
 
 //! The most bytes read or written with one read(2) or write(2) call of a File, a file stream, or the standard streams
 /** macOS refuses a read or write of more than \c INT_MAX bytes with \c EINVAL, and Linux reads or writes at most
@@ -3122,16 +3140,19 @@ DLLLOCAL int q_get_mode(const QoreString& path);
 
 class QoreSandboxManager;
 
-//! gets the canonical path of an open file and verifies that the path names that file now
+//! gets an absolute path of an open file and verifies that the path reaches that file now
 /** The path is taken from the descriptor (F_GETPATH on macOS, /proc/self/fd on Linux), not from the name it was
     opened with: a name can reach a file other than the one it appears to name (ex: a descriptor alias such as
-    /dev/fd/N on macOS, which realpath() does not resolve).  The name is resolved with realpath() only where the
-    descriptor cannot be asked (no F_GETPATH and no procfs).
+    /dev/fd/N on macOS, which realpath() does not resolve).  The name is resolved with realpath() where the
+    descriptor cannot be asked (no F_GETPATH and no procfs), and for a linked unnamed file, whose /proc/self/fd
+    target is the name of its creation, marked as deleted.  The path reaches the file (device and inode) when it is
+    followed; its last component can be a symbolic link to it, so callers that apply a policy to the path resolve it
+    again.
 
     @param fd the descriptor of the open file
     @param sbuf the status of the open file (fstat())
     @param opened_path the path the file was opened with, or nullptr
-    @param canon the canonical path of the file
+    @param canon the path of the file
 
     @return 0 for OK, -1 if the file has no path (a pipe, a socket, a removed file), the path cannot be determined
     or it does not name the open file (it was replaced or moved)

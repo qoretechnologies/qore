@@ -36,6 +36,8 @@
 
 class RuntimeConfig;
 
+#include <chrono>
+#include <condition_variable>
 #include <atomic>
 #include <functional>
 #include <vector>
@@ -44,6 +46,7 @@ class RuntimeConfig;
 #include <map>
 #include <optional>
 #include <memory>
+#include <mutex>
 #include <new>
 
 #include "qore/intern/QoreSandboxLimits.h"
@@ -402,6 +405,8 @@ DLLLOCAL QoreValue qore_ir_start_background_helper(const QoreIRBackgroundInstruc
     @param xsink for the exception raised for an invalid capture
 
     @return the value, or NOTHING if an exception was raised
+
+    @throw std::bad_alloc if the object of a closure cannot be recorded; the value is released then (qore#8324)
 */
 DLLLOCAL QoreValue background_check_value_capture(QoreValue v, ExceptionSink* xsink);
 
@@ -535,6 +540,12 @@ private:
 */
 DLLLOCAL const QoreStackLocation* update_get_runtime_stack_location(QoreStackLocation* stack_loc,
         const AbstractStatement*& current_stmt, QoreProgram*& current_pgm, QoreProgram* frame_pgm = nullptr);
+//! As update_get_runtime_stack_location(), for the location of an external module
+/** Such a location is pushed by QoreExternalRuntimeStackLocationHelper before the module's class is constructed (see
+    design/call-stack-publication.md), so no virtual method of it may be called when it is pushed.
+*/
+DLLLOCAL const QoreStackLocation* update_get_runtime_external_stack_location(QoreStackLocation* stack_loc,
+        const AbstractStatement*& current_stmt, QoreProgram*& current_pgm);
 //! As update_get_runtime_stack_location(), and also sets the runtime location to the builtin location
 DLLLOCAL const QoreStackLocation* update_get_runtime_stack_builtin_location(QoreStackLocation* stack_loc,
         const AbstractStatement*& current_stmt, QoreProgram*& current_pgm, const QoreProgramLocation*& old_runtime_loc,
@@ -2275,6 +2286,45 @@ DLLLOCAL void qore_dbg_release_thread_start();
 
 //! Returns true, and disarms the site, if the next step at \a site is armed to fail
 DLLLOCAL bool qore_dbg_program_entry_fails(int site);
+
+//! The steps of the start of a background thread at which dbg_fail_background_start() makes an allocation fail
+//! (qore#8324)
+enum qore_dbg_background_start_site_e : int {
+    //! the creation of the thread's parameters (BGThreadParams) in the starting thread
+    QDBSS_THREAD_PARAMS = 0,
+    //! the instantiation of a parameter of the background helper in the new thread (BGThreadHelper::run())
+    QDBSS_HELPER_PARAM = 1,
+};
+
+//! Makes a step of the next start of a background thread fail with std::bad_alloc (qore#8324)
+/** The step is armed for the whole process: the next start of a background thread in any Program and thread takes
+    it, so a test that arms it starts no other background thread meanwhile
+
+    @param site the step (qore_dbg_background_start_site_e); -1 disarms all steps
+    @param n for QDBSS_HELPER_PARAM, the parameter whose instantiation fails (1 for the first)
+*/
+DLLLOCAL void qore_dbg_fail_background_start(int site, int64 n);
+
+//! Returns true, and disarms the step, if the creation of the parameters of the next background thread is armed to
+//! fail
+DLLLOCAL bool qore_dbg_background_thread_params_fail();
+
+//! Takes the parameter armed with qore_dbg_fail_background_start(QDBSS_HELPER_PARAM) and makes its instantiation in
+//! the current thread fail; the instantiations of the thread's local variables are counted until
+//! qore_dbg_disarm_local_var_instantiation_failure()
+DLLLOCAL void qore_dbg_arm_background_param_failure();
+
+//! Disarms the failure that qore_dbg_arm_background_param_failure() armed in the current thread, if it did not fail
+DLLLOCAL void qore_dbg_disarm_local_var_instantiation_failure();
+
+//! Returns the steps of the starts of background threads that the debug hook failed since the last call, and resets
+//! the counts (qore#8324)
+/** @param thread_params the creations of the parameters of a thread that failed
+    @param local_param the instantiations of a parameter on the local variable stack that failed
+    @param closure_param the instantiations of a parameter as a closure variable that failed
+*/
+DLLLOCAL void qore_dbg_take_background_start_failures(int64& thread_params, int64& local_param,
+        int64& closure_param);
 #endif
 
 //! Pops a sandbox policy barrier pushed with @ref qore_push_sandbox_policy_barrier()
@@ -2761,6 +2811,12 @@ struct QoreRuntimePoState {
         (QoreThreadRuntimeParseOptions::refPrograms())
     */
     const QoreProgram* code_pgm;
+
+    //! returns true if no runtime parse options override or foreign-code state is active
+    DLLLOCAL bool isCleared() const {
+        return !override_mask && !override_value && !caller_restrictions && !caller_restrictions_gen
+            && !module_pgm && !app_pgm_id && !sandboxed && !override_replace && !override_pgm && !code_pgm;
+    }
 };
 
 class RuntimeParseOptionsOverrideHelper {
@@ -2796,6 +2852,12 @@ public:
 
     //! clears the override of the caller for a call, as set() with an empty override does; may be called once
     DLLLOCAL void setCleared();
+
+    //! clears the override of the caller on \a td, the current thread; may be called once
+    DLLLOCAL void setCleared(ThreadData* td);
+
+    //! clears the override of the caller on \a td only if the thread's override state is not already cleared
+    DLLLOCAL void setClearedIfNeeded(ThreadData* td);
 
     //! returns true if the override has been set
     DLLLOCAL bool isSet() const {
@@ -3834,7 +3896,10 @@ DLLLOCAL void qore_dbg_sandbox_fast_path_resume();
 //! Clears qore_sandbox_seen_flag, which nothing else ever clears, so that a test can check that a way of sandboxing a
 //! Program sets it again (tests only); also forces the full checks (qore_dbg_sandbox_force_full_checks()), so that
 //! the sandboxes that exist still govern their code (fails closed)
-DLLLOCAL void qore_dbg_sandbox_seen_clear();
+/** @param exempt if true, the process is exempt from QORE_ASSERT_SANDBOX_SEEN() from now on (for the rest of the
+    process); if false, it is not made exempt, so that a test can check that the assertions catch the broken invariant
+*/
+DLLLOCAL void qore_dbg_sandbox_seen_clear(bool exempt = true);
 //! Counts a creation of a QoreSandboxManager
 DLLLOCAL void qore_dbg_sandbox_manager_counted();
 //! Gives the number of QoreSandboxManager objects created and of calls of qore_program_private::setSandboxedFlag()
@@ -4311,6 +4376,28 @@ DLLLOCAL int qore_cond_wait_cancellable(QoreCondition& cond, pthread_mutex_t* m,
         ExceptionSink* xsink, const char* operation, int (*before_block)(void*) = nullptr,
         void* before_block_arg = nullptr);
 
+//! Waits on a std::condition_variable until it is notified, the deadline passes, or the thread is cancelled or
+//! interrupted
+/** As qore_cond_wait_cancellable(QoreCondition&, ...) for a std::condition_variable and its std::mutex, whose
+    registration for the cancellation wakeup broadcasts with std::condition_variable::notify_all() after holding the
+    mutex: a cancellation request or program interrupt wakes the wait at once, also when it is made just before the
+    thread blocks (qore#8307).  The wait can return without a notification (as any condition wait), so the caller
+    checks its own condition in a loop.
+
+    @param cond the condition to wait on
+    @param l the lock of the condition's mutex, held by the caller; it is held again when this returns, whatever the
+    result
+    @param deadline the time at which the wait times out, or nullptr to wait without a limit
+    @param xsink for the cancellation exception; may be nullptr
+    @param operation the operation named in the cancellation exception
+
+    @return QORE_COND_RESULT_SUCCESS if woken, QORE_COND_RESULT_TIMEOUT if the deadline has passed, or
+    QORE_COND_RESULT_INTERRUPTED if the thread was cancelled or interrupted (or the condition waker thread could not
+    be started), in which case an exception has been raised on \a xsink if it is not nullptr
+*/
+DLLLOCAL int qore_cond_wait_cancellable(std::condition_variable& cond, std::unique_lock<std::mutex>& l,
+        const std::chrono::steady_clock::time_point* deadline, ExceptionSink* xsink, const char* operation);
+
 //! Stops the condition waker thread; called when no thread can be waiting any more
 DLLLOCAL void qore_stop_cond_waker();
 
@@ -4610,6 +4697,15 @@ public:
     }
 
 protected:
+    //! Tag of the constructor for the location of an external module
+    struct ExternalLocation {};
+
+    //! Pushes the location of an external module, which may not be fully constructed yet
+    DLLLOCAL QoreProgramStackLocationHelper(QoreStackLocation* stack_loc, const AbstractStatement*& current_stmt,
+            QoreProgram*& current_pgm, ExternalLocation) :
+        stack_loc(update_get_runtime_external_stack_location(stack_loc, current_stmt, current_pgm)) {
+    }
+
     const QoreStackLocation* stack_loc;
 };
 
@@ -4801,7 +4897,8 @@ private:
 };
 
 // acquires a TID and thread entry, returns -1 if not successful
-DLLLOCAL int get_thread_entry(bool reuse_last = false);
+//! takes a TID for a new thread; \a creator is the code that starts it on its own behalf (qore#6750)
+DLLLOCAL int get_thread_entry(bool reuse_last = false, QoreThreadCreator creator = QoreThreadCreator());
 // acquires TID 0 and sets up the signal thread entry, always returns 0
 DLLLOCAL int get_signal_thread_entry();
 DLLLOCAL void deregister_signal_thread();
@@ -4828,7 +4925,24 @@ DLLLOCAL block_list_t::iterator popBlock();
 // called by each "on_block_exit" statement to activate it's code for the block exit
 DLLLOCAL void advance_on_block_exit();
 
+//! returns the next entry of the current thread's local variable stack, for a variable that takes no value it owns
+/** A variable that takes a value uses thread_instantiate_lvar(QoreValue), which releases the value if the stack cannot
+    grow (and which the debug hook of dbg_fail_background_start() can make fail)
+
+    @throw std::bad_alloc if the stack cannot grow; it is then unchanged
+*/
 DLLLOCAL LocalVarValue* thread_instantiate_lvar();
+//! returns the next entry of the current thread's local variable stack for a variable that takes \a nval
+/** @throw std::bad_alloc if the stack cannot grow; it is then unchanged, and \a nval is released
+    (thread_discard_unbound_value(), qore#8324)
+*/
+DLLLOCAL LocalVarValue* thread_instantiate_lvar(QoreValue nval);
+//! releases the value of a local variable whose instantiation failed, which the variable took (qore#8324)
+/** A local variable takes its value also when its instantiation fails with std::bad_alloc (LocalVar::instantiate()):
+    the value is released then, so that it is not lost while the exception propagates.  A destructor that this runs
+    has no code to take its exceptions: they are reported as unhandled, as for qore_weak_share_copy()
+*/
+DLLLOCAL void thread_discard_unbound_value(QoreValue& nval) noexcept;
 DLLLOCAL void thread_uninstantiate_lvar(ExceptionSink* xsink);
 DLLLOCAL void thread_uninstantiate_self();
 
@@ -5066,6 +5180,13 @@ DLLLOCAL void runtime_get_program_and_class(QoreProgram*& pgm, const qore_class_
 DLLLOCAL const QoreTypeInfo* runtime_get_receiver_type_info();
 DLLLOCAL const QoreTypeInfo* runtime_set_receiver_type_info(const QoreTypeInfo* ti);
 DLLLOCAL const QoreTypeInfo* runtime_set_receiver_type_info(void* thread_data_ptr, const QoreTypeInfo* ti);
+class MethodVariantBase;
+class UserVariantBase;
+//! Consolidated enter/leave for owning native AOT method calls (qore_rt_try_enter_native_method_v1 / leave)
+DLLLOCAL int qore_native_method_context_enter(void* storage, QoreProgram* ctx_pgm, const QoreMethod* qmethod,
+        const QoreClass* target_qc, const MethodVariantBase* method, const UserVariantBase* uvb,
+        const QoreTypeInfo* receiver_ti, bool is_self_method, QoreObject* explicit_obj, ExceptionSink* xsink);
+DLLLOCAL void qore_native_method_context_leave(void* storage);
 // for methods that behave differently when called within the method itself (methodGate(), memberGate(), etc)
 DLLLOCAL bool runtime_in_object_method(const char* name, const QoreObject* o);
 
@@ -5306,6 +5427,10 @@ public:
    */
    DLLLOCAL ObjectSubstitutionHelper(QoreObject* obj, const qore_class_private* c, QoreSetCallProgramContext,
          ExceptionSink* xsink);
+
+   //! As above, reusing an already-fetched ThreadData pointer on the current thread
+   DLLLOCAL ObjectSubstitutionHelper(ThreadData* td, QoreObject* obj, const qore_class_private* c,
+         QoreSetCallProgramContext, ExceptionSink* xsink);
 
    DLLLOCAL ~ObjectSubstitutionHelper();
 };
@@ -6523,8 +6648,11 @@ public:
 DLLLOCAL void init_qore_threads();
 DLLLOCAL QoreNamespace* get_thread_ns(QoreNamespace& qorens);
 DLLLOCAL void delete_qore_threads();
-DLLLOCAL QoreListNode* get_thread_list();
-DLLLOCAL QoreHashNode* getAllCallStacks();
+DLLLOCAL QoreListNode* get_thread_list(ExceptionSink* xsink);
+//! Returns the number of threads that the calling code sees: all for trusted code, those of its own tenant for
+//! sandboxed code (qore#6750)
+DLLLOCAL unsigned qore_get_visible_thread_count(ExceptionSink* xsink);
+DLLLOCAL QoreHashNode* getAllCallStacks(ExceptionSink* xsink);
 DLLLOCAL QoreListNode* qore_get_thread_call_stack();
 
 #if defined(HAVE_PTHREAD_GET_STACKSIZE_NP) || (defined(QORE_HAVE_PTHREAD_GETATTR_NP) && defined(HAVE_PTHREAD_ATTR_GETSTACKSIZE))
@@ -7146,6 +7274,17 @@ DLLLOCAL void q_set_thread_name(const char* name);
 DLLLOCAL void q_get_thread_name(QoreString& str);
 //! Gets the name of the active thread with the given ID; returns -1 if there is no such thread
 DLLLOCAL int q_get_thread_name(int tid, QoreString& str);
+//! as q_get_thread_name(), for a thread that the calling code may see (qore#6750)
+DLLLOCAL int q_get_visible_thread_name(int tid, QoreString& str, const QoreThreadVisibility& vis);
+#ifdef DEBUG
+//! Test hook: sets code that the thread functions that act on a TID run once, between the decision of the calling
+//! code's view and the action (qore#6750); nullptr clears it
+DLLLOCAL void qore_dbg_set_thread_visibility_hook(const ResolvedCallReferenceNode* code);
+//! Runs and clears the code of qore_dbg_set_thread_visibility_hook(), if any; returns -1 if it raised an exception
+DLLLOCAL int qore_dbg_run_thread_visibility_hook(ExceptionSink* xsink);
+#endif
+//! as qore_cancel_thread(), for a thread that the calling code may see (qore#6750)
+DLLLOCAL int qore_cancel_visible_thread(int tid, const char* reason, const QoreThreadVisibility& vis);
 #endif
 
 //! checkpoints stack usage for debugging purposes

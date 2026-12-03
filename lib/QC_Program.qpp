@@ -2086,6 +2086,13 @@ pgm.parseCommit();
 
     @note This method could throw many parse exceptions which are not enumerated here; any parse errors will result in an appropriate exception.
 
+    @note The sandbox of sandboxed code that adds pending code to a Program is attached to the Program when the code
+    is committed; until then it governs, in the thread that performs it, every operation that takes the Program's
+    parse lock, also when other code performs it: Program::parse(), Program::parseCommit(),
+    Program::issueModuleCmd(), the imports into the Program and the lookups of its variables (not
+    Program::parseRollback(), which drops the pending sandbox first), and the module code that such an operation runs (a class handler of a namespace, for example); the
+    restrictions only grow then (fail-closed)
+
     @see
     - Qore::Program::parse()
     - Qore::Program::parseCommit()
@@ -2141,6 +2148,9 @@ pgm.parseCommit();
 
     @note This method could throw many parse exceptions related to resolving references which are not enumerated here;
     any parse errors will result in an appropriate exception.
+
+    @note The sandbox of sandboxed code that added the pending code governs the commit, also when other code commits
+    the code (see Program::parsePending())
 
     @see
     - Qore::Program::parse()
@@ -5192,7 +5202,7 @@ list<hash<auto>> Program::findFunctionVariants(string function_name) [flags=NAME
 list<int> l = pgm.getThreadList();
     @endcode
 
-    @return a list of thread IDs active in this Program
+    @return a list of thread IDs active in this Program, in no specified order
 
     @note the %Program of a user module does not list the threads that run its code for calls from other Programs;
     those threads are listed by the Programs that called it (see @ref user_module_runtime_context)

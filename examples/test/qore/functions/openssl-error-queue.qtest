@@ -1,0 +1,240 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - OpenSSL error queue isolation across crypto and TLS wrappers
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%disable-warning return-value-ignored
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestCertificates.qm
+
+%exec-class OpenSSLErrorQueueTest
+
+#! Verifies that OpenSSL wrappers in libqore drain/scope the thread's OpenSSL error queue (qore#8271)
+public class OpenSSLErrorQueueTest inherits QUnit::Test {
+    private {
+        *string baseline_cert_err;
+        *string baseline_key_err;
+    }
+
+    constructor() : Test("OpenSSLErrorQueueTest", "1.0") {
+        addTestCase("repeated DER cert and key errors drain the full OpenSSL queue", \repeatedDerErrorsTest());
+        addTestCase("failed digest, HMAC, cipher, KDF, and PEM calls leave OpenSSL queue empty",
+            \cryptoAndPemErrorIsolationTest());
+        addTestCase("valid PEM cert with trailing whitespace and cipher key-length fallback leave clean queue",
+            \successPathErrorIsolationTest());
+        addTestCase("MD4 and failed EVP_MD_fetch leave OpenSSL queue empty",
+            \legacyDigestAndFetchTest());
+        addTestCase("failed TLS socket handshake leaves OpenSSL queue empty",
+            \tlsSocketErrorIsolationTest());
+        set_return_value(main());
+    }
+
+    private assertQueueEmpty(string label) {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(0, call_function("dbg_ssl_peek_error"), label + " (ERR_peek_error() == 0)");
+        }
+    }
+
+    private ensureBaselines() {
+        if (!exists baseline_cert_err) {
+            baseline_cert_err = getCertError();
+            assertQueueEmpty("after baseline SSLCertificate DER error");
+        }
+        if (!exists baseline_key_err) {
+            baseline_key_err = getKeyError();
+            assertQueueEmpty("after baseline SSLPrivateKey DER error");
+        }
+    }
+
+    private string getCertError() {
+        try {
+            new SSLCertificate(binary("not a certificate"));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SSLCERTIFICATE-CONSTRUCTOR-ERROR", ex.err);
+            return ex.desc;
+        }
+        fail("expected SSLCERTIFICATE-CONSTRUCTOR-ERROR");
+        return "";
+    }
+
+    private string getKeyError() {
+        try {
+            new SSLPrivateKey(binary("not a private key"));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SSLPRIVATEKEY-CONSTRUCTOR-ERROR", ex.err);
+            return ex.desc;
+        }
+        fail("expected SSLPRIVATEKEY-CONSTRUCTOR-ERROR");
+        return "";
+    }
+
+    private assertCleanQueue(string label) {
+        # Direct check first: catches any leaked OpenSSL error even though SSLCertificate/SSLPrivateKey
+        # also clear the queue on entry (qore#8271)
+        assertQueueEmpty(label);
+        ensureBaselines();
+        assertEq(baseline_cert_err, getCertError(), label + " (SSLCertificate DER error)");
+        assertQueueEmpty(label + " after SSLCertificate DER error");
+        assertEq(baseline_key_err, getKeyError(), label + " (SSLPrivateKey DER error)");
+        assertQueueEmpty(label + " after SSLPrivateKey DER error");
+    }
+
+    repeatedDerErrorsTest() {
+        # d2i_X509 and d2i_AutoPrivateKey push multiple ASN.1 errors onto the queue;
+        # every consecutive call must drain the full queue and report the same initial error.
+        ensureBaselines();
+        assertTrue(baseline_cert_err.size() > 0, "baseline cert error is non-empty");
+        assertTrue(baseline_key_err.size() > 0, "baseline key error is non-empty");
+        for (int i = 0; i < 4; ++i) {
+            assertCleanQueue(sprintf("repeated DER failure %d", i + 1));
+        }
+    }
+
+    cryptoAndPemErrorIsolationTest() {
+        # 1. Unknown digest lookup (EVP_MD_fetch)
+        assertFalse(has_digest("nonexistent-digest-8271"));
+        assertCleanQueue("after has_digest(unknown)");
+
+        assertThrows("DIGEST-ERROR", sub() { digest("nonexistent-digest-8271", "x"); });
+        assertCleanQueue("after digest(unknown)");
+
+        assertThrows("DIGEST-ERROR", sub() { new Digest("nonexistent-digest-8271"); });
+        assertCleanQueue("after new Digest(unknown)");
+
+        # 2. Failed HMAC (EVP_MAC_init)
+        assertThrows("DIGEST-ERROR", sub() { hmac("nonexistent-digest-8271", "x", "k"); });
+        assertCleanQueue("after hmac(unknown)");
+
+        # 3. Unknown cipher lookup (EVP_CIPHER_fetch)
+        assertNothing(get_cipher_info("nonexistent-cipher-8271"));
+        assertCleanQueue("after get_cipher_info(unknown)");
+
+        binary key16 = binary("0123456789abcdef");
+        assertThrows("ENCRYPT-ERROR", sub() { encrypt("nonexistent-cipher-8271", "x", key16); });
+        assertCleanQueue("after encrypt(unknown)");
+
+        # 4. Failed CBC decrypt (bad padding in EVP_CipherFinal_ex)
+        binary iv16 = binary("fedcba9876543210");
+        assertThrows("DECRYPT-ERROR", sub() {
+            decrypt_to_binary("aes-128-cbc", binary("not-valid-ciphertext"), key16, iv16);
+        });
+        assertCleanQueue("after failed aes-128-cbc decrypt_to_binary");
+
+        # 5. Failed GCM decrypt (authentication tag mismatch in EVP_CipherFinal_ex)
+        binary iv12 = binary("0123456789ab");
+        binary bad_tag = binary("0000000000000000");
+        assertThrows("DECRYPT-ERROR", sub() {
+            decrypt_to_binary("aes-128-gcm", binary("ciphertext"), key16, iv12, bad_tag);
+        });
+        assertCleanQueue("after failed aes-128-gcm decrypt_to_binary");
+
+        # 6. Failed PBKDF2 (EVP_KDF_derive with unknown digest)
+        assertThrows("PBKDF2-ERROR", sub() { pbkdf2("nonexistent-digest-8271", "pw", "salt", 1, 16); });
+        assertCleanQueue("after failed pbkdf2(unknown)");
+
+        # 7. Failed PEM certificate and private key parsing
+        assertThrows("SSLCERTIFICATE-CONSTRUCTOR-ERROR", sub() { new SSLCertificate("not a pem"); });
+        assertCleanQueue("after failed SSLCertificate(PEM)");
+
+        assertThrows("SSLPRIVATEKEY-CONSTRUCTOR-ERROR", sub() { new SSLPrivateKey("not a pem"); });
+        assertCleanQueue("after failed SSLPrivateKey(PEM)");
+    }
+
+    successPathErrorIsolationTest() {
+        # 1. Valid PEM certificate with trailing newlines: PEM_read_bio_X509 chain loop hits PEM_R_NO_START_LINE
+        string cert_path = get_script_dir() + "/../classes/SSLTrustStore/other-ca.pem";
+        assertTrue(is_file(cert_path), "test certificate fixture exists: " + cert_path);
+        string pem = ReadOnlyFile::readTextFile(cert_path) + "\n\n";
+        SSLCertificate cert(pem);
+        assertTrue(cert.getPEM().size() > 0, "loaded valid PEM cert");
+        assertCleanQueue("after valid SSLCertificate(PEM with trailing newlines)");
+
+        # Exercise additional cert accessors, incremental Digest, and random helpers
+        assertTrue(cert.getDER().size() > 0);
+        assertTrue(cert.getPublicKey().size() > 0);
+        assertTrue(cert.getPublicKeyAlgorithm().size() > 0);
+        assertTrue(cert.getSerialNumberHex().size() > 0);
+        assertCleanQueue("after SSLCertificate accessors");
+
+        Digest d("sha256");
+        d.update("hello");
+        Digest d2 = d.copy();
+        assertEq(d.getDigest(), d2.getDigest());
+        d.reset();
+        assertCleanQueue("after Digest operations");
+
+        assertEq(16, get_random_bytes(16).size());
+        assertCleanQueue("after get_random_bytes()");
+
+        # 2. Cipher with oversized key triggers EVP_CIPHER_CTX_set_key_length fallback retry in CryptoTransform
+        binary key32 = binary("0123456789abcdef0123456789abcdef");
+        binary iv16 = binary("fedcba9876543210");
+        binary ct = encrypt("aes-128-cbc", "hello", key32, iv16);
+        assertTrue(ct.size() > 0, "encrypted with oversized key fallback");
+        assertCleanQueue("after encrypt() with oversized key fallback retry");
+    }
+
+    legacyDigestAndFetchTest() {
+        # Exercise MD4() directly (whether the legacy provider is loaded or not) plus an explicit
+        # EVP_MD_fetch failure, verifying ERR_peek_error() == 0 immediately after each call.
+        try {
+            string h = MD4("x");
+            assertEq(32, h.size(), "MD4 digest succeeded");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("MD4-DIGEST-ERROR", ex.err);
+        }
+        assertCleanQueue("after MD4()");
+
+        assertThrows("DIGEST-ERROR", sub() { digest("md4-unavailable-8271", "x"); });
+        assertCleanQueue("after digest(md4-unavailable-8271)");
+    }
+
+    tlsSocketErrorIsolationTest() {
+        # Local TLS server with self-signed cert; client connects with SSL_VERIFY_PEER and no trusted CA,
+        # forcing a TLS handshake verification failure on the client (and peer alert on the server).
+        Socket srv();
+        srv.setCertificate(CertPem);
+        srv.setPrivateKey(KeyPem);
+        srv.bind("127.0.0.1:0", True);
+        srv.listen();
+        int port = srv.getSocketInfo().port;
+
+        Counter done(1);
+        int srv_err_peek = -1;
+        background sub () {
+            on_exit done.dec();
+            try {
+                *Socket acc = srv.accept(30s);
+                if (acc) {
+                    try {
+                        acc.upgradeServerToSSL(30s);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # expected: client rejects untrusted self-signed cert
+                    }
+                    acc.close();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                srv_err_peek = call_function("dbg_ssl_peek_error");
+            }
+        }();
+
+        Socket cli();
+        cli.setSslVerifyMode(SSL_VERIFY_PEER);
+        cli.connect(sprintf("127.0.0.1:%d", port), 30s);
+        assertThrows("SOCKET-SSL-ERROR", sub() { cli.upgradeClientToSSL(30s); });
+        cli.close();
+        assertCleanQueue("after failed TLS client handshake (SSL_VERIFY_PEER)");
+
+        assertEq(0, done.waitForZero(30s), "TLS server thread exited cleanly");
+        srv.close();
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(0, srv_err_peek, "TLS server thread left OpenSSL error queue empty");
+        }
+    }
+}

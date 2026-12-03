@@ -4313,6 +4313,26 @@ public:
     std::vector<QoreIRValue> release_values;
 };
 
+//! Returns true if the value defined by \a def is the element of a functional loop whose IteratorNext releases the
+//! Phi \a phi_id with it (QoreIRIteratorNextInstruction::release_values)
+/** Such a Phi (<tt>($2 ?? $1).n</tt>) does not take the element's reference over from the slot of the IteratorNext:
+    the slot keeps the element until the loop takes the next one, and the Phi holds a reference of its own, which the
+    temp scope of the loop's code can release when it ends; the element is then released when the AST interpreter
+    releases it, after the accumulator of a fold that the expression's value replaced (qore#8258)
+*/
+DLLLOCAL inline bool qore_ir_phi_released_with_element(const QoreIRInstruction* def, uint32_t phi_id) {
+    if (!def || def->opcode != QoreIROpcode::IteratorNext) {
+        return false;
+    }
+    const auto* next = static_cast<const QoreIRIteratorNextInstruction*>(def);
+    for (const QoreIRValue& v : next->release_values) {
+        if (v.id == phi_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
 class QoreIROnBlockExitInstruction : public QoreIRInstruction {
 public:
     QORE_IR_INST_CLASS(OnBlockExit)
@@ -5234,6 +5254,14 @@ private:
         return false;
     }
 };
+
+#ifdef DEBUG
+//! Debug builds: asserts that no AOT function outliner holds the IR function \a func that is being freed
+/** An outliner's undo reads the function (AOTFunctionOutliner in QoreAOT.cpp), so its function must outlive the
+    outliner's hold on it (qore#8318, qore#8332); called by ~QoreIRFunction()
+*/
+DLLLOCAL void qore_aot_dbg_assert_not_outlined(const QoreIRFunction* func);
+#endif
 
 class QoreIRFunction {
 public:
@@ -6462,5 +6490,10 @@ inline bool qore_ir_is_list_join_function_form(const QoreIRInstruction* inst) {
     qore_type_t t = expr->getInternalNode()->getType();
     return t == NT_FUNCTION_CALL || t == NT_PROGRAM_FUNC_CALL;
 }
+
+//! Returns true if \a value is proven to be a scalar-only value in \a ir_func (using \a defs when value facts alone
+//! do not establish it)
+DLLLOCAL bool qore_aot_value_is_scalar_only(const QoreIRFunction& ir_func, QoreIRValue value,
+        const std::unordered_map<uint32_t, const QoreIRInstruction*>& defs);
 
 #endif

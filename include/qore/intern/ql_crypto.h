@@ -35,7 +35,7 @@
 
 #define _QORE_QL_CRYPTO_H
 
-#include <openssl/err.h>
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 #include <openssl/evp.h>
 #include <openssl/des.h>
 #include <openssl/hmac.h>
@@ -202,6 +202,7 @@ public:
 
     DLLLOCAL int doDigest(const char* err, const EVP_MD* md, ExceptionSink* xsink = nullptr) {
         //printd(5, "DigestHelper::doDigest() err: %p md: %p xs: %p\n", err, md, xsink);
+        QoreOpenSSLErrorScope err_scope;
         QoreEvpHelper mdctx;
         if (!*mdctx) {
             if (xsink) {

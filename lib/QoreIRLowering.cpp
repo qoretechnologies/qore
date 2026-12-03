@@ -22723,6 +22723,34 @@ static void qore_ir_release_element_phis(const QoreIRFunction& func, const QoreI
     next->release_values = std::move(values);
 }
 
+//! Makes a fold over an iterator release the Phis of its expression that hold the element when it takes the next
+//! element (qore#8258)
+/** The AST interpreter's fold evaluates its expression with an argument list of the accumulator and the element, and
+    releases the expression's temporaries (its element temp scope, qore#6288), then the argument list: the accumulator
+    that the expression's value replaces, then the element.  A Phi of the expression that can give the element
+    (<tt>($2 ?? $1).n</tt>) owns it (see qore_ir_element_phis()); the loop's IteratorNext releases it after the
+    header's Phi has replaced the accumulator.  The accumulator is a root of the Phis too (\c $1 in <tt>$2 ?? $1</tt>)
+    but is not released here: it is the header's Phi.
+
+    @param func the function
+    @param body_block the first block of the fold's body
+    @param first_body_block the index of the first block that the lowering of the body created
+    @param header_block the fold's header, whose accumulator Phi carries the expression's value
+    @param accum_val the accumulator (the header's Phi)
+    @param next the loop's IteratorNext instruction
+*/
+static void qore_ir_release_fold_element_phis(const QoreIRFunction& func, const QoreIRBasicBlock* body_block,
+        size_t first_body_block, const QoreIRBasicBlock* header_block, QoreIRValue accum_val,
+        QoreIRIteratorNextInstruction* next) {
+    std::vector<std::vector<QoreIRValue>> phis = qore_ir_element_phis(func, body_block, first_body_block,
+        header_block, {next->result, accum_val});
+    // only a Phi that can give the element holds it: one of the accumulator alone holds a reference of the
+    // accumulator, which its next value replaces
+    for (const QoreIRValue& phi : phis[0]) {
+        next->release_values.push_back(phi);
+    }
+}
+
 //! Returns the Phis of a fused pipeline's stages that hold a stage's input, which are released with the input
 /** The AST interpreter's functional map iterator releases its input (the element, or the value of the stage before it)
     once it has evaluated the stage's value (see QoreIRBuilder::createReleaseStageInput()); a Phi of the stages that
@@ -24264,6 +24292,15 @@ QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl,
         std::vector<QoreIRValue> skip = fold_values;
         skip.push_back(fold_result);
         exit_release_temps = qore_ir_fold_body_temps(*builder.getFunction(), body_block, body_block_count, skip);
+    }
+    // with a temp scope of the element, which releases the expression's temporaries when its iteration ends, a Phi of
+    // the expression that holds the element (($2 ?? $1).n) is released by the loop's IteratorNext instead, after the
+    // accumulator that the expression's value replaced, as the AST interpreter releases its argument list (the
+    // accumulator, then the element) after the expression's temporaries (qore#8258); without one, the Phi keeps the
+    // element to the loop's next iteration, as before
+    if (element_scoped) {
+        qore_ir_release_fold_element_phis(*builder.getFunction(), body_block, body_block_count, header_block,
+            accum_val, next_inst);
     }
     loop_cleanup.finish(iter_val, input_list, QoreIRValue(), QoreIRValue(), foldl->loc, fold_values,
         {first_val, accum_val});

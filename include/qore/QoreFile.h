@@ -35,6 +35,16 @@
 
 #define _QORE_QOREFILE_H
 
+#include <qore/QoreObject.h>
+
+class QoreStringNode;
+class BinaryNode;
+class QoreHashNode;
+class QoreListNode;
+class ExceptionSink;
+
+#include <qore/QoreEncoding.h>
+
 #include <qore/AbstractPollableIoObjectBase.h>
 
 #include <fcntl.h>
@@ -639,7 +649,14 @@ public:
         Special files (\c stdin, \c stdout and \c stderr) are never detached: their descriptor is returned, but the
         object keeps it and stays open, so the caller must not close it.
 
-        @return the file descriptor, if open, or -1 if not
+        A descriptor that is a standard stream (numbered 0, 1 or 2) or that shares the open file description of one
+        after File::redirect() is not detached when the code calling the module is restricted by the rule of the
+        standard I/O objects (code that a restricting sandbox or a sandbox with an isolation domain governs, or that
+        acts for such code): -1 is returned and the object is left unchanged and open, as the owner of a detached
+        descriptor acts on it outside the checks of the File.  For any other caller the descriptor is detached; the
+        other File objects that share its open file description keep their mark.
+
+        @return the file descriptor, if open, or -1 if not or if the descriptor is not handed over as described above
 
         @since %Qore 0.9.3
     */

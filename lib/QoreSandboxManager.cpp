@@ -1458,19 +1458,122 @@ void QoreNetworkSecurityManager::copyFrom(const QoreNetworkSecurityManager& othe
 static std::atomic<bool> qore_dbg_sandbox_manager_constructed{false};
 #endif
 
+namespace {
+//! the serial number of each manager, which identifies the tenant of a sandbox without an isolation domain
+//! (qore#6750); kept apart from QoreSandboxManager, so that its layout, which is part of the C++ API, does not change
+struct QoreSandboxSerials {
+    std::mutex lck;
+    std::unordered_map<const QoreSandboxManager*, uint64_t> map;
+    uint64_t next = 0;
+};
+
+QoreSandboxSerials& qore_sandbox_serials() {
+    // never destroyed: managers can be destroyed after static destruction has begun
+    static QoreSandboxSerials* serials = new QoreSandboxSerials;
+    return *serials;
+}
+}
+
+//! the manager that denies every policy access, for code whose policy cannot be resolved; see
+//! qore_sandbox_prepare_deny_all(); it is no tenant's: code that it governs alone gets a tenant that no other code has
+//! (qore#6750)
+/** Kept for the life of the process once it is created: a manager with no rules and the default policy "deny"
+*/
+static std::atomic<QoreSandboxManager*> qore_deny_all_sandbox_manager{nullptr};
+
+//! Returns a tenant that no other code has: code whose tenant cannot be identified sees nothing that is kept for a
+//! tenant (fails closed; qore#6750)
+static std::string qore_unique_tenant_id() {
+    static std::atomic<uint64_t> unique_serial{0};
+    return "x:" + std::to_string(++unique_serial);
+}
+
 QoreSandboxManager::QoreSandboxManager()
     : max_threads(0), interrupt_flags(0), wall_time_limit(0), cpu_time_limit(0), max_stack_size(0),
     mem_account(new QoreSandboxMemoryAccount), active_threads(0) {
+    try {
+        QoreSandboxSerials& serials = qore_sandbox_serials();
+        std::lock_guard<std::mutex> lck(serials.lck);
+        serials.map[this] = ++serials.next;
+    } catch (...) {
+        // the destructor does not run for an object whose constructor throws
+        mem_account->deref();
+        throw;
+    }
     // a sandbox can govern code from now on: the checks of the calling code no longer answer at once for trusted code
     // (qore#7374); set before the constructor returns, so before the manager can be published anywhere
     qore_note_sandbox_seen();
-    QORE_ASSERT_SANDBOX_SEEN();
+    QORE_ASSERT_SANDBOX_SEEN("manager created");
 #ifdef DEBUG
     qore_dbg_sandbox_manager_counted();
 #endif
 #ifdef DEBUG
     qore_dbg_sandbox_manager_constructed.store(true, std::memory_order_release);
 #endif
+}
+
+static uint64_t qore_sandbox_manager_serial(const QoreSandboxManager* sm) {
+    QoreSandboxSerials& serials = qore_sandbox_serials();
+    std::lock_guard<std::mutex> lck(serials.lck);
+    auto i = serials.map.find(sm);
+    return i == serials.map.end() ? 0 : i->second;
+}
+
+std::string qore_sandbox_tenant_id(const QoreSandboxManager* sm, const std::string* build_domain) {
+    std::string domain = sm ? sm->getIsolationDomain() : std::string();
+    // code in a trusted build that a tenant entered works for that tenant (qore#6536)
+    if (domain.empty() && build_domain) {
+        domain = *build_domain;
+    }
+    // code that the sandboxes of more than one tenant govern belongs to no tenant: it is given a tenant of its own that
+    // nothing else has, so that it sees nothing that is kept for a tenant (fails closed; qore#6750)
+    if (qore_isolation_domain_is_mixed(domain)) {
+        return qore_unique_tenant_id();
+    }
+    if (!domain.empty()) {
+        return "d:" + domain;
+    }
+    if (!sm) {
+        return std::string();
+    }
+    // a sandbox without a domain is a tenant of its own (fails closed); a combination of sandboxes is the tenant of
+    // all of its members, identified by their serial numbers, as a combination is made anew on each lookup
+    // the shared manager that denies everything, and a manager without a serial, identify no tenant: such code gets a
+    // tenant of its own, so that unrelated code never shares one (fails closed)
+    const QoreSandboxManager* deny_all = qore_deny_all_sandbox_manager.load(std::memory_order_acquire);
+    std::vector<uint64_t> ids;
+    if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm)) {
+        for (const QoreSandboxManager* member : *members) {
+            uint64_t serial = member == deny_all ? 0 : qore_sandbox_manager_serial(member);
+            if (!serial) {
+                return qore_unique_tenant_id();
+            }
+            ids.push_back(serial);
+        }
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    } else {
+        uint64_t serial = sm == deny_all ? 0 : qore_sandbox_manager_serial(sm);
+        if (!serial) {
+            return qore_unique_tenant_id();
+        }
+        ids.push_back(serial);
+    }
+    std::string rv = "s:";
+    for (size_t i = 0; i < ids.size(); ++i) {
+        if (i) {
+            rv += ',';
+        }
+        rv += std::to_string(ids[i]);
+    }
+    return rv;
+}
+
+std::string qore_caller_tenant_id() {
+    QoreSandboxManagerHelper governing(QoreSandboxManagerHelper::All);
+    // the domain as qore_caller_isolation_domain() resolves it: the governing sandbox's, else that of the tenant
+    // that entered the trusted build that the code runs in
+    return qore_sandbox_tenant_id(governing ? governing.get() : nullptr, qore_sandbox_build_caller_domain());
 }
 
 // the only constructor: every manager, also a composition, a copy, and one that a binary module or the embedding
@@ -1553,6 +1656,11 @@ int qore_sandbox_manager_check_change(const QoreSandboxManager* sm, const char* 
 }
 
 QoreSandboxManager::~QoreSandboxManager() {
+    {
+        QoreSandboxSerials& serials = qore_sandbox_serials();
+        std::lock_guard<std::mutex> lck(serials.lck);
+        serials.map.erase(this);
+    }
     // an interrupt requested of a manager that is destroyed is no longer pending anywhere
     if (interrupt_flags.load(std::memory_order_seq_cst) & QSB_INTR_REQUESTED) {
         qore_sandbox_interrupt_count.fetch_sub(1, std::memory_order_seq_cst);
@@ -2177,12 +2285,15 @@ void qore_dbg_sandbox_fast_path_resume() {
     dbg_sandbox_fast_cond.notify_all();
 }
 
-void qore_dbg_sandbox_seen_clear() {
+void qore_dbg_sandbox_seen_clear(bool exempt) {
     // fails closed: the checks run in full from now on, so that the sandboxes that exist still govern their code
     // while the flag is clear; only dbg_sandbox_force_full_checks(False) lets the fast path answer again
     dbg_sandbox_force_full.store(true, std::memory_order_relaxed);
-    // before the flag is cleared (release), so that a thread that finds the flag cleared finds this set
-    dbg_sandbox_seen_cleared.store(true, std::memory_order_release);
+    // before the flag is cleared (release), so that a thread that finds the flag cleared finds this set; without the
+    // exemption, QORE_ASSERT_SANDBOX_SEEN() fails where the broken invariant is relied on
+    if (exempt) {
+        dbg_sandbox_seen_cleared.store(true, std::memory_order_release);
+    }
     qore_sandbox_seen_flag.store(false, std::memory_order_release);
 }
 #endif
@@ -2492,11 +2603,25 @@ QoreSandboxManager* QoreSandboxManager::createWebSafe() {
 //------------------------------------------------------------------------------
 
 void qore_program_private::getSandboxManagerRefs(QoreSandboxManager*& own, QoreSandboxManager*& creator,
-        bool policy, bool* own_additive) {
+        bool policy, bool* own_additive, QoreSandboxManager** pending) {
     own = nullptr;
     creator = nullptr;
     if (own_additive) {
         *own_additive = false;
+    }
+    if (pending) {
+        *pending = nullptr;
+        // the sandbox of the code that added the pending code governs the code that the thread that holds the parse
+        // lock parses and commits, before it is attached to the Program when the code is committed: module code that
+        // the parse or the commit runs (a class handler) is governed by it, also when other code commits the code
+        // (qore#8243).  The pending managers are only changed with the parse lock held, by the thread that holds it
+        if (pending_creator_set.load(std::memory_order_acquire) && parsingLocked()) {
+            QoreSandboxManager* sm = policy ? pending_creator_policy : pending_creator_sandbox;
+            if (sm) {
+                sm->ref();
+                *pending = sm;
+            }
+        }
     }
     // Almost every program has no manager, and this runs at every cancellation point of every thread running in
     // the program, so that is decided without sm_lock.  A manager set concurrently is found by the next lookup,
@@ -2959,27 +3084,66 @@ int qore_program_private::pendCreatorSandbox(QoreParseCreatorSandbox& pcs, Excep
         }
         return QoreSandboxComposition::combine({pending, add});
     };
-    // both are made before either is changed, so that a failure changes neither
+    // the sandbox of the code that created the Program or added code to it as it will be once the pending code is
+    // committed (see addCreatorSandbox()), referenced, or nullptr
+    auto view = [](QoreSandboxManager* kept, QoreSandboxManager* pending) -> QoreSandboxManager* {
+        if (!pending || (kept && QoreSandboxComposition::same(kept, pending))) {
+            if (kept) {
+                kept->ref();
+            }
+            return kept;
+        }
+        if (!kept) {
+            pending->ref();
+            return pending;
+        }
+        return QoreSandboxComposition::combine({kept, pending});
+    };
+    // all are made before any is changed, so that a failure changes nothing
     ReferenceHolder<QoreSandboxManager> sm(nullptr, nullptr);
     ReferenceHolder<QoreSandboxManager> policy(nullptr, nullptr);
+    ReferenceHolder<QoreSandboxManager> sm_view(nullptr, nullptr);
+    ReferenceHolder<QoreSandboxManager> policy_view(nullptr, nullptr);
     try {
         sm = combine(pending_creator_sandbox, pcs.sm);
         policy = combine(pending_creator_policy, pcs.policy);
+        if (sm || policy) {
+            QoreSandboxManager* kept_ptr;
+            QoreSandboxManager* kept_policy_ptr;
+            getCreatorSandboxRefs(kept_ptr, kept_policy_ptr);
+            ReferenceHolder<QoreSandboxManager> kept(kept_ptr, nullptr);
+            ReferenceHolder<QoreSandboxManager> kept_policy(kept_policy_ptr, nullptr);
+            sm_view = view(*kept, sm ? *sm : pending_creator_sandbox);
+            policy_view = view(*kept_policy, policy ? *policy : pending_creator_policy);
+        }
     } catch (std::bad_alloc&) {
         xsink->outOfMemory();
         return -1;
     }
-    if (sm) {
-        if (pending_creator_sandbox) {
-            pending_creator_sandbox->deref(nullptr);
+    if (sm || policy) {
+        if (sm) {
+            if (pending_creator_sandbox) {
+                pending_creator_sandbox->deref(nullptr);
+            }
+            pending_creator_sandbox = sm.release();
         }
-        pending_creator_sandbox = sm.release();
-    }
-    if (policy) {
-        if (pending_creator_policy) {
-            pending_creator_policy->deref(nullptr);
+        if (policy) {
+            if (pending_creator_policy) {
+                pending_creator_policy->deref(nullptr);
+            }
+            pending_creator_policy = policy.release();
         }
-        pending_creator_policy = policy.release();
+        for (QoreSandboxManager* m : {pending_creator_view, pending_policy_view}) {
+            if (m) {
+                m->deref(nullptr);
+            }
+        }
+        pending_creator_view = sm_view.release();
+        pending_policy_view = policy_view.release();
+        pending_creator_set.store(true, std::memory_order_release);
+        // a thread whose sandbox lookups found no manager in its contexts looks again (see
+        // ProgramThreadCountContextHelper::sandboxChainClear())
+        qore_sandbox_manager_generation.fetch_add(1, std::memory_order_seq_cst);
     }
     // code that restricted code calls is restricted for the classes that it declares, also when a manager of a Program
     // that trusts its code governs it: such code acts for the restricted code (qore#7635)
@@ -3049,6 +3213,19 @@ void qore_program_private::releaseRetiredCreatorSandbox(ExceptionSink* xsink) {
 }
 
 void qore_program_private::getKeptCreatorSandboxRefs(QoreSandboxManager*& creator, QoreSandboxManager*& policy) {
+    // in the thread that parses or commits pending code, the sandbox as it will be once the code is committed: module
+    // code that the parse or the commit runs sees the sandbox of the code that added the pending code (qore#8243)
+    if (pending_creator_set.load(std::memory_order_acquire) && parsingLocked()) {
+        creator = pending_creator_view;
+        policy = pending_policy_view;
+        if (creator) {
+            creator->ref();
+        }
+        if (policy) {
+            policy->ref();
+        }
+        return;
+    }
     getCreatorSandboxRefs(creator, policy);
     if (creator || policy) {
         return;
@@ -3072,6 +3249,13 @@ bool qore_program_private::pendingCreatorSandboxIsRestricted() const {
 void qore_program_private::dropPendingCreatorSandbox() {
     pending_restricted_caller = false;
     pending_restricted_mark = false;
+    pending_creator_set.store(false, std::memory_order_release);
+    for (QoreSandboxManager** m : {&pending_creator_view, &pending_policy_view}) {
+        if (*m) {
+            (*m)->deref(nullptr);
+            *m = nullptr;
+        }
+    }
     if (pending_creator_sandbox) {
         pending_creator_sandbox->deref(nullptr);
         pending_creator_sandbox = nullptr;
@@ -3275,12 +3459,6 @@ bool qore_sandbox_dbg_set_drop_policy(bool drop) {
 }
 #endif
 
-//! the manager that denies every policy access, for code whose policy cannot be resolved; see
-//! qore_sandbox_prepare_deny_all()
-/** Kept for the life of the process once it is created: a manager with no rules and the default policy "deny"
-*/
-static std::atomic<QoreSandboxManager*> qore_deny_all_sandbox_manager{nullptr};
-
 #ifdef DEBUG
 //! set by a debug hook: the creation of the deny-all manager fails with std::bad_alloc in this thread (qore#8286)
 static thread_local bool qore_sandbox_dbg_deny_all_fail = false;
@@ -3354,7 +3532,7 @@ static QoreProgram* qore_policy_governed_program() {
     }
     // the Program has a manager: the trusted-only fast paths, which answer while the flag is not set, never answer for
     // the code that the caller refuses (qore#7374)
-    QORE_ASSERT_SANDBOX_SEEN();
+    QORE_ASSERT_SANDBOX_SEEN("governed Program");
     return pgm;
 }
 
@@ -3522,7 +3700,7 @@ namespace {
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc);
 }
 
-int qore_check_system_object_change(const char* what, ExceptionSink* xsink) {
+int qore_check_system_object_change(const char* what, ExceptionSink* xsink, bool shared_descriptor) {
     assert(what);
     assert(xsink);
     // the rule of the process-wide settings (qore#7745): a change of a standard I/O object changes process state and
@@ -3531,6 +3709,13 @@ int qore_check_system_object_change(const char* what, ExceptionSink* xsink) {
     // initialization barrier for the code that loads library code
     if (!qore_process_wide_registration_decision(nullptr, 0, nullptr)) {
         return 0;
+    }
+    if (shared_descriptor) {
+        xsink->raiseException("SHARED-OBJECT-ERROR", "code that is restricted or acts for restricted code, or that a "
+            "sandbox with an isolation domain governs, cannot call %s() with a file whose descriptor is, or shares the "
+            "open file description of, a process-wide standard stream (descriptor 0, 1 or 2, or see File::redirect()): "
+            "the standard streams are shared by every Program of the process", what);
+        return -1;
     }
     xsink->raiseException("SHARED-OBJECT-ERROR", "code that is restricted or acts for restricted code, or that a "
         "sandbox with an isolation domain governs, cannot call %s() with a system constant object: the process-wide "

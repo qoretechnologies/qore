@@ -876,7 +876,7 @@ Native code builds the sequence in `QoreIRToLLVM::getExitReleaseSequence()`: bod
 declaration order, an owned IR-only cache as an alloca and a runtime-stack local as its `LocalVar`
 (its native cache allocas follow it, so they are released before the runtime slot is cleared by
 `qore_rt_clear_local()`). The inline form releases the sequence in reverse; the table form
-(`qore_rt_cleanup_run_frame()`, used above `QORE_JIT_CLEANUP_PHI_BUDGET`) has it in order, as a
+(`qore_rt_cleanup_run_frame()`, used above `getExitPhiBudget()`) has it in order, as a
 constant table of the slots in the cleanup frame (see below) with a runtime-stack local tagged
 `QORE_FRAME_ENTRY_LOCAL`, and releases it last entry first. The inline form
 includes runtime-stack locals only at an exception exit; the table form, shared by every exit,
@@ -1236,7 +1236,7 @@ exit. Qore now does the same thing where it matters.
 `QoreIRToLLVM::prepareBoxedExitCleanupArray()` measures both factors at function
 finalization — the number of boxed exit-cleanup slots and the predecessor count
 of `error_return_block` — and, only when their product exceeds
-`getCleanupPhiBudget()` (`QORE_JIT_CLEANUP_PHI_BUDGET`, default 4096), records
+`getExitPhiBudget()`, records
 the slots in a table of the cleanup frame and replaces the whole triple
 sequence with a single `qore_rt_cleanup_run_frame()` call. Keeping the slots in
 the frame keeps them in memory, so no PHI is needed and code generation stays
@@ -1244,9 +1244,59 @@ linear. The slot set is everything `emitPreinstantiatedCleanup()` releases, in
 emission order: pre-instantiated entry cleanup slots, fast-entry parameter
 slots, then the IR-only locals that own their value directly — covering only one
 of the three leaves the other two to rebuild the same web. Every function below
-the budget — which is every ordinary function — keeps the inline triples and
-full SSA promotion of its slots, so the trade-off is confined to bodies where
-promotion could not pay off anyway.
+the budget keeps the inline triples and full SSA promotion of its slots.
+
+`getExitPhiBudget()` is `getCleanupPhiBudget()` (`QORE_JIT_CLEANUP_PHI_BUDGET`,
+default 4096) in AOT code and wherever the variable is set, and 192 in the JIT
+(qore#8186). In the JIT the PHIs dominate the compile time long before 4096:
+the jitcost probe of qore#8142 with 48 statements has 8 locals and 122
+exit edges, and with the inline form its compile grew with the square of its
+size (78M host instructions per statement at level 3 between 48 and 96
+statements, 14M with the table). The hot functions of the perf rows have at
+most 168 operands (`run_tc()` of the tc row: 8 locals and 21 edges) and keep the
+inline form. `prepareIteratorCleanupArray()` uses the same budget. The
+temporaries are not affected: their exits keep the table calls that
+`gateExitCleanupCalls()` gates (qore#8197), and `inlineExitCleanupCalls()` still
+compares its releases with `getCleanupPhiBudget()`.
+
+**The size reference mode.** The JIT's size budget (`QORE_JIT_MAX_LLVM_INSTRUCTIONS`,
+`jit_check_llvm_budget()` and `jit_check_llvm_function_budget()` in `QoreJIT.cpp`) is
+measured on the code that the lowering makes without the reductions of the size of
+the code, so that a reduction makes the functions that compile natively cheaper
+without making more functions compile natively (a function of 1600 top-level
+statements that stayed on the IR tier compiled in 17 s with the reductions above,
+#8143). `qore_jit_budget_module()` is the one place that takes that size, exactly,
+from the reductions that the lowerings of the compile recorded
+(`QoreIRToLLVM::getSizeReductions()`, which includes those of nested lowerings):
+- none: the lowered module (of a function, a split function or a batch) is the code
+  of the size reference mode, and is checked as it is;
+- only step events of a debugger, which make the code smaller by a number of
+  instructions in bounds that they record (the four instructions of the test of the
+  sink and the store of the frame's statement, and the store of the event location
+  unless `removeRedundantRuntimeLocationStores()` removes it), in a function that is
+  not split: the lowered module is checked if it is over the budget, or if it is
+  within the budget with the most instructions that they save;
+- otherwise (the release of locals or iterators with the cleanup table, whose saving
+  has no bound, a split function, a batch whose owning fast entries copy reduced
+  bodies or whose borrowed templates are removed after the lowerings recorded their
+  reductions (`SizeReductions::body_changes`; `materializeOwnedFastEntries()` copies a
+  fast entry with its step events), or a size in the bounds around the budget), the
+  code is lowered again with `QoreIRToLLVM::setSizeReferenceMode()` into a module and
+  a context of their own, which the budget is checked on and which are then
+  destroyed; a failure or an exception of that lowering keeps the function on the IR
+  tier. A debug build asserts that a reference lowering of step events alone is in
+  their bounds.
+
+`QORE_JIT_TIMING` reports the second lowering as a size reference lowering (for a
+split function, the sizes of the largest function and of the modules). **Every
+lowering that reduces the size of the code that the JIT generates must emit the form
+it replaces in the size reference mode and record the reduction in its
+`SizeReductions`, with bounds of the instructions that it saves where it has them**:
+`emitDebugStepHook()` emits the inline step event and records its bounds, and
+`prepareBoxedExitCleanupArray()` and `prepareIteratorCleanupArray()` record a table
+that the size reference mode would not take (`getExitPhiBudget()` is
+`getCleanupPhiBudget()` there); nested lowerings inherit the mode
+(`lowerNestedFunction()`).
 
 `prepareIteratorCleanupArray()` applies the identical treatment to
 `iterator_cleanup_allocas` and `qore_rt_iterator_cleanup_frame()`. Iterator
@@ -1358,8 +1408,9 @@ of a function with 200 catch blocks) and register allocation superlinear. So
 `QoreIRToLLVM::sinkFrameSlotAddresses()`, after the optimization passes (JIT and
 AOT, beside `expandFloatToIntForTarget()`), gives each block that uses such a GEP
 a copy of its own, which folds into a frame index and offset there; it applies
-to the static allocas with at least 64 such GEPs, which leaves ordinary functions
-as they are. A slot that is not an alloca of the entry block
+to the static allocas with at least 16 such GEPs, which leaves ordinary functions
+as they are (a large function with a few dozen slots had the superlinear cost as
+well: qore#8233). A slot that is not an alloca of the entry block
 of at most 8 bytes keeps the inline form (the invoke and exit tables stop at
 it), and a finalization that finds one anyway refuses the function. Only the
 allocas of the tables that are read move, so every ordinary function, which

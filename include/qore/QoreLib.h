@@ -33,6 +33,11 @@
 
 #define _QORE_QORELIB_H
 
+#include <qore/AbstractQoreNode.h>
+#include <qore/QoreValue.h>
+
+class QoreString;
+
 #include <string>
 
 #include <qore/common.h>

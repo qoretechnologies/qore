@@ -198,6 +198,8 @@ enum class ScanOutcome {
     Scanned,
     Deferred,
     Already,
+    //! collided with a lock held by a thread that does not exist in a child of fork(); see RSetHelper::failed()
+    Failed,
 };
 
 //! accounts one scan when accounting is enabled; the counters are written once, when the scan ends
@@ -222,7 +224,9 @@ public:
         uint64_t elapsed = scan_acct_now_ns() - start;
         ScanAcctSlot& slot = scan_acct_slot(name);
         switch (outcome) {
-            case ScanOutcome::Scanned: slot.scans.fetch_add(1, std::memory_order_relaxed); break;
+            // a failed scan ran a pass, which is counted with its restart
+            case ScanOutcome::Scanned:
+            case ScanOutcome::Failed: slot.scans.fetch_add(1, std::memory_order_relaxed); break;
             case ScanOutcome::Deferred: slot.deferred.fetch_add(1, std::memory_order_relaxed); break;
             case ScanOutcome::Already: slot.already.fetch_add(1, std::memory_order_relaxed); break;
         }
@@ -270,14 +274,63 @@ private:
     bool on = false;
 };
 
+//! The fork handler of a leaf lock of the collector that also drops what the collector records for the threads that
+//! do not exist in a child process created with fork(); see design/fork-handlers.md, "What the child repairs"
+/** The lock is acquired before fork(), and the state that the fixup repairs is changed under it or only by the thread
+    it belongs to, so the state is consistent in the child.  The fixup runs after the lock and its conditions have been
+    made usable again, while only the forking thread runs; like every fork handler, it must not throw, allocate memory
+    or take another registered lock.
+*/
+class CollectorForkStdMutex : public QoreForkStdMutex {
+public:
+    //! the fixup, called with the TID of the forking thread (-1 for a thread without Qore thread data)
+    typedef void (*fixup_t)(int fork_tid) noexcept;
+
+    CollectorForkStdMutex(std::mutex& m, const char* name, std::initializer_list<std::condition_variable*> conds,
+            fixup_t fixup) : QoreForkStdMutex(m, QFLR_LEAF, name, QFLM_ACQUIRE, conds), fixup(fixup) {
+    }
+
+    void child() noexcept override {
+        QoreForkStdMutex::child();
+        fixup(qore_fork_get_tid());
+    }
+
+private:
+    fixup_t fixup;
+};
+
+// the fixups of the collector's per-thread state in a child process created with fork(); see below
+void scan_waits_fork_child(int fork_tid) noexcept;
+void scan_slots_fork_child(int fork_tid) noexcept;
+void hazard_slots_fork_child(int fork_tid) noexcept;
+
 //! the threads waiting in a scan, by thread id
 /** Written only on the path where a scan already blocks waiting for another thread, so a plain mutex costs nothing
     that matters; it is a leaf lock.
 */
 std::mutex scan_wait_lock;
 std::map<int, QoreScanWaitRecord>* scan_waits = nullptr;
-// the scan bookkeeping can be used in a child process created with fork() (see QoreForkHandlers.h)
-QoreForkStdMutex scan_wait_fork_handler(scan_wait_lock, QFLR_LEAF, "scan_waits");
+// the scan bookkeeping can be used in a child process created with fork() (see QoreForkHandlers.h), where it no longer
+// lists the threads that do not exist
+CollectorForkStdMutex scan_wait_fork_handler(scan_wait_lock, "scan_waits", {}, scan_waits_fork_child);
+
+//! Drops the records of the threads that do not exist in a child process created with fork()
+/** Their waits do not go on in the child, where a thread that gets the TID of one of them would be listed as waiting
+    until it made a scan wait of its own.  The forking thread does not wait in a scan, so it has no record.
+*/
+void scan_waits_fork_child(int fork_tid) noexcept {
+    if (!scan_waits) {
+        return;
+    }
+    // erasing frees the nodes, which a child handler may do (the thread list frees the entries of the other threads)
+    for (auto i = scan_waits->begin(); i != scan_waits->end();) {
+        if (i->first == fork_tid) {
+            ++i;
+        } else {
+            i = scan_waits->erase(i);
+        }
+    }
+}
 
 //! registers the current thread as waiting in a scan while it exists
 class ScanWaitHelper {
@@ -345,7 +398,8 @@ std::atomic<uint64_t> scan_id_seq{0};
 //! the lock and condition of the threads waiting for scans to complete; only taken when a thread waits
 /** The fork handler makes them usable in a child process created with fork() (see QoreForkHandlers.h): a child would
     otherwise inherit the lock held by a thread that does not exist in it, or the condition with the waiters of such
-    threads, which a broadcast waits for forever (glibc).
+    threads, which a broadcast waits for forever (glibc).  The child handler also resets the scan slots of the threads
+    that do not exist in the child (scan_slots_fork_child()).
 */
 struct ScanDoneWait {
     std::mutex lock;
@@ -354,7 +408,7 @@ struct ScanDoneWait {
     //! the threads in q_dbg_wait_scan_done_waiters(), which a thread that starts waiting wakes
     unsigned dbg_watchers = 0;
 #endif
-    QoreForkStdMutex fork_handler{lock, QFLR_LEAF, "scan_done_wait", QFLM_ACQUIRE, {&cond}};
+    CollectorForkStdMutex fork_handler{lock, "scan_done_wait", {&cond}, scan_slots_fork_child};
 };
 
 // Constructed and registered before threads start, without a function-local static initialization guard that a
@@ -518,6 +572,27 @@ private:
 static_assert(MAX_QORE_THREADS < 65536, "RObject::scan_awaiting cannot count a wait by every thread");
 
 #ifdef DEBUG
+namespace {
+//! counts a thread in a debug wait on a condition while it exists, also if the wait throws; the lock is held whenever
+//! the count changes
+class DbgWatchHelper {
+public:
+    explicit DbgWatchHelper(unsigned& watchers) : watchers(watchers) {
+        ++watchers;
+    }
+
+    ~DbgWatchHelper() {
+        --watchers;
+    }
+
+    DbgWatchHelper(const DbgWatchHelper&) = delete;
+    DbgWatchHelper& operator=(const DbgWatchHelper&) = delete;
+
+private:
+    unsigned& watchers;
+};
+}
+
 bool q_dbg_wait_scan_complete(const std::vector<QoreDbgScanSlot>& slots, int tid, uint64_t scan, uint64_t self) {
     ScanSlot* own = get_scan_slot(q_gettid());
     assert(own && !own->scan.load(std::memory_order_relaxed));
@@ -566,16 +641,7 @@ bool q_dbg_wait_scan_done_waiters(int tid, unsigned n, int timeout_ms) {
     }
     ScanDoneWait& w = scan_done_wait();
     std::unique_lock<std::mutex> l(w.lock);
-    // counted while this waits, also if the wait throws; the lock is held whenever the count changes
-    struct WatchHelper {
-        unsigned& watchers;
-        WatchHelper(unsigned& watchers) : watchers(watchers) {
-            ++watchers;
-        }
-        ~WatchHelper() {
-            --watchers;
-        }
-    } wh(w.dbg_watchers);
+    DbgWatchHelper wh(w.dbg_watchers);
     // a waiter counts itself under the lock and releases it only in the wait on the condition
     return w.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [slot, n]() {
         return slot->waiters.load(std::memory_order_seq_cst) >= n;
@@ -1224,16 +1290,158 @@ std::atomic<int> hazard_slot_limit{0};
 */
 thread_local RObjectHazardSlot* t_hazard_slot = nullptr;
 
+#ifdef DEBUG
+//! a scan waiting on the condition of the hazard waits, listed for q_dbg_wait_hazard_waiters() while it waits
+/** Listed under the lock of the waits before its first wait on the condition, which releases the lock, so that a
+    thread that reads the list under the lock sees the scan only once it waits; unlisted when the node is destroyed,
+    at the end of the wait, with the lock held.  The node is on the waiting thread's stack: listing it allocates
+    nothing.
+*/
+class DbgHazardWaiter {
+public:
+    DbgHazardWaiter(DbgHazardWaiter*& head, const RObject* obj) : head(head), obj(obj) {
+    }
+
+    ~DbgHazardWaiter() {
+        if (!listed) {
+            return;
+        }
+        for (DbgHazardWaiter** p = &head; *p; p = &(*p)->next) {
+            if (*p == this) {
+                *p = next;
+                break;
+            }
+        }
+    }
+
+    DbgHazardWaiter(const DbgHazardWaiter&) = delete;
+    DbgHazardWaiter& operator=(const DbgHazardWaiter&) = delete;
+
+    //! lists the scan once; returns true the first time
+    bool list() {
+        if (listed) {
+            return false;
+        }
+        next = head;
+        head = this;
+        listed = true;
+        return true;
+    }
+
+    //! returns the number of scans in the list that wait for a release of the object
+    static unsigned count(const DbgHazardWaiter* head, const RObject* obj) {
+        unsigned rv = 0;
+        for (const DbgHazardWaiter* p = head; p; p = p->next) {
+            if (p->obj == obj) {
+                ++rv;
+            }
+        }
+        return rv;
+    }
+
+private:
+    DbgHazardWaiter*& head;
+    const RObject* obj;
+    DbgHazardWaiter* next = nullptr;
+    bool listed = false;
+};
+#endif
+
 //! The lock and condition of the scans that wait for a slot to be cleared; only taken when a scan waits
+/** The fork handler makes them usable in a child process created with fork() (see QoreForkHandlers.h): a child would
+    otherwise inherit the lock held by a thread that does not exist in it, or the condition with the waiters of such
+    threads, which a broadcast waits for forever (glibc).  The child handler also clears the hazard slots of the
+    threads that do not exist in the child (hazard_slots_fork_child()).
+*/
 struct HazardWait {
     std::mutex lock;
     std::condition_variable cond;
+#ifdef DEBUG
+    //! the scans waiting on the condition
+    DbgHazardWaiter* dbg_waiters = nullptr;
+    //! the threads in q_dbg_wait_hazard_waiters(), which a scan that starts waiting wakes
+    unsigned dbg_watchers = 0;
+#endif
+    CollectorForkStdMutex fork_handler{lock, "hazard_wait", {&cond}, hazard_slots_fork_child};
 };
 
-//! Returns the waits' lock and condition, created once and never destroyed, as releases run during process exit
+// Constructed and registered before threads start, without a function-local static initialization guard that a
+// forked child could inherit from another thread; never destroyed, as releases run during process exit
+HazardWait* const hazard_wait_state = new HazardWait;
+
+//! Returns the waits' lock and condition, both reinitialized by the fork handler in a child
 HazardWait& hazard_wait() {
-    static HazardWait* wait = new HazardWait;
-    return *wait;
+    return *hazard_wait_state;
+}
+
+//! Clears the hazard slots of the threads that do not exist in a child process created with fork()
+/** A thread of the parent that was releasing a reference with no lock left its publication in its slot; its release
+    never ends in the child, so a scan of the child that commits a set with the object waited forever for it, and a
+    thread of the child that got its TID found the slot in use.  The reference that the release did not drop stays
+    counted in the copy of the object, so a set with it is not collected in the child, as for any other reference that
+    a thread that does not exist in the child held.  The forking thread is not between a publication and its clear,
+    which run nothing that can call fork(), so its slot is kept as it is.
+*/
+void hazard_slots_fork_child(int fork_tid) noexcept {
+    int limit = hazard_slot_limit.load(std::memory_order_relaxed);
+    for (int i = 0; i < limit; ++i) {
+        if (i == fork_tid) {
+            continue;
+        }
+        // written only when set, so that the child does not copy the pages of slots that are not in use
+        std::atomic<uintptr_t>& obj = hazard_slots[i].obj;
+        if (obj.load(std::memory_order_relaxed)) {
+            obj.store(0, std::memory_order_relaxed);
+        }
+    }
+#ifdef DEBUG
+    // the waiters and watchers were threads that do not exist in the child: the forking thread is neither; their
+    // list nodes were on their stacks
+    hazard_wait_state->dbg_waiters = nullptr;
+    hazard_wait_state->dbg_watchers = 0;
+#endif
+}
+
+//! Resets the scan slots of the threads that do not exist in a child process created with fork()
+/** A thread of the parent that was in a scan left its scan, its wait for a release or the scan it waited for in its
+    slot, and the threads waiting for its scan their count.  A thread of the child that got its TID started with that
+    state: its scan restored the parent's scan as running when it completed, a wait for a release in progress made the
+    scans colliding with its scans start over at once instead of waiting for them to complete (and failed an assertion
+    when its scan completed), and every change of its scan woke the waits of all scans for the waiters that do not
+    exist.  The slots are only used by threads that registered a hazard slot (every thread with a TID registers one as
+    it starts), so only those below hazard_slot_limit are read.  The forking thread does not wait for a scan while it
+    calls fork(), and no thread of the child waits for its scan, so only its waiter count is reset; a scan that it is
+    running goes on in the child.  An r-section that a vanished thread's scan held stays held in the copy of its object;
+    a scan colliding with it fails (qore_rsection_priv::setConflictIntern(), RSetHelper::failed()) instead of finding
+    the vanished scan complete and starting over at each collision.
+*/
+void scan_slots_fork_child(int fork_tid) noexcept {
+    int limit = hazard_slot_limit.load(std::memory_order_relaxed);
+    for (int i = 1; i < limit; ++i) {
+        ScanSlot& s = scan_slots[i];
+        // written only when set, so that the child does not copy the pages of slots that are not in use
+        if (s.waiters.load(std::memory_order_relaxed)) {
+            s.waiters.store(0, std::memory_order_relaxed);
+        }
+        if (i == fork_tid) {
+            assert(s.wait_tid == -1 && !s.wait_scan);
+            continue;
+        }
+        if (s.scan.load(std::memory_order_relaxed)) {
+            s.scan.store(0, std::memory_order_relaxed);
+        }
+        if (s.release_waiting.load(std::memory_order_relaxed)) {
+            s.release_waiting.store(false, std::memory_order_relaxed);
+        }
+        if (s.wait_scan || s.wait_tid != -1) {
+            s.wait_tid = -1;
+            s.wait_scan = 0;
+        }
+    }
+#ifdef DEBUG
+    // the watchers were threads that do not exist in the child: the forking thread is not one
+    scan_done_wait_state->dbg_watchers = 0;
+#endif
 }
 
 //! Publishes the object in the slot before the release reads the object's set
@@ -1307,6 +1515,10 @@ void RSetHelper::waitHazards() {
         unsigned gen = slot.gen.load(std::memory_order_acquire);
         HazardWait& w = hazard_wait();
         std::unique_lock<std::mutex> l(w.lock);
+#ifdef DEBUG
+        // unlisted after the loop, with the lock held
+        DbgHazardWaiter dbg_waiter(w.dbg_waiters, reinterpret_cast<RObject*>(o));
+#endif
         while (true) {
             uintptr_t cur = slot.obj.load(std::memory_order_seq_cst);
             if ((cur & ~HAZARD_WAITER) != o || slot.gen.load(std::memory_order_acquire) != gen) {
@@ -1322,6 +1534,12 @@ void RSetHelper::waitHazards() {
             if (RObject::dbg_hazard_wait_t hook = RObject::dbg_hazard_wait.load(std::memory_order_acquire)) {
                 hook(reinterpret_cast<RObject*>(o));
             }
+            // listed under the lock before the wait releases it, so q_dbg_wait_hazard_waiters() sees this scan only
+            // once it waits on the condition; the watchers are woken once, so that two waiting scans do not keep
+            // waking each other
+            if (dbg_waiter.list() && w.dbg_watchers) {
+                w.cond.notify_all();
+            }
 #endif
             // the releasing thread holds no lock between its publication and its clear, and runs nothing there that
             // can block it or end it, so the wait ends when that thread is scheduled
@@ -1330,6 +1548,60 @@ void RSetHelper::waitHazards() {
     }
     newly_set.clear();
 }
+
+#ifdef DEBUG
+bool q_dbg_wait_hazard_waiters(const RObject* obj, unsigned n, int timeout_ms) {
+    HazardWait& w = hazard_wait();
+    std::unique_lock<std::mutex> l(w.lock);
+    DbgWatchHelper wh(w.dbg_watchers);
+    // a scan lists itself under the lock and releases it only in the wait on the condition
+    return w.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&w, obj, n]() {
+        return DbgHazardWaiter::count(w.dbg_waiters, obj) >= n;
+    });
+}
+
+bool q_dbg_wait_scan_release_waiting(int tid, int timeout_ms) {
+    ScanSlot* slot = get_scan_slot(tid);
+    if (!slot) {
+        return false;
+    }
+    ScanDoneWait& w = scan_done_wait();
+    std::unique_lock<std::mutex> l(w.lock);
+    // counted as a waiter of the slot while this waits, also if the wait throws, so that the thread's
+    // ScanReleaseWaitHelper wakes this (scan_slot_changed()); the count and the flag are sequentially consistent, so
+    // either this sees the flag or the thread sees the count
+    slot->waiters.fetch_add(1, std::memory_order_seq_cst);
+    ON_BLOCK_EXIT([slot]() { slot->waiters.fetch_sub(1, std::memory_order_relaxed); });
+    return w.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [slot]() {
+        return slot->release_waiting.load(std::memory_order_seq_cst);
+    });
+}
+
+bool q_dbg_collector_thread_state(int tid, QoreDbgCollectorThreadState& state) {
+    // TID 0 has no scan slot (see get_scan_slot())
+    if (tid <= 0 || tid >= MAX_QORE_THREADS) {
+        return false;
+    }
+    {
+        ScanDoneWait& w = scan_done_wait();
+        std::lock_guard<std::mutex> l(w.lock);
+        const ScanSlot& s = scan_slots[tid];
+        state.scan = s.scan.load(std::memory_order_seq_cst);
+        state.release_waiting = s.release_waiting.load(std::memory_order_seq_cst);
+        state.waiters = s.waiters.load(std::memory_order_seq_cst);
+        state.wait_tid = s.wait_tid;
+        state.wait_scan = s.wait_scan;
+    }
+    uintptr_t obj = hazard_slots[tid].obj.load(std::memory_order_seq_cst);
+    state.hazard_published = (obj & ~HAZARD_WAITER) != 0;
+    state.hazard_waiter = (obj & HAZARD_WAITER) != 0;
+    {
+        std::lock_guard<std::mutex> lg(scan_wait_lock);
+        state.scan_wait_registered = scan_waits && scan_waits->count(tid);
+    }
+    return true;
+}
+#endif
 
 int RObject::tryFastDeref(bool real) {
     // an object in a recursive set has a collection decision to make
@@ -1634,7 +1906,11 @@ bool RObject::deferScanToPinnedMember() {
         // the rsection keeps the object's set in place while a member is found; the member is held with a weak
         // reference after it is released
         QoreSafeRSectionReadLocker sl(rml);
-        sl.acquireRSection();
+        // an rsection held by a thread that does not exist in this child of fork() is never released: nothing is
+        // deferred, and the caller's scan fails
+        if (!sl.acquireRSection()) {
+            return false;
+        }
         RSet* rs = rset.load(std::memory_order_relaxed);
         if (!rs) {
             return false;
@@ -1654,7 +1930,11 @@ bool RObject::deferScanToPinnedMember() {
 bool RObject::hasInValidSet(const RObject& o) {
     // the rsection keeps this object's set in place, and so alive, while it is read (#6792)
     QoreSafeRSectionReadLocker sl(rml);
-    sl.acquireRSection();
+    // an rsection held by a thread that does not exist in this child of fork() is never released: the set cannot be
+    // read, and the caller scans the object, as for one in no valid set
+    if (!sl.acquireRSection()) {
+        return false;
+    }
     RSet* rs = rset.load(std::memory_order_relaxed);
     return rs && rs == o.rset.load(std::memory_order_acquire) && rs->active() && !rs->isStale();
 }
@@ -2032,6 +2312,14 @@ int RSet::canDelete(int ref_copy, int rcount, bool rescanned, RObject& initiator
                 // no locking needed: if there are no external references, no external changes can be made
                 if (!(*i)->isValid())
                     return 0;
+                // a member whose rsection or write lock a thread that does not exist in this child of fork() holds
+                // cannot be deleted: its locks are never released, and that thread could have been changing the set
+                // (qore#8345); the set is kept, and is not collectable in this process
+                if ((*i)->rml.heldByVanishedThread()) {
+                    printd(QRO_LVL, "RSet::canDelete() this: %p graph obj %p '%s' is locked by a thread that does not "
+                        "exist in this process; keeping the set\n", this, *i, (*i)->getName());
+                    return 0;
+                }
                 int r = (*i)->refs();
                 if ((*i)->rcount > r) {
                     // stale rcount — rset needs rescan
@@ -2906,6 +3194,18 @@ RSetHelper::RSetHelper(RObject& obj, ExceptionSink* xsink, const QoreRemovedValu
             uint64_t pass_nodes = nodes.size();
             rollback();
             sah.restarted();
+            if (notifier.owner_vanished) {
+                // the lock is held by a thread that does not exist in this child of fork(), which never releases it
+                // nor completes its scan: waiting would never end, and retrying would collide again at once
+                // (qore#8345).  Nothing was committed, so the graph is not collectable; see failed().
+                printd(QRO_LVL, "RSetHelper::RSetHelper() this: %p (%p: %s) '%s' is held by TID %d, which does not "
+                    "exist in this process; the scan fails\n", this, &obj, obj.getName(), wait_on.c_str(),
+                    notifier.owner_tid);
+                notifier.owner_vanished = false;
+                scan_failed = true;
+                sah.setOutcome(ScanOutcome::Failed);
+                return;
+            }
             // wait for foreign transaction to finish if necessary; the wait is registered while it lasts, so that a
             // thread parked here can be traced to the object and the thread it waits for
             {

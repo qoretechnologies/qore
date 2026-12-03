@@ -1,0 +1,390 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - AOT code generation and linking of qcc executables
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class OwningStaticContextTest
+
+#! Context correctness and context-elision verification for final static owning calls (qore#7043)
+class OwningStaticContextTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir();
+        string src = dir + "/owning-static-context.q";
+        string libdir;
+        string env;
+    }
+
+    constructor() : QUnit::Test("OwningStaticContextTest", "1.0", \ARGV) {
+        libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libdir, libdir, libdir);
+        addTestCase("all execution modes match AST output", \testModes());
+        addTestCase("qcc -O0 and -O3 executables match AST output", \testCompiled());
+        addTestCase("qcc omits method context only for proven scalar-arg final static owning calls", \testIrElision());
+        addTestCase("qcc-compiled PO_NO_FILESYSTEM static owning calls enforce restrictions", \testCompiledRestricted());
+        addTestCase("qcc-compiled module owning-context branch, restricted caller override, and deleted child Program", \testCompiledModuleAndOverride());
+        set_return_value(main());
+    }
+
+    private string runMode(string mode) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b --enable-debug "
+            "--exec-mode=%s %s", qore_bin, mode, src));
+        assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", mode, r.out));
+        return r.stdout;
+    }
+
+    private string qcc() {
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        return qcc_bin;
+    }
+
+    private string expectedOutput() {
+        return "scalar=inv1:14\n"
+            + "dtor obj-normal\n"
+            + "obj=inv1:15\n"
+            + "dtor obj-throw\n"
+            + "obj-throw=inv1:caught:DTOR-ERR:obj-throw\n"
+            + "dtor body-throw\n"
+            + "sf_throw released\n"
+            + "body-throw=inv1:caught:SF-THROW:boom\n"
+            + "div-ok=inv1:20\n"
+            + "div-zero=inv1:caught:DIVISION-BY-ZERO\n"
+            + "dtor extra-arg\n"
+            + "extra=inv1:7\n"
+            + "po=inv1:po=0\n"
+            + "auto-elem=inv1:16\n"
+            + "dtor param-recv\n"
+            + "dtor param-recv-unsafe\n"
+            + "param-recv=41:41\n"
+            + "threads=7150,7250,7350,7450\n"
+            + "restricted-po=1\n"
+            + "restricted-fs=INVALID-FUNCTION-ACCESS\n"
+            + "before-del=42\n"
+            + "after-del=PROGRAM-ERROR\n";
+    }
+
+    testModes() {
+        string ast_out = runMode("ast");
+        assertEq(expectedOutput(), ast_out, "ast");
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(ast_out, runMode(mode), mode);
+        }
+    }
+
+    testCompiled() {
+        string qcc_bin = qcc();
+        string ast_out = runMode("ast");
+        TmpDir tmp("qore-owning-static-context-");
+        foreach string opt in (("0", "3")) {
+            string exe = sprintf("%s/owning-static-context-O%s", tmp.path, opt);
+            int rc;
+            string out = backquote(sprintf("%s %s -O%s -o %s %s 2>&1", env, qcc_bin, opt, exe, src), \rc);
+            assertEq(0, rc, sprintf("qcc -O%s: %s", opt, out));
+            assertTrue(is_file(exe), sprintf("qcc -O%s made no executable", opt));
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b", env, exe));
+            assertEq(0, r.rc, sprintf("-O%s: exit status (output: %y)", opt, r.out));
+            assertEq(ast_out, r.stdout, "-O" + opt);
+        }
+    }
+
+    testIrElision() {
+        string qcc_bin = qcc();
+        TmpDir tmp("qore-owning-static-context-ir-");
+        string exe = tmp.path + "/owning-static-context";
+        string ir_path = tmp.path + "/ir.ll";
+        int rc;
+        string out = backquote(sprintf("%s QORE_DUMP_IR_BEFORE_OPT=1 %s -O3 -o %s %s 2>%s", env, qcc_bin, exe, src,
+            ir_path), \rc);
+        assertEq(0, rc, "qcc -O3: " + out);
+        string ir = ReadOnlyFile::readTextFile(ir_path);
+
+        # 1. Scalar-arg call to FinalStatic::sf() omits qore_rt_try_enter_native_method_v1 while using .own.10
+        list<string> scalar_bodies = ir =~ x/^define [^\n@]*@"?[^ ("\n]*Invoker__testScalarCall_[^\n]*\n([\s\S]*?)^\}/gm;
+        assertTrue(scalar_bodies.size() > 0, "found Invoker::testScalarCall in IR");
+        foreach string body in (scalar_bodies) {
+            assertTrue(body =~ /call [^@\n]*@"?FinalStatic___static_sf_[^ ("]*\.own\.10"?\(/,
+                "testScalarCall calls owning entry FinalStatic::sf.own.10");
+            assertFalse(body =~ /qore_rt_try_enter_native_method_v1/,
+                "testScalarCall omits qore_rt_try_enter_native_method_v1");
+            assertFalse(body =~ /qore_rt_leave_native_method_v1/,
+                "testScalarCall omits qore_rt_leave_native_method_v1");
+        }
+
+        # 2. Object-arg call to the SAME FinalStatic::sf() keeps qore_rt_try_enter_native_method_v1
+        list<string> obj_bodies = ir =~ x/^define [^\n@]*@"?[^ ("\n]*Invoker__testObjectCall_[^\n]*\n([\s\S]*?)^\}/gm;
+        assertTrue(obj_bodies.size() > 0, "found Invoker::testObjectCall in IR");
+        foreach string body in (obj_bodies) {
+            assertTrue(body =~ /call [^@\n]*@"?FinalStatic___static_sf_[^ ("]*\.own\.10"?\(/,
+                "testObjectCall calls owning entry FinalStatic::sf.own.10");
+            assertTrue(body =~ /qore_rt_try_enter_native_method_v1/,
+                "testObjectCall keeps qore_rt_try_enter_native_method_v1 for non-scalar temporary");
+        }
+
+        # 3. Throwing division body FinalStatic::sf_div() calls owning entry AND keeps qore_rt_try_enter_native_method_v1
+        list<string> div_bodies = ir =~ x/^define [^\n@]*@"?[^ ("\n]*Invoker__testDivThrow_[^\n]*\n([\s\S]*?)^\}/gm;
+        assertTrue(div_bodies.size() > 0, "found Invoker::testDivThrow in IR");
+        foreach string body in (div_bodies) {
+            assertTrue(body =~ /call [^@\n]*@"?FinalStatic___static_sf_div_[^ ("]*\.own\.10"?\(/,
+                "testDivThrow calls owning entry FinalStatic::sf_div.own.10");
+            assertTrue(body =~ /qore_rt_try_enter_native_method_v1/,
+                "testDivThrow keeps qore_rt_try_enter_native_method_v1 for throwing body");
+        }
+
+        # 4. Context-observing body FinalStatic::sf_po() calls owning entry AND keeps qore_rt_try_enter_native_method_v1
+        list<string> po_bodies = ir =~ x/^define [^\n@]*@"?[^ ("\n]*Invoker__testParseOptions_[^\n]*\n([\s\S]*?)^\}/gm;
+        assertTrue(po_bodies.size() > 0, "found Invoker::testParseOptions in IR");
+        foreach string body in (po_bodies) {
+            assertTrue(body =~ /call [^@\n]*@"?FinalStatic___static_sf_po_[^ ("]*\.own\.1"?\(/,
+                "testParseOptions calls owning entry FinalStatic::sf_po.own.1");
+            assertTrue(body =~ /qore_rt_try_enter_native_method_v1/,
+                "testParseOptions keeps qore_rt_try_enter_native_method_v1 for context-observing body");
+        }
+
+        # 5. Unproven auto-element MakeList call FinalStatic::sf((0, get_auto_val()), 6) calls .own.10 AND keeps context
+        list<string> auto_bodies = ir =~ x/^define [^\n@]*@"?[^ ("\n]*Invoker__testAutoElemCall_[^\n]*\n([\s\S]*?)^\}/gm;
+        assertTrue(auto_bodies.size() > 0, "found Invoker::testAutoElemCall in IR");
+        foreach string body in (auto_bodies) {
+            assertTrue(body =~ /call [^@\n]*@"?FinalStatic___static_sf_[^ ("]*\.own\.10"?\(/,
+                "testAutoElemCall calls owning entry FinalStatic::sf.own.10");
+            assertTrue(body =~ /qore_rt_try_enter_native_method_v1/,
+                "testAutoElemCall keeps qore_rt_try_enter_native_method_v1 for non-scalar-proven element");
+        }
+
+        # 6. Varargs extra-arg call FinalStatic::sf1((1, 2), new Tracer(...)) routes through consume_args binder
+        list<string> extra_bodies = ir =~ x/^define [^\n@]*@"?[^ ("\n]*Invoker__testExtraArg_[^\n]*\n([\s\S]*?)^\}/gm;
+        assertTrue(extra_bodies.size() > 0, "found Invoker::testExtraArg in IR");
+        foreach string body in (extra_bodies) {
+            assertFalse(body =~ /@"?FinalStatic___static_sf1_[^ ("]*\.own\./,
+                "testExtraArg does not use an owning fast entry for varargs");
+            assertTrue(body =~ /qore_rt_call_static_method_direct_aot_consume_args/,
+                "testExtraArg routes through consume_args runtime binder");
+        }
+
+        # 7. Parameterized receiver call Box<int>::consume() calls owning entry AND enters native method context
+        list<string> param_bodies = ir =~ x/^define [^\n@]*@"?[^ ("\n]*testParameterizedReceiver[^\n]*\n([\s\S]*?)^\}/gm;
+        assertTrue(param_bodies.size() > 0, "found testParameterizedReceiver in IR");
+        foreach string body in (param_bodies) {
+            assertTrue(body =~ /call [^@\n]*@"?Box__consume_[^ ("]*\.own\.1"?\(/,
+                "testParameterizedReceiver calls owning entry Box::consume.own.1");
+            assertTrue(body =~ /qore_rt_try_enter_native_method_v1/,
+                "testParameterizedReceiver enters qore_rt_try_enter_native_method_v1");
+        }
+    }
+
+    testCompiledRestricted() {
+        string qcc_bin = qcc();
+        TmpDir tmp("qore-owning-static-restricted-");
+        string rsrc = tmp.path + "/restricted.q";
+        {
+            File f();
+            f.open2(rsrc, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\n%no-filesystem\n"
+                + "final class Restricted {\n"
+                + "    static int check(list<auto> l) {\n"
+                + "        l = ();\n"
+                + "        return (get_parse_options() & PO_NO_FILESYSTEM) ? 1 : 0;\n"
+                + "    }\n"
+                + "    static int probeFs(list<auto> l) {\n"
+                + "        l = ();\n"
+                + "        return call_function('is_dir', '/') ? 1 : 0;\n"
+                + "    }\n"
+                + "}\n"
+                + "int sub run_check(int x) {\n"
+                + "    return Restricted::check((x, 2));\n"
+                + "}\n"
+                + "string sub run_fs(int x) {\n"
+                + "    try {\n"
+                + "        Restricted::probeFs((x, 2));\n"
+                + "        return 'allowed';\n"
+                + "    } catch (hash<ExceptionInfo> ex) {\n"
+                + "        return ex.err;\n"
+                + "    }\n"
+                + "}\n"
+                + "printf(\"restricted-po=%d\\n\", run_check(1));\n"
+                + "printf(\"restricted-fs=%s\\n\", run_fs(1));\n");
+        }
+        hash<ExecModeHarness::ModeRunResult> ast_r = ExecModeHarness::run_command(sprintf("%s -b --enable-debug "
+            "--exec-mode=ast %s", qore_bin, rsrc));
+        assertEq(0, ast_r.rc, "restricted ast: " + ast_r.out);
+        assertEq("restricted-po=1\nrestricted-fs=INVALID-FUNCTION-ACCESS\n", ast_r.stdout, "restricted ast output");
+
+        foreach string opt in (("0", "3")) {
+            string exe = sprintf("%s/restricted-O%s", tmp.path, opt);
+            string ir_path = sprintf("%s/restricted-O%s.ll", tmp.path, opt);
+            int rc;
+            string out = backquote(sprintf("%s QORE_DUMP_IR_BEFORE_OPT=1 %s -O%s -o %s %s 2>%s",
+                env, qcc_bin, opt, exe, rsrc, ir_path), \rc);
+            assertEq(0, rc, sprintf("restricted qcc -O%s: %s", opt, out));
+            assertTrue(is_file(exe), sprintf("restricted qcc -O%s made no executable", opt));
+            if (opt == "3") {
+                string ir = ReadOnlyFile::readTextFile(ir_path);
+                list<string> check_bodies = ir =~ x/^define [^\n@]*@"?[^ ("\n]*run_check[^\n]*\n([\s\S]*?)^\}/gm;
+                assertTrue(check_bodies.size() > 0, "found run_check in restricted IR");
+                foreach string body in (check_bodies) {
+                    assertTrue(body =~ /call [^@\n]*@"?Restricted___static_check_[^ ("]*\.own\.1"?\(/,
+                        "restricted run_check calls owning entry Restricted::check.own.1");
+                    assertTrue(body =~ /qore_rt_try_enter_native_method_v1/,
+                        "restricted run_check keeps qore_rt_try_enter_native_method_v1");
+                }
+            }
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b", env, exe));
+            assertEq(0, r.rc, sprintf("restricted -O%s: exit status (output: %y)", opt, r.out));
+            assertEq(ast_r.stdout, r.stdout, "restricted -O" + opt);
+        }
+    }
+
+    testCompiledModuleAndOverride() {
+        string qcc_bin = qcc();
+        TmpDir tmp("qore-owning-static-mod-");
+        string mod_dir = tmp.path + "/mods";
+        mkdir(mod_dir);
+        string qm_src = mod_dir + "/OwningCtxMod.qm";
+        string qmod_path = mod_dir + "/OwningCtxMod.qmod";
+        {
+            File f();
+            f.open2(qm_src, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\n"
+                + "module OwningCtxMod {\n"
+                + "    version = \"1.0\";\n"
+                + "    desc = \"AOT owning context module probe\";\n"
+                + "    author = \"Qore\";\n"
+                + "    url = \"http://qore.org\";\n"
+                + "    license = \"MIT\";\n"
+                + "}\n"
+                + "public namespace OwningCtxMod {\n"
+                + "    public class ModTracer {\n"
+                + "        private { int x; }\n"
+                + "        constructor() { x = 1; }\n"
+                + "        destructor() { x = 0; }\n"
+                + "    }\n"
+                + "    public final class ModStatic {\n"
+                + "        static int sf_mod(list<auto> l, int i) {\n"
+                + "            l = ();\n"
+                + "            try {\n"
+                + "                call_function(\"is_dir\", \"/\");\n"
+                + "                return i;\n"
+                + "            } catch (hash<ExceptionInfo> ex) {\n"
+                + "                return i + 100;\n"
+                + "            }\n"
+                + "        }\n"
+                + "    }\n"
+                + "    public class ModBase {\n"
+                + "        int take(list<auto> l) {\n"
+                + "            l = ();\n"
+                + "            return 11;\n"
+                + "        }\n"
+                + "    }\n"
+                + "    public string sub run_from_module(code cb) {\n"
+                + "        int mod_res = ModStatic::sf_mod((0, new ModTracer()), 5);\n"
+                + "        int host_po = cb();\n"
+                + "        int after_po = 0;\n"
+                + "        try {\n"
+                + "            call_function(\"is_dir\", \"/\");\n"
+                + "        } catch (hash<ExceptionInfo> ex) {\n"
+                + "            after_po = 1;\n"
+                + "        }\n"
+                + "        return sprintf(\"%d:%d:%d\", mod_res, host_po, after_po);\n"
+                + "    }\n"
+                + "    public string sub call_take(ModBase b) {\n"
+                + "        try {\n"
+                + "            return string(b.take((0, new ModTracer())));\n"
+                + "        } catch (hash<ExceptionInfo> ex) {\n"
+                + "            return ex.err;\n"
+                + "        }\n"
+                + "    }\n"
+                + "}\n");
+        }
+        string drv_src = tmp.path + "/driver.q";
+        {
+            File f();
+            f.open2(drv_src, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\n%no-child-restrictions\n"
+                + "%requires OwningCtxMod\n"
+                + "class HostTracer {\n"
+                + "    private { int x; }\n"
+                + "    constructor() { x = 1; }\n"
+                + "    destructor() { x = 0; }\n"
+                + "}\n"
+                + "final class HostStatic {\n"
+                + "    static int sf_po(list<auto> l) {\n"
+                + "        l = ();\n"
+                + "        return (get_parse_options() & PO_NO_FILESYSTEM) ? 1 : 0;\n"
+                + "    }\n"
+                + "}\n"
+                + "int sub host_cb() {\n"
+                + "    return HostStatic::sf_po((0, new HostTracer()));\n"
+                + "}\n"
+                + "string sub test_override() {\n"
+                + "    Program rp(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_FILESYSTEM);\n"
+                + "    SandboxManager sm();\n"
+                + "    rp.setSandboxManager(sm);\n"
+                + "    rp.loadModule(\"OwningCtxMod\");\n"
+                + "    rp.parse(\"%modern\\nstring sub go(code cb) { return OwningCtxMod::run_from_module(cb); }\\n\", \"rp\");\n"
+                + "    return rp.callFunction(\"go\", \\host_cb());\n"
+                + "}\n"
+                + "string sub test_deleted_child() {\n"
+                + "    Program dp(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);\n"
+                + "    dp.loadModule(\"OwningCtxMod\");\n"
+                + "    dp.parse(\"%modern\\nclass Sub inherits OwningCtxMod::ModBase {}\\nSub sub make_sub() { return new Sub(); }\\n\", \"dp\");\n"
+                + "    OwningCtxMod::ModBase s = dp.callFunction(\"make_sub\");\n"
+                + "    string before = OwningCtxMod::call_take(s);\n"
+                + "    delete dp;\n"
+                + "    string after = OwningCtxMod::call_take(s);\n"
+                + "    return before + \":\" + after;\n"
+                + "}\n"
+                + "printf(\"mod-override=%s\\n\", test_override());\n"
+                + "printf(\"aot-del-child=%s\\n\", test_deleted_child());\n");
+        }
+
+        string mod_env = sprintf("%s QORE_MODULE_DIR=%s", env, mod_dir);
+        # Run AST reference against OwningCtxMod.qm before compiling OwningCtxMod.qmod
+        hash<ExecModeHarness::ModeRunResult> ast_r = ExecModeHarness::run_command(sprintf("%s %s -b --enable-debug "
+            "--exec-mode=ast %s", mod_env, qore_bin, drv_src));
+        assertEq(0, ast_r.rc, "driver ast: " + ast_r.out);
+        assertEq("mod-override=105:0:1\naot-del-child=11:PROGRAM-ERROR\n", ast_r.stdout,
+            "driver ast output");
+
+        int rc;
+        string mod_ir_path = tmp.path + "/mod.ll";
+        string mod_out = backquote(sprintf("%s QORE_DUMP_IR_BEFORE_OPT=1 %s -m -O3 -o %s %s 2>%s",
+            env, qcc_bin, qmod_path, qm_src, mod_ir_path), \rc);
+        assertEq(0, rc, "qcc -m OwningCtxMod: " + mod_out);
+        assertTrue(is_file(qmod_path), "OwningCtxMod.qmod created");
+        string mod_ir = ReadOnlyFile::readTextFile(mod_ir_path);
+        list<string> mod_bodies = mod_ir =~ x/^define [^\n@]*@"?[^ ("\n]*run_from_module[^\n]*\n([\s\S]*?)^\}/gm;
+        assertTrue(mod_bodies.size() > 0, "found run_from_module in module IR");
+        foreach string body in (mod_bodies) {
+            assertTrue(body =~ /call [^@\n]*@"?[^ ("\n]*ModStatic___static_sf_mod_[^ ("]*\.own\.10"?\(/,
+                "module run_from_module calls owning entry ModStatic::sf_mod.own.10");
+            assertTrue(body =~ /call [^@\n]*@qore_rt_try_enter_native_method_v1\(/,
+                "module run_from_module calls qore_rt_try_enter_native_method_v1");
+        }
+
+        # Compile driver against OwningCtxMod, then remove .qm so runtime loads ONLY OwningCtxMod.qmod
+        string drv_exe = tmp.path + "/driver-O3";
+        string drv_out = backquote(sprintf("%s %s -O3 -o %s %s 2>&1", mod_env, qcc_bin, drv_exe, drv_src), \rc);
+        assertEq(0, rc, "qcc driver: " + drv_out);
+        assertTrue(is_file(drv_exe), "driver-O3 created");
+
+        # Remove .qm so only the AOT .qmod is loadable at runtime
+        unlink(qm_src);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b", mod_env, drv_exe));
+        assertEq(0, r.rc, sprintf("driver -O3: exit status (output: %y)", r.out));
+        assertEq(ast_r.stdout, r.stdout, "driver -O3 with .qmod only");
+    }
+}

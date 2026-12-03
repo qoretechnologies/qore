@@ -47,12 +47,33 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         addTestCase("a failed TLS handshake handed to the asynchronous I/O controller", \controllerFailedTlsTest());
         addTestCase("an operation that the controller ended as its descriptor was replaced",
             \descriptorReplacedTest());
+        addTestCase("a receive whose descriptor is replaced while a step is admitted",
+            \descriptorReplacedDuringAdmittedRecvStepTest());
+        addTestCase("an accept whose descriptor is replaced while a step is admitted",
+            \descriptorReplacedDuringAdmittedAcceptStepTest());
         addTestCase("a receive submitted to the controller while another thread runs its step",
             \controllerRejectedRecvTest());
         addTestCase("an accept submitted to the controller while another thread runs its step",
             \controllerRejectedAcceptTest());
         addTestCase("a lingering close submitted to the controller while another thread runs its step",
             \controllerRejectedLingeringCloseTest());
+        addTestCase("a delegate of a receive that the controller ended as its descriptor was replaced",
+            \delegateAfterDescriptorEndTest());
+        addTestCase("a receive whose delegate the controller ended as its descriptor was replaced",
+            \delegateSubmittedDescriptorEndTest());
+        addTestCase("a receive whose pipeline delegate step the controller ended as its descriptor was replaced",
+            \pipelineDelegateDescriptorEndTest());
+        addTestCase("a delegate of a lingering close submitted while another thread runs the step",
+            \delegateRejectedLingeringCloseTest());
+        addTestCase("a lingering close aborted while a step that passed its check runs", \abortDuringCheckedStepTest());
+        addTestCase("a pipeline submitted while another thread runs its delegate step's operation",
+            \pipelineRejectedDelegateTest());
+        addTestCase("a pipeline and a delegate around an aborted operation settle with its error",
+            \terminalDelegateTest());
+        addTestCase("nested wrappers around an aborted operation settle with its error", \nestedTerminalTest());
+        addTestCase("nested wrappers around an operation that another thread runs wait for it", \nestedBusyTest());
+        addTestCase("a deferred abort keeps the claim against a descriptor end and a second abort",
+            \deferredAbortOwnsClaimTest());
         set_return_value(main());
     }
 
@@ -193,7 +214,8 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
             "the receive keeps its claim");
         # the socket's TLS session failed, so the receive is not completed: it is aborted, which releases its claim
         next.abort();
-        assertEq("ok", startResult(sub () { client.startPollRecvString(1); }), "the aborted receive released its claim");
+        assertEq("ok", startResult(sub () { client.startPollRecvString(1); }),
+            "the aborted receive released its claim");
     }
 
     acceptClosedTest() {
@@ -267,7 +289,8 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
             "the receive keeps its claim");
         # the socket's TLS session failed (qore#8305): the receive is aborted, which releases its claim
         next.abort();
-        assertEq("ok", startResult(sub () { client.startPollRecvString(1); }), "the aborted receive released its claim");
+        assertEq("ok", startResult(sub () { client.startPollRecvString(1); }),
+            "the aborted receive released its claim");
         remove failed;
     }
 
@@ -303,6 +326,113 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         AbstractPollOperation next = client.startPollRecvString(4);
         assertEq(NOTHING, drive(next), "a new receive completes");
         assertEq("abcd", next.getOutput());
+        remove op;
+    }
+
+    #! a receive ended by the controller for a replaced descriptor while another thread's step was already
+    #! admitted defers its claim release until that step ends, and the admitted step refuses to run (qore#8311)
+    descriptorReplacedDuringAdmittedRecvStepTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug step holds and controller hooks");
+        }
+        on_exit call_function("dbg_poll_step_release", 0);
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+
+        AbstractPollOperation op = client.startPollRecvString(4);
+        Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": op,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertTrue(call_function("dbg_socket_wait_controller_op", client, 30s), "the receive waits on the controller");
+
+        # Admit a step on another thread and hold it before op->continuePoll() runs
+        call_function("dbg_poll_step_hold", op, 0);
+        Queue direct();
+        background sub () {
+            try {
+                direct.push(op.continuePoll());
+            } catch (hash<ExceptionInfo> ex) {
+                direct.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_poll_step_wait_held", 0, 30s), "the other thread's step is admitted");
+
+        # Close the descriptor directly while the admitted step is held: the controller ends op
+        call_function("dbg_close_socket_directly", client);
+        hash<SocketPollResultInfo> r = q.get();
+        assertTrue(exists r.ex, "the controller ended the receive");
+
+        # While the admitted step is still active, the claim must remain held (no new connect can take over)
+        assertEq("SOCKET-NON-BLOCK-ERROR", startResult(sub () {
+            client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        }), "claim release is deferred while the admitted step is active");
+
+        # Release the admitted step: it sees ended_with_error, refuses to run, and endStep() releases the claim
+        call_function("dbg_poll_step_release", 0);
+        assertEq("SOCKET-POLL-OPERATION-ENDED", direct.get(), "the admitted step refuses to run after endWithError");
+
+        # Now the claim is released: reconnecting and starting a new receive works cleanly
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server2 = listener.accept();
+        server2.send("abcd");
+        assertEq(NOTHING, op.getOutput(), "ended receive did not read the new connection");
+        assertEq("SOCKET-POLL-OPERATION-ENDED", continueResult(op), "subsequent continuePoll is refused");
+        AbstractPollOperation next = client.startPollRecvString(4);
+        assertEq(NOTHING, drive(next), "a new receive completes");
+        assertEq("abcd", next.getOutput());
+        remove op;
+    }
+
+    #! the same concurrent descriptor-replacement race for SocketAcceptPollOperation (qore#8311)
+    descriptorReplacedDuringAdmittedAcceptStepTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug step holds and controller hooks");
+        }
+        on_exit call_function("dbg_poll_step_release", 0);
+        Socket listener = listen();
+        Socket target = listen();
+
+        AbstractPollOperation op = listener.startPollAccept();
+        Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": listener,
+            "spop": op,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertTrue(call_function("dbg_socket_wait_controller_op", listener, 30s), "the accept waits on the controller");
+
+        call_function("dbg_poll_step_hold", op, 0);
+        Queue direct();
+        background sub () {
+            try {
+                direct.push(op.continuePoll());
+            } catch (hash<ExceptionInfo> ex) {
+                direct.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_poll_step_wait_held", 0, 30s), "the other thread's accept step is admitted");
+
+        call_function("dbg_close_socket_directly", listener);
+        hash<SocketPollResultInfo> r = q.get();
+        assertTrue(exists r.ex, "the controller ended the accept");
+
+        # Claim must stay held while the admitted step is active
+        assertEq("SOCKET-NON-BLOCK-ERROR", startResult(sub () {
+            listener.startPollConnect("127.0.0.1:" + target.getSocketInfo().port);
+        }), "accept claim release is deferred while the admitted step is active");
+
+        call_function("dbg_poll_step_release", 0);
+        assertEq("SOCKET-POLL-OPERATION-ENDED", direct.get(), "the admitted accept step refuses to run");
+
+        # Now the claim is released: the socket can be reused
+        AbstractPollOperation next = listener.startPollConnect("127.0.0.1:" + target.getSocketInfo().port);
+        assertEq(NOTHING, drive(next), "a new connect on the socket completes after accept step ended");
+        assertEq("SOCKET-POLL-OPERATION-ENDED", continueResult(op), "subsequent accept continuePoll is refused");
         remove op;
     }
 
@@ -345,10 +475,430 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         assertEq(NOTHING, drive(op), "the lingering close that the other thread drives completes");
     }
 
+    #! a delegate around a receive that the controller ended for a replaced descriptor, both referenced: the delegate
+    #! does not drive the receive against the new descriptor, whose data stays for its new owner (qore#8311)
+    delegateAfterDescriptorEndTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug hooks that hold the operation on the controller and close its descriptor");
+        }
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+        AbstractPollOperation op = client.startPollRecvString(4);
+        DelegatingPollOperation d(op);
+        Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": op,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertTrue(call_function("dbg_socket_wait_controller_op", client, 30s), "the receive waits on the controller");
+        call_function("dbg_close_socket_directly", client);
+        assertTrue(exists q.get().ex, "the controller ended the receive");
+        checkNewOwner(listener, client, op, d);
+    }
+
+    #! a receive whose delegate was submitted to the controller, which ended it for a replaced descriptor: the receive
+    #! itself has ended too, and neither drives the new descriptor (qore#8311)
+    delegateSubmittedDescriptorEndTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug hooks that hold the operation on the controller and close its descriptor");
+        }
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+        AbstractPollOperation op = client.startPollRecvString(4);
+        # the delegate's completion delivers its result
+        Queue q();
+        DelegatingPollOperation d(op, sub (hash<SocketPollResultInfo> r) { q.push(r); });
+        AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": d,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertTrue(call_function("dbg_socket_wait_controller_op", client, 30s), "the delegate waits on the controller");
+        call_function("dbg_close_socket_directly", client);
+        assertTrue(exists q.get().ex, "the controller ended the delegate");
+        checkNewOwner(listener, client, op, d);
+    }
+
+    #! a receive run as a delegate step of a pipeline that the controller ended for a replaced descriptor: the receive,
+    #! which its caller still references, has ended too (qore#8311)
+    pipelineDelegateDescriptorEndTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug hooks that hold the operation on the controller and close its descriptor");
+        }
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+        AbstractPollOperation op = client.startPollRecvString(4);
+        PollPipeline pp(client);
+        pp.addDelegate(op);
+        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": pp,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertTrue(call_function("dbg_socket_wait_controller_op", client, 30s), "the pipeline waits on the controller");
+        call_function("dbg_close_socket_directly", client);
+        assertTrue(exists q.get(30s).ex, "the controller ended the pipeline");
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server2 = listener.accept();
+        server2.send("abcd");
+        assertEq("SOCKET-POLL-OPERATION-ENDED", continueResult(op), "the receive is not continued");
+        assertEq(NOTHING, op.getOutput(), "the ended receive read nothing of the new connection");
+        AbstractPollOperation next = client.startPollRecvString(4);
+        assertEq(NOTHING, drive(next), "a new receive completes");
+        assertEq("abcd", next.getOutput(), "the new owner gets the data");
+    }
+
+    #! the socket connects again and the peer sends data on the new connection: neither the ended receive nor its
+    #! delegate is continued against the new descriptor, and a new receive gets the data
+    private checkNewOwner(Socket listener, Socket client, AbstractPollOperation op, AbstractPollOperation d) {
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server2 = listener.accept();
+        server2.send("abcd");
+        assertEq("SOCKET-POLL-OPERATION-ENDED", continueResult(d), "the delegate is not continued");
+        assertEq("SOCKET-POLL-OPERATION-ENDED", continueResult(op), "the receive is not continued");
+        assertEq(NOTHING, op.getOutput(), "the ended receive read nothing of the new connection");
+        AbstractPollOperation next = client.startPollRecvString(4);
+        assertEq(NOTHING, drive(next), "a new receive completes");
+        assertEq("abcd", next.getOutput(), "the new owner gets the data");
+    }
+
+    #! a delegate of a lingering close submitted to the controller while another thread runs the lingering close's
+    #! step: the refusal of the inner step is the submission's, which closes nothing (qore#8311)
+    delegateRejectedLingeringCloseTest() {
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+        AbstractPollOperation op = client.startPollLingeringClose();
+        # the delegate's completion delivers its result
+        Queue dq();
+        DelegatingPollOperation d(op, sub (hash<SocketPollResultInfo> r) { dq.push(r); });
+        checkRejectedSubmission(client, op, d, dq);
+        assertTrue(client.isOpen(), "the socket stays open for the other thread's lingering close");
+        server.close();
+        assertEq(NOTHING, drive(op), "the lingering close that the other thread drives completes");
+    }
+
+    #! a lingering close that drains is aborted while a step of another thread has passed its check: the abort waits
+    #! for the step, so that the claim is held until no step can use the socket, and the step's result is discarded;
+    #! the socket's next connection is not drained (qore#8311)
+    abortDuringCheckedStepTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug step holds and the direct close hook");
+        }
+        on_exit call_function("dbg_poll_step_release", 2);
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+        AbstractPollOperation op = client.startPollLingeringClose();
+        # the first step shuts the sending side down and waits to drain the peer, which is still connected
+        auto first = op.continuePoll();
+        assertEq("hash", first.type(), sprintf("the lingering close drains: %y", first));
+        # the next step is held after the check of its terminal state
+        call_function("dbg_poll_step_hold", op, 2);
+        Queue direct();
+        background sub () {
+            try {
+                direct.push(op.continuePoll());
+            } catch (hash<ExceptionInfo> ex) {
+                direct.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_poll_step_wait_held", 2, 30s), "the other thread's step passed its check");
+        # the abort waits for the step: the claim stays, so that the socket cannot connect again under the step
+        op.abort();
+        call_function("dbg_close_socket_directly", client);
+        assertEq("SOCKET-NON-BLOCK-ERROR", startResult(sub () {
+            client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        }), "the claim is held while the step runs");
+        call_function("dbg_poll_step_release", 2);
+        assertEq("SOCKET-POLL-OPERATION-ENDED", direct.get(),
+            "the step's result is discarded: the operation was aborted");
+        assertEq("SOCKET-POLL-OPERATION-ENDED", continueResult(op), "the aborted operation is not continued");
+        # the claim is released: the socket connects again, and its new connection's data is not drained
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server2 = listener.accept();
+        server2.send("abcd");
+        assertEq("abcd", client.recv(4, 30s), "the new connection's data is read by its owner");
+    }
+
+    #! a pipeline whose delegate step's operation another thread runs, submitted to the controller: the refusal is the
+    #! submission's result; the pipeline is not closed and keeps its result action, which completes when the pipeline
+    #! is submitted again after the other thread's step (qore#8311)
+    pipelineRejectedDelegateTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug step holds");
+        }
+        on_exit {
+            call_function("dbg_poll_step_release", 0);
+            call_function("dbg_poll_step_release", 1);
+        }
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+        AbstractPollOperation op = client.startPollRecvString(4);
+        PollPipeline pp(client);
+        pp.addDelegate(op);
+        Promise promise();
+        Future future = promise.getFuture();
+        pp.setResultPromise(promise);
+
+        call_function("dbg_poll_step_hold", op, 0);
+        Queue direct();
+        background sub () {
+            try {
+                direct.push(op.continuePoll());
+            } catch (hash<ExceptionInfo> ex) {
+                direct.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_poll_step_wait_held", 0, 30s), "the other thread's step is admitted");
+        call_function("dbg_poll_step_hold", pp, 1);
+        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": pp,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertTrue(call_function("dbg_poll_step_wait_held", 1, 30s), "the controller made the pipeline's step");
+        call_function("dbg_poll_step_release", 0);
+        auto rv = direct.get();
+        assertEq("hash", rv.type(), sprintf("the other thread's step waits: %y", rv));
+        call_function("dbg_poll_step_release", 1);
+        assertEq("SOCKET-POLL-OPERATION-ERROR", q.get(30s).ex.err, "the pipeline's step was refused");
+        assertFalse(future.isDone(), "the pipeline's result action was not consumed");
+
+        # the other thread completes the receive; the pipeline, submitted again, completes and sets its result
+        server.send("abcd");
+        assertEq(NOTHING, drive(op), "the receive that the other thread drives completes");
+        *Queue q2 = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": pp,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        q2.get(30s);
+        assertTrue(future.isDone(), "the pipeline set its result");
+        assertFalse(future.isError(), "the pipeline's result is not an error");
+    }
+
+    #! a pipeline and a DelegatingPollOperation around an operation that was aborted: its refusal is terminal, unlike
+    #! that of an operation whose step another caller runs, so each wrapper settles: the pipeline ends and sets its
+    #! result to the error, and the delegate's completion gets it; neither closes the socket (qore#8311)
+    terminalDelegateTest() {
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+
+        AbstractPollOperation op = client.startPollRecvString(4);
+        op.abort();
+        PollPipeline pp(client);
+        pp.addDelegate(op);
+        Promise promise();
+        Future future = promise.getFuture();
+        pp.setResultPromise(promise);
+        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": pp,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertEq("SOCKET-POLL-OPERATION-ENDED", q.get(30s).ex.err, "the pipeline's step reports the ended operation");
+        assertTrue(future.isDone(), "the pipeline settled its result");
+        assertTrue(future.isError(), "the pipeline's result is the error");
+
+        AbstractPollOperation op2 = client.startPollRecvString(4);
+        op2.abort();
+        Queue dq();
+        DelegatingPollOperation d(op2, sub (hash<SocketPollResultInfo> r) { dq.push(r); });
+        AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": d,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertEq("SOCKET-POLL-OPERATION-ENDED", dq.get(30s).ex.err,
+            "the delegate's completion gets the ended operation");
+        # nothing closed the socket: it still talks to its peer
+        server.send("abcd");
+        assertEq("abcd", client.recv(4, 30s), "the socket stays open");
+    }
+
+    #! a pipeline around a DelegatingPollOperation, and a pipeline around a pipeline, around an aborted operation: the
+    #! terminal refusal of the innermost operation reaches the outer pipeline, which settles with the error (qore#8311)
+    nestedTerminalTest() {
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+
+        AbstractPollOperation op = client.startPollRecvString(4);
+        op.abort();
+        DelegatingPollOperation d(op);
+        checkOuterSettles(client, d, "a pipeline around a delegate");
+
+        AbstractPollOperation op2 = client.startPollRecvString(4);
+        op2.abort();
+        PollPipeline inner(client);
+        inner.addDelegate(op2);
+        checkOuterSettles(client, inner, "a pipeline around a pipeline");
+
+        server.send("abcd");
+        assertEq("abcd", client.recv(4, 30s), "the socket stays open");
+    }
+
+    #! an outer pipeline around \a wrapped settles with SOCKET-POLL-OPERATION-ENDED
+    private checkOuterSettles(Socket client, AbstractPollOperation wrapped, string what) {
+        PollPipeline outer(client);
+        outer.addDelegate(wrapped);
+        Promise promise();
+        Future future = promise.getFuture();
+        outer.setResultPromise(promise);
+        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": outer,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertEq("SOCKET-POLL-OPERATION-ENDED", q.get(30s).ex.err,
+            what + ": the outer step reports the ended operation");
+        assertTrue(future.isDone(), what + ": the outer pipeline settled its result");
+        assertTrue(future.isError(), what + ": the outer pipeline's result is the error");
+    }
+
+    #! a pipeline around a DelegatingPollOperation around a receive that another thread runs: the busy refusal reaches
+    #! the outer pipeline, which keeps its result for its next step, and completes when submitted again (qore#8311)
+    nestedBusyTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug step holds");
+        }
+        on_exit {
+            call_function("dbg_poll_step_release", 0);
+            call_function("dbg_poll_step_release", 1);
+        }
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+        AbstractPollOperation op = client.startPollRecvString(4);
+        DelegatingPollOperation d(op);
+        PollPipeline outer(client);
+        outer.addDelegate(d);
+        Promise promise();
+        Future future = promise.getFuture();
+        outer.setResultPromise(promise);
+
+        call_function("dbg_poll_step_hold", op, 0);
+        Queue direct();
+        background sub () {
+            try {
+                direct.push(op.continuePoll());
+            } catch (hash<ExceptionInfo> ex) {
+                direct.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_poll_step_wait_held", 0, 30s), "the other thread's step is admitted");
+        call_function("dbg_poll_step_hold", outer, 1);
+        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": outer,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertTrue(call_function("dbg_poll_step_wait_held", 1, 30s), "the controller made the outer pipeline's step");
+        call_function("dbg_poll_step_release", 0);
+        auto rv = direct.get();
+        assertEq("hash", rv.type(), sprintf("the other thread's step waits: %y", rv));
+        call_function("dbg_poll_step_release", 1);
+        assertEq("SOCKET-POLL-OPERATION-ERROR", q.get(30s).ex.err, "the outer pipeline's step was refused");
+        assertFalse(future.isDone(), "the outer pipeline's result action was not consumed");
+
+        server.send("abcd");
+        assertEq(NOTHING, drive(op), "the receive that the other thread drives completes");
+        *Queue q2 = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": outer,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        q2.get(30s);
+        assertTrue(future.isDone(), "the outer pipeline set its result");
+        assertFalse(future.isError(), "the outer pipeline's result is not an error");
+    }
+
+    #! an abort that waits for a step owns the claim until it has run: neither the controller's end of the operation for
+    #! a replaced descriptor nor a second abort releases it while the deferred abort is held (qore#8311)
+    deferredAbortOwnsClaimTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug step holds and controller hooks");
+        }
+        on_exit {
+            call_function("dbg_poll_step_release", 0);
+            call_function("dbg_poll_step_release", 3);
+        }
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+        AbstractPollOperation op = client.startPollRecvString(4);
+        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": op,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertTrue(call_function("dbg_socket_wait_controller_op", client, 30s), "the receive waits on the controller");
+        # a direct step is held after its admission; the abort waits for it
+        call_function("dbg_poll_step_hold", op, 0);
+        Queue direct();
+        background sub () {
+            try {
+                direct.push(op.continuePoll());
+            } catch (hash<ExceptionInfo> ex) {
+                direct.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_poll_step_wait_held", 0, 30s), "the direct step is admitted");
+        op.abort();
+        # the step ends and holds before it makes the deferred abort
+        call_function("dbg_poll_step_hold", op, 3);
+        call_function("dbg_poll_step_release", 0);
+        assertTrue(call_function("dbg_poll_step_wait_held", 3, 30s), "the deferred abort is about to run");
+        # the controller ends the operation for its replaced descriptor, and the operation is aborted again
+        call_function("dbg_close_socket_directly", client);
+        assertTrue(exists q.get(30s).ex, "the controller ended the receive");
+        op.abort();
+        assertEq("SOCKET-NON-BLOCK-ERROR", startResult(sub () {
+            client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        }), "the deferred abort keeps the claim");
+        call_function("dbg_poll_step_release", 3);
+        assertEq("SOCKET-POLL-OPERATION-ENDED", direct.get(),
+            "the step's result is discarded: the operation was aborted");
+        # the abort released the claim
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server2 = listener.accept();
+        server2.send("abcd");
+        assertEq("abcd", client.recv(4, 30s), "the socket's new connection belongs to its owner");
+        assertEq("SOCKET-POLL-OPERATION-ENDED", continueResult(op), "the aborted receive is not continued");
+    }
+
     #! Submits @p op to the controller while another thread runs its step, which returns a wait (a socket that is not
     #! ready); the controller's step, refused, holds until the other thread's step has ended, and its result reports
     #! the refusal
-    private checkRejectedSubmission(Socket s, AbstractPollOperation op) {
+    private checkRejectedSubmission(Socket s, AbstractPollOperation op, *AbstractPollOperation submitted,
+            *Queue result_queue) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("requires the debug step holds");
         }
@@ -367,11 +917,12 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
             }
         }();
         assertTrue(call_function("dbg_poll_step_wait_held", 0, 30s), "the other thread's step is admitted");
-        # the controller's step is held after it was refused
-        call_function("dbg_poll_step_hold", op, 1);
+        # the controller's step (of a delegate of the operation, if given) is held after it was refused
+        AbstractPollOperation sub_op = submitted ?? op;
+        call_function("dbg_poll_step_hold", sub_op, 1);
         *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
             "sock": s,
-            "spop": op,
+            "spop": sub_op,
             "owner": "non-block-after-error",
             "to": 60s,
         });
@@ -382,7 +933,7 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         assertEq("hash", rv.type(), sprintf("the other thread's step waits: %y", rv));
         # the controller's result is delivered after the other thread's step ended
         call_function("dbg_poll_step_release", 1);
-        hash<SocketPollResultInfo> r = q.get();
+        hash<SocketPollResultInfo> r = (q ?? result_queue).get(30s);
         assertEq("SOCKET-POLL-OPERATION-ERROR", r.ex.err, "the controller's step was refused");
     }
 

@@ -547,7 +547,8 @@ class ProgramTest inherits QUnit::Test {
         assertEq(gettid(), l[0]);
         l = p1.callFunction("get_thread_list1", p1);
         assertEq(2, l.size());
-        assertEq(gettid(), l[0]);
+        # the order of the list is not specified
+        assertTrue(inlist(gettid(), l));
 
         Program p4(PO_NEW_STYLE);
         try {

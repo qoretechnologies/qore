@@ -30,6 +30,7 @@
 
 #include <qore/Qore.h>
 #include <qore/QoreSSLBase.h>
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 
 #include <memory>
 
@@ -58,6 +59,7 @@ DateTimeNode* QoreSSLBase::ASN1_TIME_to_DateTime(ASN1_STRING* t) {
     if (!t || !ASN1_TIME_check(t)) {
         return nullptr;
     }
+    QoreOpenSSLErrorScope err_scope;
     // Let OpenSSL expand the UTCTime century (1950-2049).
     std::unique_ptr<ASN1_GENERALIZEDTIME, decltype(&ASN1_GENERALIZEDTIME_free)> time(
         nullptr, ASN1_GENERALIZEDTIME_free);
@@ -85,6 +87,7 @@ DateTimeNode* QoreSSLBase::ASN1_TIME_to_DateTime(ASN1_STRING* t) {
 
 // static method
 QoreStringNode* QoreSSLBase::ASN1_OBJECT_to_QoreStringNode(ASN1_OBJECT* o) {
+    QoreOpenSSLErrorScope err_scope;
     BIO* bp = BIO_new(BIO_s_mem());
     i2a_ASN1_OBJECT(bp, o);
     char* buf;

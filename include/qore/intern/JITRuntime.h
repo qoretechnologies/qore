@@ -1396,6 +1396,19 @@ static_assert(alignof(QoreSelfMemberSiteCache) == alignof(uint64_t), "the site c
 uint64_t qore_rt_load_self_member_cached(const char* member_name, QoreSelfMemberSiteCache* cache,
         ExceptionSink* xsink);
 
+//! A hard comparison (\c === or, with \a negate, \c !==) of the value of \a other_bits with a member of self that
+//! the code reads only for it: qore_rt_load_self_member_cached() and the comparison in one call (qore#8233)
+/** The member is read and raises as qore_rt_load_self_member_cached() reads it, at the place of the comparison, which
+    follows the read with nothing between them (QoreIRToLLVM::findComparedMemberReads()); the value is compared under
+    the object's read lock without a reference when it is identical to \a other_bits
+    (qore_object_private::compareMemberBitsResolvedPrehashed()), else with \a other_bits as the left operand of
+    QoreValue::isEqualHard(), as the native code of a hard comparison compares them.
+
+    @return the boxed boolean result, or no value if an exception was raised
+*/
+uint64_t qore_rt_self_member_cached_hard_eq(const char* member_name, QoreSelfMemberSiteCache* cache,
+        uint64_t other_bits, int32_t negate, ExceptionSink* xsink);
+
 //! As qore_rt_load_self_member_for_call(), with the site cache of qore_rt_load_self_member_cached()
 uint64_t qore_rt_load_self_member_for_call_cached(const char* member_name, QoreSelfMemberSiteCache* cache,
         ExceptionSink* xsink);
@@ -1727,6 +1740,19 @@ uint64_t qore_rt_hashdecl_member_access_slot(uint64_t hash_val, const char* key,
         int32_t slot, ExceptionSink* xsink);
 uint64_t qore_rt_hashdecl_member_access_slot_guarded(uint64_t hash_val,
         const char* key, int32_t slot, ExceptionSink* xsink);
+
+//! As qore_rt_hashdecl_member_access_slot(), for a value that the code only compares: no reference (qore#8233)
+/** The value is borrowed from the hash, which the code holds until the comparison (a local that nothing between the
+    read and the comparison can write: see QoreIRToLLVM::findComparedMemberReads()); the member's declared type admits
+    no list or hash, so the value is never a weak reference to one, and a weak reference to an object reads as its
+    object, which the weak reference keeps allocated.  The member found by its slot is identified by its key's length
+    and bytes (\a key_len); a hash whose layout changed (a key removed and added again) is read by key.  The guarded
+    form accepts any value, and gives no value for one that is not a hash.
+*/
+uint64_t qore_rt_hashdecl_member_peek_slot(uint64_t hash_val, const char* key, uint32_t key_len, int32_t slot,
+        ExceptionSink* xsink);
+uint64_t qore_rt_hashdecl_member_peek_slot_guarded(uint64_t hash_val, const char* key, uint32_t key_len,
+        int32_t slot, ExceptionSink* xsink);
 
 //! Test the truth value of a constant hash key without materializing an owned
 //! lookup result. Guarded variants accept NOTHING and other non-hash values.
@@ -2590,6 +2616,76 @@ int qore_rt_object_has_exact_aot_target_class(QoreAOTContext* ctx, int32_t slot,
 //! Unlike qore_rt_object_has_exact_aot_target_class(), this does not check object validity.
 int qore_rt_object_has_exact_aot_target_class_only(QoreAOTContext* ctx, int32_t slot,
         uint64_t value);
+
+//! Returns non-zero if a receiver of a method call is of exactly the class of an override that AOT code calls inline
+/** The guard of an override branch of AOT code (#5578 step 5a-1): the call's target, \a base_slot, is a method whose
+    overrides that the compilation selected (BatchCalleeInfo::scalar_overrides) have call targets of their own,
+    \a target_slot.  The receiver must be an object of exactly the override's class, with a class ID other than the
+    base class's (a copy of a class with the same ID keeps the method resolved at parse time), that a call can enter
+    (qore_object_private::checkFastCallEntry(): not being destroyed or deleted), without sandbox provenance, and of
+    the context's Program, in which the override's body runs (its variant's Program and the source Program of its
+    class).  Raises nothing: a receiver that fails takes the ordinary call of the slot, which raises what the AST
+    interpreter would.  Weak in generated code, which checks it for null (no AOT format version needed).
+
+    @param ctx the AOT context that owns both slots
+    @param base_slot the slot of the call's target
+    @param target_slot the slot of the override's call target
+    @param value the receiver, borrowed
+
+    @return non-zero if the override's body can be called inline for the receiver
+*/
+int qore_rt_object_has_exact_aot_override_v1(QoreAOTContext* ctx, int32_t base_slot, int32_t target_slot,
+        uint64_t value);
+
+//! Returns the class of an override that AOT code calls inline, if its call target admits it (#5578 step 5a-3)
+/** The part of qore_rt_object_has_exact_aot_override_v1() that does not depend on the receiver, so that AOT code
+    fetches it once per invocation of the function: the override's class, with a class ID other than the base class's,
+    whose method runs in the context's Program (its variant's Program and its class's source Program, which a deletion
+    of that Program started during the invocation does not change for the calls that the invocation makes, as for a
+    call that was entered before it).  Weak in generated code.
+
+    @return the override's class, or nullptr if the override is not admitted
+*/
+const QoreClass* qore_rt_get_aot_override_class_v1(QoreAOTContext* ctx, int32_t base_slot, int32_t target_slot);
+
+//! Returns the class of the receiver of a call whose overrides AOT code calls inline, if a call can enter it
+/** The part of qore_rt_object_has_exact_aot_override_v1() that depends on the receiver, checked at every call and
+    shared by the override branches of the call (#5578 step 5a-3): an object that a call can enter
+    (qore_object_private::checkFastCallEntry()), without sandbox provenance, of the context's Program.  Weak in
+    generated code.
+
+    @return the receiver's class, or nullptr; it is compared only with a class that
+    qore_rt_get_aot_override_class_v1() returned
+*/
+const QoreClass* qore_rt_get_live_aot_override_receiver_class_v1(QoreAOTContext* ctx, uint64_t value);
+
+//! Returns the address of the status of an object, which AOT code reads at each call of a retained receiver
+/** For a receiver that the function holds for the whole invocation (#5578 step 5a-2): the code compares the status
+    with OS_OK (0) at each call, as qore_object_private::checkFastCallEntry() does first, and takes the receiver
+    class helper for any other status.  Weak in generated code.
+
+    @return the address of the object's status (a 32-bit integer read atomically), or nullptr if the value is not an
+    object
+*/
+const void* qore_rt_get_object_status_view_v1(uint64_t value);
+
+//! Publishes the native entry of a method of one int parameter returning int in the context of its normal body
+/** Called by the normal body of an eligible method at its first call (#5578 step 5a-4); a call of the method that the
+    runtime makes (the method dispatch of AOT code, try_dispatch_method_fast_t()) then calls the entry in place of the
+    body.  Idempotent and thread-safe; weak in generated code.
+
+    @param ctx the context of the method's normal body
+    @param entry the native entry of the same body: (int argument, context, exception sink) -> int
+*/
+void qore_rt_bind_method_int_unary_v1(QoreAOTContext* ctx, int64_t (*entry)(int64_t, QoreAOTContext*, ExceptionSink*));
+
+//! Publishes the native entry of a method of one float parameter returning float in the context of its normal body
+/** As qore_rt_bind_method_int_unary_v1() (#5578 step 5a-4).
+
+    @param ctx the context of the method's normal body
+    @param entry the native entry of the same body: (float argument, context, exception sink) -> float
+*/
+void qore_rt_bind_method_float_unary_v1(QoreAOTContext* ctx, double (*entry)(double, QoreAOTContext*, ExceptionSink*));
 
 //! AOT fast direct call with consumed caller temp cleanup slots.
 uint64_t qore_rt_call_direct_aot_consume_args(QoreAOTContext* ctx, int32_t slot,

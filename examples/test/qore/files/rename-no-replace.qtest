@@ -456,8 +456,9 @@ string sub copy(string a, string b) {
     }
 
     # FsUtil's no-replace move needs only create access to the target under a sandbox policy; a move with overwrite
-    # still needs delete access to it.  An exclusive create and a no-overwrite copy write a temporary file in the
-    # target's directory and remove its name with the rename, so they need delete access there (qore#8211)
+    # still needs delete access to it (qore#8211).  An exclusive create and a no-overwrite copy write a temporary file
+    # in the target's directory and remove its name with the rename, which needs delete access there; in a directory
+    # that allows only creating files, they write an unnamed file and link it to the target instead (qore#8259)
     sandboxCreateOnlyFsUtilTest() {
         string sdir = path("sandbox-fsutil");
         mkdir(sdir);
@@ -498,20 +499,44 @@ string sub copy(string a, string b) {
         assertEq("second", readFile(src));
         assertFalse(exists hlstat(absent));
 
-        # an exclusive create and a no-overwrite copy into the create-only directory cannot remove the name of their
-        # temporary file: the rename is denied, and so is the removal of the temporary file, which is left in the
-        # directory
-        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("create", create_only + DirSep + "c-new"),
-            "create_file_no_replace() in a create-only directory");
-        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("copy", src, create_only + DirSep + "cp-new"),
-            "copy_file() without overwrite into a create-only directory");
-        assertFalse(exists hlstat(create_only + DirSep + "c-new"));
-        assertFalse(exists hlstat(create_only + DirSep + "cp-new"));
-        list<string> left = select listNames(create_only), $1 != "m-dst";
-        assertEq(2, left.size(), "the two temporary files are left");
-        foreach string name in (left) {
-            assertRegex("^\\..*\\.tmp$", name, "a temporary file");
+        # an exclusive create and a no-overwrite copy into the create-only directory cannot remove the name of a
+        # temporary file there, so they write an unnamed file and link it to the target, which needs no delete access
+        # (qore#8259); where unnamed files are not supported, they are refused before anything is written.  Either
+        # way, no temporary file is left in the directory
+        bool unnamed;
+        try {
+            File f();
+            f.openUnnamed(create_only);
+            unnamed = True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "UNNAMED-FILE-UNSUPPORTED") {
+                rethrow;
+            }
         }
+        string c_new = create_only + DirSep + "c-new";
+        string cp_new = create_only + DirSep + "cp-new";
+        string cr = sandbox.callFunction("create", c_new);
+        string cpr = sandbox.callFunction("copy", src, cp_new);
+        if (unnamed) {
+            assertEq("ok", cr, "create_file_no_replace() in a create-only directory");
+            assertEq("c", readFile(c_new));
+            assertEq("ok", cpr, "copy_file() without overwrite into a create-only directory");
+            assertEq("second", readFile(cp_new));
+            assertEq(("c-new", "cp-new", "m-dst"), sort(listNames(create_only)), "no temporary file is left");
+        } else {
+            assertEq("UNNAMED-FILE-UNSUPPORTED", cr, "create_file_no_replace() in a create-only directory");
+            assertEq("UNNAMED-FILE-UNSUPPORTED", cpr, "copy_file() without overwrite into a create-only directory");
+            assertEq(("m-dst",), listNames(create_only), "nothing is created");
+        }
+
+        # neither replaces an existing file in the create-only directory
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("create", dst),
+            "create_file_no_replace() of an existing file in a create-only directory");
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("copy", src, dst),
+            "copy_file() without overwrite to an existing file in a create-only directory");
+        assertEq("moved", readFile(dst), "the existing file is kept");
+        assertEq((unnamed ? ("c-new", "cp-new", "m-dst") : ("m-dst",)), sort(listNames(create_only)),
+            "nothing else is created");
 
         # with delete access to the directory, both work
         assertEq("ok", sandbox.callFunction("create", allowed + DirSep + "c-new"));

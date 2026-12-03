@@ -4177,7 +4177,11 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
     }
 
     #! sends an HTTP error message on the socket of a request of one of this server's listeners
-    /** @param listener the listener object that the handler of the request got (see
+    /** On HTTP/2 and HTTP/3 the connection controller transmits the error on the request's stream. A streamed
+        message is read on the calling thread. Once the final error is submitted, the server discards a later response
+        returned by the handler.
+
+        @param listener the listener object that the handler of the request got (see
         @ref HttpServer::HttpListenerInterface "HttpListenerInterface")
         @param cx the request context
         @param s the socket of the request
@@ -4317,7 +4321,25 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
 
         # log exceptions if not "SOCKET-SEND-ERROR" (probably broken pipe)
         try {
-            if (is_http2) {
+            if (s instanceof Http2HandlerSocket || s instanceof Http3HandlerSocket) {
+                *data wire_body = response_msg;
+                if (response_msg.typeCode() == NT_STRING) {
+                    string charset = getResponseTextEncoding(hdr."Content-Type", encoding);
+                    wire_body = binary(HttpServer::sameEncoding(response_msg.encoding(), charset)
+                        ? response_msg : convert_encoding(response_msg, charset));
+                }
+                if (s instanceof Http2HandlerSocket && wire_body && !hdr."Content-Length") {
+                    hdr."Content-Length" = string(wire_body.size());
+                }
+                if (s instanceof Http2HandlerSocket) {
+                    cast<Http2HandlerSocket>(s).sendErrorResponse(status_code, hdr, wire_body,
+                        exists wire_body ? NOTHING : chunked_msg);
+                } else {
+                    cast<Http3HandlerSocket>(s).sendErrorResponse(status_code, hdr, wire_body,
+                        exists wire_body ? NOTHING : chunked_msg);
+                }
+
+            } else if (is_http2) {
                 # HTTP/2: send response via HTTP/2 DATA frames
                 int stream_id = cx."header-info".stream_id;
                 auto send_body = response_msg ?? chunked_msg;
@@ -6687,6 +6709,18 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 }
             }
 
+            if (is_multiplexed && request_helper.stream_error_sender
+                    && request_helper.stream_error_sender.hasSubmittedError()) {
+                if (rv.after_send) {
+                    ResponseAfterSendNotifier after_send(remove rv.after_send, cx, handler, listener);
+                    after_send.notify(False);
+                }
+                if (async_response_out) {
+                    async_response_out = <HttpAsyncResponseInfo>{"streaming": True};
+                }
+                return;
+            }
+
             # An opt-in interactive bidirectional streaming handler
             # (AbstractStreamRequest::wantsInteractiveStreaming()) drives an interleaved
             # read/reply loop on its dedicated thread and sends the full response itself
@@ -6790,6 +6824,14 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 phi.clear();
             }
 
+            if (is_multiplexed && request_helper.stream_error_sender
+                    && request_helper.stream_error_sender.hasSubmittedError()) {
+                if (async_response_out) {
+                    async_response_out = <HttpAsyncResponseInfo>{"streaming": True};
+                }
+                logError("%s", str);
+                return;
+            }
             # a response that the handler sent through the socket of its HTTP/1.x request, or a part of it: the server
             # sends no error response after it, and closes the connection (qore#7305)
             # (a socket of the request that already ended: the state of its response; none for a request without
@@ -11377,11 +11419,6 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         if (response.after_send) {
             watchMultiplexedResponseSend(header_info, response.after_send);
         }
-        int stream_id = header_info.stream_id;
-        code<nothing()> io_wake = header_info.io_wake;
-        hash<auto> hdr = response.hdr ?? {};
-        remove hdr."Transfer-Encoding";
-
         # Build the data-producing callback: either from send_callback
         # directly, or by wrapping an InputStream
         code<*binary()> producer;
@@ -11410,46 +11447,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             };
         }
 
-        # the bound of the sends on the stream, kept across its chunks
-        StreamSendBound send_bound = StreamSendBound::forHeaderInfo(StreamStallTimeout, header_info);
-        # once the headers have been sent, an error cannot be answered with a response: the stream is reset so that
-        # the client does not wait for the rest of the body
         bool headers_sent;
-        on_error if (headers_sent) {
-            StreamSendBound::resetStream(s, header_info.http3 ? header_info.session_id : NOTHING, stream_id, io_wake);
-        }
-
-        # Send response headers (no body, no end_stream)
-        if (header_info.http3) {
-            int session_id = header_info.session_id;
-            s.submitQuicResponseStreaming(session_id, stream_id, response.code, hdr);
-            headers_sent = True;
-            io_wake();
-
-            # Drive the producer loop inline
-            while (True) {
-                *binary chunk = producer();
-                if (!exists chunk) {
-                    send_bound.send(s, session_id, stream_id, binary(), True, io_wake);
-                    break;
-                }
-                send_bound.send(s, session_id, stream_id, chunk, False, io_wake);
-            }
-        } else {
-            # HTTP/2
-            s.submitHttp2StreamingResponseHeaders(stream_id, response.code, hdr);
-            headers_sent = True;
-            io_wake();
-
-            while (True) {
-                *binary chunk = producer();
-                if (!exists chunk) {
-                    send_bound.send(s, NOTHING, stream_id, binary(), True, io_wake);
-                    break;
-                }
-                send_bound.send(s, NOTHING, stream_id, chunk, False, io_wake);
-            }
-        }
+        http_send_multiplexed_stream(s, header_info, response.code, response.hdr ?? {}, producer, \headers_sent);
         logResponse(response.cx, response);
     }
 
@@ -12269,17 +12268,26 @@ Socket sub http_handler_socket(Socket s, *hash<auto> header_info, *RequestHelper
     # the state of the request's socket, which the server holds: the response of the request's own stream has not
     # started
     *HandlerSocketState st;
-    if (rh && (s.isQuic() || header_info.http2)) {
-        st = rh.hs_state ?? (rh.hs_state = new HandlerSocketState());
-        st.stream_response_started = False;
+    *code<nothing(Socket, int, hash<auto>, *data, *InputStream)> send_error;
+    bool quic = s.isQuic();
+    if (quic || header_info.http2) {
+        MultiplexedErrorSender sender(header_info);
+        if (rh) {
+            st = rh.hs_state ?? (rh.hs_state = new HandlerSocketState());
+            st.stream_response_started = False;
+            rh.stream_error_sender = sender;
+        }
+        send_error = sub (Socket stream, int status, hash<auto> hdr, *data body, *InputStream input_stream) {
+            sender.send(stream, status, hdr, body, input_stream);
+        };
     }
-    if (s.isQuic()) {
+    if (quic) {
         if (!exists header_info.session_id || !exists header_info.stream_id) {
             throw "HTTP3-HANDLER-SOCKET-ERROR", "the socket of an HTTP/3 request is given to its handler only for "
                 "its own session and stream";
         }
-        return new Http3HandlerSocket(http_connection_alias(s), header_info.session_id,
-            header_info.stream_id, st);
+        return new Http3HandlerSocket(http_connection_alias(s), header_info.session_id, header_info.stream_id, st,
+            send_error);
     }
     # an HTTP/2 connection's requests share its socket (qore#7214); decided by the server's own header information of
     # the request, made by the connection's HTTP/2 transport: Socket::isHttp2() queries the connection's TLS state,
@@ -12289,9 +12297,82 @@ Socket sub http_handler_socket(Socket s, *hash<auto> header_info, *RequestHelper
             throw "HTTP2-HANDLER-SOCKET-ERROR", "the socket of an HTTP/2 request is given to its handler only for "
                 "its own stream";
         }
-        return new Http2HandlerSocket(http_connection_alias(s), header_info.stream_id, st);
+        return new Http2HandlerSocket(http_connection_alias(s), header_info.stream_id, st, send_error);
     }
     return http_handler_connection_socket(s);
+}
+
+#! Submits responses through the connection's existing I/O controller
+class MultiplexedErrorSender {
+    private:internal {
+        # Only the routing and flow-control settings for this request, taken before the handler gets its context
+        hash<auto> send_info;
+        bool error_submitted = False;
+    }
+
+    constructor(hash<auto> header_info) {
+        send_info = header_info{"http3", "session_id", "stream_id", "io_wake", "stream_send_min_rate",
+            "stream_send_min_rate_window"};
+    }
+
+    final bool hasSubmittedError() {
+        return error_submitted;
+    }
+
+    #! Sends on the request's stream; the connection controller writes the queued frames
+    send(Socket stream, int status, hash<auto> hdr, *data body, *InputStream input_stream) {
+        if (error_submitted) {
+            return;
+        }
+        if (input_stream) {
+            # A caller's stream, including a callback over thread-local data, is read on the calling thread.
+            bool claim = input_stream.getThreadId() != gettid();
+            if (claim) {
+                input_stream.reassignThread();
+            }
+            on_exit if (claim) {
+                input_stream.unassignThread();
+            }
+            http_send_multiplexed_stream(stream, send_info, status, hdr,
+                *binary sub () { return input_stream.read(65536); }, \error_submitted);
+        } else {
+            if (send_info.http3) {
+                stream.submitQuicResponse(send_info.session_id, send_info.stream_id, status, hdr, body);
+            } else {
+                stream.submitHttp2Response(send_info.stream_id, status, hdr, body);
+            }
+            error_submitted = True;
+            send_info.io_wake();
+        }
+    }
+}
+
+#! Queues streamed headers and body on the request's stream, waking the controller to transmit each chunk
+nothing sub http_send_multiplexed_stream(Socket s, hash<auto> info, int status, hash<auto> hdr,
+        code<*binary()> producer, reference<bool> headers_sent) {
+    int stream_id = info.stream_id;
+    *int session_id = info.http3 ? info.session_id : NOTHING;
+    code<nothing()> io_wake = info.io_wake;
+    remove hdr."Transfer-Encoding";
+    StreamSendBound bound = StreamSendBound::forHeaderInfo(StreamStallTimeout, info);
+    on_error if (headers_sent) {
+        StreamSendBound::resetStream(s, session_id, stream_id, io_wake);
+    }
+    if (info.http3) {
+        s.submitQuicResponseStreaming(session_id, stream_id, status, hdr);
+    } else {
+        s.submitHttp2StreamingResponseHeaders(stream_id, status, hdr);
+    }
+    headers_sent = True;
+    io_wake();
+    while (True) {
+        *binary chunk = producer();
+        if (!exists chunk) {
+            bound.send(s, session_id, stream_id, binary(), True, io_wake);
+            break;
+        }
+        bound.send(s, session_id, stream_id, chunk, False, io_wake);
+    }
 }
 
 #! The socket of an HTTP/3 request as the code of its handler sees it (qore#6953)
@@ -12330,14 +12411,22 @@ class Http3HandlerSocket inherits Qore::Socket {
         bool response_started;
         #! the state of the request's socket, which records that its response was started (qore#7305)
         *HandlerSocketState rh;
+        *code<nothing(Socket, int, hash<auto>, *data, *InputStream)> send_error;
     }
 
     #! Creates the object for the given stream of a session of the listener's socket
-    constructor(Socket real, int session_id, int stream_id, *HandlerSocketState rh) {
+    constructor(Socket real, int session_id, int stream_id, *HandlerSocketState rh,
+            *code<nothing(Socket, int, hash<auto>, *data, *InputStream)> send_error) {
         self.real = real;
         self.session_id = session_id;
         self.stream_id = stream_id;
         self.rh = rh;
+        self.send_error = send_error;
+    }
+
+    #! Sends the error through the controller on this socket's stream
+    final sendErrorResponse(int status, hash<auto> hdr, *data body, *InputStream input_stream) {
+        send_error(self, status, hdr, body, input_stream);
     }
 
     #! Ends the handler's own stream gracefully, after its pending data; does nothing if it is already ended
@@ -12771,13 +12860,21 @@ class Http2HandlerSocket inherits Qore::Socket {
         bool response_started;
         #! the state of the request's socket, which records that its response was started (qore#7305)
         *HandlerSocketState rh;
+        *code<nothing(Socket, int, hash<auto>, *data, *InputStream)> send_error;
     }
 
     #! Creates the object for the given stream of the connection's socket
-    constructor(Socket real, int stream_id, *HandlerSocketState rh) {
+    constructor(Socket real, int stream_id, *HandlerSocketState rh,
+            *code<nothing(Socket, int, hash<auto>, *data, *InputStream)> send_error) {
         self.real = real;
         self.stream_id = stream_id;
         self.rh = rh;
+        self.send_error = send_error;
+    }
+
+    #! Sends the error through the controller on this socket's stream
+    final sendErrorResponse(int status, hash<auto> hdr, *data body, *InputStream input_stream) {
+        send_error(self, status, hdr, body, input_stream);
     }
 
     #! Ends the handler's own stream gracefully, after its pending data; does nothing if it is already ended
@@ -16044,6 +16141,9 @@ class RequestHelper {
             change it
         */
         *Socket handler_sock;
+
+        #! The sender for this request, shared with the socket given to its handler
+        *MultiplexedErrorSender stream_error_sender;
     }
 
     private {
