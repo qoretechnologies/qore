@@ -4373,7 +4373,7 @@ list<hash<auto>> get_qore_option_list() [flags=CONSTANT] {
         hh->setKeyValueIntern("option", new QoreStringNode(qore_option_list[j].option));
         hh->setKeyValueIntern("constant", new QoreStringNode(qore_option_list[j].constant));
         hh->setKeyValueIntern("type", new QoreStringNode(tlist[qore_option_list[j].type]));
-        hh->setKeyValueIntern("value", qore_option_list[j].value);
+        hh->setKeyValueIntern("value", qore_option_runtime_value(qore_option_list[j]));
         l->push(h, xsink);
     }
     return l;
@@ -4403,7 +4403,7 @@ hash<string, hash<auto>> get_qore_option_hash() [flags=CONSTANT] {
         h->setKeyValue("option", new QoreStringNode(qore_option_list[j].option), xsink);
         h->setKeyValue("constant", new QoreStringNode(qore_option_list[j].constant), xsink);
         h->setKeyValue("type", new QoreStringNode(tlist[qore_option_list[j].type]), xsink);
-        h->setKeyValue("value", qore_option_list[j].value, xsink);
+        h->setKeyValue("value", qore_option_runtime_value(qore_option_list[j]), xsink);
 
         rv->setKeyValue(qore_option_list[j].constant, h, 0);
     }

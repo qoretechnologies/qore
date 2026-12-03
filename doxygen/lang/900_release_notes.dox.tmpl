@@ -3395,9 +3395,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
-    - @ref Qore::Option::HAVE_DETERMINISTIC_GC "HAVE_DETERMINISTIC_GC" is @ref False when the library runs with
-      garbage collection disabled (<tt>qore -g</tt>), so that code can tell that objects in circular references are
-      not collected (<a href="https://github.com/qoretechnologies/qore/issues/8357">issue 8357</a>)
+    - @ref Qore::Option::HAVE_DETERMINISTIC_GC "HAVE_DETERMINISTIC_GC" is @ref False with <tt>qore -g</tt>, so code can
+      tell that cycles are not collected; @ref Qore::get_qore_option_hash() "the option lists" report it, and
+      @ref Qore::Option::HAVE_SIGNAL_HANDLING "HAVE_SIGNAL_HANDLING" with <tt>qore -b</tt>, as the constants do
+      (<a href="https://github.com/qoretechnologies/qore/issues/8357">issue 8357</a>)
 
     - a @ref Qore::SQL::DatasourcePool "DatasourcePool" allocates memory for its connections as it opens them, not for
       its @ref datasourcepool_min_max "maximum" when it is created, and @ref Qore::SQL::DatasourcePool::copy() "copy()"
