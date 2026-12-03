@@ -188,9 +188,11 @@ public:
     /** Written under rlck.  A stamp from an earlier generation means that rwaiting, ref_waiting, rref_waiting,
         rcond's waiters and rref_wait count only threads that do not exist in this child of fork() (forkStale(),
         repairForkIntern()).  In the padding after tRefs, so that no member of RObject or of its subclasses moves
-        (checked in RSet.cpp).
+        (checked in RSet.cpp).  A new object has no counts, so it starts current: an object created in a child of
+        fork() is never repaired.  qore_fork_vanished_generation is only written in the child handler of fork(),
+        before the child has another thread, so a plain load is enough.
     */
-    uint32_t fork_gen = 0;
+    uint32_t fork_gen = qore_fork_vanished_generation;
 
     // ensures atomicity of robject reference counting and notification actions
     mutable QoreThreadLock rlck;
@@ -480,10 +482,17 @@ public:
     typedef void (*dbg_hazard_wait_t)(RObject* o);
     DLLLOCAL static std::atomic<dbg_hazard_wait_t> dbg_hazard_wait;
 
-    //! Test hook run by a scan that waits for the object's scan lock (RScanHelper::acquire()), with rlck held, after it
-    //! has counted itself in rwaiting and before it waits
-    typedef void (*dbg_scan_lock_wait_t)(RObject* o);
-    DLLLOCAL static std::atomic<dbg_scan_lock_wait_t> dbg_scan_lock_wait;
+    //! Test hook run by a thread that waits on rcond, with rlck held, after it has counted itself as a waiter and
+    //! before it waits: a scan waiting for the scan lock (rwaiting, RScanHelper::acquire()), a dereference waiting for
+    //! the dereferences in progress (ref_waiting, derefDone()) and a release of the last real reference waiting for
+    //! the set invalidations in progress (rref_waiting, derefRealIntern())
+    typedef void (*dbg_rcond_wait_t)(RObject* o);
+    DLLLOCAL static std::atomic<dbg_rcond_wait_t> dbg_rcond_wait;
+
+    //! Test hook run by checkDeferScan() once it has counted its set invalidation in rref_wait and released rlck,
+    //! before it marks the set stale
+    typedef void (*dbg_invalidation_t)(RObject* o);
+    DLLLOCAL static std::atomic<dbg_invalidation_t> dbg_invalidation;
 #endif
 
     // wait_only=true means: we do not claim deleter status (so the "deleter vs. waiter" invariant

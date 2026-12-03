@@ -70,6 +70,12 @@ inline bool qore_tid_vanished(int tid) noexcept {
 */
 DLLLOCAL extern unsigned qore_fork_vanished_generation;
 
+#ifdef DEBUG
+//! The number of notifications signalled (RNotifier::done()) (debug builds only); tests use it to show that a child of
+//! fork() does not signal the notifications of threads that do not exist in it
+DLLLOCAL extern std::atomic<int64> qore_dbg_notifications_done;
+#endif
+
 class RNotifier {
 public:
     bool setp = false;
@@ -99,6 +105,9 @@ public:
     }
 
     DLLLOCAL void done() {
+#ifdef DEBUG
+        qore_dbg_notifications_done.fetch_add(1, std::memory_order_relaxed);
+#endif
         AutoLocker al(m);
         assert(setp);
         setp = false;
@@ -133,6 +142,15 @@ typedef std::list<RNotifier*> n_list_t;
     may release the mutex in the second call, and must hold it again when it returns.
 */
 DLLLOCAL extern std::atomic<void (*)(qore_rsection_priv* rs, QoreThreadLock& m, bool woken)> qore_rsection_wait_hook;
+
+//! Called by a thread that has registered a notification of the release of an rsection (setNotificationIntern()), with
+//! the rsection's mutex held (debug builds only)
+DLLLOCAL extern std::atomic<void (*)(qore_rsection_priv* rs)> qore_rsection_notify_hook;
+
+//! The number of locks that a child of fork() repaired (qore_rsection_priv::repairForkIntern(),
+//! RObject::repairForkIntern()) (debug builds only); tests use it to show that a lock created in a child is not
+//! repaired
+DLLLOCAL extern std::atomic<int64> qore_dbg_fork_repairs;
 #endif
 
 // rwlock with standard read and write lock handling and special "rsection" handling
@@ -147,9 +165,11 @@ public:
     DLLLOCAL virtual ~qore_rsection_priv() {
         assert(rs_tid == -1);
         // a condition destroyed with the waiters of threads that do not exist in this child of fork() waits for them
-        // for ever (glibc): a closure-bound variable can be deleted without taking its write lock, whose wait would
-        // drop them (repairVanishedReadersIntern()), and a waiter woken just before fork() is still counted; one load
-        // of a global in a process that has never forked.  No other thread uses the lock now, so l is not taken
+        // for ever (glibc).  A deletion takes the write lock, whose wait drops them (repairVanishedReadersIntern()),
+        // but only while a holder is counted: a waiter woken by the last holder's release just before fork() is
+        // still counted in rsection_waiting, and in the condition's own count until it has run, with no holder left;
+        // one load of a global in a process that has never forked.  No other thread uses the lock now, so l is not
+        // taken
         if (qore_fork_vanished_generation) {
             checkForkIntern();
         }
@@ -284,11 +304,12 @@ public:
 
 #ifdef DEBUG
     //! Reads the counts that a child of fork() can inherit from threads that do not exist in it; for tests
-    DLLLOCAL void dbgForkState(int& shared, int& waiting, int& n_readers, bool& stale) {
+    DLLLOCAL void dbgForkState(int& shared, int& waiting, int& n_readers, int& notifications, bool& stale) {
         AutoLocker al(l);
         shared = rs_shared.load(std::memory_order_relaxed);
         waiting = rsection_waiting;
         n_readers = readers.load(std::memory_order_relaxed);
+        notifications = static_cast<int>(list.size());
         stale = forkStale();
     }
 #endif
@@ -311,9 +332,12 @@ protected:
     /** Written under l.  A stamp from an earlier generation means that rs_shared, rsection_waiting, rsection_cond's
         waiters and list count only threads that do not exist in this child of fork() (forkStale(),
         repairForkIntern()).  16 bits, in the padding after the base class, so that the lock does not grow; it wraps
-        after 65536 nested generations of fork(), when a stale stamp could be taken as current again (accepted).
+        after 65536 nested generations of fork(), when a stale stamp could be taken as current again (accepted).  A new
+        lock has no counts, so it starts current: a lock created in a child of fork() is never repaired.
+        qore_fork_vanished_generation is only written in the child handler of fork(), before the child has another
+        thread, so a plain load is enough.
     */
-    uint16_t fork_gen = 0;
+    uint16_t fork_gen = static_cast<uint16_t>(qore_fork_vanished_generation);
 
     // tid of thread holding the rsection lock
     // atomic because it is read without lock in hasRSectionLock() and checkRSectionExclusive()
@@ -425,6 +449,11 @@ protected:
         rn->owner_scan = 0;
         rn->owner_vanished = false;
         rn->set();
+#ifdef DEBUG
+        if (auto hook = qore_rsection_notify_hook.load(std::memory_order_acquire)) {
+            hook(this);
+        }
+#endif
         //printd(5, "qrp::sNI t: %p r: %p\n", this, rn);
     }
 

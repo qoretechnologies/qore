@@ -383,39 +383,47 @@ Besides the locks:
   progress (`rref_wait`).  An exclusive scan, a dereference deciding the object's fate and a write to the object waited
   for ever for the shared holds; a waiter made the child refuse every scan of the object in shared mode; and a
   broadcast to a condition with vanished waiters, or its destruction, can wait for them for ever (glibc).
-  - The child handler of the thread list starts a new generation (`qore_fork_vanished_generation`; unlike the
-    registry's `qore_fork_generation`, it is read inline and advances only at a `fork()` that leaves threads behind)
-    when a thread other than the forking thread existed, the signal thread included.  `qore_rsection_priv` and
-    `RObject` record the generation in which a thread of the process last counted itself in the lock (`fork_gen`, in
-    existing padding, so that neither grows: static assertions in `lib/RSection.cpp` (all but MSVC builds) and
-    `lib/RSet.cpp` (64-bit builds) check it), and a thread makes that stamp current before it counts itself.  So a stamp from an earlier generation means that
-    everything counted was counted by a vanished thread, and the first thread of the child to count itself, to wait
-    or to wake the waiters drops it (`qore_rsection_priv::repairForkIntern()`, `RObject::repairForkIntern()`): the
-    shared holds and their read locks (shared scans only read the graph), the waiter counts, the notifications
-    (without touching them: they are on the vanished threads' stacks) and the invalidations; a condition with
-    vanished waiters is initialized again instead of being broadcast to.  The forking thread is in none of these
-    counts, as it is not in a scan while it calls `fork()` (asserted in `scan_slots_fork_child()`).
+  - The child handler of the thread list starts a new generation (`qore_fork_vanished_generation`; unlike the registry's
+    `qore_fork_generation`, it is read inline and advances only at a `fork()` that leaves threads behind) when a thread
+    other than the forking thread existed, the signal thread included.  `qore_rsection_priv` and `RObject` record the
+    generation in which a thread of the process last counted itself in the lock (`fork_gen`, in existing padding, so
+    that neither grows: static assertions in `lib/RSection.cpp` (all but MSVC builds) and `lib/RSet.cpp` (64-bit builds)
+    check it), and a thread makes that stamp current before it counts itself.  So a stamp from an earlier generation
+    means that everything counted was counted by a vanished thread, and the first thread of the child to count itself,
+    to wait or to wake the waiters drops it (`qore_rsection_priv::repairForkIntern()`, `RObject::repairForkIntern()`):
+    the shared holds and their read locks (shared scans only read the graph), the waiter counts, the notifications
+    (without touching them: they are on the vanished threads' stacks) and the invalidations; a condition with vanished
+    waiters is initialized again instead of being broadcast to.  The forking thread is in none of these counts, as it is
+    not in a scan while it calls `fork()` (asserted in `scan_slots_fork_child()`).  A new lock has no counts, so its
+    stamp starts at the current generation: the locks of objects created in a child are never repaired.
   - The checks are made where a thread counts itself or waits, and where the waiters are woken; only the shared
     acquisition of an r-section, made for each object that a scan in shared mode enters, and a deferred scan of an
     object in a set (`RObject::checkDeferScan()`) check on a path without contention (a load of the global and one of
-    the stamp).  A writer that cannot take the lock repairs it before it
-    waits (`qore_var_rwlock_priv::repairVanishedReadersIntern()`), and the destructors of both repair a lock with a
-    stale stamp in a process that has forked (one load of the global otherwise): an object in no recursive set can be
-    deleted with a scan waiting for its scan lock without anything else waking or counting there, and a
-    closure-bound variable is deleted without its write lock.
+    the stamp).  A writer that cannot take the lock repairs it before it waits
+    (`qore_var_rwlock_priv::repairVanishedReadersIntern()`), and the destructors of both repair a lock with a stale
+    stamp in a process that has forked (one load of the global otherwise): an object in no recursive set can be deleted
+    with a scan waiting for its scan lock without anything else waking or counting there (`RObject`), and a deletion,
+    which takes the write lock, repairs an r-section only while a holder is counted, whereas a waiter that the last
+    holder's release woke just before `fork()` is still counted, in `rsection_waiting` and in the condition's own count
+    until it has run (`qore_rsection_priv`; this window is inside glibc's wait, and no test can reach it).
   - The scan lock (`RObject::rscan`) of a vanished scan is recognized by its TID (`qore_tid_vanished()`) where a scan
     finds it held, and taken over; the vanished scan's exclusive r-sections still make the scan fail, as above.
-  - The stamp of an r-section has 16 bits, which fit in the padding after its base class: after 65536 nested
-    generations of `fork()` a stale stamp can be taken as current again, and the counts are then not dropped
-    (accepted).
+  - The stamp of an r-section has 16 bits, which fit in the padding after its base class: after 65536 nested generations
+    of `fork()` a stale stamp can be taken as current again, and the counts are then not dropped (accepted).
 
-  `examples/test/qore/misc/fork-vanished-shared-rsection.qtest` forks while a scan holds an r-section in shared mode
-  and the scan lock of its root (`dbg_hold_scan()` with `dbg_rset_scan()` in shared mode), while a scan and while a
-  dereference wait for that r-section (`dbg_wait_rsection_waiters()`), and while a scan waits for a scan lock
-  (`dbg_wait_scan_lock_waiters()`), and checks in the child that scans, writes and the collection of the cycle are
-  made, that the counts are dropped (`dbg_rsection_state()`), and that an object in no cycle is deleted;
-  `fork-vanished-rsection.qtest` checks that a scan started at the root of a vanished exclusive scan takes over its
-  scan lock and fails.
+  `examples/test/qore/misc/fork-vanished-shared-rsection.qtest` forks while a scan holds an r-section in shared mode and
+  the scan lock of its root (`dbg_hold_scan()` with `dbg_rset_scan()` in shared mode), while a scan and while a
+  dereference wait for that r-section and a scan waits for a notification of its release
+  (`dbg_wait_rsection_waiters()`), while a scan waits for a scan lock, while a dereference waits for the dereferences in
+  progress (`dbg_wait_object_waiters()`), while a set invalidation is in progress (`dbg_hold_invalidation()`, with a
+  real reference from `dbg_object_real_ref()`) and a release of the last real reference waits for it, and while a scan
+  waits for the r-section of a closure-bound variable (`dbg_closure_var_handle()`), and checks in the child that scans,
+  writes, the release of the last real reference and the collection of the cycle are made, that the counts are dropped
+  (`dbg_rsection_state()`), that the notifications of vanished threads are dropped without being signalled
+  (`dbg_get_notifications_done()`), and that an object in no cycle and a closure-bound variable are deleted; it also
+  checks that the objects that a child creates are not repaired (`dbg_get_fork_repair_count()`), and that a lock
+  counted in a child's generation is repaired in the child of that child.  `fork-vanished-rsection.qtest` checks that a
+  scan started at the root of a vanished exclusive scan takes over its scan lock and fails.
 
   Still not handled, as other per-object state of vanished threads in the copies of objects (none of it is reached
   without contention on the object):

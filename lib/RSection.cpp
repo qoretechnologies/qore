@@ -34,6 +34,9 @@
 
 #ifdef DEBUG
 std::atomic<void (*)(qore_rsection_priv* rs, QoreThreadLock& m, bool woken)> qore_rsection_wait_hook{nullptr};
+std::atomic<void (*)(qore_rsection_priv* rs)> qore_rsection_notify_hook{nullptr};
+std::atomic<int64> qore_dbg_fork_repairs{0};
+std::atomic<int64> qore_dbg_notifications_done{0};
 #endif
 
 // the stamp is in the padding after the base class, so that the lock does not grow: the members of qore_rsection_priv
@@ -55,6 +58,9 @@ static_assert(sizeof(qore_rsection_priv) == sizeof(RSectionLayoutWithoutStamp),
 
 void qore_rsection_priv::repairForkIntern() noexcept {
     assert(forkStale());
+#ifdef DEBUG
+    qore_dbg_fork_repairs.fetch_add(1, std::memory_order_relaxed);
+#endif
     int shared = rs_shared.load(std::memory_order_relaxed);
     printd(5, "qore_rsection_priv::repairForkIntern() this: %p generation %d -> %u: dropping %d shared hold(s), %d "
         "waiter(s) and %d notification(s) of threads that do not exist in this process\n", this, (int)fork_gen,

@@ -36847,7 +36847,7 @@ static QoreValue f_dbg_hold_scan_walked(const QoreListNode* params, RuntimeConfi
 }
 
 //! scans from an object as dbg_rset_scan() does; see f_dbg_rset_scan()
-static QoreValue dbg_rset_scan_object(qore_object_private* o, bool exclusive, bool shared, ExceptionSink* xsink) {
+static QoreValue dbg_rset_scan_object(RObject* o, bool exclusive, bool shared, ExceptionSink* xsink) {
     if (exclusive && shared) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "a scan cannot be made both in exclusive and in shared mode");
         return QoreValue();
@@ -36888,8 +36888,8 @@ static QoreValue dbg_rset_scan_intern(const QoreListNode* params, bool shared, E
 }
 
 namespace {
-//! the lock, condition and generation that dbg_wait_rsection_waiters() and dbg_wait_scan_lock_waiters() wait on; a
-//! thread that starts waiting for an rsection or a scan lock advances the generation
+//! the lock, condition and generation that dbg_wait_rsection_waiters() and dbg_wait_object_waiters() wait on; a
+//! thread that starts waiting for an rsection or on an object's condition advances the generation
 std::mutex dbg_lock_waiter_lock;
 std::condition_variable dbg_lock_waiter_cond;
 uint64_t dbg_lock_waiter_gen = 0;
@@ -36908,8 +36908,13 @@ void dbg_rsection_waiter_hook(qore_rsection_priv* rs, QoreThreadLock& m, bool wo
     }
 }
 
-//! RObject::dbg_scan_lock_wait for dbg_wait_scan_lock_waiters()
-void dbg_scan_lock_waiter_hook(RObject* o) {
+//! qore_rsection_notify_hook for dbg_wait_rsection_waiters()
+void dbg_rsection_notify_hook(qore_rsection_priv* rs) {
+    dbg_lock_waiter_notify();
+}
+
+//! RObject::dbg_rcond_wait for dbg_wait_object_waiters()
+void dbg_rcond_waiter_hook(RObject* o) {
     dbg_lock_waiter_notify();
 }
 
@@ -36937,19 +36942,87 @@ bool dbg_wait_lock_waiters(F count, int64 n, int64 timeout_ms) {
     }
 }
 
-//! returns the object of a handle from dbg_object_handle()
-QoreObject* dbg_get_handle_object(const QoreListNode* params) {
-    return reinterpret_cast<QoreObject*>(static_cast<uintptr_t>(get_param_value(params, 0).getAsBigInt()));
+//! the bit that marks a handle of a closure-bound variable (dbg_closure_var_handle()), whose handle is the address of
+//! its ClosureVarValue; the handle of an object (dbg_object_handle()) is the address of the QoreObject; both are
+//! aligned
+constexpr uintptr_t DBG_CLOSURE_VAR_HANDLE = 1;
+
+//! returns the handle in the first argument
+uintptr_t dbg_get_handle(const QoreListNode* params) {
+    return static_cast<uintptr_t>(get_param_value(params, 0).getAsBigInt());
 }
 
-//! returns the lock of an object, which has its rsection
-qore_rsection_priv* dbg_get_rsection_priv(QoreObject& obj) {
-    return static_cast<qore_rsection_priv*>(qore_var_rwlock_priv::get(qore_object_private::get(obj)->rml));
+//! returns the object of a handle from dbg_object_handle(); raises an exception for a handle of a closure-bound
+//! variable
+QoreObject* dbg_get_handle_object(const QoreListNode* params, ExceptionSink* xsink) {
+    uintptr_t h = dbg_get_handle(params);
+    if (!h || (h & DBG_CLOSURE_VAR_HANDLE)) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the handle is not a handle of an object (dbg_object_handle())");
+        return nullptr;
+    }
+    return reinterpret_cast<QoreObject*>(h);
+}
+
+//! returns the RObject of a handle from dbg_object_handle() or dbg_closure_var_handle()
+RObject* dbg_get_handle_robject(const QoreListNode* params, ExceptionSink* xsink) {
+    uintptr_t h = dbg_get_handle(params);
+    if (!h) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the handle is null");
+        return nullptr;
+    }
+    if (h & DBG_CLOSURE_VAR_HANDLE) {
+        return reinterpret_cast<ClosureVarValue*>(h & ~DBG_CLOSURE_VAR_HANDLE);
+    }
+    return qore_object_private::get(*reinterpret_cast<QoreObject*>(h));
+}
+
+//! returns the lock of an object or of a closure-bound variable, which has its rsection
+qore_rsection_priv* dbg_get_rsection_priv(RObject& o) {
+    return static_cast<qore_rsection_priv*>(qore_var_rwlock_priv::get(o.rml));
+}
+
+//! the armed hold of dbg_hold_invalidation(); one at a time
+struct InvalidationHold {
+    std::mutex m;
+    RObject* o = nullptr;
+    Counter* held = nullptr;
+    Counter* release = nullptr;
+};
+
+InvalidationHold invalidation_hold;
+
+//! RObject::dbg_invalidation for dbg_hold_invalidation(): runs with no lock held; disarms the hold, so it holds the
+//! thread once
+void dbg_invalidation_hold_hook(RObject* o) {
+    InvalidationHold& h = invalidation_hold;
+    ExceptionSink xsink;
+    ReferenceHolder<Counter> held(&xsink);
+    ReferenceHolder<Counter> release(&xsink);
+    {
+        std::lock_guard<std::mutex> l(h.m);
+        if (!h.held || h.o != o) {
+            return;
+        }
+        held = h.held;
+        release = h.release;
+        h.held = nullptr;
+        h.release = nullptr;
+        h.o = nullptr;
+        RObject::dbg_invalidation.store(nullptr, std::memory_order_release);
+    }
+    held->dec(&xsink);
+    if (!xsink) {
+        release->waitForZero(&xsink);
+    }
+    // the thread is invalidating the object's set; a Counter deleted meanwhile is the test's error
+    if (xsink) {
+        printd(0, "dbg_hold_invalidation(): %s\n", xsink.getExceptionErr().getTypeName());
+        xsink.clear();
+    }
 }
 }
 
-//! returns a handle of an object in a list, for dbg_wait_rsection_waiters(), dbg_wait_scan_lock_waiters() and
-//! dbg_rsection_state()
+//! returns a handle of an object in a list, for the debug functions that take one
 /** A call with the handle holds no reference to the object: releasing one can be a dereference that decides the
     object's fate, which waits for an rsection that the test holds (a list passed to a call can be released as a copy).
     The object is taken from the list so that this call does not hold one either.  The caller keeps the object alive
@@ -36969,116 +37042,293 @@ static QoreValue f_dbg_object_handle(const QoreListNode* params, RuntimeConfig& 
             i);
         return QoreValue();
     }
-    return static_cast<int64>(reinterpret_cast<uintptr_t>(v.get<const QoreObject>()));
+    uintptr_t h = reinterpret_cast<uintptr_t>(v.get<const QoreObject>());
+    assert(!(h & DBG_CLOSURE_VAR_HANDLE));
+    return static_cast<int64>(h);
 }
 
-//! scans like dbg_rset_scan() from the object of a handle from dbg_object_handle()
+//! returns a handle of a variable bound by a closure, for dbg_rset_scan_handle(), dbg_wait_rsection_waiters(),
+//! dbg_wait_object_waiters() and dbg_rsection_state()
+/** As with dbg_object_handle(), a call with the handle holds no reference to the variable; the caller keeps the
+    variable alive (with the closure) while it uses the handle.
+
+    @param f the closure
+    @param name the name of the variable
+
+    @return the handle
+
+    @throw DBG-ARGUMENT-ERROR the value is not a closure, or it binds no variable of that name
+*/
+static QoreValue f_dbg_closure_var_handle(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreValue f = get_param_value(params, 0);
+    DbgStringNodeHelper name_param(get_param_value(params, 1));
+    const QoreStringNode* name = *name_param;
+    if (f.getType() != NT_RUNTIME_CLOSURE) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_closure_var_handle(): the value is not a closure");
+        return QoreValue();
+    }
+    const cvar_map_t& cmap = f.get<const QoreClosureBase>()->getMap();
+    for (const auto& i : cmap) {
+        if (!strcmp(i.first->getName(), name->c_str())) {
+            ClosureVarValue* cvv = i.second;
+            uintptr_t h = reinterpret_cast<uintptr_t>(cvv);
+            assert(!(h & DBG_CLOSURE_VAR_HANDLE));
+            return static_cast<int64>(h | DBG_CLOSURE_VAR_HANDLE);
+        }
+    }
+    xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_closure_var_handle(): the closure binds no variable '%s'",
+        name->c_str());
+    return QoreValue();
+}
+
+//! scans like dbg_rset_scan() from the object or the closure-bound variable of a handle
 /** The call holds no reference to the object, nor to a list with it: a thread of the parent that does not exist in a
     child of fork() leaves the references that it holds counted in the child, where the object can then not be
     deleted or collected.  The caller keeps the object alive.
 
-    @param h the object's handle
+    @param h the handle (dbg_object_handle(), dbg_closure_var_handle())
     @param exclusive as for dbg_rset_scan()
     @param shared as for dbg_rset_scan()
 
     @return as for dbg_rset_scan()
 */
 static QoreValue f_dbg_rset_scan_handle(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    return dbg_rset_scan_object(qore_object_private::get(*dbg_get_handle_object(params)),
-        get_param_value(params, 1).getAsBool(), get_param_value(params, 2).getAsBool(), xsink);
+    RObject* o = dbg_get_handle_robject(params, xsink);
+    if (!o) {
+        return QoreValue();
+    }
+    return dbg_rset_scan_object(o, get_param_value(params, 1).getAsBool(), get_param_value(params, 2).getAsBool(),
+        xsink);
 }
 
-//! waits until threads wait for the rsection of an object
+//! waits until threads wait for the rsection of an object or of a closure-bound variable
 /** A thread is counted once it has counted itself as a waiter of the rsection, with the rsection's lock held, so a
     child created with fork() after this returns inherits it as a waiter (qore_rsection_priv::rsection_waiting) and as
     a waiter of the rsection's condition; tests use this to make that deterministic.  Counts the threads waiting in a
-    scan that needs the rsection exclusively and in a dereference that takes it.
+    scan that needs the rsection exclusively and in a dereference that takes it, or, with \a notifications, the scans
+    that registered a notification of the rsection's release (a scan in shared mode that finds a thread waiting for
+    the rsection, for example) and wait for it.
 
-    @param h the object's handle from dbg_object_handle()
+    @param h the handle (dbg_object_handle(), dbg_closure_var_handle())
     @param n the number of threads to wait for
     @param timeout_ms the time limit
+    @param notifications count the notifications registered rather than the waiters
 
     @return True if the threads wait, False if the time limit expired first
 */
 static QoreValue f_dbg_wait_rsection_waiters(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    QoreObject* obj = dbg_get_handle_object(params);
+    RObject* o = dbg_get_handle_robject(params, xsink);
+    if (!o) {
+        return QoreValue();
+    }
     int64 n = get_param_value(params, 1).getAsBigInt();
     int64 timeout_ms = get_param_value(params, 2).getAsBigInt();
     if (n < 0 || n > INT_MAX || timeout_ms < 0 || timeout_ms > INT_MAX) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_wait_rsection_waiters(): invalid count or timeout");
         return QoreValue();
     }
-    // the hook stays installed; it only advances the generation
+    bool notifications = get_param_value(params, 3).getAsBool();
+    // the hooks stay installed; they only advance the generation
     qore_rsection_wait_hook.store(dbg_rsection_waiter_hook);
-    qore_rsection_priv* rs = dbg_get_rsection_priv(*obj);
-    return dbg_wait_lock_waiters([rs] () -> int64 {
-        int shared, waiting, n_readers;
+    qore_rsection_notify_hook.store(dbg_rsection_notify_hook, std::memory_order_release);
+    qore_rsection_priv* rs = dbg_get_rsection_priv(*o);
+    return dbg_wait_lock_waiters([rs, notifications] () -> int64 {
+        int shared, waiting, n_readers, n_notifications;
         bool stale;
-        rs->dbgForkState(shared, waiting, n_readers, stale);
-        return waiting;
+        rs->dbgForkState(shared, waiting, n_readers, n_notifications, stale);
+        return notifications ? n_notifications : waiting;
     }, n, timeout_ms);
 }
 
-//! waits until scans wait for the scan lock of an object (the lock that a scan started at the object takes)
-/** A scan is counted once it has counted itself as a waiter (RObject::rwaiting), with the object's rlck held, so a
-    child created with fork() after this returns inherits it as a waiter of the object's condition; tests use this to
-    make that deterministic.
+//! waits until threads wait on the condition of an object or of a closure-bound variable
+/** A thread is counted once it has counted itself as a waiter, with the object's rlck held, so a child created with
+    fork() after this returns inherits it as a waiter of the object's condition; tests use this to make that
+    deterministic.
 
-    @param h the object's handle from dbg_object_handle()
-    @param n the number of scans to wait for
+    @param h the handle (dbg_object_handle(), dbg_closure_var_handle())
+    @param kind \c "scan_lock": scans waiting for the scan lock (the lock that a scan started at the object takes;
+    RObject::rwaiting); \c "deref": dereferences waiting for the dereferences in progress (RObject::ref_waiting);
+    \c "invalidation": releases of the last real reference waiting for the set invalidations in progress
+    (RObject::rref_waiting)
+    @param n the number of threads to wait for
     @param timeout_ms the time limit
 
-    @return True if the scans wait, False if the time limit expired first
+    @return True if the threads wait, False if the time limit expired first
+
+    @throw DBG-ARGUMENT-ERROR invalid handle, kind, count or timeout
 */
-static QoreValue f_dbg_wait_scan_lock_waiters(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    QoreObject* obj = dbg_get_handle_object(params);
-    int64 n = get_param_value(params, 1).getAsBigInt();
-    int64 timeout_ms = get_param_value(params, 2).getAsBigInt();
+static QoreValue f_dbg_wait_object_waiters(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    RObject* o = dbg_get_handle_robject(params, xsink);
+    if (!o) {
+        return QoreValue();
+    }
+    DbgStringNodeHelper kind_param(get_param_value(params, 1));
+    const QoreStringNode* kind_str = *kind_param;
+    int kind;
+    if (*kind_str == "scan_lock") {
+        kind = 0;
+    } else if (*kind_str == "deref") {
+        kind = 1;
+    } else if (*kind_str == "invalidation") {
+        kind = 2;
+    } else {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_wait_object_waiters(): unknown kind '%s'",
+            kind_str->c_str());
+        return QoreValue();
+    }
+    int64 n = get_param_value(params, 2).getAsBigInt();
+    int64 timeout_ms = get_param_value(params, 3).getAsBigInt();
     if (n < 0 || n > INT_MAX || timeout_ms < 0 || timeout_ms > INT_MAX) {
-        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_wait_scan_lock_waiters(): invalid count or timeout");
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_wait_object_waiters(): invalid count or timeout");
         return QoreValue();
     }
     // the hook stays installed; it only advances the generation
-    RObject::dbg_scan_lock_wait.store(dbg_scan_lock_waiter_hook, std::memory_order_release);
-    RObject* o = qore_object_private::get(*obj);
-    return dbg_wait_lock_waiters([o] () -> int64 {
+    RObject::dbg_rcond_wait.store(dbg_rcond_waiter_hook, std::memory_order_release);
+    return dbg_wait_lock_waiters([o, kind] () -> int64 {
         AutoLocker al(o->rlck);
-        return o->rwaiting;
+        switch (kind) {
+            case 0:
+                return o->rwaiting;
+            case 1:
+                return o->ref_waiting;
+            default:
+                return o->rref_waiting;
+        }
     }, n, timeout_ms);
 }
 
-//! returns the state of an object's rsection and scan lock that a child of fork() can inherit from threads that do
-//! not exist in it
-/** @param h the object's handle from dbg_object_handle()
+//! holds the next thread that invalidates the recursive set of an object with real references
+/** The hold is taken once, in RObject::checkDeferScan(), once the thread has counted its invalidation
+    (RObject::rref_wait) and released the object's rlck, and before it marks the set stale; a thread releasing the
+    object's last real reference meanwhile waits for it.  Tests use it to create a child process with fork() in which
+    an invalidation of a thread that does not exist is counted.
+
+    @param h the handle (dbg_object_handle(), dbg_closure_var_handle())
+    @param held decremented once the invalidating thread is held
+    @param release the invalidating thread continues when this Counter reaches zero
+
+    @throw DBG-ARGUMENT-ERROR a hold is already armed, or the handle is invalid
+*/
+static QoreValue f_dbg_hold_invalidation(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    RObject* o = dbg_get_handle_robject(params, xsink);
+    if (!o) {
+        return QoreValue();
+    }
+    ReferenceHolder<Counter> held(get_counter_arg(params, 1, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<Counter> release(get_counter_arg(params, 2, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    InvalidationHold& h = invalidation_hold;
+    std::lock_guard<std::mutex> l(h.m);
+    if (h.held) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_hold_invalidation(): a hold is already armed");
+        return QoreValue();
+    }
+    h.o = o;
+    h.held = held.release();
+    h.release = release.release();
+    RObject::dbg_invalidation.store(dbg_invalidation_hold_hook, std::memory_order_release);
+    return QoreValue();
+}
+
+//! takes a real reference to the object of a handle, as a method call in progress or a background call holds one
+/** A real reference cannot be part of a recursive graph: while one is held, a scan started at the object is deferred,
+    and a write to it invalidates its recursive set (RObject::checkDeferScan()); the release of the last one makes the
+    deferred scan.  Released with dbg_object_real_deref().
+
+    @param h the object's handle (dbg_object_handle())
+*/
+static QoreValue f_dbg_object_real_ref(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = dbg_get_handle_object(params, xsink);
+    if (obj) {
+        obj->realRef();
+    }
+    return QoreValue();
+}
+
+//! releases a real reference that dbg_object_real_ref() took
+/** @param h the object's handle (dbg_object_handle())
+*/
+static QoreValue f_dbg_object_real_deref(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = dbg_get_handle_object(params, xsink);
+    if (obj) {
+        obj->realDeref(xsink);
+    }
+    return QoreValue();
+}
+
+//! returns the number of locks that this process repaired after fork() (qore_dbg_fork_repairs)
+/** A lock is repaired the first time a thread of a child of fork() counts itself in it, waits or wakes its waiters,
+    or when it is destroyed, if the counts that it holds can include threads that do not exist in the child; a lock
+    created in the child is never repaired.
+*/
+static QoreValue f_dbg_get_fork_repair_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_fork_repairs.load(std::memory_order_relaxed);
+}
+
+//! returns the number of notifications of the release of an rsection that this process has signalled
+//! (qore_dbg_notifications_done)
+/** A child of fork() drops the notifications of threads that do not exist in it without signalling them: they are on
+    the stacks of those threads, whose locks can be held.
+*/
+static QoreValue f_dbg_get_notifications_done(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_notifications_done.load(std::memory_order_relaxed);
+}
+
+//! returns the state of the locks and counts of an object or of a closure-bound variable that a child of fork() can
+//! inherit from threads that do not exist in it
+/** @param h the handle (dbg_object_handle(), dbg_closure_var_handle())
 
     @return a hash: \c shared: the scans holding the rsection in shared mode; \c waiting: the threads waiting for the
-    rsection; \c readers: the read locks held, including those under rsections; \c stale: true if no thread of this
+    rsection; \c readers: the read locks held, including those under rsections; \c notifications: the scans
+    waiting for a notification of the rsection's release; \c stale: true if no thread of this
     process has counted itself in the rsection since fork() (qore_rsection_priv::forkStale()); \c scan_lock: the TID
-    holding the scan lock, or 0; \c scan_lock_waiting: the scans waiting for it; \c scan_lock_stale: true if no thread
-    of this process has counted itself under the object's rlck since fork() (RObject::forkStale())
+    holding the scan lock, or 0; \c scan_lock_waiting: the scans waiting for it; \c deref_waiting: the dereferences
+    waiting for the dereferences in progress; \c deref_inprogress: the dereferences in progress;
+    \c invalidations: the set invalidations in progress; \c invalidation_waiting: the releases of the last real
+    reference waiting for them; \c real_refs: the real references; \c object_stale: true if no thread of this
+    process has counted itself under the object's rlck since fork() (RObject::forkStale())
 */
 static QoreValue f_dbg_rsection_state(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    QoreObject* obj = dbg_get_handle_object(params);
-    int shared, waiting, n_readers;
+    RObject* o = dbg_get_handle_robject(params, xsink);
+    if (!o) {
+        return QoreValue();
+    }
+    int shared, waiting, n_readers, notifications;
     bool stale;
-    dbg_get_rsection_priv(*obj)->dbgForkState(shared, waiting, n_readers, stale);
-    RObject* o = qore_object_private::get(*obj);
-    int scan_lock, scan_lock_waiting;
-    bool scan_lock_stale;
+    dbg_get_rsection_priv(*o)->dbgForkState(shared, waiting, n_readers, notifications, stale);
+    int scan_lock, scan_lock_waiting, deref_waiting, deref_inprogress, invalidation_waiting, real_refs;
+    unsigned invalidations;
+    bool object_stale;
     {
         AutoLocker al(o->rlck);
         scan_lock = o->rscan;
         scan_lock_waiting = o->rwaiting;
-        scan_lock_stale = o->forkStale();
+        deref_waiting = o->ref_waiting;
+        deref_inprogress = o->ref_inprogress;
+        invalidations = o->rref_wait;
+        invalidation_waiting = o->rref_waiting;
+        real_refs = o->rrefs.load(std::memory_order_relaxed);
+        object_stale = o->forkStale();
     }
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     rv->setKeyValue("shared", shared, xsink);
     rv->setKeyValue("waiting", waiting, xsink);
     rv->setKeyValue("readers", n_readers, xsink);
+    rv->setKeyValue("notifications", notifications, xsink);
     rv->setKeyValue("stale", stale, xsink);
     rv->setKeyValue("scan_lock", scan_lock, xsink);
     rv->setKeyValue("scan_lock_waiting", scan_lock_waiting, xsink);
-    rv->setKeyValue("scan_lock_stale", scan_lock_stale, xsink);
+    rv->setKeyValue("deref_waiting", deref_waiting, xsink);
+    rv->setKeyValue("deref_inprogress", deref_inprogress, xsink);
+    rv->setKeyValue("invalidations", static_cast<int64>(invalidations), xsink);
+    rv->setKeyValue("invalidation_waiting", invalidation_waiting, xsink);
+    rv->setKeyValue("real_refs", real_refs, xsink);
+    rv->setKeyValue("object_stale", object_stale, xsink);
     return rv.release();
 }
 
@@ -43487,11 +43737,24 @@ void init_debug_functions(QoreNamespace& qns) {
         hashTypeInfo, 4, listTypeInfo, QORE_PARAM_NO_ARG, "l", bigIntTypeInfo, QORE_PARAM_NO_ARG, "i",
         boolTypeInfo, QORE_PARAM_NO_ARG, "exclusive", boolTypeInfo, QoreValue(false), "shared");
     qns.addBuiltinVariant("dbg_wait_rsection_waiters", f_dbg_wait_rsection_waiters, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
-        boolTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "h", softBigIntTypeInfo, QORE_PARAM_NO_ARG, "n",
-        timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
-    qns.addBuiltinVariant("dbg_wait_scan_lock_waiters", f_dbg_wait_scan_lock_waiters, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
-        boolTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "h", softBigIntTypeInfo, QORE_PARAM_NO_ARG, "n",
-        timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+        boolTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "h", softBigIntTypeInfo, QORE_PARAM_NO_ARG, "n",
+        timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms", boolTypeInfo, QoreValue(false), "notifications");
+    qns.addBuiltinVariant("dbg_wait_object_waiters", f_dbg_wait_object_waiters, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "h", stringTypeInfo, QORE_PARAM_NO_ARG, "kind",
+        softBigIntTypeInfo, QORE_PARAM_NO_ARG, "n", timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_hold_invalidation", f_dbg_hold_invalidation, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "h", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
+        "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");
+    qns.addBuiltinVariant("dbg_object_real_ref", f_dbg_object_real_ref, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "h");
+    qns.addBuiltinVariant("dbg_object_real_deref", f_dbg_object_real_deref, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "h");
+    qns.addBuiltinVariant("dbg_closure_var_handle", f_dbg_closure_var_handle, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 2, codeTypeInfo, QORE_PARAM_NO_ARG, "f", stringTypeInfo, QORE_PARAM_NO_ARG, "name");
+    qns.addBuiltinVariant("dbg_get_fork_repair_count", f_dbg_get_fork_repair_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 0);
+    qns.addBuiltinVariant("dbg_get_notifications_done", f_dbg_get_notifications_done, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 0);
     qns.addBuiltinVariant("dbg_rset_scan_handle", f_dbg_rset_scan_handle, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "h", boolTypeInfo, QORE_PARAM_NO_ARG, "exclusive",
         boolTypeInfo, QORE_PARAM_NO_ARG, "shared");

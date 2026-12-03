@@ -791,6 +791,9 @@ static_assert(sizeof(void*) != 8 || sizeof(RObjectLayoutWithStamp) == sizeof(ROb
 
 void RObject::repairForkIntern() noexcept {
     assert(forkStale());
+#ifdef DEBUG
+    qore_dbg_fork_repairs.fetch_add(1, std::memory_order_relaxed);
+#endif
     printd(5, "RObject::repairForkIntern() this: %p generation %u -> %u: dropping %d scan waiter(s), %d dereference "
         "waiter(s), %d invalidation waiter(s) and %u invalidation(s) of threads that do not exist in this process\n",
         this, fork_gen, qore_fork_vanished_generation, rwaiting, ref_waiting, rref_waiting, rref_wait);
@@ -803,6 +806,11 @@ void RObject::repairForkIntern() noexcept {
 #endif
         qore_condition_ops(rcond).reinitAfterFork();
     }
+    // An invalidation of a thread that does not exist here may not have marked the set stale yet (checkDeferScan()
+    // counts it before it marks the set); it is not marked here either: the graph change it was made for was itself
+    // made by that thread, which may also have vanished after the change and before its scan, with nothing counted,
+    // so a set that describes the graph before a change of a vanished thread is possible in a child either way.  The
+    // object's next scan, or a change made by a thread of this process, finds or marks it as usual.
     rref_wait = 0;
     fork_gen = qore_fork_vanished_generation;
 }
@@ -1279,6 +1287,11 @@ void RObject::derefRealIntern() {
                 continue;
             }
             ++rref_waiting;
+#ifdef DEBUG
+            if (dbg_rcond_wait_t hook = dbg_rcond_wait.load(std::memory_order_acquire)) {
+                hook(this);
+            }
+#endif
             rcond.wait(rlck);
             --rref_waiting;
             r = rrefs.load(std::memory_order_relaxed);
@@ -1297,7 +1310,8 @@ std::atomic<RObject::dbg_scan_contended_t> RObject::dbg_scan_contended{nullptr};
 std::atomic<RObject::dbg_deref_decides_t> RObject::dbg_deref_decides{nullptr};
 std::atomic<RObject::dbg_before_fast_release_t> RObject::dbg_before_fast_release{nullptr};
 std::atomic<RObject::dbg_hazard_wait_t> RObject::dbg_hazard_wait{nullptr};
-std::atomic<RObject::dbg_scan_lock_wait_t> RObject::dbg_scan_lock_wait{nullptr};
+std::atomic<RObject::dbg_rcond_wait_t> RObject::dbg_rcond_wait{nullptr};
+std::atomic<RObject::dbg_invalidation_t> RObject::dbg_invalidation{nullptr};
 std::atomic<RSetHelper::dbg_root_locked_t> RSetHelper::dbg_root_locked{nullptr};
 std::atomic<RSetHelper::dbg_root_locked_t> RSetHelper::dbg_scan_walked{nullptr};
 #endif
@@ -1863,6 +1877,9 @@ void RObject::derefDone(bool del, bool wait_only) {
             if (del) {
                 ++dbg_del_waiting;
             }
+            if (dbg_rcond_wait_t hook = dbg_rcond_wait.load(std::memory_order_acquire)) {
+                hook(this);
+            }
 #endif
             rcond.wait(rlck);
 #ifdef DEBUG
@@ -1904,6 +1921,11 @@ int RObject::checkDeferScan() {
         checkForkIntern();
         ++rref_wait;
     }
+#ifdef DEBUG
+    if (dbg_invalidation_t hook = dbg_invalidation.load(std::memory_order_acquire)) {
+        hook(this);
+    }
+#endif
 
     // The set is kept, marked stale, rather than invalidated: a stale set is never collected and its counts are
     // not trusted until the deferred scan has confirmed or replaced it (RSet::canDelete()), which is all that
@@ -3157,7 +3179,7 @@ public:
             obj.checkForkIntern();
             ++obj.rwaiting;
 #ifdef DEBUG
-            if (RObject::dbg_scan_lock_wait_t hook = RObject::dbg_scan_lock_wait.load(std::memory_order_acquire)) {
+            if (RObject::dbg_rcond_wait_t hook = RObject::dbg_rcond_wait.load(std::memory_order_acquire)) {
                 hook(&obj);
             }
 #endif
