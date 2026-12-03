@@ -563,8 +563,8 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
         // 2. No live connection — serialize creation per key.  First
         // thread sets `creating_[key]`, others wait on `create_cond_`
         // up to getConnectWaitTimeoutMs() (connect_timeout_ms +
-        // ConnectWaitGraceMs when positive, matching the creator's own
-        // ready wait; without a limit if negative; immediate takeover if
+        // ConnectWaitGraceMs when positive; covers the creator's connect wait,
+        // not DNS; without a limit if negative; immediate takeover if
         // 0; qore#8335).  On timeout, the waiter takes over.
         {
             std::unique_lock<std::mutex> cl(b->create_lock_);
