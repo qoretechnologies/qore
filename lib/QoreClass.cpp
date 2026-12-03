@@ -881,7 +881,9 @@ bool qore_class_private::ownedByProgram(const QoreProgram* pgm) const {
 }
 
 bool qore_class_private::nsProgramDiffers(const QoreProgram* cur) const {
-    const QoreProgram* nspgm = ns ? ns->getProgram() : nullptr;
+    // the Program that owns the namespace, read without dereferencing the namespace, which can be destroyed in
+    // another thread meanwhile (qore#8155)
+    const QoreProgram* nspgm = getNamespaceProgram();
     return nspgm && nspgm != cur;
 }
 

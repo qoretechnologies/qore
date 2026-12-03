@@ -7203,8 +7203,8 @@ public:
             return true;
         }
         // Acquire-load spgm so observing nullptr synchronizes with deleteClassData()'s release-store of
-        // released_spgm_id before clearing spgm: a released class (released_spgm_id != 0) must not dereference
-        // ns, whose owning Program may be tearing down concurrently.
+        // released_spgm_id before clearing spgm: a released class (released_spgm_id != 0) must not read the owner
+        // of its namespace, whose owning Program may be tearing down concurrently.
         const QoreProgram* s = spgm.load(std::memory_order_acquire);
         if (s && s != cur) {
             return true;
@@ -7213,8 +7213,9 @@ public:
             return true;
         }
         // Only for classes with no spgm that have not been released (released_spgm_id == 0): check whether
-        // the class's namespace belongs to a different Program (matching qore_get_method_pgm_context()).
-        return !s && !released_spgm_id.load(std::memory_order_acquire) && ns && nsProgramDiffers(cur);
+        // the class's namespace belongs to a different Program (matching qore_get_method_pgm_context()); the
+        // namespace is not dereferenced (qore#8155)
+        return !s && !released_spgm_id.load(std::memory_order_acquire) && hasNamespace() && nsProgramDiffers(cur);
     }
 
     DLLLOCAL const QoreMethod* getMethodForEval(const char* nme, QoreProgram* pgm,
