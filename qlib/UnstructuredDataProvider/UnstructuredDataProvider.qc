@@ -29,7 +29,7 @@ public namespace UnstructuredDataProvider {
 */
 public const UnstructuredPartitionOptionFields = {
     "expand_text_ligatures": {
-        "display_name": "Expand Text Ligatures",
+        "display_name": "Expand text ligatures",
         "short_desc": "Expand alphabetic presentation ligatures in element text",
         "desc": "Expand typographic ligatures such as `ﬁ` to their letters (`fi`) in each element's `text`. "
             "Use this for searchable prose. The default preserves the original text. "

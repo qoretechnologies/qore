@@ -388,7 +388,7 @@
           "message": "このドキュメントについて Unstructured に報告され、`metadata.filename` として返される名前。既定では `file_path` のベース名、`file_data` を使用する場合は `document` になります。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
-          "source": "Expand Text Ligatures",
+          "source": "Expand text ligatures",
           "message": "テキストの合字を分解"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
@@ -804,7 +804,7 @@
           "message": "分割するドキュメントの生テキスト内容。\n\nテキストが構造（Markdown、HTML、CSV）を持つ場合は `content_type` を設定してください。設定しない場合はプレーンテキストとして送信され、マークアップは解析されません。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
-          "source": "Expand Text Ligatures",
+          "source": "Expand text ligatures",
           "message": "テキストの合字を分解"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {

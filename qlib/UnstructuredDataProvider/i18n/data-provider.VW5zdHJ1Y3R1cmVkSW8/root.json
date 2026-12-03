@@ -388,8 +388,8 @@
           "message": "Name reported to Unstructured for the document and returned in `metadata.filename`.  Defaults to the base name of `file_path`, or to `document` when `file_data` is used."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
-          "source": "Expand Text Ligatures",
-          "message": "Expand Text Ligatures"
+          "source": "Expand text ligatures",
+          "message": "Expand text ligatures"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
           "source": "Expand alphabetic presentation ligatures in element text",
@@ -804,8 +804,8 @@
           "message": "Raw text content of the document to partition.\n\nSet `content_type` when the text carries structure — Markdown, HTML or CSV — otherwise it is submitted as plain text and its markup is not parsed."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
-          "source": "Expand Text Ligatures",
-          "message": "Expand Text Ligatures"
+          "source": "Expand text ligatures",
+          "message": "Expand text ligatures"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
           "source": "Expand alphabetic presentation ligatures in element text",

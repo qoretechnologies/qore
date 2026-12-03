@@ -388,7 +388,7 @@
           "message": "回報給 Unstructured 的文件名稱，並於 `metadata.filename` 中傳回。預設為 `file_path` 的基本名稱；使用 `file_data` 時則為 `document`。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
-          "source": "Expand Text Ligatures",
+          "source": "Expand text ligatures",
           "message": "拆解文字中的連字"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
@@ -804,7 +804,7 @@
           "message": "要分割之文件的原始文字內容。\n\n當文字具有結構（Markdown、HTML 或 CSV）時請設定 `content_type`；否則會以純文字送出，且不會解析其標記。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
-          "source": "Expand Text Ligatures",
+          "source": "Expand text ligatures",
           "message": "拆解文字中的連字"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
