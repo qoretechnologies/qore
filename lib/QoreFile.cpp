@@ -728,10 +728,20 @@ int qore_qf_private::checkAttributeChangePolicy(const char* what, ExceptionSink*
         return q_check_opened_file_policy(*smh.get(), fd, filename.c_str(), QSEC_WRITE, xsink);
     }
     if (unnamed) {
-        // an unnamed file has no name yet: it may be changed by code that could link it, as it gets its name with
-        // the attributes that it has then
-        std::string action = std::string(what) + " the unnamed file";
-        return checkUnnamedPolicy(*smh.get(), action.c_str(), xsink);
+        // the file may have been linked through another object that shares the descriptor (File::redirect()): the
+        // object does not know the name, so the rule of an unnamed file no longer applies to it
+        struct stat sbuf;
+        if (fstat(fd, &sbuf)) {
+            xsink->raiseErrnoException("FILESYSTEM-ACCESS-DENIED", errno, "cannot %s the file: its status cannot "
+                "be read", what);
+            return -1;
+        }
+        if (!sbuf.st_nlink) {
+            // an unnamed file has no name yet: it may be changed by code that could link it, as it gets its name
+            // with the attributes that it has then
+            std::string action = std::string(what) + " the unnamed file";
+            return checkUnnamedPolicy(*smh.get(), action.c_str(), xsink);
+        }
     }
     // a file without a name that the policy can check (a standard stream, also one that another file was redirected
     // to) is outside the policy
@@ -771,6 +781,21 @@ static bool q_unnamed_file_unsupported(int err) {
     @return 0 for OK, -1 for an error of the link (errno is set), Q_LINK_UNNAMED_NO_PROC, or
     Q_LINK_UNNAMED_NOT_LINKED
 */
+//! true if the directory of a name relative to a directory descriptor does not exist (errno is kept)
+static bool q_link_dir_missing(int dirfd, const char* name) {
+    const char* p = strrchr(name, '/');
+    if (!p) {
+        // the name is in the directory of the descriptor, which exists
+        return false;
+    }
+    int err = errno;
+    std::string dir(name, p == name ? 1 : p - name);
+    struct stat dbuf;
+    bool missing = fstatat(dirfd, dir.c_str(), &dbuf, 0) && (errno == ENOENT || errno == ENOTDIR);
+    errno = err;
+    return missing;
+}
+
 static int q_link_unnamed_fd(int fd, const struct stat& sbuf, int dirfd, const char* name) {
     int dbg_mode = 0;
 #ifdef DEBUG
@@ -791,6 +816,12 @@ static int q_link_unnamed_fd(int fd, const struct stat& sbuf, int dirfd, const c
     struct stat pbuf;
     if (dbg_mode == 3 || statfs("/proc/self/fd", &sfs) || sfs.f_type != PROC_SUPER_MAGIC || stat(proc_path, &pbuf)
             || pbuf.st_dev != sbuf.st_dev || pbuf.st_ino != sbuf.st_ino) {
+        // ENOENT is also the error of a target whose directory does not exist, which is an error of the target, not
+        // a missing privilege
+        if (q_link_dir_missing(dirfd, name)) {
+            errno = ENOENT;
+            return -1;
+        }
         return Q_LINK_UNNAMED_NO_PROC;
     }
     if (linkat(AT_FDCWD, proc_path, dirfd, name, AT_SYMLINK_FOLLOW)) {

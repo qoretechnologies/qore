@@ -460,8 +460,9 @@ struct qore_qf_private {
     //! checks that the sandbox filesystem policy in force allows changing the attributes of the open file
     /** For File::chmod() and File::chown(), which change the file that the descriptor refers to (qore#8259): the file
         must have a name that the policy allows writing, and the file that the descriptor refers to must be one that
-        the policy allows writing (q_check_opened_file_policy()), or it must be an unnamed file that the code could
-        link (checkUnnamedPolicy()); a file without either (a standard stream, also one that another file was
+        the policy allows writing (q_check_opened_file_policy()), or it must be an unnamed file without a name, also
+        none given through another object that shares its descriptor, that the code could link
+        (checkUnnamedPolicy()); a file without either (a standard stream, also one that another file was
         redirected to) is refused.  Nothing is checked without a policy; must be called with the lock held
 
         @param what the action, for the message (ex: \c "change the mode of")

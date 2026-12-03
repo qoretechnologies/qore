@@ -571,11 +571,12 @@ f.chmod(0640);
     before calling this method to avoid this exception
     @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow writing
     the file: both its name and the file that it is open on, which the name may no longer reach (a link that it was
-    opened through, or a directory of its path renamed since), must allow writing; for an unnamed file, a policy
-    governs the calling code, and the file was created by code that no policy governed, or in a directory where the
-    policy of the calling code does not allow creating and writing files (as for File::linkUnnamed()); or a policy
-    governs the calling code, and the file has no name that the policy can be applied to (ex: a standard stream that
-    another file was redirected to)
+    opened through, or a directory of its path renamed since), must allow writing, and a file whose name was removed
+    since it was opened is refused; for an unnamed file, a policy governs the calling code, and the file was created
+    by code that no policy governed, or in a directory where the policy of the calling code does not allow creating
+    and writing files (as for File::linkUnnamed()); or a policy governs the calling code, and the file has no name
+    that the policy can be applied to (ex: a standard stream that another file was redirected to, or an unnamed file
+    that was linked through another object that shares its descriptor)
     @throw ILLEGAL-EXPRESSION this exception is only thrown if called with a system constant object (@ref stdin,
     @ref stdout, @ref stderr) when @ref no-terminal-io is set
 
@@ -1219,10 +1220,10 @@ f.chown(0, 0);
     @throw MISSING-FEATURE-ERROR this method is not supported on this platform; check Option::HAVE_UNIX_FILEMGT before calling this method to avoid this exception
     @throw ILLEGAL-EXPRESSION this exception is only thrown if called with a system constant object (@ref stdin, @ref stdout, @ref stderr) when @ref no-terminal-io is set
     @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow writing
-    the file, as for File::chmod(): both its name and the file that it is open on must allow writing; for an unnamed
-    file, the policy of the calling code must allow creating and writing files in the directory where code that a
-    policy governed created it; a file without a name that the policy can be applied to (ex: a standard stream that
-    another file was redirected to) is refused
+    the file, as for File::chmod(): both its name and the file that it is open on must allow writing, and a file whose
+    name was removed since it was opened is refused; for an unnamed file, the policy of the calling code must allow
+    creating and writing files in the directory where code that a policy governed created it; a file without a name
+    that the policy can be applied to (ex: a standard stream that another file was redirected to) is refused
  */
 nothing File::chown(softint owner, softint group = -1) [flags=NAMED_ARGS] {
 #ifdef HAVE_CHOWN

@@ -92,6 +92,7 @@ bool sub allowed(string path, int modes) {
         addTestCase("File::chmod() under a policy refuses a file without a name", \chmodNoNameTest());
         addTestCase("a file open for reading is linked only where the policy allows reading", \readWriteLinkTest());
         addTestCase("File::chmod() checks the file that is open, not only its name", \chmodOpenFileTest());
+        addTestCase("a copy of an unnamed file that was linked through another object", \redirectCopyTest());
         set_return_value(main());
     }
 
@@ -253,6 +254,14 @@ bool sub allowed(string path, int modes) {
         hash<ExceptionInfo> ex = catchErr(sub () { f.linkUnnamed(base + DirSep + "noproc"); });
         assertEq("UNNAMED-FILE-UNSUPPORTED", ex.err);
         assertRegex("/proc/self/fd", ex.desc, "the error names the reason");
+        f.close();
+        assertEq(("exists", "linked"), listNames(base), "nothing is created");
+
+        # a target whose directory does not exist is an error of the target, not a missing privilege
+        f.openUnnamed(base);
+        ex = catchErr(sub () { f.linkUnnamed(base + DirSep + "missing" + DirSep + "x"); });
+        assertEq("FILE-LINK-ERROR", ex.err);
+        assertRegex("No such file or directory", ex.desc);
         f.close();
         assertEq(("exists", "linked"), listNames(base), "nothing is created");
 
@@ -772,6 +781,81 @@ string sub own(string rw) {
         # a file of its own
         assertEq("ok", sandbox.callFunction("own", rw));
         assertEq(0640, hstat(rw + DirSep + "own").mode & 07777);
+    }
+
+    #! File::redirect() makes a copy of an unnamed file that shares its descriptor; once the file was linked through
+    #! the original, the copy knows no name for it, and the rule of an unnamed file no longer applies to it: the file
+    #! may have been moved where the policy does not allow writing
+    redirectCopyTest() {
+        checkSupported();
+        string base = mkbase("redirect-copy");
+        string drop = base + DirSep + "drop";
+        string ro = base + DirSep + "ro";
+        map mkdir($1), (drop, ro);
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(drop, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
+        manager.addFilesystemAllowedPath(ro, QSEC_READ);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse('
+File sub open_copy(string dir) {
+    File u();
+    u.openUnnamed(dir, 0600);
+    u.write("data");
+    # the copy needs a descriptor of its own, which redirect() makes refer to the file of the original
+    File g();
+    g.openUnnamed(dir);
+    g.redirect(u);
+    return g;
+}
+string sub link(File f, string path) {
+    try {
+        f.linkUnnamed(path);
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ": " + ex.desc;
+    }
+}
+string sub attr(File f, bool own) {
+    try {
+        if (own) {
+            f.chown(-1, getgid());
+        } else {
+            f.chmod(0666);
+        }
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ": " + ex.desc;
+    }
+}
+', "redirect-copy");
+        # the copy of a file that has no name yet is an unnamed file that the sandbox could link
+        File g = sandbox.callFunction("open_copy", drop);
+        assertEq("ok", sandbox.callFunction("attr", g, False));
+        assertEq("ok", sandbox.callFunction("attr", g, True));
+        assertEq(0666, g.hstat().mode & 07777);
+        g.chmod(0600);
+
+        # the copy is linked; trusted code then moves the file where the sandbox may only read it
+        assertEq("ok", sandbox.callFunction("link", g, drop + DirSep + "x"));
+        rename(drop + DirSep + "x", ro + DirSep + "x");
+        # another copy, whose original was linked, still believes the file unnamed
+        File h = sandbox.callFunction("open_copy", drop);
+        File u();
+        u.openUnnamed(drop);
+        u.redirect(h);
+        u.linkUnnamed(drop + DirSep + "y");
+        rename(drop + DirSep + "y", ro + DirSep + "y");
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*change the mode.*no name that the security policy can be applied to",
+            sandbox.callFunction("attr", h, False));
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*change the owner.*no name that the security policy can be applied to",
+            sandbox.callFunction("attr", h, True));
+        assertEq(0600, hstat(ro + DirSep + "y").mode & 07777, "the mode of the moved file is unchanged");
+        # nor can the copy link the file again
+        assertRegex("^FILE-LINK-ERROR: .*has a name already", sandbox.callFunction("link", h, drop + DirSep + "z"));
+        assertEq((), listNames(drop), "nothing is created");
+        map $1.close(), (g, h, u);
     }
 
     #! skips the test if unnamed files are not supported here
