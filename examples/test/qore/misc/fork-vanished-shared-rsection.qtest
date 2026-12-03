@@ -5,6 +5,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
+%allow-weak-references
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
@@ -53,6 +54,30 @@ class FsS inherits FsCounted {
 class FsLeaf {
     public {
         any v;
+    }
+}
+
+#! An object in no cycle with a closure that binds a variable
+class FsV inherits FsCounted {
+    public {
+        any f;
+    }
+}
+
+#! The value of the variable that FsV's closure binds
+class FsVLeaf inherits FsCounted {
+}
+
+#! A pair whose collection and deletion race in derefWaiterTest()
+class FsB inherits FsCounted {
+    public {
+        *FsC c;
+    }
+}
+
+class FsC inherits FsCounted {
+    public {
+        *FsB b;
     }
 }
 
@@ -106,6 +131,11 @@ class ForkVanishedSharedRsectionTest inherits QUnit::Test {
         int xh;
         #! the handle of S (roots[0]) in scanLockWaiterTest()
         int sh;
+        #! the handle of B in derefWaiterTest()
+        int bh;
+        #! weak references to B and C in derefWaiterTest()
+        *FsB wb;
+        *FsC wc;
     }
 
     constructor() : QUnit::Test("fork vanished shared rsection", "1.0", \ARGV) {
@@ -114,6 +144,12 @@ class ForkVanishedSharedRsectionTest inherits QUnit::Test {
         addTestCase("fork() while a dereference waits for an rsection held in shared mode",
             \rsectionDerefWaiterTest());
         addTestCase("fork() while a scan waits for a scan lock", \scanLockWaiterTest());
+        addTestCase("fork() while a set invalidation is in progress", \invalidationTest());
+        addTestCase("fork() while a dereference waits for the dereferences in progress", \derefWaiterTest());
+        addTestCase("fork() while a scan waits for the rsection of a closure-bound variable", \closureVarTest());
+        addTestCase("objects created in a child of fork() are not repaired", \newObjectsTest());
+        addTestCase("fork() in a child of fork() while a thread of the child holds an rsection in shared mode",
+            \nestedForkTest());
         set_return_value(main());
     }
 
@@ -154,16 +190,20 @@ class ForkVanishedSharedRsectionTest inherits QUnit::Test {
         checkParentCollects();
     }
 
-    #! The parent forks while scan A holds the rsections of the cycle in shared mode and scan W, which needs X's
-    #! rsection exclusively, waits for it
+    #! The parent forks while scan A holds the rsections of the cycle in shared mode, scan W, which needs X's
+    #! rsection exclusively, waits for it, and scan N, in shared mode, waits for a notification of X's release
     /** A starts at Y and is held once it has walked the cycle, so that it holds the rsections of X, Y and Z and the
-        scan lock of Y; W starts at X, so it holds X's scan lock and no rsection while it waits.
+        scan lock of Y; W starts at X, so it holds X's scan lock and no rsection while it waits; N starts at Z.  The
+        child drops N's notification without touching it: it is on the stack of a thread that does not exist.
     */
     rsectionScanWaiterTest() {
         checkHooks();
         graph = makeCycle(new FsX(), new FsY(), new FsZ());
         commitGraph();
         int yh = call_function("dbg_object_handle", graph, 1);
+        # taken before A holds the rsections: a call with the list releases a copy of it, a dereference of X that
+        # waits for A
+        int zh = call_function("dbg_object_handle", graph, 2);
         Counter a_release(1);
         Counter done();
 
@@ -178,10 +218,27 @@ class ForkVanishedSharedRsectionTest inherits QUnit::Test {
         int w_tid = background scanList(xh, True, False, done);
         assertTrue(call_function("dbg_wait_rsection_waiters", xh, 1, Timeout), "W waits for X's rsection");
         assertEq(w_tid, call_function("dbg_rsection_state", xh).scan_lock, "W holds X's scan lock");
+        # N, in shared mode from Z, is not let in ahead of W: it registers a notification of X's release
+        done.inc();
+        background scanList(zh, False, True, done);
+        assertTrue(call_function("dbg_wait_rsection_waiters", xh, 1, Timeout, True),
+            "N waits for a notification of X's release");
 
         hash<string, string> results = {
             # a scan in shared mode is not refused for a waiter that does not exist
-            "a scan in shared mode is made": forkChild(\childSharedScan()),
+            # N's notification is dropped without being signalled: it is on the stack of a thread that does not exist
+            "a scan in shared mode is made": forkChild(string sub () {
+                int signalled_before = call_function("dbg_get_notifications_done");
+                string err = childSharedScan();
+                if (err != "ok") {
+                    return err;
+                }
+                int signalled = call_function("dbg_get_notifications_done") - signalled_before;
+                if (signalled) {
+                    return sprintf("%d notification(s) of the parent's threads were signalled", signalled);
+                }
+                return "ok";
+            }),
             # the rsection is taken and released again, which does not broadcast to the waiter that does not exist
             "exclusive scans take and release the rsection": forkChild(\childExclusiveScans()),
             # a scan started at X takes over W's scan lock and does not broadcast to W's condition
@@ -262,7 +319,7 @@ class ForkVanishedSharedRsectionTest inherits QUnit::Test {
         holdSharedScan("FsS", sh, a_release, done);
         done.inc();
         background scanList(sh, False, False, done);
-        assertTrue(call_function("dbg_wait_scan_lock_waiters", sh, 1, Timeout), "W waits for S's scan lock");
+        assertTrue(call_function("dbg_wait_object_waiters", sh, "scan_lock", 1, Timeout), "W waits for S's scan lock");
 
         hash<string, string> results = {
             # the object is deleted without a scan: the condition with W as a waiter is initialized again before it
@@ -282,7 +339,7 @@ class ForkVanishedSharedRsectionTest inherits QUnit::Test {
                     return sprintf("the scan was not made: %y", h);
                 }
                 hash<auto> st = call_function("dbg_rsection_state", sh);
-                if (st.scan_lock || st.scan_lock_waiting || st.scan_lock_stale || st.shared || st.stale) {
+                if (st.scan_lock || st.scan_lock_waiting || st.object_stale || st.shared || st.stale) {
                     return sprintf("S's state after the scan: %y", st);
                 }
                 return "ok";
@@ -295,6 +352,223 @@ class ForkVanishedSharedRsectionTest inherits QUnit::Test {
         FsCounted::dc = 0;
         roots = ();
         assertEq(1, FsCounted::dc, "the parent deletes S");
+    }
+
+    #! The parent forks while thread I invalidates the recursive set of X, which has a real reference, and again while
+    #! thread R, which releases X's last real reference, waits for the invalidation
+    /** The real reference is taken from here (dbg_object_real_ref()), and counts are not tied to a thread: R releases
+        the parent's, and each child releases the same reference, which R does not release there.
+    */
+    invalidationTest() {
+        checkHooks();
+        graph = makeCycle(new FsX(), new FsY(), new FsZ());
+        commitGraph();
+        call_function("dbg_object_real_ref", xh);
+        Counter i_held(1);
+        Counter i_release(1);
+        Counter done();
+
+        on_exit {
+            release(i_release);
+            done.waitForZero(Timeout);
+        }
+
+        call_function("dbg_hold_invalidation", xh, i_held, i_release);
+        done.inc();
+        # a scan started at X, which has a real reference, is deferred and invalidates X's set
+        background scanList(xh, True, False, done);
+        assertEq(0, i_held.waitForZero(Timeout), "I invalidates X's set");
+        assertEq(1, call_function("dbg_rsection_state", xh).invalidations, "I's invalidation is counted");
+
+        hash<string, string> results = {
+            # the release of the last real reference does not wait for the invalidation that does not exist
+            "the last real reference is released": forkChild(string sub () { return childRealDeref(0); }),
+            "the child collects the cycle": forkChild(string sub () {
+                string err = childRealDeref(0);
+                return err == "ok" ? childCollectCycle() : err;
+            }),
+        };
+
+        done.inc();
+        background realDeref(xh, done);
+        assertTrue(call_function("dbg_wait_object_waiters", xh, "invalidation", 1, Timeout),
+            "R waits for I's invalidation");
+        results += {
+            # the condition with R as a waiter is initialized again, which a broadcast would wait for (glibc)
+            "the last real reference is released with a waiter": forkChild(string sub () {
+                return childRealDeref(1);
+            }),
+            # a write to X invalidates its set again, which drops the counts first
+            "a write to the object invalidates its set": forkChild(string sub () {
+                hash<auto> st = call_function("dbg_rsection_state", xh);
+                if (st.invalidations != 1 || st.invalidation_waiting != 1) {
+                    return sprintf("X before the write: %y", st);
+                }
+                FsX x = graph[0];
+                x.extra = new FsLeaf();
+                remove x;
+                st = call_function("dbg_rsection_state", xh);
+                if (st.invalidations || st.invalidation_waiting || st.object_stale) {
+                    return sprintf("X after the write: %y", st);
+                }
+                return "ok";
+            }),
+        };
+
+        release(i_release);
+        assertEq(0, done.waitForZero(Timeout), "the threads of the parent end");
+        checkResults(results);
+        assertEq(0, call_function("dbg_rsection_state", xh).real_refs, "R released the real reference");
+        checkParentCollects();
+    }
+
+    #! The parent forks while dereference D, which deletes B, waits for dereference E of B in progress
+    /** E releases B's reference from a local variable and decides to collect B with C; it is held between its
+        decision and its lock (dbg_hold_deref_collect()), and D releases C's reference to B, the last one, and waits
+        for E before running B's destructor (see dgc-collect-delete-race.qtest).  The child cannot delete B, as E's
+        dereference stays in progress there (see design/fork-handlers.md), but a dereference of B, through a weak
+        reference, completes: it drops D as a waiter instead of broadcasting to it.
+    */
+    derefWaiterTest() {
+        checkHooks();
+        Queue q();
+        wc := makePair(q);
+        Counter e_held(1);
+        Counter e_release(1);
+        Counter done();
+
+        on_exit {
+            release(e_release);
+            done.waitForZero(Timeout);
+        }
+
+        call_function("dbg_hold_deref_collect", "FsB", e_held, e_release);
+        done.inc();
+        background collectPair(q, done);
+        assertEq(0, e_held.waitForZero(Timeout), "E decides to collect B");
+        done.inc();
+        background deletePair(done);
+        assertTrue(call_function("dbg_wait_object_waiters", bh, "deref", 1, Timeout), "D waits for E");
+
+        hash<string, string> results = {
+            "a dereference of the object drops the waiter": forkChild(string sub () {
+                hash<auto> st = call_function("dbg_rsection_state", bh);
+                if (st.deref_waiting != 1) {
+                    return sprintf("B before the dereference: %y", st);
+                }
+                *FsB b = wb;
+                if (!b) {
+                    return "B cannot be reached";
+                }
+                remove b;
+                st = call_function("dbg_rsection_state", bh);
+                if (st.deref_waiting || st.object_stale) {
+                    return sprintf("B after the dereference: %y", st);
+                }
+                return "ok";
+            }),
+        };
+
+        FsCounted::dc = 0;
+        release(e_release);
+        assertEq(0, done.waitForZero(Timeout), "the threads of the parent end");
+        checkResults(results);
+        assertEq(2, FsCounted::dc, "the parent deletes B and C");
+    }
+
+    #! The parent forks while scan A holds the rsection of a closure-bound variable in shared mode and scan W, which
+    #! needs it exclusively, waits for it
+    /** A starts at V, whose closure binds the variable, and is held once it has walked the graph; W starts at the
+        variable.  In the child, the variable is deleted when V is, with no scan: the deletion takes its write lock,
+        which A's read lock holds, so the writer drops A's hold and W, whose condition the destruction of the rsection
+        would wait for otherwise (glibc).
+    */
+    closureVarTest() {
+        checkHooks();
+        roots = (makeClosureHolder(),);
+        int vh = call_function("dbg_object_handle", roots, 0);
+        int ch = call_function("dbg_closure_var_handle", roots[0].f, "c");
+        Counter a_release(1);
+        Counter done();
+
+        on_exit {
+            release(a_release);
+            done.waitForZero(Timeout);
+        }
+
+        holdSharedScan("FsV", vh, a_release, done, True);
+        assertEq(1, call_function("dbg_rsection_state", ch).shared, "A holds the variable's rsection in shared mode");
+        done.inc();
+        background scanList(ch, True, False, done);
+        assertTrue(call_function("dbg_wait_rsection_waiters", ch, 1, Timeout), "W waits for the variable's rsection");
+
+        hash<string, string> results = {
+            "the variable is deleted": forkChild(string sub () {
+                hash<auto> st = call_function("dbg_rsection_state", ch);
+                if (st.shared != 1 || st.waiting != 1) {
+                    return sprintf("the variable before its deletion: %y", st);
+                }
+                FsCounted::dc = 0;
+                roots = ();
+                if (FsCounted::dc != 2) {
+                    return sprintf("%d destructors ran", FsCounted::dc);
+                }
+                return "ok";
+            }),
+        };
+
+        release(a_release);
+        assertEq(0, done.waitForZero(Timeout), "the threads of the parent end");
+        checkResults(results);
+        FsCounted::dc = 0;
+        roots = ();
+        assertEq(2, FsCounted::dc, "the parent deletes V and the variable's value");
+    }
+
+    #! The parent forks while scan A holds the rsection of X in shared mode; the objects that the child creates start
+    #! with current counts
+    newObjectsTest() {
+        checkHooks();
+        graph = makeCycle(new FsX(), new FsY(), new FsZ());
+        commitGraph();
+        Counter a_release(1);
+        Counter done();
+
+        on_exit {
+            release(a_release);
+            done.waitForZero(Timeout);
+        }
+
+        holdSharedScan("FsX", xh, a_release, done);
+
+        hash<string, string> results = {
+            "objects created in the child are not repaired": forkChild(\childNewObjects()),
+        };
+
+        release(a_release);
+        assertEq(0, done.waitForZero(Timeout), "the threads of the parent end");
+        checkResults(results);
+        checkParentCollects();
+    }
+
+    #! The parent forks, and a thread of the child holds the rsection of X in shared mode while the child forks again:
+    #! the counts of the child's generation are dropped in the grandchild
+    nestedForkTest() {
+        checkHooks();
+        graph = makeCycle(new FsX(), new FsY(), new FsZ());
+        commitGraph();
+
+        hash<string, string> results = {
+            "the grandchild drops the counts of the child's thread": forkChild(string sub () {
+                return childNestedFork(\childExclusiveScan());
+            }),
+            "the grandchild collects the cycle": forkChild(string sub () {
+                return childNestedFork(\childCollectCycle());
+            }),
+        };
+
+        checkResults(results);
+        checkParentCollects();
     }
 
     #! Skips the test case in a build without fork() or without the debug hooks
@@ -377,7 +651,7 @@ class ForkVanishedSharedRsectionTest inherits QUnit::Test {
     #! Creates a child with fork() that runs the code given and returns what it reported
     /** A child that does not report and end within the time limit is killed; the result then says so.
     */
-    private string forkChild(code child_work) {
+    private string forkChild(code child_work, date timeout = Timeout) {
         hash<PipeInfo> pipe = File::getPipe();
         # the child must not write the parent's buffered output again when it exits
         flush();
@@ -399,7 +673,7 @@ class ForkVanishedSharedRsectionTest inherits QUnit::Test {
         string result;
         try {
             # the read ends when the child has exited and closed its end of the pipe
-            while (*binary data = pipe.read.readBinary(4096, Timeout)) {
+            while (*binary data = pipe.read.readBinary(4096, timeout)) {
                 result += data.toString();
             }
         } catch (hash<ExceptionInfo> ex) {
@@ -407,7 +681,7 @@ class ForkVanishedSharedRsectionTest inherits QUnit::Test {
                 rethrow;
             }
             kill(pid, SIGKILL);
-            result += sprintf("%s(the child did not end within %y and was killed)", result ? " " : "", Timeout);
+            result += sprintf("%s(the child did not end within %y and was killed)", result ? " " : "", timeout);
         }
         if (!result) {
             result = "(the child ended without a result)";
@@ -415,10 +689,129 @@ class ForkVanishedSharedRsectionTest inherits QUnit::Test {
         return result;
     }
 
+    #! Makes the pair of derefWaiterTest() and passes B to E in \a q; returns C
+    /** The pair is made here, so that no local variable of the test case holds it.
+    */
+    private static FsC makePair(Queue q) {
+        FsB b();
+        FsC c();
+        b.c = c;
+        c.b = b;
+        q.push(b);
+        return c;
+    }
+
+    #! Runs in a thread of the parent (E): releases B's reference from a local variable, which leaves only C's,
+    #! recursive one, so the dereference decides to collect the pair
+    private collectPair(Queue q, Counter done) {
+        on_exit done.dec();
+        FsB b = q.get();
+        bh = call_function("dbg_object_handle", (b,), 0);
+        wb := b;
+        remove b;
+    }
+
+    #! Runs in a thread of the parent (D): releases C's reference to B, the last one, and deletes B
+    private deletePair(Counter done) {
+        on_exit done.dec();
+        *FsC c = wc;
+        c.b = NOTHING;
+        remove c;
+    }
+
+    #! Runs in a thread of the parent: releases a real reference to an object
+    private static realDeref(int h, Counter done) {
+        on_exit done.dec();
+        call_function("dbg_object_real_deref", h);
+    }
+
+    #! Returns an object in no cycle whose closure binds a variable with an object
+    private static FsV makeClosureHolder() {
+        auto c = new FsVLeaf();
+        FsV v();
+        v.f = auto sub () { return c; };
+        return v;
+    }
+
+    #! Runs in the child: releases X's last real reference, which the parent's invalidation does not hold back
+    /** @param waiting the threads of the parent that wait for the invalidation
+    */
+    private string childRealDeref(int waiting) {
+        hash<auto> st = call_function("dbg_rsection_state", xh);
+        if (st.invalidations != 1 || st.invalidation_waiting != waiting || st.real_refs != 1) {
+            return sprintf("X before the release: %y", st);
+        }
+        call_function("dbg_object_real_deref", xh);
+        st = call_function("dbg_rsection_state", xh);
+        if (st.invalidations || st.invalidation_waiting || st.real_refs || st.object_stale) {
+            return sprintf("X after the release: %y", st);
+        }
+        return "ok";
+    }
+
+    #! Runs in the child: the objects and the cycle that it creates, scans and collects are not repaired; those of the
+    #! parent are
+    private string childNewObjects() {
+        int repairs = call_function("dbg_get_fork_repair_count");
+        {
+            list<auto> g = makeCycle(new FsCX(), new FsCY(), new FsCZ());
+            hash<auto> h = call_function("dbg_rset_scan", g, 0, False, True);
+            if (h.skipped || h.failed) {
+                return sprintf("the scan of the child's cycle was not made: %y", h);
+            }
+            FsCounted::dc = 0;
+            remove g;
+            if (FsCounted::dc != 3) {
+                return sprintf("the child's cycle was not collected (%d destructors)", FsCounted::dc);
+            }
+        }
+        int new_repairs = call_function("dbg_get_fork_repair_count") - repairs;
+        if (new_repairs) {
+            return sprintf("%d locks of objects created in the child were repaired", new_repairs);
+        }
+        # the parent's objects are repaired: the count shows repairs
+        *string err = childExclusiveScan();
+        if (err != "ok") {
+            return err;
+        }
+        if (call_function("dbg_get_fork_repair_count") == repairs) {
+            return "the scan of the parent's cycle repaired no lock";
+        }
+        return "ok";
+    }
+
+    #! Runs in the child: a thread holds the rsection of X in shared mode, and the code given runs in a grandchild
+    private string childNestedFork(code grandchild_work) {
+        Counter a_release(1);
+        Counter done();
+        on_exit {
+            release(a_release);
+            done.waitForZero(Timeout);
+        }
+        Counter a_held(1);
+        call_function("dbg_hold_scan", "FsX", a_held, a_release);
+        done.inc();
+        background scanList(xh, False, True, done);
+        if (a_held.waitForZero(Timeout)) {
+            return "the child's scan was not held";
+        }
+        hash<auto> st = call_function("dbg_rsection_state", xh);
+        if (st.shared != 1 || st.stale) {
+            return sprintf("X in the child: %y", st);
+        }
+        # the grandchild's time limit is below the parent's for the child, so that its failure is reported
+        string result = forkChild(grandchild_work, 30s);
+        release(a_release);
+        if (done.waitForZero(Timeout)) {
+            return "the child's scan did not end";
+        }
+        return result == "ok" ? result : "the grandchild: " + result;
+    }
+
     #! Runs in the child: checks that the counts of X's rsection were dropped and are current
     private static *string checkRepaired(int h) {
         hash<auto> st = call_function("dbg_rsection_state", h);
-        if (st.shared || st.waiting || st.stale) {
+        if (st.shared || st.waiting || st.notifications || st.stale) {
             return sprintf("the rsection's counts were not dropped: %y", st);
         }
     }
