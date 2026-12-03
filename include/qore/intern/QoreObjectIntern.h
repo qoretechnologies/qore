@@ -697,7 +697,9 @@ public:
         const qore_class_private* class_ctx, SafeDerefHelper& sdh, const QoreHashNode* new_internal_data = nullptr);
 
     //! moves the values of declared members held in external storage from a hash to be merged into \a ext
-    /** @param h the hash to merge, which is modified only if it has such members; the caller owns it
+    /** Called only for an object whose class has such members (qore_class_private::has_member_accessors)
+
+        @param h the hash to merge, which is modified only if it has such members; the caller owns it
         @param ext receives a hash of the values for such members, if there are any
         @param xsink receives THREAD-CANCELLED or PROGRAM-INTERRUPTED: the scans of \a h are cancellation points
 

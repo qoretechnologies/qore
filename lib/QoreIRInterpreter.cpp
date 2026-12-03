@@ -27570,12 +27570,16 @@ static QORE_INTERN_ALWAYS_INLINE void removeObjectMembers(LValueHelper& v, QoreO
         ? right.get<const QoreListNode>()
         : nullptr;
     if (nrl && nrl->size()) {
-        [[maybe_unused]] size_t count = 0;
+        // counted down: cheaper than a division per key
+        [[maybe_unused]] unsigned cancel_left = 10;
         ConstListIterator li(nrl);
         while (li.next()) {
             if constexpr (External) {
-                if (++count % 10 == 0 && qore_check_cancel(xsink, "external member removal")) {
-                    return;
+                if (!--cancel_left) {
+                    cancel_left = 10;
+                    if (qore_check_cancel(xsink, "external member removal")) {
+                        return;
+                    }
                 }
             }
             remove_member(li.getValue());
