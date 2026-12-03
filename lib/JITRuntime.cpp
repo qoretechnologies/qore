@@ -12109,7 +12109,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_scale_int(uint64_t list_val, int64_t s
                     if (xsink || !has_next) break;
                     ValueHolder iv(h.getValue(&xsink), &xsink);
                     if (xsink) break;
-                    qore_list_private::pushCanonical(**result, iv->getAsBigInt() * scale, &xsink);
+                    qore_list_private::pushCanonical(**result, qore_int_mul(iv->getAsBigInt(), scale), &xsink);
                 }
                 if (!xsink) return toBits(result.release());
                 // On exception, fall through (exception already set in thread-local xsink)
@@ -12120,7 +12120,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_scale_int(uint64_t list_val, int64_t s
         }
         // Handle single-value input: apply operation and return directly
         int64_t val = v.getAsBigInt();
-        return toBits(QoreValue(val * scale));
+        return toBits(QoreValue(qore_int_mul(val, scale)));
     }
     const QoreListNode* l = v.get<const QoreListNode>();
     size_t sz = l->size();
@@ -12128,7 +12128,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_scale_int(uint64_t list_val, int64_t s
     qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
     for (size_t i = 0; i < sz; ++i) {
         qore_rt_append_map_result(result_priv, **result,
-            QoreValue(l->retrieveEntry(i).getAsBigInt() * scale), nullptr);
+            QoreValue(qore_int_mul(l->retrieveEntry(i).getAsBigInt(), scale)), nullptr);
     }
     return toBits(result.release());
 }
@@ -12195,7 +12195,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_offset_int(uint64_t list_val, int64_t 
                     if (xsink || !has_next) break;
                     ValueHolder iv(h.getValue(&xsink), &xsink);
                     if (xsink) break;
-                    qore_list_private::pushCanonical(**result, iv->getAsBigInt() + offset, &xsink);
+                    qore_list_private::pushCanonical(**result, qore_int_add(iv->getAsBigInt(), offset), &xsink);
                 }
                 if (!xsink) return toBits(result.release());
                 // On exception, fall through (exception already set in thread-local xsink)
@@ -12206,7 +12206,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_offset_int(uint64_t list_val, int64_t 
         }
         // Handle single-value input: apply operation and return directly
         int64_t val = v.getAsBigInt();
-        return toBits(QoreValue(val + offset));
+        return toBits(QoreValue(qore_int_add(val, offset)));
     }
     const QoreListNode* l = v.get<const QoreListNode>();
     size_t sz = l->size();
@@ -12214,7 +12214,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_offset_int(uint64_t list_val, int64_t 
     qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
     for (size_t i = 0; i < sz; ++i) {
         qore_rt_append_map_result(result_priv, **result,
-            QoreValue(l->retrieveEntry(i).getAsBigInt() + offset), nullptr);
+            QoreValue(qore_int_add(l->retrieveEntry(i).getAsBigInt(), offset)), nullptr);
     }
     return toBits(result.release());
 }
@@ -12282,7 +12282,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_square_int(uint64_t list_val) {
                     ValueHolder iv(h.getValue(&xsink), &xsink);
                     if (xsink) break;
                     int64_t val = iv->getAsBigInt();
-                    qore_list_private::pushCanonical(**result, val * val, &xsink);
+                    qore_list_private::pushCanonical(**result, qore_int_mul(val, val), &xsink);
                 }
                 if (!xsink) return toBits(result.release());
                 // On exception, fall through (exception already set in thread-local xsink)
@@ -12293,7 +12293,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_square_int(uint64_t list_val) {
         }
         // Handle single-value input: apply operation and return directly
         int64_t val = v.getAsBigInt();
-        return toBits(QoreValue(val * val));
+        return toBits(QoreValue(qore_int_mul(val, val)));
     }
     const QoreListNode* l = v.get<const QoreListNode>();
     size_t sz = l->size();
@@ -12301,7 +12301,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_square_int(uint64_t list_val) {
     qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
     for (size_t i = 0; i < sz; ++i) {
         int64_t val = l->retrieveEntry(i).getAsBigInt();
-        qore_rt_append_map_result(result_priv, **result, QoreValue(val * val), nullptr);
+        qore_rt_append_map_result(result_priv, **result, QoreValue(qore_int_mul(val, val)), nullptr);
     }
     return toBits(result.release());
 }
@@ -12438,7 +12438,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_offset_int(uint64_t list_val,
         QoreValue elem = l->retrieveEntry(i);
         if (elem.getType() == NT_HASH) {
             qore_rt_append_map_result(result_priv, **result,
-                QoreValue(elem.get<const QoreHashNode>()->getKeyValue(key).getAsBigInt() + offset), nullptr);
+                QoreValue(qore_int_add(elem.get<const QoreHashNode>()->getKeyValue(key).getAsBigInt(), offset)), nullptr);
         } else {
             qore_rt_append_map_result(result_priv, **result, QoreValue(offset), nullptr);
         }
@@ -12476,7 +12476,7 @@ static uint64_t qore_rt_map_hash_key_offset_any_impl(uint64_t list_val,
         if (scalar_fast_path && (key_type == NT_NOTHING || key_type == NT_INT
                 || key_type == NT_CHAR || key_type == NT_BOOLEAN)) {
             qore_rt_append_map_result(result_priv, **result,
-                QoreValue(key_value->getAsBigInt() + offset), xsink);
+                QoreValue(qore_int_add(key_value->getAsBigInt(), offset)), xsink);
             if (!result_priv && *xsink) {
                 return toBits(QoreValue());
             }
@@ -12522,7 +12522,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_scale_int(uint64_t list_val, 
         QoreValue elem = l->retrieveEntry(i);
         if (elem.getType() == NT_HASH) {
             qore_rt_append_map_result(result_priv, **result,
-                QoreValue(elem.get<const QoreHashNode>()->getKeyValue(key).getAsBigInt() * scale), nullptr);
+                QoreValue(qore_int_mul(elem.get<const QoreHashNode>()->getKeyValue(key).getAsBigInt(), scale)), nullptr);
         } else {
             qore_rt_append_map_result(result_priv, **result, QoreValue(0ll), nullptr);
         }
@@ -12731,7 +12731,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_fused_map_select_scale_positive_int(uint64
     for (size_t i = 0; i < sz; ++i) {
         int64_t val = l->retrieveEntry(i).getAsBigInt();
         if (val > 0) {
-            qore_list_private::pushCanonical(**result, val * scale, nullptr);
+            qore_list_private::pushCanonical(**result, qore_int_mul(val, scale), nullptr);
         }
     }
     return toBits(result.release());
@@ -12765,7 +12765,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_fused_map_select_offset_positive_int(uint6
     for (size_t i = 0; i < sz; ++i) {
         int64_t val = l->retrieveEntry(i).getAsBigInt();
         if (val > 0) {
-            qore_list_private::pushCanonical(**result, val + offset, nullptr);
+            qore_list_private::pushCanonical(**result, qore_int_add(val, offset), nullptr);
         }
     }
     return toBits(result.release());
@@ -12799,7 +12799,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_fused_map_select_square_positive_int(uint6
     for (size_t i = 0; i < sz; ++i) {
         int64_t val = l->retrieveEntry(i).getAsBigInt();
         if (val > 0) {
-            qore_list_private::pushCanonical(**result, val * val, nullptr);
+            qore_list_private::pushCanonical(**result, qore_int_mul(val, val), nullptr);
         }
     }
     return toBits(result.release());
@@ -12835,9 +12835,9 @@ static uint64_t qore_rt_fused_map_foldl_sum_scale_int_impl(
     if (sz == 0) {
         return toBits(QoreValue());
     }
-    int64_t result = l->retrieveEntry(0).getAsBigInt() * scale;
+    int64_t result = qore_int_mul(l->retrieveEntry(0).getAsBigInt(), scale);
     for (size_t i = 1; i < sz; ++i) {
-        result += l->retrieveEntry(i).getAsBigInt() * scale;
+        result = qore_int_add(result, qore_int_mul(l->retrieveEntry(i).getAsBigInt(), scale));
     }
     return toBits(result);
 }
@@ -12889,9 +12889,9 @@ static uint64_t qore_rt_fused_map_foldl_sum_offset_int_impl(
     if (sz == 0) {
         return toBits(QoreValue());
     }
-    int64_t result = l->retrieveEntry(0).getAsBigInt() + offset;
+    int64_t result = qore_int_add(l->retrieveEntry(0).getAsBigInt(), offset);
     for (size_t i = 1; i < sz; ++i) {
-        result += l->retrieveEntry(i).getAsBigInt() + offset;
+        result = qore_int_add(result, qore_int_add(l->retrieveEntry(i).getAsBigInt(), offset));
     }
     return toBits(result);
 }
@@ -12945,10 +12945,10 @@ static uint64_t qore_rt_fused_map_foldl_sum_square_int_impl(
         return toBits(QoreValue());
     }
     int64_t first = l->retrieveEntry(0).getAsBigInt();
-    int64_t result = first * first;
+    int64_t result = qore_int_mul(first, first);
     for (size_t i = 1; i < sz; ++i) {
         int64_t val = l->retrieveEntry(i).getAsBigInt();
-        result += val * val;
+        result = qore_int_add(result, qore_int_mul(val, val));
     }
     return toBits(result);
 }
@@ -13003,9 +13003,9 @@ static uint64_t qore_rt_fused_map_foldl_prod_scale_int_impl(
     if (sz == 0) {
         return toBits(QoreValue());
     }
-    int64_t result = l->retrieveEntry(0).getAsBigInt() * scale;
+    int64_t result = qore_int_mul(l->retrieveEntry(0).getAsBigInt(), scale);
     for (size_t i = 1; i < sz; ++i) {
-        result *= l->retrieveEntry(i).getAsBigInt() * scale;
+        result = qore_int_mul(result, qore_int_mul(l->retrieveEntry(i).getAsBigInt(), scale));
     }
     return toBits(result);
 }
@@ -14975,7 +14975,7 @@ extern "C" DLLEXPORT uint64_t qore_fast_abs(uint64_t arg_bits, ExceptionSink* xs
     QoreValue arg = fromBits(arg_bits);
     if (arg.getType() == NT_INT) {
         int64_t val = arg.getAsBigInt();
-        return toBits(val < 0 ? -val : val);
+        return toBits(qore_int_abs(val));
     }
     if (arg.getType() == NT_FLOAT) {
         return toBits(fabs(arg.getAsFloat()));

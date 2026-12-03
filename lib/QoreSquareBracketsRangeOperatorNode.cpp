@@ -274,15 +274,23 @@ QoreValue QoreSquareBracketsRangeOperatorNode::slice(const QoreValue& seq_value,
             if (!empty || broken_list_range) {
                 // a list whose element type does not take NOTHING holds no NOTHING element (qore#6435), so every
                 // element in range has the element type of the slice
+                // with %broken-list-range, the end can be the largest integer: the loops end at the end instead of
+                // stepping past it, which would overflow (qore#8330)
                 if (start < stop) {
-                    for (int64 i = start; i <= stop; ++i) {
+                    for (int64 i = start; ; ++i) {
                         qore_list_private::pushCanonical(**rv, l->getReferencedEntry(i), xsink);
                         assert(!*xsink);
+                        if (i == stop) {
+                            break;
+                        }
                     }
                 } else {
-                    for (int64 i = start; i >= stop; --i) {
+                    for (int64 i = start; ; --i) {
                         qore_list_private::pushCanonical(**rv, l->getReferencedEntry(i), xsink);
                         assert(!*xsink);
+                        if (i == stop) {
+                            break;
+                        }
                     }
                 }
             }
@@ -380,15 +388,8 @@ FunctionalOperatorInterface* QoreSquareBracketsRangeOperatorNode::getSliceIterat
             // with %broken-list-range, a range outside of a list gives NOTHING elements (qore#5757)
             bool or_nothing = broken_list_range && seq->getType() == NT_LIST
                 && (start < 0 || stop < 0 || start >= seq_size || stop >= seq_size);
-            if (!semantic_policy.brokenRange()) {
-                if (start <= stop) {
-                    ++stop;
-                } else {
-                    --stop;
-                }
-            }
-            return new QoreFunctionalSquareBracketsRangeOperator(seq, start, stop, semantic_policy.brokenRange(), xsink,
-                or_nothing);
+            // the range of indices includes its end (qore#8330)
+            return new QoreFunctionalSquareBracketsRangeOperator(seq, start, stop, xsink, or_nothing);
         }
         if (*xsink) {
             return nullptr;
