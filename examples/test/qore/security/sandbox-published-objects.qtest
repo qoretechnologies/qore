@@ -244,10 +244,11 @@ string sub attach_kept() {
     });
 }
 
-# publishes an object that the tenant creates itself in a detached call: of the host's class or of its own
+# publishes an object that the tenant creates in a detached call: of its own class, or a model object that host code
+# creates (an object that the tenant's own code creates runs the code of its sandboxed Program, see callDetached())
 string sub publish_detached_own(bool own_class) {
     return run(sub () {
-        object o = SandboxManager::callDetached(sub () { return own_class ? new TModel() : new Model(); });
+        object o = SandboxManager::callDetached(sub () { return own_class ? new TModel() : host_model(); });
         keep(o);
         SandboxManager::freezePublishedObjects(o, ('Model',));
         return 'published';
@@ -283,6 +284,11 @@ class TModel inherits Model {
 
 object sub make_model() {
     return new Model();
+}
+
+# a model object that host code creates in a detached call
+object sub make_detached_model() {
+    return SandboxManager::callDetached(sub () { return host_model(); });
 }
 
 object sub make_sub() {
@@ -786,13 +792,23 @@ string sub get_lazy(LazySharedValue v) {
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("publish_detached"));
         assertNoneShared(models_of(kept), "governed, tenant object attached");
 
-        # a detached model object attached then is frozen by the final walk
+        # a model object that the tenant created detached, attached then, is frozen by the final walk
         remove kept;
-        Model detached_added = SandboxManager::callDetached(auto sub () { return new Model(); });
+        Model detached_added = p.callFunction("make_detached_model");
         call_function("dbg_registration_mark_hook", sub () { kept[1].setHidden(detached_added); });
         assertEq("\"published\"", p.callFunction("publish_detached"));
         assertAllShared(models_of(kept), "governed, model attached");
         assertTrue(SandboxManager::isSharedObject(detached_added));
+
+        # a model object of the host attached then is registered by the final walk, but not frozen: a governed
+        # publication freezes only the objects created detached
+        remove kept;
+        Model host_added();
+        call_function("dbg_registration_mark_hook", sub () { kept[1].setHidden(host_added); });
+        assertEq("\"published\"", p.callFunction("publish_detached"));
+        assertAllShared(models_of(kept), "governed, host model attached");
+        assertTrue(SandboxManager::isRegisteredObject(host_added));
+        assertFalse(SandboxManager::isSharedObject(host_added));
         remove current_sm;
     }
 
@@ -891,18 +907,21 @@ string sub get_lazy(LazySharedValue v) {
             assertTrue(SandboxManager::isSharedObject(h.m), kind + ": shared");
         }
 
+        # a restricted object of its own: the other cases leave restricted_model registered (a refused registration
+        # keeps its marks: fails closed)
+        object channel_model = restricted_pgm.callFunction("make_model");
         Queue q();
-        q.push(restricted_model);
+        q.push(channel_model);
         Model m();
         SandboxManager::checkProcessWideRegistrationOf("q6945-queue", {"q": q, "m": m});
         Queue q2();
-        q2.push(restricted_model);
+        q2.push(channel_model);
         Model m2();
         SandboxManager::freezePublishedObjects({"q": q2, "m": m2}, Classes);
         assertTrue(SandboxManager::isSharedObject(m2));
         # the channel data is neither registered nor frozen
-        assertFalse(SandboxManager::isRegisteredObject(restricted_model));
-        assertFalse(SandboxManager::isSharedObject(restricted_model));
+        assertFalse(SandboxManager::isRegisteredObject(channel_model));
+        assertFalse(SandboxManager::isSharedObject(channel_model));
     }
 
     #! a governed publication: the model object is registered and frozen in every order, and the tenant cannot then
@@ -943,8 +962,8 @@ string sub get_lazy(LazySharedValue v) {
         remove current_sm;
     }
 
-    #! an object of a class that the tenant declared is refused, also one created in callDetached(), which records no
-    #! sandbox (the tenant's object of the host's class created in the same way is published: the control)
+    #! an object of a class that the tenant declared is refused, also one created in callDetached(): it runs the
+    #! tenant's code (a model object that host code creates in the same detached call is published: the control)
     governedOwnClassTest() {
         current_sm = manager("trusted");
         Program p = tenant(current_sm);
