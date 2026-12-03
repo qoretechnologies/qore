@@ -13243,6 +13243,8 @@ int MethodFunctionBase::checkOverride(const std::vector<const MethodFunctionBase
         bool matched = false;
         unsigned csig_np = csig->numParams();
         bool csig_varargs = csig->hasVarargs();
+        const UserSignature* cusig = csig->declaresTypeParameters() ? usig : nullptr;
+        const qore_class_private& cls = *qore_class_private::get(*qc);
         for (const MethodFunctionBase* am : ancestors) {
             for (vlist_t::const_iterator avi = am->vlist.begin(), ave = am->vlist.end(); avi != ave; ++avi) {
                 MethodVariantBase* bv = const_cast<MethodVariantBase*>(METHVB_const(*avi));
@@ -13254,9 +13256,39 @@ int MethodFunctionBase::checkOverride(const std::vector<const MethodFunctionBase
                 if (bsig->numParams() != csig_np || bsig->hasVarargs() != csig_varargs) {
                     continue;
                 }
+                const UserSignature* busig = bsig->declaresTypeParameters()
+                    ? dynamic_cast<const UserSignature*>(bsig) : nullptr;
+                const QoreTypeInfo* receiver = cls.getConcreteParameterizedBaseTypeInfo(bv->getClass(), false);
+                QoreTypeParamInstantiation b_inst;
+                if (cusig || busig) {
+                    if (!cusig || !busig || cusig->getTypeParameterCount() != busig->getTypeParameterCount()) {
+                        continue;
+                    }
+                    b_inst.owner = busig;
+                    for (size_t i = 0, e = cusig->getTypeParameterCount(); i < e; ++i) {
+                        b_inst.type_args.push_back(cusig->getTypeParameterType(i));
+                    }
+                    bool bounds_ok = true;
+                    for (size_t i = 0, e = cusig->getTypeParameterCount(); i < e; ++i) {
+                        const QoreTypeInfo* cb = cusig->getTypeParameterBoundTypeInfo(i);
+                        const QoreTypeInfo* bb = qore_substitute_type_params_if_needed(
+                            busig->getTypeParameterBoundTypeInfo(i), receiver, &b_inst);
+                        if (!QoreTypeInfo::equal(cb, bb)) {
+                            bounds_ok = false;
+                            break;
+                        }
+                    }
+                    if (!bounds_ok) {
+                        continue;
+                    }
+                }
                 bool sig_match = true;
                 for (unsigned pi = 0; pi < csig_np; ++pi) {
-                    if (!QoreTypeInfo::isInputIdentical(csig->getParamTypeInfo(pi), bsig->getParamTypeInfo(pi))) {
+                    const QoreTypeInfo* bti = bsig->getParamTypeInfo(pi);
+                    if (receiver || busig) {
+                        bti = qore_substitute_type_params_if_needed(bti, receiver, busig ? &b_inst : nullptr);
+                    }
+                    if (!QoreTypeInfo::isInputIdentical(csig->getParamTypeInfo(pi), bti)) {
                         sig_match = false;
                         break;
                     }

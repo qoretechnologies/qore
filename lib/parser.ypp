@@ -1184,7 +1184,7 @@ static inline MethodVariantBase* new_method_variant(const QoreProgramLocation* l
             parse_error(*loc, "%s() methods cannot be declared final; declare the class final instead", name);
         if (mod & OFM_ABSTRACT)
             parse_error(*loc, "%s() methods cannot be declared abstract", name);
-        if (mod & OFM_OVERRIDE)
+        if (is_override)
             parse_error(*loc, "%s() methods cannot be declared @override", name);
         if (returnTypeInfo) {
             parse_error(*loc, "return type information cannot be defined for %s() methods", name);
@@ -1215,7 +1215,7 @@ static inline MethodVariantBase* new_method_variant(const QoreProgramLocation* l
             parse_error(*loc, "%s() methods cannot be declared final; declare the class final instead", name);
         if (mod & OFM_ABSTRACT)
             parse_error(*loc, "%s() methods cannot be declared abstract", name);
-        if (mod & OFM_OVERRIDE)
+        if (is_override)
             parse_error(*loc, "%s() methods cannot be declared @override", name);
         if (returnTypeInfo) {
             parse_error(*loc, "return type information cannot be defined for %s() methods", name);
@@ -1235,7 +1235,7 @@ static inline MethodVariantBase* new_method_variant(const QoreProgramLocation* l
         if (mod & OFM_ABSTRACT) {
             parse_error(*loc, "%s() methods cannot be declared abstract", name);
         }
-        if (mod & OFM_OVERRIDE) {
+        if (is_override) {
             parse_error(*loc, "%s() methods cannot be declared @override", name);
         }
         return qore_make_user_variant<UserCopyVariant>(params, access, b, n_sig_first_line, n_sig_last_line, params, returnTypeInfo, mod & OFM_SYNCED);
@@ -1248,7 +1248,7 @@ static inline MethodVariantBase* new_method_variant(const QoreProgramLocation* l
         if (mod & OFM_FINAL) {
             parse_error(*loc, "%s() methods cannot be declared final; they are not inherited anyway", name);
         }
-        if (mod & OFM_OVERRIDE) {
+        if (is_override) {
             parse_error(*loc, "%s() methods cannot be declared @override; they are not inherited anyway", name);
             is_override = false;
         }

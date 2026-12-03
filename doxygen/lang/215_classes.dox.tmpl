@@ -758,9 +758,10 @@ class C inherits Base {
     @subsection override_methods Checked Method Overrides (\@override)
 
     An instance method can be marked with the \c \@override modifier to assert at parse time that it overrides an
-    accessible (non-\c private:internal) inherited variant with an exact matching resolved parameter signature.  If no
-    base class defines a matching variant — for example when a base method's parameters change — %Qore raises a parse
-    error instead of silently creating a separate overload:
+    accessible inherited variant (including \c abstract \c private:internal variants, but not non-abstract
+    \c private:internal variants) with an exact matching resolved parameter signature.  If no base class defines a
+    matching variant — for example when a base method's parameters change — %Qore raises a parse error instead of
+    silently creating a separate overload:
 
     @code{.py}
 class Base {
@@ -781,10 +782,11 @@ class Derived inherits Base {
     \c \@override is valid on non-static, non-abstract, non-\c private:internal, non-special (\c constructor,
     \c destructor, \c copy, \c methodGate, \c memberGate, \c memberNotification) instance methods and may be combined
     with \c public, \c private / \c private:hierarchy, \c synchronized, \c deprecated, \c final, and \c const
-    modifiers.  The match is exact on resolved parameter count, parameter types, and varargs (\c ...); default
-    argument values do not affect matching (symmetrically, since default values are not part of %Qore's method
-    dispatch signature).  Verification is performed at parse/compile time (an AOT-compiled binary is not re-checked at
-    load or run time).
+    modifiers.  The match is exact on parameter count, varargs (\c ...), and resolved parameter types (\c auto and
+    untyped parameters count as the same type).  For generic parent classes, the subclass's inherited type arguments
+    are substituted into the parent's parameter types before comparing; for generic methods, method-level type
+    parameters are matched by position with equal bounds.  Verification is performed at parse/compile time (an
+    AOT-compiled binary is not re-checked at load or run time).
 
     @since %Qore 3.0
 

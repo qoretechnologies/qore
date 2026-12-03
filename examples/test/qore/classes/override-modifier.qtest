@@ -6,7 +6,7 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%append-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}"
 %requires QUnit
 
 %exec-class OverrideModifierTest
@@ -146,6 +146,38 @@ class UserModSub inherits OverrideTestBaseMod::ModBase {
     }
 }
 
+# generic class, generic subclass, two-level generic chain, generic method, and typedef resolution
+class Box<T> {
+    private { auto v; }
+    T set(T x) { v = x; return x; }
+}
+class IBox inherits Box<int> {
+    @override int set(int x) { return Box::set(x) + 1; }
+}
+class SubBox<T> inherits Box<T> {
+    @override T set(T x) { return Box::set(x); }
+}
+class GenA<T> {
+    T f(T x) { return x; }
+}
+class GenB<U> inherits GenA<U> {}
+class GenC inherits GenB<int> {
+    @override int f(int x) { return GenA::f(x) + 2; }
+}
+class GenMethodBase {
+    auto m<U>(U x) { return x; }
+}
+class GenMethodSub inherits GenMethodBase {
+    @override auto m<U>(U x) { return GenMethodBase::m<U>(x); }
+}
+typedef MyInt = int;
+class TypedefBase {
+    int f(int x) { return x; }
+}
+class TypedefSub inherits TypedefBase {
+    @override int f(MyInt x) { return x + 4; }
+}
+
 hash<auto> sub runAll() {
     Child c();
     OutOfOrderChild ooc();
@@ -156,6 +188,11 @@ hash<auto> sub runAll() {
     bool has_next = it.next();
     UserModSub ums();
     OverrideTestBaseMod::ModBase mb = ums;
+    IBox ib();
+    SubBox<string> sbs();
+    GenC gc();
+    GenMethodSub gms();
+    TypedefSub tds();
     return {
         \"gp\": c.gp(5),
         \"priv\": c.callPriv(4),
@@ -175,6 +212,11 @@ hash<auto> sub runAll() {
         \"priv_base_ref\": pc.runViaBaseRef(1),
         \"iter\": has_next && it.valid() ? it.getValue() : -1,
         \"user_mod\": mb.compute(4, 3),
+        \"ibox\": ib.set(9),
+        \"sub_box\": sbs.set(\"ok\"),
+        \"gen_chain\": gc.f(8),
+        \"gen_method\": gms.m<int>(42),
+        \"typedef_match\": tds.f(6),
     };
 }
 ";
@@ -198,6 +240,11 @@ hash<auto> sub runAll() {
         assertEq(23, r.priv_base_ref, "private:internal direct child via PrivBase ref " + mode);
         assertEq(1, r.iter, "builtin abstract @override " + mode);
         assertEq(17, r.user_mod, "user module parent @override via base ref " + mode);
+        assertEq(10, r.ibox, "generic concrete instantiation Box<int> " + mode);
+        assertEq("ok", r.sub_box, "generic subclass SubBox<T> " + mode);
+        assertEq(10, r.gen_chain, "two-level generic chain " + mode);
+        assertEq(42, r.gen_method, "generic method @override " + mode);
+        assertEq(10, r.typedef_match, "typedef resolving to same type " + mode);
 
         # out-of-line @override definition (requires non-PO_STRONG_ENCAPSULATION Program, AST mode only)
         if (mode == "ast") {
@@ -235,7 +282,7 @@ class Base { int m(int x) { return x; } }
 class Sub inherits Base { @override int m(int x, ...) { return x; } }
 ", "does not match any inherited variant of 'm\\(\\)'", "varargs drift (child has ...) rejected");
 
-        # Ambiguous match (QTI_AMBIGUOUS): typed param with default vs auto/untyped must be rejected
+        # Typed param with default vs auto/untyped must be rejected
         assertParseError("%modern
 class Base { int m(auto x) { return int(x); } }
 class Sub inherits Base { @override int m(int x = 0) { return x; } }
@@ -244,8 +291,46 @@ class Sub inherits Base { @override int m(int x = 0) { return x; } }
         assertParseError("
 class Base { int m(int x = 0) { return x; } }
 class Sub inherits Base { @override int m(x) { return int(x); } }
-", "does not match any inherited variant of 'm\\(\\)'", "defaulted int vs untyped (QTI_AMBIGUOUS) rejected",
+", "does not match any inherited variant of 'm\\(\\)'", "defaulted int vs untyped rejected",
             False, False);
+
+        # Generic parent with wrong concrete parameter type
+        assertParseError("%modern
+class Box<T> { set(T x) {} }
+class BadBox inherits Box<int> { @override set(string x) {} }
+", "does not match any inherited variant of 'set\\(\\)'", "Box<int> with @override set(string) rejected");
+
+        # Exact type-mismatch cases: int vs *int, list<int> vs list<string>, hash<A> vs hash<B>,
+        # different class types, and typedef resolving to a different type
+        assertParseError("%modern
+class Base { int m(int x) { return x; } }
+class Sub inherits Base { @override int m(*int x) { return x ?? 0; } }
+", "does not match any inherited variant of 'm\\(\\)'", "int vs *int rejected");
+
+        assertParseError("%modern
+class Base { int m(list<int> l) { return l.size(); } }
+class Sub inherits Base { @override int m(list<string> l) { return l.size(); } }
+", "does not match any inherited variant of 'm\\(\\)'", "list<int> vs list<string> rejected");
+
+        assertParseError("%modern
+hashdecl Ha { int a; }
+hashdecl Hb { int b; }
+class Base { int m(hash<Ha> h) { return h.a; } }
+class Sub inherits Base { @override int m(hash<Hb> h) { return h.b; } }
+", "does not match any inherited variant of 'm\\(\\)'", "hash<Ha> vs hash<Hb> rejected");
+
+        assertParseError("%modern
+class Ca {}
+class Cb {}
+class Base { int m(Ca x) { return 1; } }
+class Sub inherits Base { @override int m(Cb x) { return 2; } }
+", "does not match any inherited variant of 'm\\(\\)'", "different class types rejected");
+
+        assertParseError("%modern
+typedef MyStr = string;
+class Base { int m(int x) { return x; } }
+class Sub inherits Base { @override int m(MyStr x) { return x.size(); } }
+", "does not match any inherited variant of 'm\\(\\)'", "typedef to different type rejected");
 
         # Drifted @override against a Qore user module parent class
         assertParseError("%modern
@@ -317,6 +402,23 @@ class Base {}
 class Sub inherits Base { private:internal @override constructor() {} }
 ", "constructor\\(\\) methods cannot be declared @override",
             "private:internal @override constructor emits single error", True);
+
+        # static @override constructor() must emit only one @override error (plus ILLEGAL-STATIC-METHOD)
+        {
+            Program p(PO_NEW_STYLE);
+            *hash<ExceptionInfo> err;
+            try {
+                p.parse("%modern\nclass Base {}\nclass Sub inherits Base { static @override constructor() {} }\n",
+                    "override-neg");
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            assertTrue(exists err, "static @override constructor: expected parse error");
+            assertRegex("static method 'constructor\\(\\)' cannot be declared @override", err.desc,
+                "static @override constructor first error");
+            assertEq("ILLEGAL-STATIC-METHOD", err.next.err, "static @override constructor second error is static");
+            assertFalse(exists err.next.next, "static @override constructor: no duplicate @override error");
+        }
 
         assertParseError("%modern
 class Base {}
