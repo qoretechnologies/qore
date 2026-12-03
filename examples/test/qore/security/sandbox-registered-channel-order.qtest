@@ -13,8 +13,8 @@
 #! An object that a registered value holds is registered whether the walk reaches it first in a Queue's contents or not
 /** The contents of a Queue are channel data: a registration checks them but does not register them.  An object that
     a Queue holds and that the value also holds outside the Queue (a member, a hash, a list, a closure or a call
-    reference) is part of the registered
-    graph, whatever the order in which the check reaches it: governed code cannot then attach its own objects to it.
+    reference) is part of the registered graph, whatever the order in which the check reaches it: governed code cannot
+    then attach its own objects to it.
 */
 
 #! a class of the host that the governed Program uses
