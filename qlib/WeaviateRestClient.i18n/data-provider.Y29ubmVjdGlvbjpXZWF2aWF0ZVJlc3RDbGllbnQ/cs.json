@@ -8,7 +8,7 @@
           "message": "Připojení k [Weaviate](https://weaviate.io) — open-source databázi vektorů podporující hybridní vyhledávání (vektorové + klíčová slova), multi-tenancy a širokou škálu modulů pro vektorizaci.\n\nAutentizace: volitelný Bearer token (Weaviate Cloud Services / WCD) nebo anonymní (místní nasazení).\n\nPřipojení používá schéma `weaviate://` pro běžný HTTP a `weaviates://` pro servery za TLS."
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Weaviate Vector DB Connection",
+          "source": "Weaviate vector DB connection",
           "message": "Připojení k databázi Weaviate vektorů"
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

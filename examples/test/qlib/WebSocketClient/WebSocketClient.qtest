@@ -871,6 +871,10 @@ class WebSocketClientTest inherits QUnit::Test {
     }
 
     connectionTests() {
+        foreach string scheme in ("ws", "wss") {
+            assertEq("WebSocket connection",
+                ConnectionProvider::ConnectionSchemeCache::getSchemeEx(scheme).display_name);
+        }
         string url = "ws://127.0.0.1:8099";
         WebSocketConnectionObject conn("test", "test", url);
         WebSocketClient client = conn.get(False);

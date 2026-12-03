@@ -8,7 +8,7 @@
           "message": "Una conexión con un servicio de servidor de eventos enviados"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.display_name": {
-          "source": "ServerSentEvent Connection",
+          "source": "ServerSentEvent connection",
           "message": "Conexión de eventos enviados"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGk.desc": {

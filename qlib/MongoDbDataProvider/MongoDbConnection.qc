@@ -36,7 +36,7 @@ public class MongoDbConnection inherits ConnectionProvider::AbstractConnectionWi
         #! Connection scheme information
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("MongoDbDataProvider",
             "MongoDbConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "MongoDB Connection",
+            "display_name": "MongoDB connection",
             "short_desc": "A connection to a MongoDB server or an Atlas cluster",
             "desc": "A connection to a [MongoDB](https://www.mongodb.com) server or a "
                 "[MongoDB Atlas](https://www.mongodb.com/atlas) cluster, for document storage, "

@@ -8,7 +8,7 @@
           "message": "Conéctese a [Pinecone Admin](https://docs.pinecone.io/guides/organizations/manage-service-accounts) para aprovisionar proyectos y gestionar accesos.\n\n- Usa el **ID de cliente** y el **secreto de cliente** de la cuenta de servicio\n- Adquiere y renueva tokens de portador OAuth2 automáticamente\n- Verifica las credenciales mediante la lista de proyectos accesibles\n\nCree la cuenta de servicio en su organización de Pinecone y otorgue los roles necesarios para sus flujos de trabajo."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Pinecone Admin Connection",
+          "source": "Pinecone Admin connection",
           "message": "Conexión a Admin de Pinecone"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9pZA.desc": {
@@ -40,7 +40,7 @@
           "message": "Una conexión a [Pinecone](https://www.pinecone.io) — una base de datos vectorial gestionada para búsqueda semántica, búsqueda híbrida y generación aumentada por recuperación.\n\nRequiere una clave de API, enviada como el encabezado `Api-Key` (NO como `Authorization: Bearer`). Crea una en la [consola de Pinecone](https://app.pinecone.io/); una clave está limitada a un solo proyecto, por lo que la conexión solo accede a los índices de ese proyecto.\n\nPinecone tiene una **arquitectura de dos planos**, y esta conexión aborda ambos. El plano de control en `https://api.pinecone.io` crea y describe índices, copias de seguridad y colecciones. El plano de datos —búsqueda, inserción y recuperación, es decir, las operaciones que *son* Pinecone— reside en un **host separado por índice**, que solo conoce el plano de control. Las acciones que lo alcanzan toman el índice como opción y el host se resuelve y almacena en caché automáticamente, por lo que no se necesita configurar nada por índice.\n\nLa versión de API obsoleta está fijada por este módulo y se envía en cada llamada, por lo que un cambio en el valor predeterminado del servidor no puede alterar el comportamiento de un flujo ya en ejecución."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Pinecone Vector Database Connection",
+          "source": "Pinecone vector database connection",
           "message": "Conexión a la base de datos vectorial Pinecone"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

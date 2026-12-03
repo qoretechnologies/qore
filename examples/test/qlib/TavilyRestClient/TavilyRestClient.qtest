@@ -63,7 +63,7 @@ public class TavilyRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("tavily");
-        assertEq("Tavily Connection", info.display_name);
+        assertEq("Tavily connection", info.display_name);
         assertTrue(info.schemes.tavily);
         assertEq("apikey", info.required_options);
         # the key is a credential and must never be rendered or logged

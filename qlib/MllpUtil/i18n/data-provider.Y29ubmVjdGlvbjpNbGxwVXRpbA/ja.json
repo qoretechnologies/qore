@@ -8,7 +8,7 @@
           "message": "HL7 v2メッセージ交換用のMLLPエンドポイントへのTCPまたはTLS接続"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.display_name": {
-          "source": "MLLP Connection",
+          "source": "MLLP connection",
           "message": "MLLP接続"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

@@ -8,7 +8,7 @@
           "message": "透過 REST v2 API 連接到 [Milvus](https://milvus.io) 或 [Zilliz Cloud](https://zilliz.com)（管理式 Milvus）向量資料庫。\n\n驗證方式：Bearer 金鑰（Milvus / Zilliz 金鑰）。\n\n連接使用 `milvus://` 通訊協定進行純文字 HTTP，以及 `milvuss://` 用於 TLS 後端的伺服器。"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Milvus Vector DB Connection",
+          "source": "Milvus vector DB connection",
           "message": "Milvus 向量資料庫連接"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

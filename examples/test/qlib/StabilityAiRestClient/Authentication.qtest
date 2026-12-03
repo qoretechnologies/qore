@@ -3,6 +3,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ConnectionProvider
 %requires QUnit
 %requires ../../LiveProviderTest.qm
 %requires StabilityAiRestClient
@@ -64,6 +65,8 @@ class StabilityAuthenticationTest inherits QUnit::Test {
     }
 
     private requestsTest() {
+        assertEq("Stability AI connection",
+            ConnectionProvider::ConnectionSchemeCache::getSchemeEx("stability-ai").display_name);
         foreach AbstractRestClient client in ((new StabilityAiRestClient::StabilityAiRestClient(options, True),
                 new StabilityAiRestClientIo(options))) {
             assertEq(0, client.restGet("/v1/user/balance").body.credits);
