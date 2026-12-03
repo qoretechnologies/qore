@@ -9101,6 +9101,18 @@ public:
     }
 };
 
+//! Returns the variant that every call of \a method resolves to, or nullptr if the method has more than one variant or
+//! inherits variants that a call could resolve to as well (qore#8255)
+/** The JIT takes it as the variant of a call of the method whose variant is not resolved when the call is parsed (the
+    arguments of the call have types known only at run time); the fast entry of the variant is called only with the
+    arguments that it takes as they are (checked when the call runs), and any other call takes the runtime path, which
+    selects and binds the variant as before
+*/
+DLLLOCAL inline const AbstractQoreFunctionVariant* qore_method_single_call_variant(const QoreMethod& method) {
+    const MethodFunctionBase* func = qore_method_private::get(method)->getFunction();
+    return func && func->hasSingleCallVariant() ? func->first() : nullptr;
+}
+
 template <class T>
 class PrivateIteratorBase {
 public:

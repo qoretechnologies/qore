@@ -10067,14 +10067,20 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                     // a method of an object, called through its fast entry on a receiver of the class of the call
                     // (qore#8154)
                     const auto* dot = static_cast<const QoreIRDotEvalMethodDirectInstruction*>(inst.get());
-                    if (!dot->pseudo && dot->method && dot->qc && dot->variant && !dot->method->isStatic()
-                            && dot->method->getClass() == dot->qc && !dot->explicit_type_param_inst
-                            && dot->method->getNameStr() != "copy") {
-                        if (!callee_pgms.holdVariant(dot->variant)) {
+                    // a call whose variant is not resolved when it is parsed calls the single variant of the method,
+                    // if it has one, through its fast entry when its arguments fit (qore#8255)
+                    const QoreMethod* dot_method = dot->method ? dot->method : dot->parse_method;
+                    const QoreClass* dot_qc = dot->method ? dot->qc : dot->parse_qc;
+                    const AbstractQoreFunctionVariant* dot_variant = dot->variant ? dot->variant
+                        : (dot_method ? qore_method_single_call_variant(*dot_method) : nullptr);
+                    if (!dot->pseudo && dot_method && dot_qc && dot_variant && !dot_method->isStatic()
+                            && dot_method->getClass() == dot_qc && !dot->explicit_type_param_inst
+                            && dot_method->getNameStr() != "copy") {
+                        if (!callee_pgms.holdVariant(dot_variant)) {
                             continue;
                         }
-                        variant = dot->variant;
-                        callee_name = dot->method->getName();
+                        variant = dot_variant;
+                        callee_name = dot_method->getName();
                         static_method = true;
                         instance_method = true;
                     }
@@ -10109,14 +10115,19 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                 } else if (inst->opcode == QoreIROpcode::InvokeDotEvalMethodDirect) {
                     // the form of the call inside a try block (qore#8154)
                     const auto* dot = static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction*>(inst.get());
-                    if (!dot->pseudo && dot->method && dot->qc && dot->variant && !dot->method->isStatic()
-                            && dot->method->getClass() == dot->qc && !dot->explicit_type_param_inst
-                            && dot->method->getNameStr() != "copy") {
-                        if (!callee_pgms.holdVariant(dot->variant)) {
+                    // as for a DotEvalMethodDirect (qore#8255)
+                    const QoreMethod* dot_method = dot->method ? dot->method : dot->parse_method;
+                    const QoreClass* dot_qc = dot->method ? dot->qc : dot->parse_qc;
+                    const AbstractQoreFunctionVariant* dot_variant = dot->variant ? dot->variant
+                        : (dot_method ? qore_method_single_call_variant(*dot_method) : nullptr);
+                    if (!dot->pseudo && dot_method && dot_qc && dot_variant && !dot_method->isStatic()
+                            && dot_method->getClass() == dot_qc && !dot->explicit_type_param_inst
+                            && dot_method->getNameStr() != "copy") {
+                        if (!callee_pgms.holdVariant(dot_variant)) {
                             continue;
                         }
-                        variant = dot->variant;
-                        callee_name = dot->method->getName();
+                        variant = dot_variant;
+                        callee_name = dot_method->getName();
                         static_method = true;
                         instance_method = true;
                     }

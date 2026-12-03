@@ -460,8 +460,9 @@ sub c_loop() {
 # checks that it has the exact type of an int, float or bool parameter and takes the fast entry, and takes the runtime
 # path otherwise (an int outside of the inline range), with the results of the other modes; a container parameter
 # takes the runtime path.  A list<auto> local assigned a list of ints is narrowed to list<int>; a call whose variant
-# is not known when it is parsed (a map over a list<auto> parameter) takes the runtime path, with the errors of the
-# other modes
+# is not known when it is parsed (a map over a list<auto> parameter) calls the single variant of the method through
+# its fast entry for an element of the exact type of the parameter and takes the runtime path for any other, with the
+# errors of the other modes (qore#8255)
 int sub ff(int a) { return a; }
 
 sub c_map_typed() {
@@ -531,6 +532,112 @@ sub c_map_container() {
     note(\"map, a container parameter\", r, fe() - b);
 }
 
+# calls whose variant is not resolved when they are parsed (qore#8255): the single variant of the method is called through
+# its fast entry when the argument has the exact type of its parameter, and every other value takes the runtime path,
+# which selects and binds the variant, with the errors of the other modes; a method with more than one variant takes
+# the runtime path
+sub c_map_nullable(string name, list<*int> l) {
+    K k();
+    int b = fe();
+    try {
+        list<auto> r = map k.m($1), l;
+        note(name, r, fe() - b);
+    } catch (hash<ExceptionInfo> ex) {
+        err(name, ex, fe() - b);
+    }
+}
+
+sub c_hash_member() {
+    K k();
+    hash<string, int> h = {\"a\": 1, \"b\": 7};
+    int b = fe();
+    int r = k.m(h.b);
+    note(\"hash member argument\", r, fe() - b);
+}
+
+class KV {
+    int m(int x) {
+        return x + 1;
+    }
+    string m(string x) {
+        return x + \"!\";
+    }
+}
+
+# a receiver of a subclass takes the runtime path, which dispatches to its method: an override or a variant that the
+# subclass adds, whose result can be of another type than that of the fast entry (the results are merged boxed)
+class KS inherits K {
+}
+
+class KO inherits K {
+    auto m(int x) {
+        return \"e\" + x;
+    }
+}
+
+class KA inherits K {
+    string m(string x) {
+        return x + \"!\";
+    }
+}
+
+# a method with a default argument, and a method with an inherited variant, take the runtime path
+class KD {
+    int m(int x, int y = 2) {
+        return x + y;
+    }
+}
+
+class KIB {
+    int m(int x) {
+        return x;
+    }
+}
+
+class KI inherits KIB {
+    int m(string x) {
+        return x.size();
+    }
+}
+
+sub c_unresolved(string name, K k, list<auto> l) {
+    int b = fe();
+    try {
+        list<auto> r = map k.m($1), l;
+        note(name, r, fe() - b);
+    } catch (hash<ExceptionInfo> ex) {
+        err(name, ex, fe() - b);
+    }
+}
+
+sub c_resolved_override() {
+    K k = new KO();
+    int b = fe();
+    auto r = k.m(1);
+    note(\"resolved, override of another return type\", r, fe() - b);
+}
+
+sub c_default(list<auto> l) {
+    KD k();
+    int b = fe();
+    list<auto> r = map k.m($1), l;
+    note(\"default argument\", r, fe() - b);
+}
+
+sub c_inherited(list<auto> l) {
+    KI k();
+    int b = fe();
+    list<auto> r = map k.m($1), l;
+    note(\"inherited variant\", r, fe() - b);
+}
+
+sub c_several(list<auto> l) {
+    KV k();
+    int b = fe();
+    list<auto> r = map k.m($1), l;
+    note(\"several variants\", r, fe() - b);
+}
+
 sub run_all() {
     c_exact();
     c_global();
@@ -569,6 +676,16 @@ sub run_all() {
     c_map_float();
     c_map_bool();
     c_map_container();
+    c_map_nullable(\"map over a list<*int> parameter\", (1, 2, 3));
+    c_map_nullable(\"map over a list<*int> parameter, a NOTHING element\", (1, NOTHING, 3));
+    c_hash_member();
+    c_several((1, 2, 3));
+    c_unresolved(\"unresolved, subclass\", new KS(), (1, 2, 3));
+    c_unresolved(\"unresolved, override of another return type\", new KO(), (1, 2, 3));
+    c_unresolved(\"unresolved, a variant of a subclass\", new KA(), (\"a\", \"b\"));
+    c_resolved_override();
+    c_default((1, 2, 3));
+    c_inherited((1, 2, 3));
 }
 
 # the first run compiles each function after its call: the second one runs native code in the jit mode
@@ -643,15 +760,25 @@ string expected_entries =
     "fast entries, map over a typed list: 4\n"
     "fast entries, map over a typed list, the argument a call: 4\n"
     "fast entries, map over a list<auto>: 4\n"
-    "fast entries, map over a list<auto> parameter: 0\n"
-    "fast entries, map, a string element: 0\n"
-    "fast entries, map, a NOTHING element: 0\n"
-    "fast entries, map, a float element: 0\n"
-    "fast entries, map, a bool element: 0\n"
+    "fast entries, map over a list<auto> parameter: 3\n"
+    "fast entries, map, a string element: 1\n"
+    "fast entries, map, a NOTHING element: 1\n"
+    "fast entries, map, a float element: 1\n"
+    "fast entries, map, a bool element: 1\n"
     "fast entries, map, an int outside of the inline range: 2\n"
     "fast entries, map, a float parameter: 3\n"
     "fast entries, map, a bool parameter: 3\n"
-    "fast entries, map, a container parameter: 0\n";
+    "fast entries, map, a container parameter: 0\n"
+    "fast entries, map over a list<*int> parameter: 3\n"
+    "fast entries, map over a list<*int> parameter, a NOTHING element: 1\n"
+    "fast entries, hash member argument: 0\n"
+    "fast entries, several variants: 0\n"
+    "fast entries, unresolved, subclass: 0\n"
+    "fast entries, unresolved, override of another return type: 0\n"
+    "fast entries, unresolved, a variant of a subclass: 0\n"
+    "fast entries, resolved, override of another return type: 0\n"
+    "fast entries, default argument: 0\n"
+    "fast entries, inherited variant: 0\n";
 # the counter of the fast entries exists in a Debug build only
 if (Option::HAVE_LIBRARY_DEBUGGING) {
     string actual = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=jit %s "
