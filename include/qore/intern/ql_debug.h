@@ -591,6 +591,12 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an HTTP/2 or HTTP/3 client connection's streamed send found the stream's send buffer full and is about to wait
     //! for it to drain (the sending thread; qore#7465)
     SendDrainWait,
+    //! an HTTP/2 or HTTP/3 client connection's streamed send timed out waiting for the stream's send buffer to drain
+    //! and is about to read the post-wait progress counter (the sending thread; qore#8418)
+    SendDrainAfterTimeout,
+    //! an HTTP client poll connection was marked closed in AbstractHttpPollConnectionPriv::setClosed() (armed with a
+    //! release Counter of 0, the point only reports it; qore#8418)
+    ConnectionClosed,
     //! HttpClientConnectionManagerBase::acquireConnectionImpl() was called to acquire a connection for a request, before
     //! it checks whether the manager is shut down or retired (qore#7741)
     AcquireStart,

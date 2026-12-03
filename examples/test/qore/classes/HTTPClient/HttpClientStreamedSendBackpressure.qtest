@@ -115,6 +115,10 @@ class HttpClientStreamedSendBackpressureTest inherits QUnit::Test {
                 \cancelTest(), (proto,));
             addTestCase(sprintf("%s: a server that answers without reading the body ends the wait for the send buffer",
                 proto), \answerTest(), (proto,));
+            addTestCase(sprintf("%s: a drain timeout with no peer progress raises flow-control stall error", proto),
+                \drainTimeoutStallTest(), (proto,));
+            addTestCase(sprintf("%s: a drain timeout followed by unavailable progress (-1) does not raise a stall error",
+                proto), \drainTimeoutUnavailableProgressTest(), (proto,));
         }
         set_return_value(main());
     }
@@ -136,11 +140,12 @@ class HttpClientStreamedSendBackpressureTest inherits QUnit::Test {
     }
 
     #! a client of the protocol
-    private HTTPClient client(string proto, int port) {
+    private HTTPClient client(string proto, int port, timeout req_timeout = HangGuard) {
         return new HTTPClient({
             "url": sprintf("https://127.0.0.1:%d", port),
             "ssl_verify_cert": False,
-            "timeout": HangGuard,
+            "connect_timeout": HangGuard,
+            "timeout": req_timeout,
             "http_version": proto == "h3" ? "3.0" : "2.0",
         });
     }
@@ -269,5 +274,78 @@ class HttpClientStreamedSendBackpressureTest inherits QUnit::Test {
         # request timeout
         hash<auto> ex = result.get(HangGuard);
         assertRegex("STREAM-CLOSED", ex.err, "the end of the stream ended the wait");
+    }
+
+    #! a drain timeout with two equal nonnegative progress samples raises a flow-control stall error
+    drainTimeoutStallTest(string proto) {
+        checkDebug();
+        SlowReader handler();
+        HttpServer server;
+        int port;
+        (server, port) = startServer(handler, proto);
+        on_exit server.stop();
+        on_exit handler.release.push("answer");
+        HTTPClient hc = client(proto, port, 300ms);
+        on_exit hc.disconnect();
+
+        Queue result;
+        int tid;
+        (result, tid) = sendInBackground(hc, SendBuffer, 64 * SendBuffer);
+        assertTrue(handler.reached.get(HangGuard), "the server received the request");
+        hash<auto> ex = result.get(HangGuard);
+        if (proto == "h3") {
+            assertEq("HTTP3-FLOW-CONTROL", ex.err, "genuine H3 stall raises HTTP3-FLOW-CONTROL");
+            assertRegex("peer acknowledged none", ex.desc, "genuine H3 stall description");
+        } else {
+            assertEq("HTTP2-FLOW-CONTROL", ex.err, "genuine H2 stall raises HTTP2-FLOW-CONTROL");
+            assertRegex("peer took none", ex.desc, "genuine H2 stall description");
+        }
+    }
+
+    #! qore#8418: a drain timeout followed by an unavailable progress sample (-1) must not be treated as a stall
+    drainTimeoutUnavailableProgressTest(string proto) {
+        checkDebug();
+        SlowReader handler();
+        HttpServer server;
+        int port;
+        (server, port) = startServer(handler, proto);
+        on_exit server.stop();
+        on_exit handler.release.push("answer");
+        HTTPClient hc = client(proto, port, 300ms);
+        on_exit hc.disconnect();
+
+        Counter reached(1);
+        Counter release(1);
+        call_function("dbg_http_hold_at", "send-drain-after-timeout", reached, release);
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            if (release.getCount() > 0) {
+                release.dec();
+            }
+        }
+        Queue result;
+        int tid;
+        (result, tid) = sendInBackground(hc, SendBuffer, 64 * SendBuffer);
+        assertTrue(handler.reached.get(HangGuard), "the server received the request");
+        # wait until the drain wait has timed out (rc == 1) and the sender is paused before reading the second sample
+        assertEq(0, reached.waitForZero(HangGuard), "the send timed out waiting for drain");
+
+        # now close the server connection while the sender is paused, and wait until the client connection is marked
+        # closed so the second progress sample returns -1 (session/stream gone)
+        Counter closed(1);
+        call_function("dbg_http_hold_at", "connection-closed", closed, new Counter(0));
+        handler.release.push("answer");
+        server.stop();
+        assertEq(0, closed.waitForZero(HangGuard), "the client connection observed the close");
+
+        # resume the sender: the second progress sample is -1, which must NOT trigger a flow-control stall error;
+        # the loop retries the send and reports the closed stream/connection error instead
+        release.dec();
+        hash<auto> ex = result.get(HangGuard);
+        assertTrue(ex.typeCode() == NT_HASH && exists ex.err,
+            sprintf("closed connection during drain timeout raised an exception: %y", ex));
+        string stall_err = proto == "h3" ? "HTTP3-FLOW-CONTROL" : "HTTP2-FLOW-CONTROL";
+        assertNeq(stall_err, ex.err,
+            sprintf("%s: unavailable progress (-1) must not raise %s (got %s: %s)", proto, stall_err, ex.err, ex.desc));
     }
 }
