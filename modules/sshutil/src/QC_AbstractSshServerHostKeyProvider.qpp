@@ -32,7 +32,8 @@
 
     @since sshutil 1.0
 */
-qclass AbstractSshServerHostKeyProvider [arg=AbstractSshServerHostKeyProviderData* p; ns=Qore::SshUtil];
+qclass AbstractSshServerHostKeyProvider [arg=AbstractSshServerHostKeyProviderData* p; ns=Qore::SshUtil;
+    flags=noQoreValues];
 
 //! Returns ordered server host-key material descriptors for a listener.
 /**

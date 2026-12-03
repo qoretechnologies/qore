@@ -47,7 +47,7 @@
 
     @since ml 1.0
 */
-qclass PageHinkley [arg=QorePageHinkley* ph; ns=Qore::ML; flags=final];
+qclass PageHinkley [arg=QorePageHinkley* ph; ns=Qore::ML; flags=final,noQoreValues];
 
 //! Creates a Page-Hinkley drift detector
 /** @param options optional hash with:

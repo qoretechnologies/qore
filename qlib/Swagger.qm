@@ -384,7 +384,7 @@ public namespace Swagger {
     @return the value that \a update returns
 */
 auto sub update_shared_cache(object obj, code update) {
-    if (SandboxManager::isSharedObject(obj)) {
+    if (SandboxManager::isSharedObject(obj) || SandboxManager::isRegisteredObject(obj)) {
         return SandboxManager::updateSharedObject(obj, update);
     }
     return update();
