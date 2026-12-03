@@ -8,7 +8,7 @@
           "message": "Підключення до REST API ClickFunnels для управління контактами, замовленнями, товарами, функціональними ланцюгами, курсами, формами та виконанням завдань\n\n**Автентифікація** виконується через OAuth2 із застосунком платформи ClickFunnels, що встановлює URL API на авторизований вами робочий простір, або, як запасний варіант, через **токен API** з піддоменом вашої команди."
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "ClickFunnels REST Connection",
+          "source": "ClickFunnels REST connection",
           "message": "З’єднання REST ClickFunnels"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

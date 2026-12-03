@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Bitly REST Connection",
-          "message": "Bitly REST Connection"
+          "source": "Bitly REST connection",
+          "message": "Bitly REST connection"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to the Bitly REST API",

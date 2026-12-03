@@ -8,7 +8,7 @@
           "message": "與 Freshsales CRM REST API 的連接，用於管理聯絡人、帳戶、商機、任務、約會和筆記。\n\n**取得您的 API 金鑰：**\n1. 登入您的 Freshsales 帳戶\n2. 點選右上角的個人頭像\n3. 前往 **設定** > **API 設定**\n4. 複製您的 API 金鑰\n\n**尋找您的子網域：**\n您的子網域是 Freshsales URL 中 `.myfreshworks.com` 前面的部分（例如，`mycompany` 來自 `https://mycompany.myfreshworks.com`）\n\n也可以改用 **OAuth2** 取代 API 金鑰：請使用為您的 Freshworks 組織建立的 OAuth 憑證之用戶端 ID 與密鑰，並設定為該憑證選取的範圍。OAuth2 端點會依據您的網域建立。"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Freshsales REST Connection",
+          "source": "Freshsales REST connection",
           "message": "Freshsales REST 連接"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.desc": {

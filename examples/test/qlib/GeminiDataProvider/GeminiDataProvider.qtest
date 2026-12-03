@@ -505,6 +505,8 @@ class GeminiDataProviderTest inherits QUnit::Test {
     }
 
     connectionSchemeTest() {
+        assertEq("Google Gemini REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("gemini").display_name);
         hash<auto> scheme = ConnectionSchemeCache::getScheme("gemini");
         assertEq(True, scheme.hasKey("display_name"));
         assertEq("apikey", scheme.required_options);

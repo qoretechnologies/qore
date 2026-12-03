@@ -266,7 +266,7 @@ public class GorgiasDataProviderTest inherits QUnit::Test {
     connectionTests() {
         *hash<auto> scheme = ConnectionSchemeCache::getScheme("gorgiasrest");
         assertEq(True, scheme.val(), "gorgiasrest scheme registered");
-        assertEq("Gorgias REST Connection", scheme.display_name);
+        assertEq("Gorgias REST connection", scheme.display_name);
         assertEq(True, scheme.options.hasKey("subdomain"), "scheme has subdomain option");
         assertEq(True, scheme.required_options.val(), "scheme has required_options");
     }

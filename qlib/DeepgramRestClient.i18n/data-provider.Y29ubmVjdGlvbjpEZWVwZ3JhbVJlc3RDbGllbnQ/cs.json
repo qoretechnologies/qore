@@ -8,7 +8,7 @@
           "message": "Připojení k rozhraní API pro zpracování řeči [Deepgram](https://deepgram.com).\n\nDeepgram poskytuje automatickou rozpoznávání řeči (ASR) prostřednictvím `/v1/listen` a převod textu na řeč (TTS) prostřednictvím `/v1/speak`, včetně streamování přes WebSocket v obou směrech.\n\nVyžaduje klíč API pro ověření `Authorization: Token` (poznámka: Deepgram používá `Token`, NE `Bearer`). Získejte svůj klíč API v [konzoli Deepgram](https://console.deepgram.com)."
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Deepgram REST Connection",
+          "source": "Deepgram REST connection",
           "message": "REST připojení Deepgram"
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

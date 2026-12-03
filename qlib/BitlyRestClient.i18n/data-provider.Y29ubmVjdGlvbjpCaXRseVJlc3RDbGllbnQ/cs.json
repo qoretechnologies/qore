@@ -8,7 +8,7 @@
           "message": "Připojení k REST API Bitly pro zkracování odkazů, značené odkazy, kódy QR, kampaně a analýzu kliknutí"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Bitly REST Connection",
+          "source": "Bitly REST connection",
           "message": "Připojení k REST API Bitly"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

@@ -8,7 +8,7 @@
           "message": "連線至 Circle REST API，用於社群管理，包含貼文、留言、成員、空間、活動與訊息"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Circle REST Connection",
+          "source": "Circle REST connection",
           "message": "Circle REST 連線"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

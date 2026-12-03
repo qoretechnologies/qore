@@ -356,7 +356,7 @@ public class GoHighLevelRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("GoHighLevelRestClient",
             "GoHighLevelRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "GoHighLevel REST Connection",
+            "display_name": "GoHighLevel REST connection",
             "short_desc": "A connection to the GoHighLevel REST API",
             "desc": "A connection to the GoHighLevel REST API for CRM, contacts, opportunities, "
                 "calendars, conversations, and marketing automation",

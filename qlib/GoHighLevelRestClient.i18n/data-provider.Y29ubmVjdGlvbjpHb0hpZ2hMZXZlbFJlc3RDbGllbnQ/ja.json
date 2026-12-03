@@ -8,7 +8,7 @@
           "message": "CRM、連絡先、商談、カレンダー、会話、マーケティングオートメーション向けのGoHighLevel REST APIへの接続"
         },
         "connection.R29IaWdoTGV2ZWxSZXN0Q2xpZW50.scheme.R29IaWdoTGV2ZWxSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "GoHighLevel REST Connection",
+          "source": "GoHighLevel REST connection",
           "message": "GoHighLevel REST接続"
         },
         "connection.R29IaWdoTGV2ZWxSZXN0Q2xpZW50.scheme.R29IaWdoTGV2ZWxSZXN0Q29ubmVjdGlvbg.option.bG9jYXRpb25faWQ.desc": {

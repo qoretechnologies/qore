@@ -8,7 +8,7 @@
           "message": "Une connexion à l’API REST de ClickFunnels pour gérer les contacts, les commandes, les produits, les funnel, les cours, les formulaires et les livraisons\n\n**L’authentification** se fait par OAuth2 avec une application de plateforme ClickFunnels, qui définit l’URL de l’API sur l’espace de travail que vous autorisez, ou à défaut par un **jeton d’API** avec le sous-domaine de votre équipe."
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "ClickFunnels REST Connection",
+          "source": "ClickFunnels REST connection",
           "message": "Connexion REST ClickFunnels"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

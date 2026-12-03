@@ -239,7 +239,7 @@ public class ClickFunnelsDataProviderTest inherits QUnit::Test {
 
         # Verify connection scheme info
         hash<auto> scheme = ConnectionSchemeCache::getScheme("clickfunnelsrest");
-        assertEq("ClickFunnels REST Connection", scheme.display_name);
+        assertEq("ClickFunnels REST connection", scheme.display_name);
     }
 
     #! Integration tests (require ClickFunnels credentials)

@@ -8,7 +8,7 @@
           "message": "З’єднання з REST API Bitly для скорочення посилань, брендованих посилань, QR-кодів, кампаній та аналітики кліків"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Bitly REST Connection",
+          "source": "Bitly REST connection",
           "message": "З’єднання з REST API Bitly"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

@@ -236,6 +236,8 @@ public class CircleDataProviderTest inherits QUnit::Test {
     }
 
     connectionTests() {
+        assertEq("Circle REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("circlerest").display_name);
         # Verify connection scheme exists
         *hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("circlerest");
         assertTrue(exists scheme, "circlerest scheme registered");

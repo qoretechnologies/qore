@@ -8,7 +8,7 @@
           "message": "パッケージ追跡および返品管理のためのAftership REST APIへの接続。\n\nAPIキー（`apikey`として設定）が必要です。[Aftershipダッシュボード](https://admin.aftership.com/)から取得してください。接続は`aftership://` URLスキームを使用し、すべてのAPIリクエストで必要な`as-api-key`ヘッダーを自動的に設定します。"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Aftership REST Connection",
+          "source": "Aftership REST connection",
           "message": "Aftership REST 接続"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

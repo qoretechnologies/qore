@@ -8,7 +8,7 @@
           "message": "Połączenie z serwerem interfejsu API DataStream"
         },
         "connection.RGF0YVN0cmVhbUNsaWVudA.scheme.RGF0YVN0cmVhbUNvbm5lY3Rpb24.display_name": {
-          "source": "DataStream REST Connection",
+          "source": "DataStream REST connection",
           "message": "Połączenie REST DataStream"
         },
         "connection.RGF0YVN0cmVhbUNsaWVudA.scheme.RGF0YVN0cmVhbUNvbm5lY3Rpb24.short_desc": {

@@ -499,7 +499,7 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify connection scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("cin7core");
-        assertEq("Cin7Core REST Connection", scheme.display_name);
+        assertEq("Cin7Core REST connection", scheme.display_name);
         assertTrue(scheme.options.hasKey("account_id"));
         assertTrue(scheme.options."account_id".sensitive);
         assertTrue(scheme.options.hasKey("apikey"));

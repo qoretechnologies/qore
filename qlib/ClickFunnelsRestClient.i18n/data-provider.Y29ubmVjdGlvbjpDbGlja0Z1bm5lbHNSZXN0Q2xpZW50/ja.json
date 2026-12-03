@@ -8,7 +8,7 @@
           "message": "コンタクト、注文、製品、ファンネル、コース、フォーム、および履行を管理するための ClickFunnels REST API への接続\n\n**認証**は、ClickFunnels のプラットフォームアプリケーションによる OAuth2（API URL は認可したワークスペースに設定されます）、または代替手段としてチームサブドメインと **API トークン** で行います。"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "ClickFunnels REST Connection",
+          "source": "ClickFunnels REST connection",
           "message": "ClickFunnels REST 接続"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

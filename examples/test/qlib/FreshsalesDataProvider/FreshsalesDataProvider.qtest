@@ -303,7 +303,7 @@ public class FreshsalesDataProviderTest inherits QUnit::Test {
     connectionTests() {
         hash<auto> scheme = ConnectionSchemeCache::getScheme("freshsalesrest");
         assertEq(True, scheme.val(), "freshsalesrest scheme registered");
-        assertEq("Freshsales REST Connection", scheme.display_name);
+        assertEq("Freshsales REST connection", scheme.display_name);
         assertEq(True, scheme.auto_url);
 
         # Verify required options: OAuth2 first, the API key as the fallback, both on the organization's domain

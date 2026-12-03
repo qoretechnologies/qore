@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitLab REST Connection",
-          "message": "GitLab REST Connection"
+          "source": "GitLab REST connection",
+          "message": "GitLab REST connection"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to a GitLab instance",

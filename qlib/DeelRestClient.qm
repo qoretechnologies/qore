@@ -304,7 +304,7 @@ public class DeelRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("DeelRestClient",
             "DeelRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Deel REST Connection",
+            "display_name": "Deel REST connection",
             "short_desc": "A connection to the Deel REST API",
             "desc": "A connection to the Deel REST API for global workforce management.\n\n"
                 "Deel is a global HR platform for hiring, managing, and paying contractors "

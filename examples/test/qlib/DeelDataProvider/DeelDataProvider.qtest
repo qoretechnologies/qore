@@ -497,6 +497,8 @@ public class DeelDataProviderTest inherits QUnit::Test {
 
     #! Connection tests - verify connection scheme registration
     connectionTests() {
+        assertEq("Deel REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("deel").display_name);
         # Verify the deel:// scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("deel");
         

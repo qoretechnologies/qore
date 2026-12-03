@@ -6,6 +6,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires ConnectionProvider
 %requires QUnit
 %requires ../../LiveProviderTest.qm
 %requires Logger
@@ -177,6 +178,8 @@ public class GrokDataProviderTest inherits QUnit::Test {
     }
 
     sanityTest() {
+        assertEq("xAI Grok REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("grok").display_name);
         checkModule();
         FakeGrokRestClientIo rest();
         GrokDataProvider prov(rest);

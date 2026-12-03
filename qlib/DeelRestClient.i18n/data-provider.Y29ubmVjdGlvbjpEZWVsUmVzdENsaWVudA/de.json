@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Deel REST-API für globale Arbeitskräfteverwaltung.\n\nDeel ist eine globale HR-Plattform zum Einstellen, Verwalten und Bezahlen von Freelancern und Vollzeitmitarbeitern weltweit. Diese Integration unterstützt Verträge, Zeiterfassungen, Rechnungsanpassungen, Mitarbeiter, Urlaub, rechtliche Einheiten, Rechnungen und Ereignistrigger.\n\n**Authentifizierung** erfolgt über OAuth2 (Autorisierungscode mit Aktualisierungstokens) mit einer im Deel Developer Center registrierten App oder ersatzweise über ein **API-Token**."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Deel REST Connection",
+          "source": "Deel REST connection",
           "message": "Deel REST-Verbindung"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
