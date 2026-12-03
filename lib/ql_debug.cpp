@@ -2845,7 +2845,7 @@ void fork_hold_hook(const char* name) {
 }
 
 //! called by qore_fork_acquire_mutex() when try_lock() finds the target mutex contended in prepare()
-void fork_contended_hook(const std::mutex* m) {
+void fork_contended_hook(const std::mutex* m) noexcept {
     ForkHoldTest* t = fork_hold_test.load();
     if (t && t->target_lock == m) {
         std::lock_guard<std::mutex> lg(t->m);
@@ -30092,16 +30092,16 @@ static QoreValue f_dbg_fork_while_handler_held(const QoreListNode* params, Runti
     \c "native_call_names" or \c "class_member_add", for example) or \c "cache_stripe:<n>", a stripe of the locks of
     the caches of generics that belong to one object each (qore#7554)), as a
     thread does that enters a quiescent wait, arms an epoch hold, makes a tombstone, registers a generic cache entry or
-    creates a type or a declaration at the moment of fork().  It holds the lock until the prepare handlers reach the
-    fork handler of the same name, which then waits for it, or, if no such handler is registered, until fork() has
-    returned in the parent.  The child first checks that it can take the lock and exits with 98 at once if it cannot,
-    so that a child that inherited the lock held fails without waiting for it (qore#7549); then it runs the code
-    given, if any, and exits with the value it returns (99 if it raised an exception).  DEBUG builds only.
+    creates a type or a declaration at the moment of fork().  It holds the lock until prepare() contends on it (or, if
+    no handler acquires the lock, until fork() has returned in the parent).  The child first checks that it can take
+    the lock and exits with 98 at once if it cannot, so that a child that inherited the lock held fails without waiting
+    for it (qore#7549); then it runs the code given, if any, and exits with the value it returns (99 if it raised an
+    exception).  DEBUG builds only.
 
     @return a hash: \c status: the exit status of the child (-1 if it did not exit normally), \c waited: True if
-    fork() waited for the thread holding the lock to release it, \c reached: True if the prepare hook reached the
-    target fork handler, \c striped_reset: True if the lock is a striped leaf lock that was not held across fork()
-    because \c QFLM_STRIPED is \c QFLM_RESET (ThreadSanitizer builds)
+    prepare() was observed contending on the held lock before the holder released it, \c reached: True if the prepare
+    hook reached the target fork handler, \c striped_reset: True if the lock is a striped leaf lock that was not held
+    across fork() because \c QFLM_STRIPED is \c QFLM_RESET (ThreadSanitizer builds)
 
     @throw DBG-FORK-ERROR no lock with the given name exists, or fork() failed
 */
@@ -30131,13 +30131,9 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
         std::unique_lock<std::mutex> ul(t.m);
         t.held = true;
         t.cv.notify_all();
-        if (hold_lock) {
-            // wait deterministically until prepare()'s try_lock() observes contention on *lock (or parent aborts
-            // after fork() if prepare() failed to take the lock); bounded timeout prevents a hang on a broken handler
-            t.cv.wait_for(ul, std::chrono::seconds(5), [&t] { return t.release; });
-        } else {
-            t.cv.wait(ul, [&t] { return t.release; });
-        }
+        // wait deterministically until prepare()'s try_lock() observes contention on *lock (or, if prepare() does not
+        // acquire the lock, until the parent sets release after fork() returns)
+        t.cv.wait(ul, [&t] { return t.release; });
         ul.unlock();
         if (held.owns_lock()) {
             held.unlock();
