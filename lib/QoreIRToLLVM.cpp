@@ -37916,18 +37916,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 bool native_specialization =
                     !QORE_ENV_IS_SET("QORE_DISABLE_IR_NATIVE_IN_PLACE_LIST_PUSH");
                 // an exact int to a list<int>: the element and the value must be the builtin int type itself, as a
-                // scalar base-type match also accepts an enum element (#5578)
+                // scalar base-type match also accepts an enum element (#5578); the value must be lowered as a native
+                // int (an operand with NativeInt facts held NaN-boxed, which no source lowers today, takes the
+                // generic push)
                 if (native_specialization && assigned_native
                         && facts->representation == QoreIRValueRepresentation::NativeInt
                         && facts->type_info == bigIntTypeInfo
                         && inst->element_type == bigIntTypeInfo
-                        && val->getType() == i64_type) {
-                    // NativeInt facts can still describe a NaN-boxed snapshot: its box is shared, not unboxed and
-                    // allocated again
-                    const bool boxed = nanboxed_values.count(inst->operands[1].id);
-                    auto helper = module.getOrInsertFunction(
-                        boxed ? "qore_rt_list_push_int_bits_in_place_unchecked_v1"
-                            : "qore_rt_list_push_int_in_place_unchecked_v1",
+                        && val->getType() == i64_type
+                        && !nanboxed_values.count(inst->operands[1].id)) {
+                    auto helper = module.getOrInsertFunction("qore_rt_list_push_int_in_place_unchecked_v1",
                         llvm::FunctionType::get(i64_type, {i64_type, i64_type}, false));
                     // AOT native code references the helper weakly, so that an image reaches the AOT runtime identity
                     // check with immediate binding on a runtime without it (the declaration is an identity source),
