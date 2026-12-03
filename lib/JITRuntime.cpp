@@ -16625,7 +16625,7 @@ static QORE_INTERN_ALWAYS_INLINE int qore_rt_try_enter_native_method_object_jit(
     if (QoreTypeInfo::getParameterizedClassType(receiver_ti)) {
         return 0;
     }
-    new (storage) QoreNativeMethodContext(obj, method, uvb, pgm, receiver_ti, xsink);
+    qore_native_method_context_enter_checked(storage, obj, method, uvb, pgm, receiver_ti, xsink);
 #ifdef DEBUG
     ++method_fast_entries;
 #endif

@@ -5186,6 +5186,10 @@ class UserVariantBase;
 DLLLOCAL int qore_native_method_context_enter(void* storage, QoreProgram* ctx_pgm, const QoreMethod* qmethod,
         const QoreClass* target_qc, const MethodVariantBase* method, const UserVariantBase* uvb,
         const QoreTypeInfo* receiver_ti, bool is_self_method, QoreObject* explicit_obj, ExceptionSink* xsink);
+//! enters the context of an owning native method call whose checks the caller made (the JIT fast entries,
+//! qore#8154 and qore#8168); left with qore_native_method_context_leave()
+DLLLOCAL void qore_native_method_context_enter_checked(void* storage, QoreObject* obj, const MethodVariantBase* method,
+        const UserVariantBase* uvb, QoreProgram* pgm, const QoreTypeInfo* receiver_ti, ExceptionSink* xsink);
 DLLLOCAL void qore_native_method_context_leave(void* storage);
 // for methods that behave differently when called within the method itself (methodGate(), memberGate(), etc)
 DLLLOCAL bool runtime_in_object_method(const char* name, const QoreObject* o);

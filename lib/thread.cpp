@@ -7584,6 +7584,13 @@ QORE_INTERN_NOINLINE int qore_native_method_context_enter(void* storage, QorePro
     return 1;
 }
 
+QORE_INTERN_NOINLINE void qore_native_method_context_enter_checked(void* storage, QoreObject* obj,
+        const MethodVariantBase* method, const UserVariantBase* uvb, QoreProgram* pgm, const QoreTypeInfo* receiver_ti,
+        ExceptionSink* xsink) {
+    assert(obj && method && uvb && pgm);
+    new (storage) QoreNativeMethodContext(thread_data.get(), obj, method->getClassPriv(), uvb, pgm, receiver_ti, xsink);
+}
+
 QORE_INTERN_NOINLINE void qore_native_method_context_leave(void* storage) {
     static_cast<QoreNativeMethodContext*>(storage)->~QoreNativeMethodContext();
 }
