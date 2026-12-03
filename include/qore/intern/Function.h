@@ -2044,8 +2044,8 @@ protected:
     DLLLOCAL bool attemptIRLowering(const char* name, bool raise_on_failure = false,
             bool promote_to_ir = true) const;
     //! Promotes the variant to the IR tier from evalTiered(): publishes a cached body, or lowers it once (qore#5719)
-    /** Out of line, so that the std::call_once() machinery and the first-call lowering hooks of module code do not
-        enlarge the frame of evalTiered(), which is on the per-call path of interpreted code
+    /** Out of line, so that the once-flag machinery (QoreRetryableOnce) and the first-call lowering hooks of module
+        code do not enlarge the frame of evalTiered(), which is on the per-call path of interpreted code
     */
     DLLLOCAL void promoteToIRTier(const char* name, bool lazy_module_code) const;
     //! @param enable_licm false for the private copy of a function that the JIT splits (qore#6379): hoisted values make
