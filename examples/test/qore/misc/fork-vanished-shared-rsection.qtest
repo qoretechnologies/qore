@@ -650,8 +650,13 @@ class ForkVanishedSharedRsectionTest inherits QUnit::Test {
 
     #! Creates a child with fork() that runs the code given and returns what it reported
     /** A child that does not report and end within the time limit is killed; the result then says so.
+
+        @param child_work the code that the child runs; it returns the result
+        @param timeout the time limit of the child
+        @param new_group if the child starts a process group of its own, which is killed with it; False for a
+        grandchild, which stays in the group of its parent
     */
-    private string forkChild(code child_work, date timeout = Timeout) {
+    private string forkChild(code child_work, date timeout = Timeout, bool new_group = True) {
         hash<PipeInfo> pipe = File::getPipe();
         # the child must not write the parent's buffered output again when it exits
         flush();
@@ -659,6 +664,10 @@ class ForkVanishedSharedRsectionTest inherits QUnit::Test {
         if (!pid) {
             # the child never returns to the test, also if the write fails
             on_exit Qore::exit(0);
+            if (new_group) {
+                # a child killed at its time limit takes the processes that it started with it
+                setsid();
+            }
             pipe.read.close();
             string result;
             try {
@@ -679,6 +688,9 @@ class ForkVanishedSharedRsectionTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "FILE-READ-TIMEOUT") {
                 rethrow;
+            }
+            if (new_group) {
+                kill(-pid, SIGKILL);
             }
             kill(pid, SIGKILL);
             result += sprintf("%s(the child did not end within %y and was killed)", result ? " " : "", timeout);
@@ -800,7 +812,8 @@ class ForkVanishedSharedRsectionTest inherits QUnit::Test {
             return sprintf("X in the child: %y", st);
         }
         # the grandchild's time limit is below the parent's for the child, so that its failure is reported
-        string result = forkChild(grandchild_work, 30s);
+        # the grandchild stays in the child's process group, so that it is killed with a child that does not end
+        string result = forkChild(grandchild_work, 30s, False);
         release(a_release);
         if (done.waitForZero(Timeout)) {
             return "the child's scan did not end";
