@@ -33973,8 +33973,11 @@ static void ut_datasource_connect_choosers(UnitTestCounters& c) {
         UT_ASSERT_EQ(c, 0, ds.open(&xsink), "the datasource is opened");
         QoreDatasourceConnectChoosers ch;
         UT_ASSERT_EQ(c, 0, ds.getConnectChoosers(ch, &xsink), "the record is read");
-        UT_ASSERT_EQ(c, 3, (int)ch.size(), "the creator and the setters of the user and the database name");
-        UT_ASSERT_EQ(c, 1, ds.addOptionChooser("opt", ch, &xsink), "the setter of the option is added");
+        // the driver declares no destination options (DBI_CAP_DESTINATION_OPTIONS), so the setter of every option is
+        // an entry already (fail-closed, qore#8343)
+        UT_ASSERT_EQ(c, 4, (int)ch.size(), "the creator, the setters of the user and the database name and the setter "
+            "of the option");
+        UT_ASSERT_EQ(c, 1, ds.addOptionChooser("opt", ch, &xsink), "the setter of the option is an entry");
         UT_ASSERT_EQ(c, 4, (int)ch.size(), "the setter of the option is an entry");
         UT_ASSERT_EQ(c, 1, ds.addOptionChooser("opt", ch, &xsink), "the setter of the option is already an entry");
         UT_ASSERT_EQ(c, 4, (int)ch.size(), "no duplicate entry");
@@ -33983,17 +33986,17 @@ static void ut_datasource_connect_choosers(UnitTestCounters& c) {
         // a value that is set on the open connection judges the next open, not the values in use
         ds.setPendingHostName("h");
         UT_ASSERT_EQ(c, 0, ds.getConnectChoosers(ch, &xsink), "the record is read again");
-        UT_ASSERT_EQ(c, 3, (int)ch.size(), "a refill replaces the entries; the pending setter is not in use yet");
+        UT_ASSERT_EQ(c, 4, (int)ch.size(), "a refill replaces the entries; the pending setter is not in use yet");
         ds.close();
         UT_ASSERT_EQ(c, 0, ds.open(&xsink), "the datasource is opened again");
         UT_ASSERT_EQ(c, 0, ds.getConnectChoosers(ch, &xsink), "the record is read after the reopen");
-        UT_ASSERT_EQ(c, 4, (int)ch.size(), "the setter of the host name is in use after the reopen");
+        UT_ASSERT_EQ(c, 5, (int)ch.size(), "the setter of the host name is in use after the reopen");
         // the last setter of a value replaces the previous one
         ds.setPendingHostName("h2");
         ds.close();
         UT_ASSERT_EQ(c, 0, ds.open(&xsink), "the datasource is opened a third time");
         UT_ASSERT_EQ(c, 0, ds.getConnectChoosers(ch, &xsink), "the record is read after the third open");
-        UT_ASSERT_EQ(c, 4, (int)ch.size(), "the last setter of the host name replaced the previous one");
+        UT_ASSERT_EQ(c, 5, (int)ch.size(), "the last setter of the host name replaced the previous one");
         ch.clear();
         UT_ASSERT_EQ(c, 0, (int)ch.size(), "clear() removes every entry");
         ds.close();
@@ -34003,7 +34006,7 @@ static void ut_datasource_connect_choosers(UnitTestCounters& c) {
         UT_ASSERT_EQ(c, 0, cp->open(&xsink), "the copy is opened");
         UT_ASSERT_EQ(c, 0, cp->getConnectChoosers(ch, &xsink), "the record of the copy is read");
         // the copier is equivalent to the creator (the same code, not sandboxed): one entry
-        UT_ASSERT_EQ(c, 4, (int)ch.size(), "the creator and the three setters of the copy");
+        UT_ASSERT_EQ(c, 5, (int)ch.size(), "the creator, the three setters and the option setter of the copy");
         cp->close();
 
         // a chain of copies made by the same code stays bounded: equivalent records are kept once

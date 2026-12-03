@@ -2697,6 +2697,8 @@ void qore_program_private_base::newProgram() {
     dmap["QORE_HAVE_DBI_SENSITIVE_OPTIONS"] = true;
     // DBI drivers declare a database name that can hold credentials (qore#7275)
     dmap["QORE_HAVE_DBI_SENSITIVE_DBNAME"] = true;
+    // DBI drivers can declare the options that choose the connection target (qore#8343)
+    dmap["QORE_HAVE_DBI_DESTINATION_OPTIONS"] = true;
     // Program::deserialize() exists (qore#7146)
     dmap["QORE_HAS_PROGRAM_DESERIALIZE"] = true;
     // Program::serialize() and Program::serializeToData() exist (qore#7146)
