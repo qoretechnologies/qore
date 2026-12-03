@@ -91,7 +91,7 @@ public class MistralRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("mistral");
-        assertEq("Mistral AI REST Connection", info.display_name);
+        assertEq("Mistral AI REST connection", info.display_name);
         assertTrue(info.schemes.mistral);
         assertEq("apikey", info.required_options);
     }
