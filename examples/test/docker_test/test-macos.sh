@@ -216,6 +216,9 @@ qore_ccache_finish
 qore_qmod_cache_finish "${QORE_SRC_DIR}" "${BUILD_DIR}"
 
 echo "=== Running Tests ==="
+# Keep space for test logs and artifacts if several children crash. Set both limits so
+# run_tests.sh and its descendants cannot raise the core file size again.
+ulimit -c 0
 cd "${QORE_SRC_DIR}"
 # every suite runs, also when an earlier one fails, and the job ends with the summary of the failing ones (see
 # ci-suites.sh)
