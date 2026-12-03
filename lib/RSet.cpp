@@ -198,6 +198,8 @@ enum class ScanOutcome {
     Scanned,
     Deferred,
     Already,
+    //! collided with a lock held by a thread that does not exist in a child of fork(); see RSetHelper::failed()
+    Failed,
 };
 
 //! accounts one scan when accounting is enabled; the counters are written once, when the scan ends
@@ -222,7 +224,9 @@ public:
         uint64_t elapsed = scan_acct_now_ns() - start;
         ScanAcctSlot& slot = scan_acct_slot(name);
         switch (outcome) {
-            case ScanOutcome::Scanned: slot.scans.fetch_add(1, std::memory_order_relaxed); break;
+            // a failed scan ran a pass, which is counted with its restart
+            case ScanOutcome::Scanned:
+            case ScanOutcome::Failed: slot.scans.fetch_add(1, std::memory_order_relaxed); break;
             case ScanOutcome::Deferred: slot.deferred.fetch_add(1, std::memory_order_relaxed); break;
             case ScanOutcome::Already: slot.already.fetch_add(1, std::memory_order_relaxed); break;
         }
@@ -1407,9 +1411,9 @@ void hazard_slots_fork_child(int fork_tid) noexcept {
     exist.  The slots are only used by threads that registered a hazard slot (every thread with a TID registers one as
     it starts), so only those below hazard_slot_limit are read.  The forking thread does not wait for a scan while it
     calls fork(), and no thread of the child waits for its scan, so only its waiter count is reset; a scan that it is
-    running goes on in the child.  An r-section that a vanished thread's scan held stays held in the copy of its object,
-    which is not usable in the child either way: a scan colliding with it waited forever for the vanished scan, and now
-    finds it complete and starts over at each collision, spinning instead of blocking.
+    running goes on in the child.  An r-section that a vanished thread's scan held stays held in the copy of its object;
+    a scan colliding with it fails (qore_rsection_priv::setConflictIntern(), RSetHelper::failed()) instead of finding
+    the vanished scan complete and starting over at each collision.
 */
 void scan_slots_fork_child(int fork_tid) noexcept {
     int limit = hazard_slot_limit.load(std::memory_order_relaxed);
@@ -1902,7 +1906,11 @@ bool RObject::deferScanToPinnedMember() {
         // the rsection keeps the object's set in place while a member is found; the member is held with a weak
         // reference after it is released
         QoreSafeRSectionReadLocker sl(rml);
-        sl.acquireRSection();
+        // an rsection held by a thread that does not exist in this child of fork() is never released: nothing is
+        // deferred, and the caller's scan fails
+        if (!sl.acquireRSection()) {
+            return false;
+        }
         RSet* rs = rset.load(std::memory_order_relaxed);
         if (!rs) {
             return false;
@@ -1922,7 +1930,11 @@ bool RObject::deferScanToPinnedMember() {
 bool RObject::hasInValidSet(const RObject& o) {
     // the rsection keeps this object's set in place, and so alive, while it is read (#6792)
     QoreSafeRSectionReadLocker sl(rml);
-    sl.acquireRSection();
+    // an rsection held by a thread that does not exist in this child of fork() is never released: the set cannot be
+    // read, and the caller scans the object, as for one in no valid set
+    if (!sl.acquireRSection()) {
+        return false;
+    }
     RSet* rs = rset.load(std::memory_order_relaxed);
     return rs && rs == o.rset.load(std::memory_order_acquire) && rs->active() && !rs->isStale();
 }
@@ -2300,6 +2312,14 @@ int RSet::canDelete(int ref_copy, int rcount, bool rescanned, RObject& initiator
                 // no locking needed: if there are no external references, no external changes can be made
                 if (!(*i)->isValid())
                     return 0;
+                // a member whose rsection or write lock a thread that does not exist in this child of fork() holds
+                // cannot be deleted: its locks are never released, and that thread could have been changing the set
+                // (qore#8345); the set is kept, and is not collectable in this process
+                if ((*i)->rml.heldByVanishedThread()) {
+                    printd(QRO_LVL, "RSet::canDelete() this: %p graph obj %p '%s' is locked by a thread that does not "
+                        "exist in this process; keeping the set\n", this, *i, (*i)->getName());
+                    return 0;
+                }
                 int r = (*i)->refs();
                 if ((*i)->rcount > r) {
                     // stale rcount — rset needs rescan
@@ -3174,6 +3194,18 @@ RSetHelper::RSetHelper(RObject& obj, ExceptionSink* xsink, const QoreRemovedValu
             uint64_t pass_nodes = nodes.size();
             rollback();
             sah.restarted();
+            if (notifier.owner_vanished) {
+                // the lock is held by a thread that does not exist in this child of fork(), which never releases it
+                // nor completes its scan: waiting would never end, and retrying would collide again at once
+                // (qore#8345).  Nothing was committed, so the graph is not collectable; see failed().
+                printd(QRO_LVL, "RSetHelper::RSetHelper() this: %p (%p: %s) '%s' is held by TID %d, which does not "
+                    "exist in this process; the scan fails\n", this, &obj, obj.getName(), wait_on.c_str(),
+                    notifier.owner_tid);
+                notifier.owner_vanished = false;
+                scan_failed = true;
+                sah.setOutcome(ScanOutcome::Failed);
+                return;
+            }
             // wait for foreign transaction to finish if necessary; the wait is registered while it lasts, so that a
             // thread parked here can be traced to the object and the thread it waits for
             {
