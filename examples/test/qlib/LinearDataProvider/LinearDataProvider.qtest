@@ -494,7 +494,7 @@ public class LinearDataProviderTest inherits QUnit::Test {
 
         # Test connection scheme info
         hash<ConnectionSchemeInfo> connScheme = conn.getConnectionSchemeInfo();
-        assertEq("Linear REST Connection", connScheme.display_name);
+        assertEq("Linear REST connection", connScheme.display_name);
         assertTrue(connScheme.schemes.hasKey("linear"));
 
         # Test connection URL handling

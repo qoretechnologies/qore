@@ -277,7 +277,7 @@ public class KlaviyoRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("KlaviyoRestClient",
             "KlaviyoRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Klaviyo REST Connection",
+            "display_name": "Klaviyo REST connection",
             "short_desc": "A connection to the Klaviyo REST API",
             "desc": "A connection to [Klaviyo](https://www.klaviyo.com) for profiles, lists, segments, "
                 "tags, campaigns, events and subscriptions.\n\n"

@@ -366,7 +366,7 @@ public class KeapDataProviderTest inherits QUnit::Test {
 
         # Verify connection scheme info
         hash<auto> scheme = ConnectionSchemeCache::getScheme("keaprest");
-        assertEq("Keap REST Connection", scheme.display_name);
+        assertEq("Keap REST connection", scheme.display_name);
     }
 
     #! Requests against a local server

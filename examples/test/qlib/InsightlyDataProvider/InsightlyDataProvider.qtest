@@ -265,6 +265,8 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
     }
 
     connectionTests() {
+        assertEq("Insightly CRM REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("insightlyrest").display_name);
         hash<auto> scheme = ConnectionSchemeCache::getScheme("insightlyrest");
         assertEq(True, scheme.val(), "insightlyrest scheme registered");
         assertEq(True, scheme.auto_url);

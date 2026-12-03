@@ -387,6 +387,8 @@ public class IntercomDataProviderTest inherits QUnit::Test {
     }
 
     private connectionTest() {
+        assertEq("Intercom REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("intercom").display_name);
         IntercomRestConnection conn("intercom-test", "test connection",
             IntercomRestConnection::DefaultConnectionUrl, {"monitor": False}, {
                 "oauth2_client_id": "id",

@@ -8,7 +8,7 @@
           "message": "구독자, 태그, 사용자 정의 필드, 브로드캐스트, 양식, 시퀀스 및 구매를 포함한 이메일 마케팅을 위한 Kit REST API 연결"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Kit REST Connection",
+          "source": "Kit REST connection",
           "message": "Kit REST 연결"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

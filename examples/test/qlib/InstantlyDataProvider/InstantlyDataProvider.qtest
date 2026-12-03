@@ -613,6 +613,8 @@ public class InstantlyDataProviderTest inherits QUnit::Test {
 
     #! Connection tests - verify connection scheme
     connectionTests() {
+        assertEq("Instantly REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("instantly").display_name);
         checkJson();
 
         # Verify connection scheme is registered

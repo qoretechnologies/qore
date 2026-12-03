@@ -8,7 +8,7 @@
           "message": "Połączenie z [Klaviyo](https://www.klaviyo.com) dla profili, list, segmentów, tagów, kampanii, zdarzeń i subskrypcji.\n\n**Uwierzytelnianie** to przepływ kodu autoryzacyjnego OAuth2 z `oauth2_client_id` i `oauth2_client_secret` z aplikacji zarejestrowanej w portalu deweloperskim Klaviyo. Klaviyo wymaga PKCE i przekazuje dane uwierzytelniające jako uwierzytelnianie podstawowe HTTP na końcu tokenu, co jest ustawione domyślnie. Zapytane zakresy to te, które posiada zarejestrowana aplikacja; żądanie zakresu poza tym zestawem kończy się niepowodzeniem autoryzacji przed wyświetleniem ekranu zgody.\n\n**Klucz prywatny API** działa jako alternatywa dla integracji, która obsługuje tylko jedno konto: ustaw `token` na kluczu i `token_type` na `Klaviyo-API-Key`, co jest sposobem, w jaki Klaviyo oznacza ten certyfikat. Ma pełne uprawnienia konta i nie może być ograniczony, więc preferuj OAuth2, gdy oba są dostępne.\n\n**Wersja interfejsu API jest wysyłana przy każdym wywołaniu** jako `revision: 2026-07-15`, zgodna z opisem, z którego wygenerowano działania. Klaviyo deklaruje ten nagłówek jako wymagany w prawie każdej operacji, a wersja jest usuwana po dwóch latach od wydania, więc nigdy nie zostaje ustawiona domyślnie.\n\nKlaviyo to znak towarowy Klaviyo, Inc."
         },
         "connection.S2xhdml5b1Jlc3RDbGllbnQ.scheme.S2xhdml5b1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Klaviyo REST Connection",
+          "source": "Klaviyo REST connection",
           "message": "Połączenie REST Klaviyo"
         },
         "connection.S2xhdml5b1Jlc3RDbGllbnQ.scheme.S2xhdml5b1Jlc3RDb25uZWN0aW9u.short_desc": {
