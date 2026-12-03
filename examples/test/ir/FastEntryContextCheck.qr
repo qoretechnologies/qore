@@ -129,3 +129,204 @@ run_calls("sandbox b", tenant("b", "b"));
     done.waitForZero();
     printf("threads: %y\n", (map errors{$1}, sort(keys errors)));
 }
+
+# 3: when invoked with "fast-entries" in a debug build, measure dbg_get_method_fast_entry_count()
+# across same-Program unsandboxed, sandboxed, cross-Program, foreign-owner, and deleted-source calls
+if (ARGV[0] == "fast-entries" && Option::HAVE_LIBRARY_DEBUGGING) {
+    code<int()> fe_count = int sub () {
+        return call_function("dbg_get_method_fast_entry_count");
+    };
+
+    code<nothing(string, code)> measure = sub (string label, code c) {
+        int b = fe_count();
+        string r = result(c);
+        int delta = fe_count() - b;
+        printf("fe %s: result=%s delta=%d\n", label, r, delta);
+    };
+
+    # 3a. Same-Program unsandboxed (accepted -> fast entry taken)
+    {
+        Program p = plain("fe-plain");
+        object maker = p.callFunction("mk_maker");
+        p.callFunction("warm", maker);
+        measure("plain.method", auto sub () { return p.callFunction("call_make", maker, 5); });
+    }
+
+    # 3b. Sandboxed Program (refused -> delta == 0)
+    {
+        Program s = tenant("fe-a", "fe-sandbox");
+        object maker = s.callFunction("mk_maker");
+        s.callFunction("warm", maker);
+        measure("sandbox.method", auto sub () { return s.callFunction("call_make", maker, 5); });
+    }
+
+    # 3c. Cross-Program: class defined in host Program, imported into child Program (refused -> delta == 0)
+    # 3d. Foreign-owner: object of host's class created by a sandboxed Program, passed back to host call site
+    # (HostBox has no subclass overrides, so HostBox::twice() also exercises the self-method fast entry #8168)
+    {
+        Program def(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        def.parse("%modern
+class HostBox {
+    private {
+        int base = 1;
+    }
+    final int val(int n) {
+        return n + base;
+    }
+    final int twice(int n) {
+        return val(n) + val(n);
+    }
+}
+HostBox sub mk_box() {
+    return new HostBox();
+}
+int sub call_val(HostBox b, int n) {
+    return b.val(n);
+}
+int sub call_twice(HostBox b, int n) {
+    return b.twice(n);
+}
+int sub warm_box(HostBox b) {
+    int sum = 0;
+    for (int i = 0; i < 300; ++i) {
+        sum += call_val(b, i) + call_twice(b, i);
+    }
+    return sum;
+}
+Program sub make_cross_caller() {
+    Program c(PO_MODERN);
+    c.importClass(\"HostBox\");
+    c.parse(\"%modern
+class ChildBox inherits HostBox {
+    final int childTwice(int n) {
+        return val(n) + val(n);
+    }
+}
+ChildBox sub mk_child() {
+    return new ChildBox();
+}
+int sub call_val(HostBox b, int n) {
+    return b.val(n);
+}
+int sub warm_box(HostBox b, ChildBox cb) {
+    int sum = 0;
+    for (int i = 0; i < 300; ++i) {
+        sum += call_val(b, i) + cb.childTwice(i);
+    }
+    return sum;
+}
+\", \"cross-caller\");
+    return c;
+}
+Program sub make_sandbox_box() {
+    SandboxManager sm();
+    sm.setUncontrolledApiPolicy(True);
+    sm.setIsolationDomain(\"fe-sandbox-box\");
+    Program sp(PO_MODERN);
+    sp.setSandboxManager(sm);
+    sp.parse(\"%modern
+class SBox {
+    private {
+        int base = 1;
+    }
+    final int val(int n) {
+        return n + base;
+    }
+    final int twice(int n) {
+        return val(n) + val(n);
+    }
+}
+SBox sub mk_box() {
+    return new SBox();
+}
+int sub call_twice(SBox b, int n) {
+    return b.twice(n);
+}
+int sub warm_box(SBox b) {
+    int sum = 0;
+    for (int i = 0; i < 300; ++i) {
+        sum += call_twice(b, i);
+    }
+    return sum;
+}
+\", \"sandbox-box\");
+    return sp;
+}
+object sub make_foreign_box() {
+    SandboxManager sm();
+    sm.setUncontrolledApiPolicy(True);
+    sm.setIsolationDomain(\"fe-foreign\");
+    Program sp(PO_MODERN);
+    sp.setSandboxManager(sm);
+    sp.importFunction(\"mk_box\");
+    sp.parse(\"%modern
+object sub mk() {
+    return mk_box();
+}
+\", \"foreign-maker\");
+    return sp.callFunction(\"mk\");
+}
+", "host-def");
+        object own_box = def.callFunction("mk_box");
+        def.callFunction("warm_box", own_box);
+
+        # Same-Program unsandboxed self-method call (accepted -> typed + 2x self fast entries)
+        measure("plain.self", auto sub () { return def.callFunction("call_twice", own_box, 5); });
+
+        # Sandboxed self-method call on a non-overridden class (refused -> delta == 0)
+        Program sbox = def.callFunction("make_sandbox_box");
+        object sb_obj = sbox.callFunction("mk_box");
+        sbox.callFunction("warm_box", sb_obj);
+        measure("sandbox.self", auto sub () { return sbox.callFunction("call_twice", sb_obj, 5); });
+
+        # Cross-Program caller: typed-receiver call (cross -> def) and inherited self-method call (ChildBox in cross -> HostBox::val in def)
+        Program cross = def.callFunction("make_cross_caller");
+        object child_box = cross.callFunction("mk_child");
+        cross.callFunction("warm_box", own_box, child_box);
+        measure("cross.method", auto sub () { return cross.callFunction("call_val", own_box, 5); });
+        measure("cross.self", auto sub () { return child_box.childTwice(5); });
+
+        # Foreign-owner object at the warmed host call site (own object takes fast entry; sandbox object is refused)
+        object foreign_box = def.callFunction("make_foreign_box");
+        measure("foreign.own", auto sub () { return def.callFunction("call_val", own_box, 5); });
+        measure("foreign.sandbox_obj", auto sub () { return def.callFunction("call_val", foreign_box, 5); });
+    }
+
+    # 3e. Deleted-source Program: class imported from a child Program that is then deleted (refused -> delta == 0,
+    # runtime path raises PROGRAM-ERROR)
+    {
+        Program src(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        src.parse("%modern
+class SrcBox {
+    int val(int n) {
+        return n + 1;
+    }
+}
+SrcBox sub mk() {
+    return new SrcBox();
+}
+Program sub make_caller() {
+    Program c(PO_MODERN);
+    c.importClass(\"SrcBox\");
+    c.parse(\"%modern
+int sub call_val(SrcBox b, int n) {
+    return b.val(n);
+}
+int sub warm(SrcBox b) {
+    int sum = 0;
+    for (int i = 0; i < 300; ++i) {
+        sum += call_val(b, i);
+    }
+    return sum;
+}
+\", \"deleted-caller\");
+    return c;
+}
+", "src-pgm");
+        object sb = src.callFunction("mk");
+        Program caller = src.callFunction("make_caller");
+        caller.callFunction("warm", sb);
+        delete src;
+        measure("deleted.method", auto sub () { return caller.callFunction("call_val", sb, 5); });
+    }
+}
