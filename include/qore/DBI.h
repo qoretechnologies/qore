@@ -109,8 +109,9 @@ static constexpr int my_caps = DBI_CAP_TRANSACTION_MANAGEMENT
     declares this capability marks every such option of its own with @ref QDBI_OPT_DESTINATION (an option that names a
     data source, a connection string, a URL, a server, a TNS alias or a file), and the setters of its other options are
     not counted.  For a driver that does not declare it (a driver built for an older %Qore library, or one not updated
-    yet), the setter of every option counts (fail-closed), as does the setter of an option that the driver does not
-    declare (such as an option of a driver with @ref DBI_CAP_OPTION_PASSTHRU).
+    yet), the setter of every option counts (fail-closed).  An option that the driver does not register would count
+    as well; the library refuses to set such an option (\c DBI-OPTION-ERROR), so this is only a defensive
+    backstop.
 
     A driver that can be built with an older %Qore library declares it only if @ref QORE_HAVE_DBI_DESTINATION_OPTIONS
     is defined, for example:
@@ -131,7 +132,7 @@ static constexpr int my_caps = DBI_CAP_TRANSACTION_MANAGEMENT
     whose value can hold a credential (a password, a key, a passphrase or a token) or a connection string or URL that
     can embed one.  The \c "sensitive" key of the option information (DBIDriver::getOptionHash()) gives the flag to
     %Qore code, and the value of a sensitive option is masked where %Qore shows the options of a datasource.  An
-    option that a driver does not declare (such as an option of a driver with @ref DBI_CAP_OPTION_PASSTHRU), and an
+    option that a driver does not declare (which the library refuses to set: a defensive backstop), and an
     option registered with qore_dbi_method_list::registerOption(const char*, const char*, const QoreTypeInfo*) without
     option flags, which makes no decision about its sensitivity, are treated as sensitive there.  Registering an option
     with option flags and without this flag is how a driver lets the value of the option be shown; the value of an

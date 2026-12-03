@@ -570,7 +570,7 @@ struct qore_dbi_private {
 
     //! returns true if the setter of an option counts as code that chose the connection target (qore#8343)
     /** Fail-closed: for a driver that does not declare @ref DBI_CAP_DESTINATION_OPTIONS, every option counts, as does
-        an option that the driver does not register (such as an option of a driver with @ref DBI_CAP_OPTION_PASSTHRU);
+        an option that the driver does not register (a defensive backstop: the library refuses to set such an option);
         otherwise the options that it registers with @ref QDBI_OPT_DESTINATION count, as do the options that it
         registers without option flags (the variant of registerOption() without flags makes no decision about them,
         as for their sensitivity)
@@ -587,7 +587,7 @@ struct qore_dbi_private {
     /** Fail-closed: only an option that the driver registers with option flags (the variant of
         qore_dbi_method_list::registerOption() with flags, which decides whether the option is sensitive) without
         @ref QDBI_OPT_SENSITIVE can be shown; an option registered without flags, and an option that the driver does
-        not register (such as an option of a driver with @ref DBI_CAP_OPTION_PASSTHRU), is treated as sensitive
+        not register (a defensive backstop: the library refuses to set such an option), is treated as sensitive
         (qore#7070)
     */
     DLLLOCAL bool isOptionShowable(const char* opt) const {
