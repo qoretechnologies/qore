@@ -1,0 +1,537 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - fork() with copied objects whose shared rsection holds, rsection waiters and scan locks belong to threads that do not exist in the child, and condition variables with their waiters
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ForkVanishedSharedRsectionTest
+
+#! Counts destructor calls so that a test can show which objects are collected or deleted
+class FsCounted {
+    public {
+        static int dc = 0;
+    }
+
+    destructor() {
+        ++FsCounted::dc;
+    }
+}
+
+#! The members of the parent's cycle, each its own class so that a scan can be held by its class
+class FsX inherits FsCounted {
+    public {
+        any next;
+        any extra;
+    }
+}
+
+class FsY inherits FsCounted {
+    public {
+        any next;
+    }
+}
+
+class FsZ inherits FsCounted {
+    public {
+        any next;
+    }
+}
+
+#! An object in no cycle whose scan lock a scan of the parent holds
+class FsS inherits FsCounted {
+    public {
+        any next;
+    }
+}
+
+#! A member of FsS, which is not counted
+class FsLeaf {
+    public {
+        any v;
+    }
+}
+
+#! The members of the cycles that a child makes and collects
+class FsCX inherits FsCounted {
+    public {
+        any next;
+    }
+}
+
+class FsCY inherits FsCounted {
+    public {
+        any next;
+    }
+}
+
+class FsCZ inherits FsCounted {
+    public {
+        any next;
+    }
+}
+
+#! The shared rsection holds, the rsection waiters and the scan locks of threads of the parent that do not exist in a
+#! child of fork() are dropped in the child
+/** A copied object keeps the counts of the threads of the parent: a child's exclusive scan, a dereference deciding
+    the object's fate and a write to it waited for ever for the shared holds of scans that do not exist, a waiter that
+    does not exist made the child refuse every scan of the object in shared mode, a scan started at an object whose scan
+    lock such a scan held waited for ever, and the condition variables kept the waiters, which a broadcast or the
+    destruction of the object can wait for (glibc).  The child drops those counts the first time one of its threads
+    counts itself in the lock (qore_rsection_priv::repairForkIntern(), RObject::repairForkIntern()).  See
+    design/fork-handlers.md, "Counts of vanished threads".
+
+    Each child reports its result through a pipe and the parent waits for it for a limited time only: a child that does
+    not end is killed and the test fails.
+*/
+class ForkVanishedSharedRsectionTest inherits QUnit::Test {
+    public {
+        #! the time the parent waits for a child to report and end, and the limit of every wait in the test
+        const Timeout = 60s;
+    }
+
+    private {
+        #! the parent's cycle, read by the threads that hold its objects from here
+        list<auto> graph = ();
+        #! a list with an object outside the cycle (FsR) or in no cycle (FsS), scanned by the threads of the parent
+        list<auto> roots = ();
+        #! the handle of X (graph[0]) for the debug functions, which hold no reference to it (dbg_object_handle())
+        /** While a scan holds X's rsection, the parent releases no reference to X: a dereference that decides on X
+            waits for the scan.
+        */
+        int xh;
+        #! the handle of S (roots[0]) in scanLockWaiterTest()
+        int sh;
+    }
+
+    constructor() : QUnit::Test("fork vanished shared rsection", "1.0", \ARGV) {
+        addTestCase("fork() while a scan holds an rsection in shared mode", \sharedScanTest());
+        addTestCase("fork() while a scan waits for an rsection held in shared mode", \rsectionScanWaiterTest());
+        addTestCase("fork() while a dereference waits for an rsection held in shared mode",
+            \rsectionDerefWaiterTest());
+        addTestCase("fork() while a scan waits for a scan lock", \scanLockWaiterTest());
+        set_return_value(main());
+    }
+
+    #! The parent forks while scan A holds the rsection of X in shared mode, and X's scan lock
+    sharedScanTest() {
+        checkHooks();
+        graph = makeCycle(new FsX(), new FsY(), new FsZ());
+        commitGraph();
+        Counter a_release(1);
+        Counter done();
+
+        on_exit {
+            release(a_release);
+            done.waitForZero(Timeout);
+        }
+
+        int a_tid = holdSharedScan("FsX", xh, a_release, done);
+
+        hash<string, string> results = {
+            # an exclusive scan reaching X does not wait for the scan that does not exist
+            "an exclusive scan reaching the vanished shared hold is made": forkChild(\childExclusiveScan()),
+            # a scan started at X takes over the scan lock of the scan that does not exist
+            "a scan started at the vanished scan's root is made": forkChild(\childRootScan()),
+            # a write to X does not wait for the read lock under the shared hold
+            "a write to the object does not wait": forkChild(\childWrite()),
+            # releasing the cycle decides on it, and it is collected
+            "the child collects the cycle": forkChild(\childCollectCycle()),
+            # the TID of A is given to no thread of the child, whose scan is made as any other
+            "a foreign thread of the child does not get A's TID": forkChild(string sub () {
+                return childForeignThread(a_tid, \childExclusiveScan());
+            }),
+            "the child collects a cycle of its own": forkChild(\childScanCycle()),
+        };
+
+        release(a_release);
+        assertEq(0, done.waitForZero(Timeout), "the threads of the parent end");
+        checkResults(results);
+        checkParentCollects();
+    }
+
+    #! The parent forks while scan A holds the rsections of the cycle in shared mode and scan W, which needs X's
+    #! rsection exclusively, waits for it
+    /** A starts at Y and is held once it has walked the cycle, so that it holds the rsections of X, Y and Z and the
+        scan lock of Y; W starts at X, so it holds X's scan lock and no rsection while it waits.
+    */
+    rsectionScanWaiterTest() {
+        checkHooks();
+        graph = makeCycle(new FsX(), new FsY(), new FsZ());
+        commitGraph();
+        int yh = call_function("dbg_object_handle", graph, 1);
+        Counter a_release(1);
+        Counter done();
+
+        on_exit {
+            release(a_release);
+            done.waitForZero(Timeout);
+        }
+
+        holdSharedScan("FsY", yh, a_release, done, True);
+        assertEq(1, call_function("dbg_rsection_state", xh).shared, "A holds X's rsection in shared mode");
+        done.inc();
+        int w_tid = background scanList(xh, True, False, done);
+        assertTrue(call_function("dbg_wait_rsection_waiters", xh, 1, Timeout), "W waits for X's rsection");
+        assertEq(w_tid, call_function("dbg_rsection_state", xh).scan_lock, "W holds X's scan lock");
+
+        hash<string, string> results = {
+            # a scan in shared mode is not refused for a waiter that does not exist
+            "a scan in shared mode is made": forkChild(\childSharedScan()),
+            # the rsection is taken and released again, which does not broadcast to the waiter that does not exist
+            "exclusive scans take and release the rsection": forkChild(\childExclusiveScans()),
+            # a scan started at X takes over W's scan lock and does not broadcast to W's condition
+            "a scan started at the vanished waiter's root is made": forkChild(\childRootScan()),
+            # a write to X does not wait
+            "a write to the object does not wait": forkChild(\childWrite()),
+            # releasing the cycle decides on it, and it is collected
+            "the child collects the cycle": forkChild(\childCollectCycle()),
+        };
+
+        release(a_release);
+        assertEq(0, done.waitForZero(Timeout), "the threads of the parent end");
+        checkResults(results);
+        checkParentCollects();
+    }
+
+    #! The parent forks while scan A holds the rsection of X in shared mode and dereference D, which decides X's fate,
+    #! waits for it
+    /** D holds a read lock of X while it waits, which the child cannot tell from others and keeps (see
+        design/fork-handlers.md), so the child checks only scans, which take no write lock.
+    */
+    rsectionDerefWaiterTest() {
+        checkHooks();
+        graph = makeCycle(new FsX(), new FsY(), new FsZ());
+        commitGraph();
+        Counter a_release(1);
+        Counter done();
+
+        on_exit {
+            release(a_release);
+            done.waitForZero(Timeout);
+        }
+
+        holdSharedScan("FsX", xh, a_release, done);
+        done.inc();
+        background derefGraph(0, done);
+        assertTrue(call_function("dbg_wait_rsection_waiters", xh, 1, Timeout), "D waits for X's rsection");
+
+        hash<string, string> results = {
+            "a scan in shared mode is made": forkChild(\childSharedScan()),
+            "exclusive scans take and release the rsection": forkChild(string sub () {
+                *string err = childExclusiveScans();
+                if (err != "ok") {
+                    return err;
+                }
+                # D's read lock stays counted; A's, under its shared hold, was dropped
+                hash<auto> st = call_function("dbg_rsection_state", xh);
+                if (st.readers != 1) {
+                    return sprintf("X's read locks: %y", st);
+                }
+                return "ok";
+            }),
+        };
+
+        release(a_release);
+        assertEq(0, done.waitForZero(Timeout), "the threads of the parent end");
+        checkResults(results);
+        checkParentCollects();
+    }
+
+    #! The parent forks while scan A holds the scan lock and the rsection (in shared mode) of S, which is in no cycle,
+    #! and scan W waits for the scan lock
+    scanLockWaiterTest() {
+        checkHooks();
+        FsS s();
+        s.next = new FsLeaf();
+        roots = (s,);
+        remove s;
+        sh = call_function("dbg_object_handle", roots, 0);
+        Counter a_release(1);
+        Counter done();
+
+        on_exit {
+            release(a_release);
+            done.waitForZero(Timeout);
+        }
+
+        holdSharedScan("FsS", sh, a_release, done);
+        done.inc();
+        background scanList(sh, False, False, done);
+        assertTrue(call_function("dbg_wait_scan_lock_waiters", sh, 1, Timeout), "W waits for S's scan lock");
+
+        hash<string, string> results = {
+            # the object is deleted without a scan: the condition with W as a waiter is initialized again before it
+            # is destroyed, which would wait for W (glibc)
+            "the object is deleted": forkChild(string sub () {
+                FsCounted::dc = 0;
+                roots = ();
+                if (FsCounted::dc != 1) {
+                    return sprintf("%d destructors ran", FsCounted::dc);
+                }
+                return "ok";
+            }),
+            # a scan started at S takes over the scan lock, and does not broadcast to W when it gives it up
+            "a scan started at the object is made": forkChild(string sub () {
+                hash<auto> h = call_function("dbg_rset_scan", roots, 0, False);
+                if (h.failed || h.skipped || h.deferred || h.restarts) {
+                    return sprintf("the scan was not made: %y", h);
+                }
+                hash<auto> st = call_function("dbg_rsection_state", sh);
+                if (st.scan_lock || st.scan_lock_waiting || st.scan_lock_stale || st.shared || st.stale) {
+                    return sprintf("S's state after the scan: %y", st);
+                }
+                return "ok";
+            }),
+        };
+
+        release(a_release);
+        assertEq(0, done.waitForZero(Timeout), "the threads of the parent end");
+        checkResults(results);
+        FsCounted::dc = 0;
+        roots = ();
+        assertEq(1, FsCounted::dc, "the parent deletes S");
+    }
+
+    #! Skips the test case in a build without fork() or without the debug hooks
+    private checkHooks() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hooks that hold scans and wait for waiters are only in debug builds");
+        }
+    }
+
+    #! Commits the recursive set of the parent's cycle, so that a dereference in the child has a decision to make
+    private commitGraph() {
+        hash<auto> h = call_function("dbg_rset_scan", graph, 1, True);
+        assertFalse(h.skipped, "the parent's first scan is made");
+        xh = call_function("dbg_object_handle", graph, 0);
+    }
+
+    #! Starts scan A at an object, in shared mode, and holds it once it holds the object's rsection
+    /** @param cls the object's class
+        @param h the object's handle
+        @param walked if true, A is held once it has walked the graph (dbg_hold_scan_walked()), holding the rsections
+        of every object it entered, otherwise once it holds the object's rsection (dbg_hold_scan())
+
+        @return A's TID
+    */
+    private int holdSharedScan(string cls, int h, Counter a_release, Counter done, bool walked = False) {
+        Counter a_held(1);
+        call_function(walked ? "dbg_hold_scan_walked" : "dbg_hold_scan", cls, a_held, a_release);
+        done.inc();
+        int a_tid = background scanList(h, False, True, done);
+        assertEq(0, a_held.waitForZero(Timeout), "A holds the object's rsection");
+        hash<auto> st = call_function("dbg_rsection_state", h);
+        assertEq(1, st.shared, "A holds the rsection in shared mode");
+        assertEq(a_tid, st.scan_lock, "A holds the scan lock");
+        return a_tid;
+    }
+
+    #! Checks that each child reported "ok"; the keys describe what each child checked
+    private checkResults(hash<string, string> results) {
+        foreach hash<auto> i in (results.pairIterator()) {
+            assertEq("ok", i.value, i.key);
+        }
+    }
+
+    #! Checks that the parent collects its cycle once the threads holding it have gone on
+    private checkParentCollects() {
+        FsCounted::dc = 0;
+        graph = ();
+        assertEq(3, FsCounted::dc, "the parent's cycle is collected");
+    }
+
+    #! Runs in a thread of the parent: scans from an object
+    /** The thread holds no reference to the object or to a list with it, which would stay counted in a child of
+        fork(), where the thread does not exist, and keep the object from being collected or deleted there.
+
+        @param h the object's handle
+    */
+    private static scanList(int h, bool exclusive, bool shared, Counter done) {
+        on_exit done.dec();
+        call_function("dbg_rset_scan_handle", h, exclusive, shared);
+    }
+
+    #! Runs in a thread of the parent: releases a reference to a member of the parent's cycle, which decides
+    private derefGraph(int i, Counter done) {
+        on_exit done.dec();
+        any v = graph[i];
+        remove v;
+    }
+
+    #! Returns a cycle x -> z -> y -> x held only by a list, so that a scan of a member is not deferred
+    private static list<auto> makeCycle(object x, object y, object z) {
+        y.next = x;
+        x.next = z;
+        z.next = y;
+        return (x, y, z);
+    }
+
+    #! Creates a child with fork() that runs the code given and returns what it reported
+    /** A child that does not report and end within the time limit is killed; the result then says so.
+    */
+    private string forkChild(code child_work) {
+        hash<PipeInfo> pipe = File::getPipe();
+        # the child must not write the parent's buffered output again when it exits
+        flush();
+        int pid = fork();
+        if (!pid) {
+            # the child never returns to the test, also if the write fails
+            on_exit Qore::exit(0);
+            pipe.read.close();
+            string result;
+            try {
+                result = child_work();
+            } catch (hash<ExceptionInfo> ex) {
+                result = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            pipe.write.write(result);
+        }
+        pipe.write.close();
+        assertGt(0, pid);
+        string result;
+        try {
+            # the read ends when the child has exited and closed its end of the pipe
+            while (*binary data = pipe.read.readBinary(4096, Timeout)) {
+                result += data.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "FILE-READ-TIMEOUT") {
+                rethrow;
+            }
+            kill(pid, SIGKILL);
+            result += sprintf("%s(the child did not end within %y and was killed)", result ? " " : "", Timeout);
+        }
+        if (!result) {
+            result = "(the child ended without a result)";
+        }
+        return result;
+    }
+
+    #! Runs in the child: checks that the counts of X's rsection were dropped and are current
+    private static *string checkRepaired(int h) {
+        hash<auto> st = call_function("dbg_rsection_state", h);
+        if (st.shared || st.waiting || st.stale) {
+            return sprintf("the rsection's counts were not dropped: %y", st);
+        }
+    }
+
+    #! Runs in the child: a scan of the parent's cycle from Y, which takes X's rsection exclusively, is made
+    private string childExclusiveScan() {
+        hash<auto> st = call_function("dbg_rsection_state", xh);
+        if (st.shared != 1) {
+            return sprintf("X's rsection before the scan: %y", st);
+        }
+        hash<auto> h = call_function("dbg_rset_scan", graph, 1, True);
+        if (h.failed || h.skipped || h.deferred || h.restarts) {
+            return sprintf("the scan was not made: %y", h);
+        }
+        return checkRepaired(xh) ?? "ok";
+    }
+
+    #! Runs in the child: a scan started at X, whose scan lock a scan that does not exist holds, is made
+    private string childRootScan() {
+        hash<auto> h = call_function("dbg_rset_scan", graph, 0, True);
+        if (h.failed || h.skipped || h.deferred || h.restarts) {
+            return sprintf("the scan was not made: %y", h);
+        }
+        hash<auto> st = call_function("dbg_rsection_state", xh);
+        if (st.scan_lock) {
+            return sprintf("the scan lock is still held: %y", st);
+        }
+        return checkRepaired(xh) ?? "ok";
+    }
+
+    #! Runs in the child: a scan in shared mode from Z reaches X, which a waiter that does not exist waits for
+    private string childSharedScan() {
+        hash<auto> st = call_function("dbg_rsection_state", xh);
+        if (st.waiting != 1) {
+            return sprintf("X's rsection before the scan: %y", st);
+        }
+        hash<auto> h = call_function("dbg_rset_scan", graph, 2, False, True);
+        if (h.failed || h.skipped || h.deferred || h.restarts) {
+            return sprintf("the scan was not made: %y", h);
+        }
+        return checkRepaired(xh) ?? "ok";
+    }
+
+    #! Runs in the child: two scans from Y take X's rsection exclusively and release it
+    private string childExclusiveScans() {
+        for (int i = 0; i < 2; ++i) {
+            hash<auto> h = call_function("dbg_rset_scan", graph, 1, True);
+            if (h.failed || h.skipped || h.deferred || h.restarts) {
+                return sprintf("scan %d was not made: %y", i, h);
+            }
+        }
+        return checkRepaired(xh) ?? "ok";
+    }
+
+    #! Runs in the child: writes a member of X
+    private string childWrite() {
+        FsX x = graph[0];
+        x.extra = 1;
+        remove x;
+        return checkRepaired(xh) ?? "ok";
+    }
+
+    #! Runs in the child: releases the parent's cycle, which is collected
+    private string childCollectCycle() {
+        # Y is released last: its dereference decides on the set with X
+        list<auto> l = (graph[0], graph[2], graph[1]);
+        FsCounted::dc = 0;
+        graph = ();
+        remove l;
+        if (FsCounted::dc != 3) {
+            return sprintf("the cycle was not collected (%d destructors)", FsCounted::dc);
+        }
+        return "ok";
+    }
+
+    #! Runs in the child: runs the code given in a foreign thread and checks that it did not get a TID
+    /** @param tid the TID of a thread of the parent that does not exist in the child
+        @param work the code to run in the foreign thread
+    */
+    private string childForeignThread(int tid, code work) {
+        string rv;
+        *string err = call_function("dbg_run_in_foreign_thread", sub () {
+            if (gettid() == tid) {
+                rv = sprintf("the foreign thread got TID %d of the parent's thread", gettid());
+                return;
+            }
+            rv = work();
+        });
+        if (err) {
+            return sprintf("the foreign thread raised %s", err);
+        }
+        return rv;
+    }
+
+    #! Runs in the child: makes a scan of a new cycle and collects it
+    private static string childScanCycle() {
+        list<auto> g = makeCycle(new FsCX(), new FsCY(), new FsCZ());
+        hash<auto> h = call_function("dbg_rset_scan", g, 0, True);
+        if (h.skipped || h.failed) {
+            return sprintf("the scan was not made: %y", h);
+        }
+        FsCounted::dc = 0;
+        remove g;
+        if (FsCounted::dc != 3) {
+            return sprintf("the child's cycle was not collected (%d destructors)", FsCounted::dc);
+        }
+        return "ok";
+    }
+
+    #! Lets a held thread go on, unless it has already been released
+    private static release(Counter c) {
+        if (c.getCount()) {
+            c.dec();
+        }
+    }
+}
