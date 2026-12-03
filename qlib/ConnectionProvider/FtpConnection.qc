@@ -47,7 +47,7 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         #! Connection entry info
         const hash<ConnectionSchemeInfo> ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ConnectionProvider",
             "FtpConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "FTP Connection",
+            "display_name": "FTP connection",
             "short_desc": "A connection to an FTP server",
             "desc": "A connection to an FTP server with the `ftp` or `ftps` (secure, not to be confused with sftp) "
                 "protocols",

@@ -8,7 +8,7 @@
           "message": "모델 추론, 파일, 배치 및 검색을 위한 Azure OpenAI 리소스에 연결합니다. 리소스 API 키 또는 Microsoft Entra ID로 인증합니다. 연결 핑은 콘텐츠 생성 없이 인증을 확인합니다."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Azure OpenAI Connection",
+          "source": "Azure OpenAI connection",
           "message": "Azure OpenAI 연결"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.desc": {

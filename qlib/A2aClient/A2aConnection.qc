@@ -45,7 +45,7 @@ public class A2aConnection inherits ConnectionProvider::HttpBasedConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("A2aClient",
             "A2aConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "A2A Connection",
+            "display_name": "A2A connection",
             "short_desc": "A connection to an A2A (Agent-to-Agent) agent",
             "desc": "A connection to an A2A agent for agent-to-agent collaboration via JSON-RPC 2.0",
             "cls": Class::forName("A2aClient::A2aConnection"),

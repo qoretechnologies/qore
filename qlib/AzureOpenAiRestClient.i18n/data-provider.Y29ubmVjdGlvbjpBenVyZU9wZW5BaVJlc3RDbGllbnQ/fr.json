@@ -8,7 +8,7 @@
           "message": "Connectez-vous à une ressource Azure OpenAI pour l'inférence de modèles, les fichiers, les lots et la récupération. Authentifiez-vous avec une clé API de ressource ou avec Azure Active Directory. Les pings de connexion vérifient l'authentification sans générer de contenu."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Azure OpenAI Connection",
+          "source": "Azure OpenAI connection",
           "message": "Connexion Azure OpenAI"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.desc": {

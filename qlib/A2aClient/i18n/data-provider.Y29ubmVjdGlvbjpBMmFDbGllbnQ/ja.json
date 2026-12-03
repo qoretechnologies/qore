@@ -8,7 +8,7 @@
           "message": "JSON-RPC 2.0を介したエージェント間連携のためのA2Aエージェントへの接続"
         },
         "connection.QTJhQ2xpZW50.scheme.QTJhQ29ubmVjdGlvbg.display_name": {
-          "source": "A2A Connection",
+          "source": "A2A connection",
           "message": "A2A接続"
         },
         "connection.QTJhQ2xpZW50.scheme.QTJhQ29ubmVjdGlvbg.short_desc": {

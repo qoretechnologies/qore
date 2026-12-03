@@ -192,7 +192,7 @@ public class DatasourceConnectionTest inherits QUnit::Test {
         # verify we can look up the scheme
         *hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getScheme("db");
         assertTrue(exists info);
-        assertEq("Database Connection", info.display_name);
+        assertEq("Database connection", info.display_name);
         assertTrue(info.schemes.db);
     }
 

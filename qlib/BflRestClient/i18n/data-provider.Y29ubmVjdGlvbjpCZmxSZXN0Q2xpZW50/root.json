@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.QmZsUmVzdENsaWVudA.scheme.QmZsUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Black Forest Labs Connection",
-          "message": "Black Forest Labs Connection"
+          "source": "Black Forest Labs connection",
+          "message": "Black Forest Labs connection"
         },
         "connection.QmZsUmVzdENsaWVudA.scheme.QmZsUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to Black Forest Labs (FLUX models)",

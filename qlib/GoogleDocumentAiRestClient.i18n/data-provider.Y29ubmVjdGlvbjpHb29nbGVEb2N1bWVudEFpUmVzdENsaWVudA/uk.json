@@ -8,7 +8,7 @@
           "message": "З’єднання з [Google Document AI](https://cloud.google.com/document-ai) — управління службою витягування документів. Аутентифікація здійснюється через GcpAuth за допомогою застосування за замовчуванням або явного файлу службового облікового запису або облікових даних користувача, що має дозвіл."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Google Document AI Connection",
+          "source": "Google Document AI connection",
           "message": "З’єднання з Google Document AI"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.desc": {

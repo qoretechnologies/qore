@@ -84,8 +84,8 @@
           "message": "Azure AD tenant ID for authentication"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.RHluYW1pY3NSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Microsoft Dynamics REST Server",
-          "message": "Microsoft Dynamics REST Server"
+          "source": "Microsoft Dynamics REST server",
+          "message": "Microsoft Dynamics REST server"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.RHluYW1pY3NSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to a Microsoft Dynamics REST server",
@@ -108,8 +108,8 @@
           "message": "The Dataverse environment to work in, by its unique name.\n\nThis is **discovered**: authorizing the connection asks Microsoft which environments the credential reaches, uses one, and sets this option to it. Where the credential reaches several, the first is used and the others are logged; set this option to one of those and authorize again to work in it instead."
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.QnVzaW5lc3NDZW50cmFsUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Microsoft Business Central REST Server",
-          "message": "Microsoft Business Central REST Server"
+          "source": "Microsoft Business Central REST server",
+          "message": "Microsoft Business Central REST server"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.QnVzaW5lc3NDZW50cmFsUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to a Microsoft Dynamics 365 Business Central REST server",

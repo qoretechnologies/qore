@@ -246,6 +246,8 @@ class CdsRestDataProviderTest inherits QUnit::Test {
 
     #! Test Business Central connection class creation
     bcConnectionClassTests() {
+        assertEq("Microsoft Business Central REST server",
+            ConnectionProvider::ConnectionSchemeCache::getSchemeEx("bcrests").display_name);
         checkModule(self);
         string url = "https://api.businesscentral.dynamics.com";
 

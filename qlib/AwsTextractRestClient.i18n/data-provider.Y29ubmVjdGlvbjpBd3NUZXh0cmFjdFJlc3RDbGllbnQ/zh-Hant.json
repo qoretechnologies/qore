@@ -8,7 +8,7 @@
           "message": "透過 SigV4 簽署的 REST 呼叫，連接到 [AWS Textract](https://aws.amazon.com/textract/) 以擷取文件文字與結構。繼承 AwsRestConnection 的所有 AWS 憑證模式（靜態金鑰、環境變數、ECS 任務角色、IMDSv2、STS AssumeRole）。Ping 操作會使用 `ListAdapters` 認證，並需要 `textract:ListAdapters`；授權拒絕將被報告為失敗。"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "AWS Textract Connection",
+          "source": "AWS Textract connection",
           "message": "AWS Textract 連接"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2V4dGVybmFsX2lk.desc": {

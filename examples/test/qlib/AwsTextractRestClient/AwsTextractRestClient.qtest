@@ -176,7 +176,7 @@ public class AwsTextractRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("aws-textract");
-        assertEq("AWS Textract Connection", info.display_name);
+        assertEq("AWS Textract connection", info.display_name);
         assertTrue(info.schemes."aws-textract");
     }
 
