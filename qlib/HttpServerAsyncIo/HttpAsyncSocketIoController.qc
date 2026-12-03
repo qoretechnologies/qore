@@ -237,7 +237,11 @@ public class HttpAsyncSocketIoController {
             after the lock was released; a member access that the method makes after the cleanup raises
             \c OBJECT-ALREADY-DELETED, and its lock guard releases the lock while it unwinds.  A lock that is taken
             with @ref Qore::Thread::AutoLock "AutoLock" (not @c lock() and an @c on_exit @c unlock()) is released also
-            when the member that names it is gone.  This is the idiom of \c PollingConnectionMonitor (in the
+            when the member that names it is gone.  A lock that is taken and released by hand (the dispatch in
+            handleHeaderComplete() and handleBodyComplete(), where a guard would cost every request, qore#8005) is
+            taken, released and tested through the pin, so that the method's error path releases it also when the
+            controller was deleted while the thread waited for it (\c HttpCompletionLockLifetime.qtest).  This is the
+            idiom of \c PollingConnectionMonitor (in the
             ConnectionProvider module); no blocking wait in the destructor replaces it, as the destructor can run in a
             thread of the controller's own callbacks.
 
@@ -7984,6 +7988,40 @@ public class HttpAsyncSocketIoController {
         }
     }
 
+    #! Refuses an HTTP/1.1 request that was not counted (see refuseUncountedDispatch()), also when the controller was
+    #! deleted; static, as no method of a deleted controller can be called
+    /** A dispatch that waited for the controller's lock while another thread deleted the controller takes the lock
+        after the members were freed, and the read of the controller's state raises OBJECT-ALREADY-DELETED
+        (qore#8166): the request cannot be counted.  The stop of the deleted controller closed the connection; it is
+        closed here again, without the controller, and the caller raises the original exception, which the async I/O
+        controller logs: the deleted controller cannot log it
+
+        @param ctrl the controller; no value if it was deleted (a deleted object is no value for its class type)
+        @param uh the connection's unique hash
+        @param cinfo the connection, whose entry was removed
+        @param close_sock @ref True to answer and close the connection (not the shared UDP socket of an HTTP/3
+        listener)
+
+        @return @ref True if the controller was deleted (before the call or while it ran): the caller raises the
+        original exception; @ref False if the request was refused by the controller
+    */
+    private:internal static bool refuseUncountedDispatchOf(*HttpAsyncSocketIoController ctrl, string uh,
+            hash<HttpActiveConnectionInfo> cinfo, bool close_sock) {
+        if (ctrl) {
+            try {
+                ctrl.refuseUncountedDispatch(uh, cinfo, close_sock);
+                return False;
+            } catch () {
+                # the method raises no exception of its own: another thread deleted the controller meanwhile
+            }
+        }
+        if (close_sock) {
+            # a socket that was deleted is no value (qore#7760), and needs no close
+            try { cinfo.sock.close(); } catch () {}
+        }
+        return True;
+    }
+
     #! Handles header read completion
     private handleHeaderComplete(string uh, hash<HttpActiveConnectionInfo> cinfo, hash<auto> output) {
         # pinned for the method: see @ref httpasyncio_lock_pin
@@ -8098,7 +8136,7 @@ public class HttpAsyncSocketIoController {
         try {
             # the lock is released below, or by the catch, if an exception is raised while it is held: an
             # AutoWriteLock in a block of the try would cost every request (qore#8005)
-            m.writeLock();
+            m_pin.writeLock();
             # while draining, the dispatch keeps the drain token of the connection's entry: a drain that started
             # after the entry was read for this dispatch gave the token to the entry, not to the copy that the
             # dispatch was made from
@@ -8108,7 +8146,7 @@ public class HttpAsyncSocketIoController {
             # a request whose connection's entry is gone (a stop of the controller removed it after it was read for
             # this dispatch, qore#8128), or of a listener whose connections were closed (qore#7692), is not dispatched
             if (have_removed_listeners && dispatchRefusedUnlocked(cinfo.listener, cinfo.sock)) {
-                m.writeUnlock();
+                m_pin.writeUnlock();
                 return;
             }
             remove connections{dispatch_uh};
@@ -8119,7 +8157,7 @@ public class HttpAsyncSocketIoController {
             # catch below refuses it (qore#8005)
             dispatch_counter = (cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING) ?? dispatch_count;
             dispatch_counter.inc();
-            m.writeUnlock();
+            m_pin.writeUnlock();
             # until it is handed to the handler pool, the dispatch runs in this thread (the callback dispatcher
             # worker), where an inline handler, or a preparation of the request, that stops or releases the server
             # waits for a drain, which ends this dispatch (see waitDrain())
@@ -8140,18 +8178,23 @@ public class HttpAsyncSocketIoController {
                 handled1 = True;
             }
         } catch (hash<ExceptionInfo> ex) {
-            # an exception raised before the dispatch was counted, which is refused: by m.writeLock() itself (the
+            # an exception raised before the dispatch was counted, which is refused: by m_pin.writeLock() itself (the
             # lock is not held, and dispatch_counter has no value), or while the lock that counts the dispatch was
             # held (the assignment of a deleted Counter, or its inc() if another thread deleted it meanwhile;
-            # qore#8005), which is released then.  No target code has run then; once the dispatch is counted, the
-            # target's code can have deleted the controller, whose lock cannot be read then.  As in the rest of this
-            # method, a deletion of the controller by another thread is not handled
-            if (!exists dispatch_counter || (self && m.writeLockOwner())) {
-                if (self && m.writeLockOwner()) {
-                    m.writeUnlock();
+            # qore#8005), which is released then.  No target code has run then.  The lock is read through the pin,
+            # which is valid also when the controller was deleted: by the target's code once the dispatch is counted,
+            # or by another thread while this one waited for the lock, which it then takes after the members were
+            # freed (qore#8166)
+            if (!exists dispatch_counter || m_pin.writeLockOwner()) {
+                if (m_pin.writeLockOwner()) {
+                    m_pin.writeUnlock();
                 }
-                refuseUncountedDispatch(dispatch_uh, cinfo, dispatch_state != HttpConnectionState::Http3
-                    && dispatch_state != HttpConnectionState::Http3Sending);
+                # a deleted controller (see refuseUncountedDispatchOf()) leaves the original error to the caller
+                if (HttpAsyncSocketIoController::refuseUncountedDispatchOf(self, dispatch_uh, cinfo,
+                        dispatch_state != HttpConnectionState::Http3
+                        && dispatch_state != HttpConnectionState::Http3Sending)) {
+                    rethrow;
+                }
                 return;
             }
             # the connection is closed, then the dispatch ends, unless a drain in this thread ended it
@@ -8766,7 +8809,7 @@ public class HttpAsyncSocketIoController {
         try {
             # the lock is released below, or by the catch, if an exception is raised while it is held: an
             # AutoWriteLock in a block of the try would cost every request (qore#8005)
-            m.writeLock();
+            m_pin.writeLock();
             # while draining, the dispatch keeps the drain token of the connection's entry: a drain that started
             # after the entry was read for this dispatch gave the token to the entry, not to the copy that the
             # dispatch was made from
@@ -8776,7 +8819,7 @@ public class HttpAsyncSocketIoController {
             # a request whose connection's entry is gone (a stop of the controller removed it after it was read for
             # this dispatch, qore#8128), or of a listener whose connections were closed (qore#7692), is not dispatched
             if (have_removed_listeners && dispatchRefusedUnlocked(cinfo.listener, cinfo.sock)) {
-                m.writeUnlock();
+                m_pin.writeUnlock();
                 return;
             }
             remove connections{dispatch_uh};
@@ -8787,7 +8830,7 @@ public class HttpAsyncSocketIoController {
             # catch below refuses it (qore#8005)
             dispatch_counter = (cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING) ?? dispatch_count;
             dispatch_counter.inc();
-            m.writeUnlock();
+            m_pin.writeUnlock();
             # until it is handed to the handler pool, the dispatch runs in this thread (the callback dispatcher
             # worker), where an inline handler, or a preparation of the request, that stops or releases the server
             # waits for a drain, which ends this dispatch (see waitDrain())
@@ -8807,17 +8850,19 @@ public class HttpAsyncSocketIoController {
                 handled3 = True;
             }
         } catch (hash<ExceptionInfo> ex) {
-            # an exception raised before the dispatch was counted, which is refused: by m.writeLock() itself (the
+            # an exception raised before the dispatch was counted, which is refused: by m_pin.writeLock() itself (the
             # lock is not held, and dispatch_counter has no value), or while the lock that counts the dispatch was
             # held (the assignment of a deleted Counter, or its inc() if another thread deleted it meanwhile;
-            # qore#8005), which is released then.  No target code has run then; once the dispatch is counted, the
-            # target's code can have deleted the controller, whose lock cannot be read then.  As in the rest of this
-            # method, a deletion of the controller by another thread is not handled
-            if (!exists dispatch_counter || (self && m.writeLockOwner())) {
-                if (self && m.writeLockOwner()) {
-                    m.writeUnlock();
+            # qore#8005), which is released then.  No target code has run then.  The lock is read through the pin,
+            # which is valid also when the controller was deleted (see handleHeaderComplete(), qore#8166)
+            if (!exists dispatch_counter || m_pin.writeLockOwner()) {
+                if (m_pin.writeLockOwner()) {
+                    m_pin.writeUnlock();
                 }
-                refuseUncountedDispatch(dispatch_uh, cinfo, True);
+                # a deleted controller (see refuseUncountedDispatchOf()) leaves the original error to the caller
+                if (HttpAsyncSocketIoController::refuseUncountedDispatchOf(self, dispatch_uh, cinfo, True)) {
+                    rethrow;
+                }
                 return;
             }
             # the connection is closed, then the dispatch ends, unless a drain in this thread ended it
