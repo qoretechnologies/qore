@@ -1068,7 +1068,7 @@ public:
     //! calls the check of the class for a variant with QCF_CONDITIONAL_ACCESS (qore#8285)
     DLLLOCAL bool isCallableNow() const override;
     DLLLOCAL virtual QoreValue evalImpl(QoreObject* self, AbstractPrivateData* private_data, const QoreListNode* args,
-            RuntimeConfig& rc, ExceptionSink* xsink) const {
+            RuntimeConfig& rc, ExceptionSink* xsink) const override {
         return method(*qmethod, ptr, self, private_data, args, rc, xsink);
     }
 };
@@ -1102,7 +1102,8 @@ public:
     //! calls the check of the class for a variant with QCF_CONDITIONAL_ACCESS (qore#8285)
     DLLLOCAL bool isCallableNow() const override;
 
-    DLLLOCAL virtual QoreValue evalMethod(QoreObject* self, CodeEvaluationHelper& ceh, ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreValue evalMethod(QoreObject* self, CodeEvaluationHelper& ceh,
+            ExceptionSink* xsink) const override {
         CodeContextHelper cch(xsink, CT_BUILTIN, qmethod->getName(), 0, getClassPriv());
 
         return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
