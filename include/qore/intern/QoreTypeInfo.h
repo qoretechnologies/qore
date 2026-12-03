@@ -524,6 +524,17 @@ public:
     //! computes and caches the type returned by getOrNothingListType()
     DLLLOCAL static const QoreTypeInfo* getOrNothingListTypeIntern(const QoreTypeInfo* lti);
 
+    //! Returns the type cached by getOrNothingListType(), or nullptr
+    DLLLOCAL const QoreTypeInfo* getOrNothingListTypeCache() const {
+        return or_nothing_list_cache.load(std::memory_order_acquire);
+    }
+
+    //! Sets the type returned by getOrNothingListType(); the caller holds the type lock (see
+    //! qore_set_or_nothing_list_type_cache())
+    DLLLOCAL void setOrNothingListTypeCache(const QoreTypeInfo* ti) const {
+        or_nothing_list_cache.store(ti, std::memory_order_release);
+    }
+
     //! Returns the reference type of this type (reference<T> for T) if it is cached, otherwise nullptr
     /** Read without a lock by qore_get_complex_reference_type(): the cached type is always the one that the cache of
         reference types holds for this type, so that the type of a reference has the same identity whichever way it
@@ -1652,6 +1663,14 @@ public:
     static constexpr uint64_t REFS_IMMORTAL = UINT64_C(1) << 23;
     //! one transition: the transition counter takes the top 40 bits, so that its carries fall off the word
     static constexpr uint64_t REFS_TRANSITION = UINT64_C(1) << 24;
+
+    //! Returns true if the type has links to the bases of a mortal derived type
+    /** A type without them (a builtin type, a type of a module Program, a derived type of builtin types) is never
+        counted by its holders, which test this first and skip the reference word (issue #6419)
+    */
+    DLLLOCAL static bool hasBaseLinks(const QoreTypeInfo* ti) {
+        return ti && ti->base_links;
+    }
 
     //! Returns true if the type is a mortal derived type: it has a base set and it is not immortal
     /** A holder that stores the type takes a reference to it only if this is true, and records whether it did
@@ -3016,6 +3035,14 @@ protected:
 //! Releases a reference to a mortal derived type taken by a holder (issue #6419); out of line, off the hot path
 DLLLOCAL void qore_deref_derived_type(const QoreTypeInfo* ti);
 
+//! Caches \a rv as the type that QoreTypeInfo::getOrNothingListType() returns for the list type \a lti, under the
+//! type lock (issue #6419)
+/** The cache is read without a lock, so its type must live as long as \a lti: a mortal derived type cached in an
+    immortal one is made immortal with it, as the immortal cascade makes the types cached in a type that becomes
+    immortal (see qore_make_derived_type_immortal())
+*/
+DLLLOCAL void qore_set_or_nothing_list_type_cache(const QoreTypeInfo* lti, const QoreTypeInfo* rv);
+
 //! A stored type that holds a reference to a mortal derived type (issue #6419): the type of a typed list or hash, of
 //! a typedef, a variable, a constant and other holders that outlive their Program
 /** Every write of the type goes through set() (or assignment), which takes a reference to a mortal derived type and
@@ -3059,7 +3086,28 @@ public:
     }
 
     //! Sets the type; takes a reference to a mortal derived type and releases the reference held, if any
-    DLLLOCAL void set(const QoreTypeInfo* ti) {
+    /** Inline for the common case, in which neither the type held nor the new one has base links (see
+        QoreTypeInfo::hasBaseLinks()), so that a container of a type of builtin types does not pay for a call
+    */
+    DLLLOCAL __attribute__((always_inline)) void set(const QoreTypeInfo* ti) {
+        if (__builtin_expect(!(v & COUNTED) && !QoreTypeInfo::hasBaseLinks(ti), 1)) {
+            v = reinterpret_cast<uintptr_t>(ti);
+            return;
+        }
+        setCounted(ti);
+    }
+
+    //! Returns true if the slot holds a reference to its type
+    DLLLOCAL bool counted() const {
+        return v & COUNTED;
+    }
+
+private:
+    static constexpr uintptr_t COUNTED = 1;
+    uintptr_t v = 0;
+
+    //! set() for a type held or given that can be counted: a type with base links
+    DLLLOCAL __attribute__((noinline)) void setCounted(const QoreTypeInfo* ti) {
         uintptr_t old = v;
         if (ti == reinterpret_cast<const QoreTypeInfo*>(old & ~COUNTED)) {
             return;
@@ -3074,15 +3122,6 @@ public:
             qore_deref_derived_type(reinterpret_cast<const QoreTypeInfo*>(old & ~COUNTED));
         }
     }
-
-    //! Returns true if the slot holds a reference to its type
-    DLLLOCAL bool counted() const {
-        return v & COUNTED;
-    }
-
-private:
-    static constexpr uintptr_t COUNTED = 1;
-    uintptr_t v = 0;
 };
 
 //! A set of references to mortal derived types held by a structure that stores many types (a signature, an IR

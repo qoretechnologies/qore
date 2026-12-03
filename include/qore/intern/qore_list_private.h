@@ -394,8 +394,9 @@ struct qore_list_private {
 
     template <bool Native>
     DLLLOCAL int checkValNativeImpl(ValueHolder& holder, const QoreTypeInfo* vtype, ExceptionSink* xsink) const {
-        if (complexTypeInfo) {
-            const QoreTypeInfo* vti = QoreTypeInfo::getUniqueReturnComplexList(complexTypeInfo);
+        // the slot is read once
+        if (const QoreTypeInfo* cti = complexTypeInfo.get()) {
+            const QoreTypeInfo* vti = QoreTypeInfo::getUniqueReturnComplexList(cti);
             // the value's type is only needed for an element type; a value of the element type itself needs no
             // conversion: tested inline, before the full comparison, which runs for every element assigned
             // (qore#6628; superSetOf() itself is unchanged here, see qore#6575)
@@ -413,8 +414,9 @@ struct qore_list_private {
 
     DLLLOCAL int checkVal(ValueHolder& holder, const QoreTypeInfo* vtype, ExceptionSink* xsink,
             LexicalSemanticPolicy policy) const {
-        if (complexTypeInfo) {
-            const QoreTypeInfo* vti = QoreTypeInfo::getUniqueReturnComplexList(complexTypeInfo);
+        // the slot is read once
+        if (const QoreTypeInfo* cti = complexTypeInfo.get()) {
+            const QoreTypeInfo* vti = QoreTypeInfo::getUniqueReturnComplexList(cti);
             // the value's type is only needed for an element type; a value of the element type itself needs no
             // conversion: tested inline, before the full comparison, which runs for every element assigned
             // (qore#6628; superSetOf() itself is unchanged here, see qore#6575)

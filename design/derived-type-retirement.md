@@ -671,24 +671,45 @@ transition counter that changes with every change of the count, so that a scan s
 
 - Holders: the type of a typed list, hash, object or reference, typedefs, variables, constants and the other
   `QoreTypeRefSlot` holders; `QoreTypeRefSet` holders: the types that a Program's parse made (released when the Program
-  is deleted), the types that a declaration's member initializers were parsed with, and the types that a JIT code unit
-  embeds (released when the unit is freed).
-- A count that would overflow makes the type immortal instead.
-- Signatures, members and other parts of a declaration hold their types without a count: they are freed with the
-  declarations of the same group, before the types.
+  is deleted), the types that a declaration's member initializers were parsed with, the types of a signature
+  (`AbstractFunctionSignature::type_refs`, released when its declaration is retired, so that a closure that outlives
+  its Program keeps them) and the types that a JIT code unit embeds (released when the unit is freed).
+- Members and the other parts of a declaration hold their types without a count: they are freed with the declarations
+  of the same group, before the types.
+- A count that would overflow makes the type immortal instead (a lock-free flag, without the types that it is built on
+  and that it caches: the scan that next finds it in a group makes them immortal, before any of them can be freed).
+- A type made immortal keeps the mortal types that it is built on and the types that it caches for lock-free reads (its
+  or-nothing list type and its reference type); a type cached later in an immortal type is made immortal when it is
+  stored, under the type lock (`qore_make_derived_type_immortal()`, `qore_set_or_nothing_list_type_cache()`).
+- The release of a reference reads the type before the count is decremented: once it is 0, another thread can free the
+  type, and the releasing thread may have no published epoch (thread-local cleanup, a foreign thread).
 
 ### Freeing a group
 
-A retired declaration with derived types and its derived list form a group.  The scan of retired declarations frees a
-group in two phases (`qore_free_derived_type_groups()`):
+A retired declaration with derived types and its derived list form a group.  The scans of retired declarations free a
+group in two phases, normally in different scans (`qore_free_derived_type_groups()`); the scans run where a thread
+leaves Qore code at its outermost exit and where it leaves a quiescent wait (socket I/O, `Queue::get()`, ...), so
+long-lived threads that wait free the groups as well:
 
-1. Under the type lock, it takes a snapshot of each group that is ready (retired, released by everything but its
-   derived types) and whose types have no count, and advances the retire epoch.  An immortal type found in a group is
+1. A scan takes a snapshot of each group that became ready (retired, released by everything but its derived types)
+   and whose types have no count: the link generation of the declaration and the reference words of its types.  The
+   snapshots are made in locals under the type lock; then, with nothing left to allocate, the scan bumps the method
+   dispatch and free epochs once in the group's lifetime (only after that is the group marked as bumped, so an
+   allocation failure leaves the bump to a later scan), then the retire epoch, which the snapshot records, and keeps
+   the snapshot with the declaration (`QoreTypeOwner::type_owner_derived_snap`).  An immortal type found in a group is
    handed to the stage 1 orphaning: it is unlinked from its bases and recorded as a retired derived type (once), and
    kept until library cleanup.
-2. After every thread has passed the epoch, under the lock again, it frees only the groups whose derived lists and
-   reference words are unchanged since the snapshot: their types are removed from every cache and unlinked, the
-   declarations are freed first, and then each type once (a type built on two declarations is in both groups).
+2. A scan in which every thread in Qore code has published the snapshot's epoch or a later one (the same scan when no
+   thread is in Qore code) frees the group if its snapshot is unchanged: its types are removed from every cache and
+   unlinked, the declarations are freed first, and then each type once (a type built on two declarations is in both
+   groups).  A group whose snapshot changed, or whose snapshot is older than `QORE_DERIVED_GROUP_MAX_WINDOW` (the
+   transition counter of a reference word cannot wrap in it), gets a new snapshot from a later scan.
+
+A thread that runs Qore code all the time and never waits holds back the free of the groups retired since it last
+entered or waited.
+
+A C++ embedder that deletes its `QoreProgram` objects directly, without `Program::constructor()`, makes no mortal types:
+its derived types are kept until library cleanup as before.
 
 A lookup that returns a retired mortal type from a cache marks its group as touched, so a free decided before the
 lookup restarts.  A type made on a retired base is retired from its creation.
@@ -699,7 +720,11 @@ lookup restarts.  A type made on a retired base is retired from its creation.
 `dbg_type_retirement_free()` frees what can be freed with the calling thread quiescent;
 `dbg_type_retention_breakdown()` counts the kept items by kind; `dbg_make_type_immortal()` makes the type of a value
 immortal (and the mortal types it is built on), for the tests of the stage 1 paths that stage 2 bypasses for mortal
-types.
+types.  Debug builds only: `dbg_saturate_type()` sets only the immortal flag, as a saturated count does;
+`dbg_type_mortality()` reports the mortality of a type, of the types it is built on and of the types it caches;
+`dbg_type_retirement_fail_alloc()` makes a snapshot fail with an allocation error; `dbg_hold_derived_deref()`,
+`dbg_wait_derived_deref_held()` and `dbg_release_derived_deref()` hold a thread without an epoch after it released
+the last reference to a retired type.
 
 ### Measured
 

@@ -35,11 +35,14 @@
 #include <qore/common.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 class QoreTypeInfo;
@@ -113,6 +116,20 @@ public:
     DLLLOCAL ~QoreTypeOwnerProgramCopyScope();
     QoreTypeOwnerProgramCopyScope(const QoreTypeOwnerProgramCopyScope&) = delete;
     QoreTypeOwnerProgramCopyScope& operator=(const QoreTypeOwnerProgramCopyScope&) = delete;
+};
+
+//! The snapshot of the group of mortal derived types of a retired declaration, taken by the scan that found every
+//! type of the group unreferenced; a later scan frees the group with the declaration if it is unchanged (issue #6419)
+struct QoreDerivedGroupSnapshot {
+    //! the link generation of the declaration (QoreTypeOwner::type_owner_derived_link_gen) when it was taken
+    uint64_t gen;
+    //! the retire epoch that the scan published after it took the snapshot: the group is freed only once every thread
+    //! in Qore code has published it or a later one
+    uint64_t epoch;
+    //! when it was taken (see QORE_DERIVED_GROUP_MAX_WINDOW)
+    std::chrono::steady_clock::time_point taken;
+    //! the types of the group in the order of the declaration's derived list, with their reference words
+    std::vector<std::pair<const QoreTypeInfo*, uint64_t>> words;
 };
 
 //! The link of a mortal derived type into the derived list of one of its bases (issue #6419)
@@ -314,6 +331,9 @@ public:
     //! true once the method dispatch epoch was bumped for the group of the derived types built on the declaration,
     //! which happens once in the group's lifetime (issue #6419); guarded by the type lock
     bool type_owner_derived_bumped = false;
+    //! the snapshot of the group of derived types that a scan took, freed with the declaration (issue #6419); guarded
+    //! by the type lock
+    std::unique_ptr<QoreDerivedGroupSnapshot> type_owner_derived_snap;
 };
 
 //! The QoreTypeOwner of a class, hashdecl or enum declaration's private data \a T
@@ -616,6 +636,9 @@ struct QoreTypeRetirementInfo {
     int64_t freed_derived_types = 0;
     //! the number of mortal derived types made and not freed (issue #6419)
     int64_t live_mortal_derived_types = 0;
+    //! the epoch that the caches of type paths and instanceof results are validated with: bumped once for each
+    //! group of mortal derived types before it is freed (issue #6419)
+    uint64_t derived_free_epoch = 0;
     //! the numbers of tombstones made (see qore_class_tombstone())
     size_t tombstone_classes = 0;
     size_t tombstone_hashdecls = 0;
@@ -642,6 +665,28 @@ DLLLOCAL size_t qore_type_retirement_free();
     scan hands the type to the stage 1 orphaning if a base is retired
 */
 DLLLOCAL bool qore_make_derived_type_immortal_now(const QoreTypeInfo* ti);
+
+#ifdef DEBUG
+//! Makes the \a n-th next snapshot of a group of mortal derived types fail with std::bad_alloc (0: none); returns the
+//! countdown that was left: 0 if the failure armed before happened (issue #6419; tests)
+DLLLOCAL int qore_dbg_fail_derived_group_snapshot(int n);
+
+//! Holds the thread \a tid when it next releases the last reference to a retired mortal derived type, after the
+//! release and without a published epoch, until qore_dbg_release_derived_deref() (issue #6419; tests)
+DLLLOCAL void qore_dbg_hold_derived_deref(int tid);
+//! Waits until a thread is held by qore_dbg_hold_derived_deref(); returns false on timeout
+DLLLOCAL bool qore_dbg_wait_derived_deref_held(int timeout_ms);
+//! Releases the thread held by qore_dbg_hold_derived_deref() (or disarms the hold)
+DLLLOCAL void qore_dbg_release_derived_deref();
+
+//! Sets the immortal flag of the mortal derived type \a ti without making the types that it is built on or caches
+//! immortal, as the saturation of its count does (see QoreTypeInfo::refDerived()); returns false if it is not a
+//! mortal derived type (issue #6419; tests)
+DLLLOCAL bool qore_dbg_saturate_derived_type(const QoreTypeInfo* ti);
+
+//! Returns the derived types that the derived type \a ti is built on directly (issue #6419; tests)
+DLLLOCAL std::vector<const QoreTypeInfo*> qore_dbg_derived_type_components(const QoreTypeInfo* ti);
+#endif
 
 //! Called when library cleanup starts (every thread has ended): from then on, the declarations retired are kept until
 //! library cleanup frees them, with their derived types, without tombstones (see qore_type_retirement_free())

@@ -227,7 +227,7 @@ const QoreTypeInfo* QoreTypeInfo::getOrNothingListTypeIntern(const QoreTypeInfo*
     const QoreTypeInfo* rv = runtimeTakesNothing(vti)
         ? lti
         : qore_get_complex_list_type(get_or_nothing_type_check(vti));
-    lti->or_nothing_list_cache.store(rv, std::memory_order_release);
+    qore_set_or_nothing_list_type_cache(lti, rv);
     return rv;
 }
 
