@@ -43,20 +43,20 @@ public class ServiceNowRestDataProvider inherits ServiceNowRestDataProviderBase 
         #! Constructor options
         const ConstructorOptions = {
             "api": <DataProviderOptionInfo>{
-                "display_name": "API Version",
+                "display_name": "API version",
                 "short_desc": "The ServiceNow API version to use",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The ServiceNow API version to use",
             },
             "snrestclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The ServiceNowRestClientIo object",
                 "type": AbstractDataProviderType::get(new Type("RestClient::AbstractRestClient")),
                 "desc": "The `ServiceNowRestClientIo` object; a synchronous `ServiceNowRestClient` is also "
                     "accepted, and a `ServiceNowRestClientIo` is created with its options",
             },
             "snrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Options to the ServiceNowRestClientIo constructor",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options to the `ServiceNowRestClientIo` constructor; only used if a "

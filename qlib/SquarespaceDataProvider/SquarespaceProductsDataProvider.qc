@@ -53,7 +53,7 @@ public class SquarespaceProductsDataProvider inherits SquarespaceDataProviderBas
                 "desc": "Get specific product(s) by ID",
             },
             "type": <DataProviderOptionInfo>{
-                "display_name": "Product Type",
+                "display_name": "Product type",
                 "short_desc": "Filter by product type (PHYSICAL, SERVICE, GIFT_CARD, DIGITAL)",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by product type (`PHYSICAL`, `SERVICE`, `GIFT_CARD`, `DIGITAL`)",
@@ -65,13 +65,13 @@ public class SquarespaceProductsDataProvider inherits SquarespaceDataProviderBas
                 ),
             },
             "modified_after": <DataProviderOptionInfo>{
-                "display_name": "Modified After",
+                "display_name": "Modified after",
                 "short_desc": "Products modified after this datetime",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Products modified after this datetime",
             },
             "modified_before": <DataProviderOptionInfo>{
-                "display_name": "Modified Before",
+                "display_name": "Modified before",
                 "short_desc": "Products modified before this datetime",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Products modified before this datetime",

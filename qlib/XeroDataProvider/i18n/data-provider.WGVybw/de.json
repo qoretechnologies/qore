@@ -436,7 +436,7 @@
           "message": "z. B. page=1 – In einem einzelnen API-Aufruf werden bis zu 100 Kontakte zurückgegeben."
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.cGFnZVNpemU.short_desc": {
@@ -3612,7 +3612,7 @@
           "message": "z. B. page=1 – Pro API-Aufruf werden bis zu 100 Rechnungen zurückgegeben, jeweils mit den Positionen"
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.cGFnZVNpemU.short_desc": {
@@ -6764,7 +6764,7 @@
           "message": "Region oder Bundesstaat einer physischen Adresse"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.QWNjb3VudENvZGU.display_name": {
-          "source": "Account Code",
+          "source": "Account code",
           "message": "Kontocode"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.QWNjb3VudENvZGU.short_desc": {
@@ -6860,7 +6860,7 @@
           "message": "Der Name des Elements (maximale Länge = 50)"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.SXRlbUNvZGU.display_name": {
-          "source": "Item Code",
+          "source": "Item code",
           "message": "Artikelcode"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.SXRlbUNvZGU.short_desc": {
@@ -7096,7 +7096,7 @@
           "message": "SYSGST/USSPECIAL"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.VGF4VHlwZQ.display_name": {
-          "source": "Tax Type",
+          "source": "Tax type",
           "message": "Steuertyp"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.VGF4VHlwZQ.short_desc": {
@@ -8016,7 +8016,7 @@
           "message": "Keine Steuer"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVJbnZvaWNlcw.option.SW52b2ljZXM.field.TGluZUl0ZW1z.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "Positionen"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVJbnZvaWNlcw.option.SW52b2ljZXM.field.TGluZUl0ZW1z.short_desc": {
@@ -12140,7 +12140,7 @@
           "message": "NOTAX"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVRdW90ZXM.option.UXVvdGVz.field.TGluZUl0ZW1z.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "Positionen"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVRdW90ZXM.option.UXVvdGVz.field.TGluZUl0ZW1z.short_desc": {
@@ -12252,7 +12252,7 @@
           "message": "Der Name des Elements (maximale Länge = 50)"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZSZFc5MFpYTTpMaW5lSXRlbSM4NWQ2NTY1OGJjYzNlOTFjNjM3OTJmMGM2MTFjMzA4NjE1MjBkODAyNzFhYjg3Mzg0MjE5ZDE2MTBkMTRmMGIx.field.SXRlbUNvZGU.display_name": {
-          "source": "Item Code",
+          "source": "Item code",
           "message": "Artikelcode"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZSZFc5MFpYTTpMaW5lSXRlbSM4NWQ2NTY1OGJjYzNlOTFjNjM3OTJmMGM2MTFjMzA4NjE1MjBkODAyNzFhYjg3Mzg0MjE5ZDE2MTBkMTRmMGIx.field.SXRlbUNvZGU.short_desc": {
@@ -12488,7 +12488,7 @@
           "message": "SYSGST/USSPECIAL"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZSZFc5MFpYTTpMaW5lSXRlbSM4NWQ2NTY1OGJjYzNlOTFjNjM3OTJmMGM2MTFjMzA4NjE1MjBkODAyNzFhYjg3Mzg0MjE5ZDE2MTBkMTRmMGIx.field.VGF4VHlwZQ.display_name": {
-          "source": "Tax Type",
+          "source": "Tax type",
           "message": "Steuertyp"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZSZFc5MFpYTTpMaW5lSXRlbSM4NWQ2NTY1OGJjYzNlOTFjNjM3OTJmMGM2MTFjMzA4NjE1MjBkODAyNzFhYjg3Mzg0MjE5ZDE2MTBkMTRmMGIx.field.VGF4VHlwZQ.short_desc": {
@@ -16504,7 +16504,7 @@
           "message": "Keine Steuer"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.field.TGluZUl0ZW1z.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "Positionen"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.field.TGluZUl0ZW1z.short_desc": {
@@ -16516,7 +16516,7 @@
           "message": "Siehe Zeilen"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.QWNjb3VudENvZGU.display_name": {
-          "source": "Account Code",
+          "source": "Account code",
           "message": "Kontocode"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.QWNjb3VudENvZGU.short_desc": {
@@ -16616,7 +16616,7 @@
           "message": "Der Name des Elements (maximale Länge = 50)"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.SXRlbUNvZGU.display_name": {
-          "source": "Item Code",
+          "source": "Item code",
           "message": "Artikelcode"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.SXRlbUNvZGU.short_desc": {
@@ -16852,7 +16852,7 @@
           "message": "SYSGST/USSPECIAL"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.VGF4VHlwZQ.display_name": {
-          "source": "Tax Type",
+          "source": "Tax type",
           "message": "Steuertyp"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.VGF4VHlwZQ.short_desc": {
@@ -17276,7 +17276,7 @@
           "message": "Pro API-Aufruf werden bis zu 100 Zahlungen zurückgegeben"
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.cGFnZVNpemU.short_desc": {
@@ -32400,7 +32400,7 @@
           "message": "z. B. page=1 – Pro API-Aufruf werden bis zu 100 Gutschriften zurückgegeben, jeweils mit den Positionen"
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.cGFnZVNpemU.short_desc": {
@@ -43488,7 +43488,7 @@
           "message": "Pro API-Aufruf werden bis zu 100 Banktransaktionen einschließlich Positionsdetails zurückgegeben"
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.cGFnZVNpemU.short_desc": {
@@ -48212,7 +48212,7 @@
           "message": "Keine Steuer"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.field.TGluZUl0ZW1z.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "Positionen"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.field.TGluZUl0ZW1z.short_desc": {
@@ -48224,7 +48224,7 @@
           "message": "Siehe Zeilen"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.QWNjb3VudENvZGU.display_name": {
-          "source": "Account Code",
+          "source": "Account code",
           "message": "Kontocode"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.QWNjb3VudENvZGU.short_desc": {
@@ -48324,7 +48324,7 @@
           "message": "Der Name des Elements (maximale Länge = 50)"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.SXRlbUNvZGU.display_name": {
-          "source": "Item Code",
+          "source": "Item code",
           "message": "Artikelcode"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.SXRlbUNvZGU.short_desc": {
@@ -48560,7 +48560,7 @@
           "message": "SYSGST/USSPECIAL"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.VGF4VHlwZQ.display_name": {
-          "source": "Tax Type",
+          "source": "Tax type",
           "message": "Steuertyp"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.VGF4VHlwZQ.short_desc": {
@@ -49308,7 +49308,7 @@
           "message": "DELETED"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.RGF0ZUZyb20.display_name": {
-          "source": "Date From",
+          "source": "Date from",
           "message": "Datum von"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.RGF0ZUZyb20.short_desc": {
@@ -49320,7 +49320,7 @@
           "message": "Nach Bestelldatum filtern (z. B. GET https://.../PurchaseOrders?DateFrom=2015-12-01&DateTo=2015-12-31\n\nDieser Wert wird als Kalenderdatum im Format \"YYYY-MM-DD\" gesendet."
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.RGF0ZVRv.display_name": {
-          "source": "Date To",
+          "source": "Date to",
           "message": "Datum bis"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.RGF0ZVRv.short_desc": {
@@ -49356,7 +49356,7 @@
           "message": "Um eine Seite anzugeben, hängen Sie den Parameter page an die URL an, z. B. ?page=1. Enthält die Antwort 100 Datensätze, prüfen Sie durch Abruf der nächsten Seite, z. B. ?page=2, ob weitere Daten vorliegen, und wiederholen Sie dies, bis keine Ergebnisse mehr zurückgegeben werden."
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.cGFnZVNpemU.short_desc": {
@@ -49440,7 +49440,7 @@
           "message": "Standardmäßig auf 1 gesetzt. Die angeforderte Seitennummer in der paginierten Antwort – muss eine Zahl größer als 0 sein."
         },
         "app.WGVybw.action.Z2V0UHJvamVjdHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.WGVybw.action.Z2V0UHJvamVjdHM.option.cGFnZVNpemU.short_desc": {
@@ -49528,7 +49528,7 @@
           "message": "Standardmäßig auf 1 gesetzt. Die angeforderte Seitennummer in der paginierten Antwort – muss eine Zahl größer als 0 sein."
         },
         "app.WGVybw.action.Z2V0UHJvamVjdFVzZXJz.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.WGVybw.action.Z2V0UHJvamVjdFVzZXJz.option.cGFnZVNpemU.short_desc": {
@@ -49612,7 +49612,7 @@
           "message": "Standardmäßig auf 1 gesetzt. Die angeforderte Nummer der Seite in der paginierten Antwort – muss eine Zahl größer als 0 sein."
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.cGFnZVNpemU.short_desc": {

@@ -400,8 +400,8 @@
           "message": "List of form content blocks defining the form structure (questions, text, images, etc.); a `FORM_TITLE` block is automatically prepended from the `title` field"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.Z3JvdXBUeXBl.display_name": {
-          "source": "Group Type",
-          "message": "Group Type"
+          "source": "Group type",
+          "message": "Group type"
         },
         "app.VGFsbHk.action.Y3JlYXRlLWZvcm0.option.YmxvY2tz.field.Z3JvdXBUeXBl.short_desc": {
           "source": "The group type for this block",
@@ -1144,8 +1144,8 @@
           "message": "Updated list of form content blocks"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.Z3JvdXBUeXBl.display_name": {
-          "source": "Group Type",
-          "message": "Group Type"
+          "source": "Group type",
+          "message": "Group type"
         },
         "app.VGFsbHk.action.dXBkYXRlLWZvcm0.option.YmxvY2tz.field.Z3JvdXBUeXBl.short_desc": {
           "source": "The group type for this block",
@@ -1980,8 +1980,8 @@
           "message": "Partial"
         },
         "app.VGFsbHk.action.c2VhcmNoLXN1Ym1pc3Npb25z.option.c3RhcnREYXRl.display_name": {
-          "source": "Start Date",
-          "message": "Start Date"
+          "source": "Start date",
+          "message": "Start date"
         },
         "app.VGFsbHk.action.c2VhcmNoLXN1Ym1pc3Npb25z.option.c3RhcnREYXRl.short_desc": {
           "source": "Filter by start date",
@@ -1992,8 +1992,8 @@
           "message": "Filter submissions submitted on or after this date"
         },
         "app.VGFsbHk.action.c2VhcmNoLXN1Ym1pc3Npb25z.option.ZW5kRGF0ZQ.display_name": {
-          "source": "End Date",
-          "message": "End Date"
+          "source": "End date",
+          "message": "End date"
         },
         "app.VGFsbHk.action.c2VhcmNoLXN1Ym1pc3Npb25z.option.ZW5kRGF0ZQ.short_desc": {
           "source": "Filter by end date",
@@ -2576,8 +2576,8 @@
           "message": "The ID of the form to watch for new submissions"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
-          "message": "Poll Interval"
+          "source": "Poll interval",
+          "message": "Poll interval"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.short_desc": {
           "source": "Polling interval in seconds",

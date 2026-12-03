@@ -388,7 +388,7 @@
           "message": "Devuelve entidades que coincidan con el estado especificado. Use una lista separada por comas para especificar varios valores de estado."
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "Por página"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.cGVyX3BhZ2U.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Devuelve solo los ID especificados. Use una lista separada por comas para obtener varias entidades."
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Ordenar por"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.b3JkZXJfYnk.short_desc": {
@@ -768,7 +768,7 @@
           "message": "ID de Paddle de la entidad de cliente con la que trabajar.: ID de Paddle único para esta entidad de cliente, con el prefijo `ctm_`."
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcl9jcmVkaXRfYmFsYW5jZXM.option.Y3VycmVuY3lfY29kZQ.display_name": {
-          "source": "Currency Code",
+          "source": "Currency code",
           "message": "Código de moneda"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcl9jcmVkaXRfYmFsYW5jZXM.option.Y3VycmVuY3lfY29kZQ.short_desc": {
@@ -816,7 +816,7 @@
           "message": "Incluye entidades relacionadas en la respuesta. Usa una lista separada por comas para especificar múltiples entidades."
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "Por página"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.cGVyX3BhZ2U.short_desc": {
@@ -884,7 +884,7 @@
           "message": "standard"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Ordenar por"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.b3JkZXJfYnk.short_desc": {
@@ -1380,7 +1380,7 @@
           "message": "Incluir entidades relacionadas en la respuesta."
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "Por página"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.cGVyX3BhZ2U.short_desc": {
@@ -1436,7 +1436,7 @@
           "message": "standard"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Ordenar por"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.b3JkZXJfYnk.short_desc": {
@@ -2988,7 +2988,7 @@
           "message": "Devuelve entidades relacionadas con el precio especificado. Utilice una lista separada por comas para especificar varios ID de precio."
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "Por página"
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.cGVyX3BhZ2U.short_desc": {
@@ -3080,7 +3080,7 @@
           "message": "Devuelve entidades relacionadas con la dirección especificada. Utilice una lista separada por comas para especificar varios ID de dirección."
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Ordenar por"
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.b3JkZXJfYnk.short_desc": {
@@ -3236,7 +3236,7 @@
           "message": "Incluye entidades relacionadas en la respuesta. Usa una lista separada por comas para especificar múltiples entidades."
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "Por página"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.cGVyX3BhZ2U.short_desc": {
@@ -3316,7 +3316,7 @@
           "message": "manual"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Ordenar por"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.b3JkZXJfYnk.short_desc": {
@@ -3980,7 +3980,7 @@
           "message": "Devuelve entidades que coincidan con el estado especificado. Use una lista separada por comas para especificar varios valores de estado."
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "Por página"
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.cGVyX3BhZ2U.short_desc": {
@@ -4004,7 +4004,7 @@
           "message": "El cursor de paginación: devuelve los registros que vienen después de este ID de Paddle.\n\nTómelo del argumento de consulta `after` de la URL `meta.pagination.next` en la respuesta anterior. Paddle siempre devuelve esa URL, incluso en la última página, así que pagine según `meta.pagination.has_more` en lugar de según su presencia."
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Ordenar por"
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.b3JkZXJfYnk.short_desc": {

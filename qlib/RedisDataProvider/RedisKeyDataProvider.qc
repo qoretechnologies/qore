@@ -175,7 +175,7 @@ public class RedisKeyRequestDataType inherits DataProvider::HashDataType {
                 "example_value": ("key1", "key2"),
             },
             "newkey": {
-                "display_name": "New Key",
+                "display_name": "New key",
                 "short_desc": "New key name for RENAME",
                 "desc": "New key name for `RENAME`",
                 "type": StringOrNothingType,

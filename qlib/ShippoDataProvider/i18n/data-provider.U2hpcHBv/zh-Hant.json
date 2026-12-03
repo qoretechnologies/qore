@@ -1232,7 +1232,7 @@
           "message": "指定包裹內含有酒精（僅適用 FedEx 和 UPS）"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0FsY29ob2xEYXRhVHlwZTpTaGlwcG9BbGNvaG9sRGF0YVR5cGUjNzRlNmVhYmI5ZmEwN2EwMTI3M2JhMzQ0MTAxYTBiMmJkOGQ2N2M2YzIzZGM0MzFlMzBiY2I4Y2NiNTlkMDgwZA.field.cmVjaXBpZW50X3R5cGU.display_name": {
-          "source": "Recipient Type",
+          "source": "Recipient type",
           "message": "收件人類型"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0FsY29ob2xEYXRhVHlwZTpTaGlwcG9BbGNvaG9sRGF0YVR5cGUjNzRlNmVhYmI5ZmEwN2EwMTI3M2JhMzQ0MTAxYTBiMmJkOGQ2N2M2YzIzZGM0MzFlMzBiY2I4Y2NiNTlkMDgwZA.field.cmVjaXBpZW50X3R5cGU.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "指定這是否為基於掃描的退貨運送"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.cG9fbnVtYmVy.display_name": {
-          "source": "PO Number",
+          "source": "PO number",
           "message": "採購單號"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.cG9fbnVtYmVy.short_desc": {
@@ -2488,7 +2488,7 @@
           "message": "商品的重量"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.d2VpZ2h0X3VuaXQ.display_name": {
-          "source": "Weight Unit",
+          "source": "Weight unit",
           "message": "重量單位"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.d2VpZ2h0X3VuaXQ.short_desc": {
@@ -2596,7 +2596,7 @@
           "message": "訂單總重量"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.d2VpZ2h0X3VuaXQ.display_name": {
-          "source": "Weight Unit",
+          "source": "Weight unit",
           "message": "重量單位"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.d2VpZ2h0X3VuaXQ.short_desc": {

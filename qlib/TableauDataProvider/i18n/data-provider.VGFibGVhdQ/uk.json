@@ -552,7 +552,7 @@
           "message": "Унікальний ідентифікатор джерела даних, до якого додається тег"
         },
         "app.VGFibGVhdQ.action.YWRkLXRhZy10by1kYXRhc291cmNl.option.dGFnX25hbWU.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "Назва тегу"
         },
         "app.VGFibGVhdQ.action.YWRkLXRhZy10by1kYXRhc291cmNl.option.dGFnX25hbWU.short_desc": {
@@ -588,7 +588,7 @@
           "message": "Унікальний ідентифікатор джерела даних, з якого потрібно видалити тег"
         },
         "app.VGFibGVhdQ.action.ZGVsZXRlLXRhZy1mcm9tLWRhdGFzb3VyY2U.option.dGFnX25hbWU.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "Назва тегу"
         },
         "app.VGFibGVhdQ.action.ZGVsZXRlLXRhZy1mcm9tLWRhdGFzb3VyY2U.option.dGFnX25hbWU.short_desc": {
@@ -704,7 +704,7 @@
           "message": "Опис проєкту"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.cGFyZW50X3Byb2plY3RfaWQ.display_name": {
-          "source": "Parent Project ID",
+          "source": "Parent project ID",
           "message": "ID батьківського проєкту"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.cGFyZW50X3Byb2plY3RfaWQ.short_desc": {
@@ -788,7 +788,7 @@
           "message": "Новий опис проєкту"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.cGFyZW50X3Byb2plY3RfaWQ.display_name": {
-          "source": "Parent Project ID",
+          "source": "Parent project ID",
           "message": "ID батьківського проєкту"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.cGFyZW50X3Byb2plY3RfaWQ.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "Унікальний ідентифікатор користувача для оновлення"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.ZnVsbF9uYW1l.display_name": {
-          "source": "Full Name",
+          "source": "Full name",
           "message": "Повне ім'я"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.ZnVsbF9uYW1l.short_desc": {
@@ -1280,7 +1280,7 @@
           "message": "Спрацьовує, коли в Tableau створюється нове джерело даних. Використовує вебхуки для виявлення подій."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1304,7 +1304,7 @@
           "message": "Спрацьовує, коли джерело даних видаляється в Tableau. Використовує вебхуки для виявлення подій."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1328,7 +1328,7 @@
           "message": "Спрацьовує, коли в Tableau оновлюється джерело даних. Використовує вебхуки для виявлення подій."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "Спрацьовує, коли починається оновлення витягу джерела даних у Tableau. Використовує вебхуки для виявлення подій."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1376,7 +1376,7 @@
           "message": "Спрацьовує, коли оновлення витягу джерела даних у Tableau успішно завершується. Використовує вебхуки для виявлення подій."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1400,7 +1400,7 @@
           "message": "Спрацьовує, коли оновлення витягу джерела даних у Tableau зазнає невдачі. Використовує вебхуки для виявлення подій."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1424,7 +1424,7 @@
           "message": "Спрацьовує, коли в Tableau виявлено нові джерела даних. Використовує опитування для виявлення нових записів."
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1448,7 +1448,7 @@
           "message": "Спрацьовує, коли в Tableau виявлено нові проєкти. Використовує опитування для виявлення нових записів."
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtcHJvamVjdHM.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtcHJvamVjdHM.option.cG9sbF9pbnRlcnZhbA.short_desc": {

@@ -496,7 +496,7 @@
           "message": "`true`（デフォルトは `false`）の場合、ヒットの一部としてスコア計算に関する詳細情報を返します"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZnJvbV9xdWVyeQ.display_name": {
-          "source": "From Query",
+          "source": "From query",
           "message": "From クエリ"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZnJvbV9xdWVyeQ.short_desc": {
@@ -640,7 +640,7 @@
           "message": "スクロール用に検索コンテキストを保持する期間。\n\nデフォルトでは、この値は `1d`（24時間）を超えることはできません。この制限は `search.max_keep_alive` クラスターレベル設定を使用して変更できます"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2VhcmNoX3R5cGU.display_name": {
-          "source": "Search Type",
+          "source": "Search type",
           "message": "検索タイプ"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2VhcmNoX3R5cGU.short_desc": {
@@ -664,7 +664,7 @@
           "message": "`true` の場合、各ヒットの最終変更のシーケンス番号とプライマリタームを返します"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2l6ZV9xdWVyeQ.display_name": {
-          "source": "Size Query",
+          "source": "Size query",
           "message": "サイズクエリ"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2l6ZV9xdWVyeQ.short_desc": {
@@ -688,7 +688,7 @@
           "message": "`<field>:<direction>` ペアのカンマ区切りリスト"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.X3NvdXJjZV9xdWVyeQ.display_name": {
-          "source": "Source Query",
+          "source": "Source query",
           "message": "ソースクエリ"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.X3NvdXJjZV9xdWVyeQ.short_desc": {
@@ -1776,7 +1776,7 @@
           "message": "L-Infinity"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWV0aG9kX25hbWU.display_name": {
-          "source": "Method Name",
+          "source": "Method name",
           "message": "メソッド名"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWV0aG9kX25hbWU.short_desc": {
@@ -2064,7 +2064,7 @@
           "message": "同時実行制御用の明示的なバージョン番号。リクエストが成功するには、指定されたバージョンがドキュメントの現在のバージョンと一致している必要があります"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.dmVyc2lvbl90eXBl.display_name": {
-          "source": "Version Type",
+          "source": "Version type",
           "message": "バージョンタイプ"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.dmVyc2lvbl90eXBl.short_desc": {
@@ -2376,7 +2376,7 @@
           "message": "前回のスクロールレスポンスのスクロールID。指定された場合はスクロールを継続します。指定されない場合は新規スクロールを開始します。"
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.c2l6ZQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.c2l6ZQ.short_desc": {

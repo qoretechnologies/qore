@@ -552,7 +552,7 @@
           "message": "태그를 추가할 데이터 원본의 고유 식별자"
         },
         "app.VGFibGVhdQ.action.YWRkLXRhZy10by1kYXRhc291cmNl.option.dGFnX25hbWU.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "태그 이름"
         },
         "app.VGFibGVhdQ.action.YWRkLXRhZy10by1kYXRhc291cmNl.option.dGFnX25hbWU.short_desc": {
@@ -588,7 +588,7 @@
           "message": "태그를 제거할 데이터 원본의 고유 식별자"
         },
         "app.VGFibGVhdQ.action.ZGVsZXRlLXRhZy1mcm9tLWRhdGFzb3VyY2U.option.dGFnX25hbWU.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "태그 이름"
         },
         "app.VGFibGVhdQ.action.ZGVsZXRlLXRhZy1mcm9tLWRhdGFzb3VyY2U.option.dGFnX25hbWU.short_desc": {
@@ -704,7 +704,7 @@
           "message": "프로젝트에 대한 설명"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.cGFyZW50X3Byb2plY3RfaWQ.display_name": {
-          "source": "Parent Project ID",
+          "source": "Parent project ID",
           "message": "상위 프로젝트 ID"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.cGFyZW50X3Byb2plY3RfaWQ.short_desc": {
@@ -788,7 +788,7 @@
           "message": "프로젝트의 새 설명"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.cGFyZW50X3Byb2plY3RfaWQ.display_name": {
-          "source": "Parent Project ID",
+          "source": "Parent project ID",
           "message": "상위 프로젝트 ID"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.cGFyZW50X3Byb2plY3RfaWQ.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "업데이트할 사용자의 고유 식별자"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.ZnVsbF9uYW1l.display_name": {
-          "source": "Full Name",
+          "source": "Full name",
           "message": "전체 이름"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.ZnVsbF9uYW1l.short_desc": {
@@ -1280,7 +1280,7 @@
           "message": "Tableau에서 새 데이터 원본이 생성될 때 실행됩니다. 웹후크를 사용하여 이벤트를 감지합니다."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1304,7 +1304,7 @@
           "message": "Tableau에서 데이터 원본이 삭제될 때 실행됩니다. 웹후크를 사용하여 이벤트를 감지합니다."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1328,7 +1328,7 @@
           "message": "Tableau에서 데이터 원본이 업데이트될 때 실행됩니다. 웹후크를 사용하여 이벤트를 감지합니다."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "Tableau에서 데이터 원본 추출 새로 고침이 시작될 때 실행됩니다. 이벤트를 감지하기 위해 웹후크를 사용합니다."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1376,7 +1376,7 @@
           "message": "Tableau에서 데이터 원본 추출 새로 고침이 성공할 때 실행됩니다. 이벤트를 감지하기 위해 웹후크를 사용합니다."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1400,7 +1400,7 @@
           "message": "Tableau에서 데이터 원본 추출 새로 고침이 실패할 때 실행됩니다. 이벤트를 감지하기 위해 웹후크를 사용합니다."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1424,7 +1424,7 @@
           "message": "Tableau에서 새 데이터 원본이 감지되면 실행됩니다. 새 레코드를 감지하기 위해 폴링을 사용합니다."
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1448,7 +1448,7 @@
           "message": "Tableau에서 새 프로젝트가 감지되면 실행됩니다. 새 레코드를 감지하기 위해 폴링을 사용합니다."
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtcHJvamVjdHM.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtcHJvamVjdHM.option.cG9sbF9pbnRlcnZhbA.short_desc": {

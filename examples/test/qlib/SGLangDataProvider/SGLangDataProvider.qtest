@@ -23,6 +23,9 @@ public class SGLangDataProviderTest inherits QUnit::Test {
     }
 
     private registrationTest() {
+        assertEq("Max tokens",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("SGLang", "chat-completion")
+                .options{"max_tokens"}.display_name);
         assertEq("sglang", DataProvider::getFactory("sglang").getInfo().name);
         hash<DataProviderAppInfo> app = DataProviderActionCatalog::getApp(SGLangDataProvider::AppName);
         assertEq("sglang", app.scheme);

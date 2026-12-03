@@ -946,6 +946,8 @@ public class XeroDataProviderTest inherits QUnit::Test {
         action reaches is offered to nobody.
     */
     private recordTableTest() {
+        assertEq("REST client",
+            XeroDataProvider::XeroDataProvider::ConstructorOptions{"restclient"}.display_name);
         FakeXeroRestClient rest();
         XeroDataProvider::XeroDataProvider dp(rest);
         AbstractDataProvider tables = dp.getChildProviderEx(XeroDataProvider::XeroDataProvider::TablesChildName);

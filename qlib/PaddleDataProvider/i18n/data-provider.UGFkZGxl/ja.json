@@ -388,7 +388,7 @@
           "message": "指定されたステータスに一致するエンティティを返します。複数のステータス値を指定するにはカンマ区切りリストを使用します。"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "ページあたり"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.cGVyX3BhZ2U.short_desc": {
@@ -424,7 +424,7 @@
           "message": "指定されたIDのみを返します。複数のエンティティを取得するにはカンマ区切りリストを使用します。"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.b3JkZXJfYnk.short_desc": {
@@ -768,7 +768,7 @@
           "message": "対象となる顧客エンティティのPaddle ID: この顧客エンティティの一意のPaddle ID（プレフィックス: `ctm_`）。"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcl9jcmVkaXRfYmFsYW5jZXM.option.Y3VycmVuY3lfY29kZQ.display_name": {
-          "source": "Currency Code",
+          "source": "Currency code",
           "message": "通貨コード"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcl9jcmVkaXRfYmFsYW5jZXM.option.Y3VycmVuY3lfY29kZQ.short_desc": {
@@ -816,7 +816,7 @@
           "message": "レスポンスに関連エンティティを含めます。複数のエンティティを指定するにはカンマ区切りリストを使用します。"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "ページあたり"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.cGVyX3BhZ2U.short_desc": {
@@ -884,7 +884,7 @@
           "message": "標準"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.b3JkZXJfYnk.short_desc": {
@@ -1380,7 +1380,7 @@
           "message": "レスポンスに関連エンティティを含めます。"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "ページあたり"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.cGVyX3BhZ2U.short_desc": {
@@ -1436,7 +1436,7 @@
           "message": "標準"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.b3JkZXJfYnk.short_desc": {
@@ -2988,7 +2988,7 @@
           "message": "指定された価格に関連するエンティティを返します。複数の価格IDを指定する場合はカンマ区切りリストを使用してください。"
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "ページあたり"
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.cGVyX3BhZ2U.short_desc": {
@@ -3080,7 +3080,7 @@
           "message": "指定された住所に関連するエンティティを返します。複数の住所IDを指定する場合はカンマ区切りリストを使用してください。"
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.b3JkZXJfYnk.short_desc": {
@@ -3236,7 +3236,7 @@
           "message": "レスポンスに関連エンティティを含めます。複数のエンティティを指定するにはカンマ区切りリストを使用します。"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "ページあたり"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.cGVyX3BhZ2U.short_desc": {
@@ -3316,7 +3316,7 @@
           "message": "手動"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.b3JkZXJfYnk.short_desc": {
@@ -3980,7 +3980,7 @@
           "message": "指定されたステータスに一致するエンティティを返します。複数のステータス値を指定するにはカンマ区切りリストを使用します。"
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "ページあたり"
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.cGVyX3BhZ2U.short_desc": {
@@ -4004,7 +4004,7 @@
           "message": "ページネーションカーソル: このPaddle ID以降のレコードを返します。\n\n前回のレスポンスにある `meta.pagination.next` URLの `after` クエリ引数から取得してください。Paddleは最後のページでも常にそのURLを返すため、URLの有無ではなく `meta.pagination.has_more` に基づいてページングを行ってください。"
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.b3JkZXJfYnk.short_desc": {

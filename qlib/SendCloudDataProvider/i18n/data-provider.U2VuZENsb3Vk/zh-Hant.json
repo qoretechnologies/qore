@@ -352,7 +352,7 @@
           "message": "從 SendCloud 擷取包裹清單，可選擇依訂單編號、追蹤號碼以及建立／更新日期範圍進行篩選。"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.b3JkZXJfbnVtYmVy.display_name": {
-          "source": "Order Number",
+          "source": "Order number",
           "message": "訂單編號"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.b3JkZXJfbnVtYmVy.short_desc": {
@@ -364,7 +364,7 @@
           "message": "依商家提供的訂單編號篩選包裹"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.dHJhY2tpbmdfbnVtYmVy.display_name": {
-          "source": "Tracking Number",
+          "source": "Tracking number",
           "message": "追蹤號碼"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1wYXJjZWxz.option.dHJhY2tpbmdfbnVtYmVy.short_desc": {
@@ -472,7 +472,7 @@
           "message": "在 SendCloud 中建立新包裹，可選請求貨運標籤並向所選承運商預報包裹。"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.bmFtZQ.display_name": {
-          "source": "Recipient Name",
+          "source": "Recipient name",
           "message": "收件人姓名"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.bmFtZQ.short_desc": {
@@ -484,7 +484,7 @@
           "message": "包裹收件人姓名"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "公司名稱"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -508,7 +508,7 @@
           "message": "收件人的街道地址"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.YWRkcmVzc18y.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "地址行 2"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.YWRkcmVzc18y.short_desc": {
@@ -544,7 +544,7 @@
           "message": "收件人的城市"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cG9zdGFsX2NvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cG9zdGFsX2NvZGU.short_desc": {
@@ -604,7 +604,7 @@
           "message": "收件人的電子郵件地址"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.b3JkZXJfbnVtYmVy.display_name": {
-          "source": "Order Number",
+          "source": "Order number",
           "message": "訂單編號"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.b3JkZXJfbnVtYmVy.short_desc": {
@@ -616,7 +616,7 @@
           "message": "要在標籤上顯示的訂單編號"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZXh0ZXJuYWxfb3JkZXJfaWQ.display_name": {
-          "source": "External Order ID",
+          "source": "External order ID",
           "message": "外部訂單 ID"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZXh0ZXJuYWxfb3JkZXJfaWQ.short_desc": {
@@ -628,7 +628,7 @@
           "message": "來源電子商務系統中的訂單 ID"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZXh0ZXJuYWxfcmVmZXJlbmNl.display_name": {
-          "source": "External Reference",
+          "source": "External reference",
           "message": "外部參考"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.ZXh0ZXJuYWxfcmVmZXJlbmNl.short_desc": {
@@ -688,7 +688,7 @@
           "message": "包裹高度（字串編碼的十進位數字，單位由 `length_unit` 指定，例如 `\"10.0\"`）"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.bGVuZ3RoX3VuaXQ.display_name": {
-          "source": "Length Unit",
+          "source": "Length unit",
           "message": "長度單位"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.bGVuZ3RoX3VuaXQ.short_desc": {
@@ -732,7 +732,7 @@
           "message": "英吋"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.d2VpZ2h0X3VuaXQ.display_name": {
-          "source": "Weight Unit",
+          "source": "Weight unit",
           "message": "重量單位"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.d2VpZ2h0X3VuaXQ.short_desc": {
@@ -776,7 +776,7 @@
           "message": "盎司"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.dG90YWxfb3JkZXJfdmFsdWU.display_name": {
-          "source": "Total Order Value",
+          "source": "Total order value",
           "message": "訂單總額"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.dG90YWxfb3JkZXJfdmFsdWU.short_desc": {
@@ -812,7 +812,7 @@
           "message": "用於此包裹的 SendCloud 運送方式數值 ID。v3 announce 端點為必填（透過 SendCloud 相容端點轉換為 `shipping_option_code`）。使用 `list-shipping-methods` 尋找您帳戶可用的 ID；`8` (*Unstamped letter*) 為不計費的測試方式"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.c2VuZGVyX2FkZHJlc3M.display_name": {
-          "source": "Sender Address",
+          "source": "Sender address",
           "message": "寄件人地址"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.c2VuZGVyX2FkZHJlc3M.short_desc": {
@@ -884,7 +884,7 @@
           "message": "用於目的地服務點的郵寄號碼（需要時）"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.aXNfcmV0dXJu.display_name": {
-          "source": "Is Return",
+          "source": "Is return",
           "message": "是否為退貨"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.aXNfcmV0dXJu.short_desc": {
@@ -1008,7 +1008,7 @@
           "message": "製造商識別碼（用於美國海關）"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.b3JpZ2luX2NvdW50cnk.display_name": {
-          "source": "Origin Country",
+          "source": "Origin country",
           "message": "始發國家/地區"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXBhcmNlbA.option.cGFyY2VsX2l0ZW1z.field.b3JpZ2luX2NvdW50cnk.short_desc": {
@@ -1612,7 +1612,7 @@
           "message": "服務點為選填的方式"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zaGlwcGluZy1tZXRob2Rz.option.aXNfcmV0dXJu.display_name": {
-          "source": "Is Return",
+          "source": "Is return",
           "message": "是否為退貨"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zaGlwcGluZy1tZXRob2Rz.option.aXNfcmV0dXJu.short_desc": {
@@ -1696,7 +1696,7 @@
           "message": "用於搜尋服務據點的兩位英文字母 ISO 國家/地區代碼"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zZXJ2aWNlLXBvaW50cw.option.cG9zdGFsX2NvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.U2VuZENsb3Vk.action.bGlzdC1zZXJ2aWNlLXBvaW50cw.option.cG9zdGFsX2NvZGU.short_desc": {
@@ -1780,7 +1780,7 @@
           "message": "用於搜尋服務據點的兩位英文字母 ISO 國家/地區代碼"
         },
         "app.U2VuZENsb3Vk.action.c2VhcmNoLXNlcnZpY2UtcG9pbnRz.option.cG9zdGFsX2NvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.U2VuZENsb3Vk.action.c2VhcmNoLXNlcnZpY2UtcG9pbnRz.option.cG9zdGFsX2NvZGU.short_desc": {
@@ -2304,7 +2304,7 @@
           "message": "客戶提供的退貨說明訊息"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.display_name": {
-          "source": "Pickup Address",
+          "source": "Pickup address",
           "message": "取件地址"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.short_desc": {
@@ -2328,7 +2328,7 @@
           "message": "街道名稱（可選地包含門牌號，若未使用 house_number）"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.field.YWRkcmVzc18y.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "地址行 2"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.field.YWRkcmVzc18y.short_desc": {
@@ -2352,7 +2352,7 @@
           "message": "收件人的城市"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.field.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "公司名稱"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.field.Y29tcGFueV9uYW1l.short_desc": {
@@ -2424,7 +2424,7 @@
           "message": "收件人的完整姓名"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.field.cG9zdGFsX2NvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.U2VuZENsb3Vk.action.Y3JlYXRlLXJldHVybg.option.YWRkcmVzcw.field.cG9zdGFsX2NvZGU.short_desc": {
@@ -2524,7 +2524,7 @@
           "message": "退貨已完成"
         },
         "app.U2VuZENsb3Vk.action.dXBkYXRlLXJldHVybg.option.dHJhY2tpbmdfbnVtYmVy.display_name": {
-          "source": "Tracking Number",
+          "source": "Tracking number",
           "message": "追蹤號碼"
         },
         "app.U2VuZENsb3Vk.action.dXBkYXRlLXJldHVybg.option.dHJhY2tpbmdfbnVtYmVy.short_desc": {

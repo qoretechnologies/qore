@@ -920,8 +920,8 @@
           "message": "Azure `eastus2`, in Virginia."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bW9kZWw.display_name": {
-          "source": "Embedding Model",
-          "message": "Embedding Model"
+          "source": "Embedding model",
+          "message": "Embedding model"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bW9kZWw.short_desc": {
           "source": "The hosted model that embeds your text",
@@ -1520,8 +1520,8 @@
           "message": "Lists every backup in the project, across all indexes.  Use **List Index Backups** for the backups of one index."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.bGltaXQ.short_desc": {
           "source": "How many results to return per page",
@@ -1568,8 +1568,8 @@
           "message": "The index this applies to, by name."
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
-          "message": "Include Deleted"
+          "source": "Include deleted",
+          "message": "Include deleted"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
           "source": "Also list backups of deleted indexes with this name",
@@ -1580,8 +1580,8 @@
           "message": "Also list backups from every index that has ever used this name, including deleted ones.  Without it, a name with no active index answers 404."
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.bGltaXQ.short_desc": {
           "source": "How many results to return per page",
@@ -1940,8 +1940,8 @@
           "message": "The index this applies to, by name."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.bGltaXQ.short_desc": {
           "source": "How many results to return per page",
@@ -2260,8 +2260,8 @@
           "message": "The ID of the backup schedule, as returned by **List Backup Schedules** for the index it belongs to."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.bGltaXQ.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.bGltaXQ.short_desc": {
           "source": "How many results to return per page",
@@ -2296,8 +2296,8 @@
           "message": "Lists the restore jobs in the project, with the progress of each."
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.bGltaXQ.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.bGltaXQ.short_desc": {
           "source": "How many results to return per page",
@@ -3064,8 +3064,8 @@
           "message": "A metadata filter selecting which records apply, written in Pinecone's own filter language — a hash of field names to conditions:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nThe operators are `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` and `$and` / `$or`.  See [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.bGltaXQ.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.bGltaXQ.short_desc": {
           "source": "How many results to return per page",
@@ -3136,8 +3136,8 @@
           "message": "The ID prefix to match. Only records whose ID starts with this value are returned."
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.bGltaXQ.short_desc": {
           "source": "How many results to return per page",
@@ -3196,8 +3196,8 @@
           "message": "Prefix of the namespaces to list. Acts as a filter to return only namespaces that start with this prefix.\n\nMust be ASCII and must not contain the NUL character, matching the namespace names it filters. An empty prefix matches every namespace."
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.bGltaXQ.short_desc": {
           "source": "How many results to return per page",
@@ -4016,8 +4016,8 @@
           "message": "Which document fields to return.  Empty returns every field, as does `[\"*\"]`."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.bGltaXQ.short_desc": {
           "source": "How many results to return per page",
@@ -4268,8 +4268,8 @@
           "message": "A prefix to filter document IDs. Only documents whose IDs begin with this prefix are returned."
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.bGltaXQ.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.bGltaXQ.short_desc": {
           "source": "How many results to return per page",
@@ -4316,8 +4316,8 @@
           "message": "The index whose data this request reads or writes.\n\nPinecone serves each index's data from **its own host**, which only the control plane knows, so this is not sent with the request: it selects where the request goes.  The host is looked up once per index and reused."
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.bGltaXQ.short_desc": {
           "source": "How many results to return per page",
@@ -4608,8 +4608,8 @@
           "message": "The documents to re-order, each a hash carrying at least the field named in **Rank Fields**."
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmFua19maWVsZHM.display_name": {
-          "source": "Rank Fields",
-          "message": "Rank Fields"
+          "source": "Rank fields",
+          "message": "Rank fields"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmFua19maWVsZHM.short_desc": {
           "source": "Which document field the model reads",
@@ -4632,8 +4632,8 @@
           "message": "How many of the reranked documents to return.  Defaults to all of them."
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.display_name": {
-          "source": "Return Documents",
-          "message": "Return Documents"
+          "source": "Return documents",
+          "message": "Return documents"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.short_desc": {
           "source": "Return each document, not just its index and score",
@@ -4668,8 +4668,8 @@
           "message": "Lists the models Pinecone hosts, with the vector type, dimensions and parameters each supports.\n\nThis is also what fills the model dropdowns on the embedding, reranking and integrated-embedding index actions, so the choices offered are whatever Pinecone currently serves rather than a list fixed when this module was written."
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dHlwZQ.display_name": {
-          "source": "Model Type",
-          "message": "Model Type"
+          "source": "Model type",
+          "message": "Model type"
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dHlwZQ.short_desc": {
           "source": "List only embedding or only reranking models",

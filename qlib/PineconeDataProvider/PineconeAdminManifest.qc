@@ -646,7 +646,7 @@ public class PineconeAdminManifest {
                         "connection_option": "headers",
                     },
                     "api_key_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "API Key ID",
+                        "display_name": "API key ID",
                         "short_desc": "API Key ID",
                         "desc": "API key ID",
                         "ref_data": "pinecone-admin-api-keys",
@@ -693,7 +693,7 @@ public class PineconeAdminManifest {
                         "connection_option": "headers",
                     },
                     "api_key_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "API Key ID",
+                        "display_name": "API key ID",
                         "short_desc": "API Key ID",
                         "desc": "API key ID",
                         "ref_data": "pinecone-admin-api-keys",
@@ -717,7 +717,7 @@ public class PineconeAdminManifest {
                         "connection_option": "headers",
                     },
                     "api_key_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "API Key ID",
+                        "display_name": "API key ID",
                         "short_desc": "API Key ID",
                         "desc": "API key ID",
                         "ref_data": "pinecone-admin-api-keys",
@@ -931,7 +931,7 @@ public class PineconeAdminManifest {
                         "desc": "Role bindings for the invitee. Must include at least one `organization`-scoped binding that grants organization membership (`OrgOwner`, `OrgManager`, `OrgBillingAdmin`, or `OrgMember`); `project`-scoped bindings are optional. Not returned in the response.",
                         "fields": {
                             "resource_type": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Resource Type",
+                                "display_name": "Resource type",
                                 "short_desc": "Resource type",
                                 "desc": "The kind of resource scope a role binding applies to.\nPossible values: `organization`, `project`.",
                                 "allowed_values": (<AllowedValueInfo>{
@@ -1177,7 +1177,7 @@ public class PineconeAdminManifest {
                         "desc": "Optional initial role bindings. Omitting the field or passing an empty array creates the service account with no role bindings; roles can be added later via the role binding endpoints. A service account may be granted any organization- or project-scoped role. Not returned in the response.",
                         "fields": {
                             "resource_type": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Resource Type",
+                                "display_name": "Resource type",
                                 "short_desc": "Resource type",
                                 "desc": "The kind of resource scope a role binding applies to.\nPossible values: `organization`, `project`.",
                                 "allowed_values": (<AllowedValueInfo>{
@@ -1274,7 +1274,7 @@ public class PineconeAdminManifest {
                         "connection_option": "headers",
                     },
                     "service_account_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Service Account ID",
+                        "display_name": "Service account ID",
                         "short_desc": "Service Account ID",
                         "desc": "The unique identifier of the service account.",
                         "ref_data": "pinecone-admin-service-accounts",
@@ -1303,7 +1303,7 @@ public class PineconeAdminManifest {
                         "connection_option": "headers",
                     },
                     "service_account_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Service Account ID",
+                        "display_name": "Service account ID",
                         "short_desc": "Service Account ID",
                         "desc": "The unique identifier of the service account.",
                         "ref_data": "pinecone-admin-service-accounts",
@@ -1327,7 +1327,7 @@ public class PineconeAdminManifest {
                         "connection_option": "headers",
                     },
                     "service_account_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Service Account ID",
+                        "display_name": "Service account ID",
                         "short_desc": "Service Account ID",
                         "desc": "The unique identifier of the service account.",
                         "ref_data": "pinecone-admin-service-accounts",
@@ -1362,7 +1362,7 @@ public class PineconeAdminManifest {
                         "connection_option": "headers",
                     },
                     "service_account_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Service Account ID",
+                        "display_name": "Service account ID",
                         "short_desc": "Service Account ID",
                         "desc": "The unique identifier of the service account.",
                         "ref_data": "pinecone-admin-service-accounts",
@@ -1424,7 +1424,7 @@ public class PineconeAdminManifest {
                         "preselected": True,
                     },
                     "resource_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Resource Type",
+                        "display_name": "Resource type",
                         "short_desc": "Resource type",
                         "desc": "Filter by resource type. Required when `resource_id` is set.",
                         "allowed_values": (<AllowedValueInfo>{
@@ -1617,7 +1617,7 @@ public class PineconeAdminManifest {
                         "preselected": True,
                     },
                     "resource_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Resource Type",
+                        "display_name": "Resource type",
                         "short_desc": "Resource type",
                         "desc": "The kind of resource scope a role binding applies to.\nPossible values: `organization`, `project`.",
                         "allowed_values": (<AllowedValueInfo>{

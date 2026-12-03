@@ -388,8 +388,8 @@
           "message": "Return entities that match the specified status. Use a comma-separated list to specify multiple status values."
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
-          "message": "Per Page"
+          "source": "Per page",
+          "message": "Per page"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.cGVyX3BhZ2U.short_desc": {
           "source": "How many records to return, up to 200",
@@ -424,8 +424,8 @@
           "message": "Return only the IDs specified. Use a comma-separated list to get multiple entities."
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.b3JkZXJfYnk.short_desc": {
           "source": "Order by a field and direction, ex: \"id[ASC]\"",
@@ -768,8 +768,8 @@
           "message": "Paddle ID of the customer entity to work with.: Unique Paddle ID for this customer entity, prefixed with `ctm_`."
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcl9jcmVkaXRfYmFsYW5jZXM.option.Y3VycmVuY3lfY29kZQ.display_name": {
-          "source": "Currency Code",
-          "message": "Currency Code"
+          "source": "Currency code",
+          "message": "Currency code"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcl9jcmVkaXRfYmFsYW5jZXM.option.Y3VycmVuY3lfY29kZQ.short_desc": {
           "source": "Return only balances in these currencies",
@@ -816,8 +816,8 @@
           "message": "Include related entities in the response. Use a comma-separated list to specify multiple entities."
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
-          "message": "Per Page"
+          "source": "Per page",
+          "message": "Per page"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.cGVyX3BhZ2U.short_desc": {
           "source": "How many records to return, up to 200",
@@ -884,8 +884,8 @@
           "message": "standard"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.b3JkZXJfYnk.short_desc": {
           "source": "Order by a field and direction, ex: \"id[ASC]\"",
@@ -1380,8 +1380,8 @@
           "message": "Include related entities in the response."
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
-          "message": "Per Page"
+          "source": "Per page",
+          "message": "Per page"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.cGVyX3BhZ2U.short_desc": {
           "source": "How many records to return, up to 200",
@@ -1436,8 +1436,8 @@
           "message": "standard"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.b3JkZXJfYnk.short_desc": {
           "source": "Order by a field and direction, ex: \"id[ASC]\"",
@@ -3612,8 +3612,8 @@
           "message": "Return entities related to the specified price. Use a comma-separated list to specify multiple price IDs."
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
-          "message": "Per Page"
+          "source": "Per page",
+          "message": "Per page"
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.cGVyX3BhZ2U.short_desc": {
           "source": "How many records to return, up to 200",
@@ -3704,8 +3704,8 @@
           "message": "Return entities related to the specified address. Use a comma-separated list to specify multiple address IDs."
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.b3JkZXJfYnk.short_desc": {
           "source": "Order by a field and direction, ex: \"id[ASC]\"",
@@ -3860,8 +3860,8 @@
           "message": "Include related entities in the response. Use a comma-separated list to specify multiple entities."
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
-          "message": "Per Page"
+          "source": "Per page",
+          "message": "Per page"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.cGVyX3BhZ2U.short_desc": {
           "source": "How many transactions to return, up to 30",
@@ -3940,8 +3940,8 @@
           "message": "manual"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.b3JkZXJfYnk.short_desc": {
           "source": "Order by a field and direction, ex: \"id[ASC]\"",
@@ -5324,8 +5324,8 @@
           "message": "Return entities that match the specified status. Use a comma-separated list to specify multiple status values."
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
-          "message": "Per Page"
+          "source": "Per page",
+          "message": "Per page"
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.cGVyX3BhZ2U.short_desc": {
           "source": "How many records to return, up to 200",
@@ -5348,8 +5348,8 @@
           "message": "The pagination cursor: return the records that come after this Paddle ID.\n\nTake it from the `after` query argument of the `meta.pagination.next` URL in the previous response. Paddle always returns that URL, even on the last page, so page on `meta.pagination.has_more` rather than on its presence."
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.b3JkZXJfYnk.short_desc": {
           "source": "Order by a field and direction, ex: \"id[ASC]\"",

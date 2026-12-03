@@ -224,6 +224,9 @@ public class SendCloudDataProviderTest inherits QUnit::Test {
     #! Instantiate exported DataType classes and assert Fields are populated.
     #! Do NOT call getRecordType() on collection providers — gated by has_record.
     testDataTypeInstantiation() {
+        assertEq("Order number",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("SendCloud", "list-parcels")
+                .options{"order_number"}.display_name);
         checkJson();
 
         # Core request/response types that must exist for the data provider to function.

@@ -279,7 +279,7 @@ public class OpenSearchVectorIndexCreateRequestDataType inherits DataProvider::H
             },
             "method_name": {
                 "type": StringOrNothingType,
-                "display_name": "Method Name",
+                "display_name": "Method name",
                 "short_desc": "ANN method",
                 "desc": "Optional approximate nearest-neighbor method name, such as `hnsw`, `ivf`, or `flat`",
                 "example_value": "hnsw",

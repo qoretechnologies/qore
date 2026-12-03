@@ -143,7 +143,7 @@ public class OpenAiThreadCreateResponseDataType inherits HashDataType {
                 "example_value": "thread_ngyqsA9VoQGkhY9aD61b4AuX",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "The type of object",
                 "desc": "The type of object",
                 "type": AbstractDataProviderTypeMap."string",

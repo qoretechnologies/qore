@@ -400,7 +400,7 @@
           "message": "Der Name des Kunden"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWN1c3RvbWVy.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Vorname"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWN1c3RvbWVy.option.Zmlyc3ROYW1l.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Der Vorname des Kundenansprechpartners"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWN1c3RvbWVy.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nachname"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWN1c3RvbWVy.option.bGFzdE5hbWU.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Die Website-URL des Kunden"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWN1c3RvbWVy.option.aW50ZXJuYWxOb3Rlcw.display_name": {
-          "source": "Internal Notes",
+          "source": "Internal notes",
           "message": "Interne Notizen"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWN1c3RvbWVy.option.aW50ZXJuYWxOb3Rlcw.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Die Beschreibung des Produkts oder der Dienstleistung"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLXByb2R1Y3Q.option.dW5pdFByaWNl.display_name": {
-          "source": "Unit Price",
+          "source": "Unit price",
           "message": "Einzelpreis"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLXByb2R1Y3Q.option.dW5pdFByaWNl.short_desc": {
@@ -948,7 +948,7 @@
           "message": "Der Kunde, für den die Rechnung erstellt werden soll"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWludm9pY2U.option.aW52b2ljZURhdGU.display_name": {
-          "source": "Invoice Date",
+          "source": "Invoice date",
           "message": "Rechnungsdatum"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWludm9pY2U.option.aW52b2ljZURhdGU.short_desc": {
@@ -960,7 +960,7 @@
           "message": "Das Rechnungsdatum (Format JJJJ-MM-TT)"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWludm9pY2U.option.ZHVlRGF0ZQ.display_name": {
-          "source": "Due Date",
+          "source": "Due date",
           "message": "Fälligkeitsdatum"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWludm9pY2U.option.ZHVlRGF0ZQ.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Der neue Name des Kunden"
         },
         "app.V2F2ZQ.action.dXBkYXRlLWN1c3RvbWVy.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Vorname"
         },
         "app.V2F2ZQ.action.dXBkYXRlLWN1c3RvbWVy.option.Zmlyc3ROYW1l.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Der neue Vorname des Kundenansprechpartners"
         },
         "app.V2F2ZQ.action.dXBkYXRlLWN1c3RvbWVy.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nachname"
         },
         "app.V2F2ZQ.action.dXBkYXRlLWN1c3RvbWVy.option.bGFzdE5hbWU.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "Die neue Website-URL des Kunden"
         },
         "app.V2F2ZQ.action.dXBkYXRlLWN1c3RvbWVy.option.aW50ZXJuYWxOb3Rlcw.display_name": {
-          "source": "Internal Notes",
+          "source": "Internal notes",
           "message": "Interne Notizen"
         },
         "app.V2F2ZQ.action.dXBkYXRlLWN1c3RvbWVy.option.aW50ZXJuYWxOb3Rlcw.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Die neue Beschreibung des Produkts"
         },
         "app.V2F2ZQ.action.dXBkYXRlLXByb2R1Y3Q.option.dW5pdFByaWNl.display_name": {
-          "source": "Unit Price",
+          "source": "Unit price",
           "message": "Einzelpreis"
         },
         "app.V2F2ZQ.action.dXBkYXRlLXByb2R1Y3Q.option.dW5pdFByaWNl.short_desc": {

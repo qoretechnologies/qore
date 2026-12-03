@@ -400,7 +400,7 @@
           "message": "Název zákazníka"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWN1c3RvbWVy.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWN1c3RvbWVy.option.Zmlyc3ROYW1l.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Křestní jméno kontaktní osoby zákazníka"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWN1c3RvbWVy.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Příjmení"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWN1c3RvbWVy.option.bGFzdE5hbWU.short_desc": {
@@ -460,7 +460,7 @@
           "message": "URL webových stránek zákazníka"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWN1c3RvbWVy.option.aW50ZXJuYWxOb3Rlcw.display_name": {
-          "source": "Internal Notes",
+          "source": "Internal notes",
           "message": "Interní poznámky"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWN1c3RvbWVy.option.aW50ZXJuYWxOb3Rlcw.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Popis produktu nebo služby"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLXByb2R1Y3Q.option.dW5pdFByaWNl.display_name": {
-          "source": "Unit Price",
+          "source": "Unit price",
           "message": "Jednotková cena"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLXByb2R1Y3Q.option.dW5pdFByaWNl.short_desc": {
@@ -948,7 +948,7 @@
           "message": "Zákazník, pro kterého se má faktura vytvořit"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWludm9pY2U.option.aW52b2ljZURhdGU.display_name": {
-          "source": "Invoice Date",
+          "source": "Invoice date",
           "message": "Datum faktury"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWludm9pY2U.option.aW52b2ljZURhdGU.short_desc": {
@@ -960,7 +960,7 @@
           "message": "Datum vystavení faktury (formát RRRR-MM-DD)"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWludm9pY2U.option.ZHVlRGF0ZQ.display_name": {
-          "source": "Due Date",
+          "source": "Due date",
           "message": "Datum splnění"
         },
         "app.V2F2ZQ.action.Y3JlYXRlLWludm9pY2U.option.ZHVlRGF0ZQ.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Nový název zákazníka"
         },
         "app.V2F2ZQ.action.dXBkYXRlLWN1c3RvbWVy.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.V2F2ZQ.action.dXBkYXRlLWN1c3RvbWVy.option.Zmlyc3ROYW1l.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Nové křestní jméno kontaktní osoby zákazníka"
         },
         "app.V2F2ZQ.action.dXBkYXRlLWN1c3RvbWVy.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Příjmení"
         },
         "app.V2F2ZQ.action.dXBkYXRlLWN1c3RvbWVy.option.bGFzdE5hbWU.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "Nová URL adresa webu zákazníka"
         },
         "app.V2F2ZQ.action.dXBkYXRlLWN1c3RvbWVy.option.aW50ZXJuYWxOb3Rlcw.display_name": {
-          "source": "Internal Notes",
+          "source": "Internal notes",
           "message": "Interní poznámky"
         },
         "app.V2F2ZQ.action.dXBkYXRlLWN1c3RvbWVy.option.aW50ZXJuYWxOb3Rlcw.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Nový popis produktu"
         },
         "app.V2F2ZQ.action.dXBkYXRlLXByb2R1Y3Q.option.dW5pdFByaWNl.display_name": {
-          "source": "Unit Price",
+          "source": "Unit price",
           "message": "Jednotková cena"
         },
         "app.V2F2ZQ.action.dXBkYXRlLXByb2R1Y3Q.option.dW5pdFByaWNl.short_desc": {

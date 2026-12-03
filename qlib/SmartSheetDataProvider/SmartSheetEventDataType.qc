@@ -57,7 +57,7 @@ public class SmartSheetEventDataType inherits HashDataType {
             },
             "eventTimestamp": {
                 "type": StringType,
-                "display_name": "Event Timestamp",
+                "display_name": "Event timestamp",
                 "short_desc": "When the event occurred",
                 "desc": "ISO 8601 timestamp of when the event occurred",
             },
@@ -69,7 +69,7 @@ public class SmartSheetEventDataType inherits HashDataType {
             },
             "requestUserId": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Request User ID",
+                "display_name": "Request user ID",
                 "short_desc": "ID of the user who made the request",
                 "desc": "The ID of the user who made the API request that triggered the event "
                     "(may differ from `userId` for delegated actions)",

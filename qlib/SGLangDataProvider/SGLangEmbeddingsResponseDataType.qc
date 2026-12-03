@@ -30,7 +30,7 @@ public class SGLangEmbeddingsResponseDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Always `list`.",
                 "type": AbstractDataProviderTypeMap."*string",
             },

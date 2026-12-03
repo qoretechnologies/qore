@@ -1128,7 +1128,7 @@
           "message": "削除するユーザーの一意の識別子"
         },
         "app.U21hcnRzaGVldA.action.ZGVsZXRlLXVzZXI.option.dHJhbnNmZXJUbw.display_name": {
-          "source": "Transfer To",
+          "source": "Transfer to",
           "message": "移譲先"
         },
         "app.U21hcnRzaGVldA.action.ZGVsZXRlLXVzZXI.option.dHJhbnNmZXJUbw.short_desc": {

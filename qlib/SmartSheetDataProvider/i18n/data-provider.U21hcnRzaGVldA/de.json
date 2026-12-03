@@ -1128,7 +1128,7 @@
           "message": "Die eindeutige Kennung des zu löschenden Benutzers"
         },
         "app.U21hcnRzaGVldA.action.ZGVsZXRlLXVzZXI.option.dHJhbnNmZXJUbw.display_name": {
-          "source": "Transfer To",
+          "source": "Transfer to",
           "message": "Übertragen an"
         },
         "app.U21hcnRzaGVldA.action.ZGVsZXRlLXVzZXI.option.dHJhbnNmZXJUbw.short_desc": {

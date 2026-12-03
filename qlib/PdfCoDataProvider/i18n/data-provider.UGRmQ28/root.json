@@ -484,8 +484,8 @@
           "message": "The filename"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
-          "message": "Output Format"
+          "source": "Output format",
+          "message": "Output format"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
           "source": "Output format for conversion",
@@ -740,8 +740,8 @@
           "message": "Advanced line grouping"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.b3V0cHV0RGF0YUZvcm1hdA.display_name": {
-          "source": "Output Data Format",
-          "message": "Output Data Format"
+          "source": "Output data format",
+          "message": "Output data format"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.b3V0cHV0RGF0YUZvcm1hdA.short_desc": {
           "source": "Set to base64 to receive base64-encoded output content",
@@ -952,8 +952,8 @@
           "message": "The filename"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
-          "message": "Output Format"
+          "source": "Output format",
+          "message": "Output format"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
           "source": "Image output format",
@@ -1244,8 +1244,8 @@
           "message": "The filename"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.c291cmNlX3R5cGU.display_name": {
-          "source": "Source Type",
-          "message": "Source Type"
+          "source": "Source type",
+          "message": "Source type"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.c291cmNlX3R5cGU.short_desc": {
           "source": "Source type for conversion",
@@ -1572,8 +1572,8 @@
           "message": "Set to `True` to force rendering with an older Chromium version to work around version-specific issues"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.b3V0cHV0RGF0YUZvcm1hdA.display_name": {
-          "source": "Output Data Format",
-          "message": "Output Data Format"
+          "source": "Output data format",
+          "message": "Output data format"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.b3V0cHV0RGF0YUZvcm1hdA.short_desc": {
           "source": "Set to base64 to receive base64-encoded output content",
@@ -2900,8 +2900,8 @@
           "message": "Output link expiration time in minutes (default: `60`)"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.b3V0cHV0RGF0YUZvcm1hdA.display_name": {
-          "source": "Output Data Format",
-          "message": "Output Data Format"
+          "source": "Output data format",
+          "message": "Output data format"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.b3V0cHV0RGF0YUZvcm1hdA.short_desc": {
           "source": "Set to base64 to receive base64-encoded output content",
@@ -3896,8 +3896,8 @@
           "message": "Font size in points (default: `12`)"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dGV4dA.display_name": {
-          "source": "Default Value",
-          "message": "Default Value"
+          "source": "Default value",
+          "message": "Default value"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dGV4dA.short_desc": {
           "source": "Default text value",
@@ -4384,8 +4384,8 @@
           "message": "Form field name/value pairs to fill in the PDF form"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmllbGRz.field.ZmllbGROYW1l.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmllbGRz.field.ZmllbGROYW1l.short_desc": {
           "source": "The form field name or ID",
@@ -4912,8 +4912,8 @@
           "message": "The filename"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.c2VhcmNoU3RyaW5n.display_name": {
-          "source": "Search String",
-          "message": "Search String"
+          "source": "Search string",
+          "message": "Search string"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.c2VhcmNoU3RyaW5n.short_desc": {
           "source": "The text string to search for in the PDF",
@@ -5896,8 +5896,8 @@
           "message": "The filename"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.c2VhcmNoU3RyaW5n.display_name": {
-          "source": "Search String",
-          "message": "Search String"
+          "source": "Search string",
+          "message": "Search string"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.c2VhcmNoU3RyaW5n.short_desc": {
           "source": "The text string to search for",
@@ -6484,8 +6484,8 @@
           "message": "Document parser template ID to use"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.b3V0cHV0Rm9ybWF0.display_name": {
-          "source": "Output Format",
-          "message": "Output Format"
+          "source": "Output format",
+          "message": "Output format"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.b3V0cHV0Rm9ybWF0.short_desc": {
           "source": "Output format for results",

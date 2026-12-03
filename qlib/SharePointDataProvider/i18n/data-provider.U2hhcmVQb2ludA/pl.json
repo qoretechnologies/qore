@@ -520,7 +520,7 @@
           "message": "Maksymalna liczba elementów zwracanych na stronę (domyślnie `200`, maks. `1000`)"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.b3JkZXJieQ.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Biblioteka dokumentów, do której ma nastąpić odwołanie. Użyj akcji `list-drives`, aby wyświetlić listę bibliotek w witrynie"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZmlsZW5hbWU.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "Nazwa pliku"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZmlsZW5hbWU.short_desc": {
@@ -1400,7 +1400,7 @@
           "message": "Hasło do linku do udostępniania (opcjonalne)"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZXhwaXJhdGlvbkRhdGVUaW1l.display_name": {
-          "source": "Expiration Date",
+          "source": "Expiration date",
           "message": "Data wygaśnięcia"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZXhwaXJhdGlvbkRhdGVUaW1l.short_desc": {
@@ -1732,7 +1732,7 @@
           "message": "Wyrażenie OData `$filter` dotyczące kolumn elementu, na przykład `fields/Title eq 'Widget'`. Nazwy kolumn są poprzedzone prefiksem `fields/`"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWxpc3QtaXRlbXM.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWxpc3QtaXRlbXM.option.b3JkZXJieQ.short_desc": {

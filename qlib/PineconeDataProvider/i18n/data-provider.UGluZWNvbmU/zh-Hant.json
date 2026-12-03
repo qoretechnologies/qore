@@ -919,7 +919,7 @@
           "message": "Azure `eastus2`，位於維吉尼亞州。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bW9kZWw.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "嵌入模型"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bW9kZWw.short_desc": {
@@ -1519,7 +1519,7 @@
           "message": "列出專案中所有索引的全部備份。  若只需單一索引的備份，請使用 **列出索引備份**。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "每頁筆數"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.bGltaXQ.short_desc": {
@@ -1567,7 +1567,7 @@
           "message": "套用的索引，以名稱指定。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項目"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -1579,7 +1579,7 @@
           "message": "同時列出曾使用此名稱的所有索引（含已刪除者）的備份。  若不指定，沒有使用中索引的名稱會回應 404。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "每頁筆數"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.bGltaXQ.short_desc": {
@@ -1939,7 +1939,7 @@
           "message": "套用的索引，以名稱指定。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "每頁筆數"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.bGltaXQ.short_desc": {
@@ -2259,7 +2259,7 @@
           "message": "備份排程的 ID，由所屬索引的 **列出備份排程** 傳回。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "每頁筆數"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.bGltaXQ.short_desc": {
@@ -2295,7 +2295,7 @@
           "message": "列出專案中的還原作業及各自的進度。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "每頁筆數"
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.bGltaXQ.short_desc": {
@@ -3063,7 +3063,7 @@
           "message": "用來選擇適用哪些記錄的中繼資料篩選條件，以 Pinecone 自有的篩選語言撰寫——即欄位名稱對應條件的雜湊：\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\n運算子包括 `$eq`、`$ne`、`$gt`、`$gte`、`$lt`、`$lte`、`$in`、`$nin`、`$exists` 以及 `$and` / `$or`。  請參閱 [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)。"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "每頁筆數"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.bGltaXQ.short_desc": {
@@ -3135,7 +3135,7 @@
           "message": "要比對的 ID 前綴。只會傳回 ID 以此值開頭的記錄。"
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "每頁筆數"
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.bGltaXQ.short_desc": {
@@ -3195,7 +3195,7 @@
           "message": "要列出的命名空間前綴。作為篩選條件使用，只傳回以此前綴開頭的命名空間。\n\n必須為 ASCII 且不得包含 NUL 字元，與其所篩選的命名空間名稱相同。空的前綴會比對所有命名空間。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "每頁筆數"
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.bGltaXQ.short_desc": {
@@ -4015,7 +4015,7 @@
           "message": "要傳回哪些文件欄位。  留空會傳回所有欄位，`[\"*\"]` 亦同。"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "每頁筆數"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.bGltaXQ.short_desc": {
@@ -4267,7 +4267,7 @@
           "message": "用來篩選文件 ID 的前綴。只會傳回 ID 以此前綴開頭的文件。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "每頁筆數"
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.bGltaXQ.short_desc": {
@@ -4315,7 +4315,7 @@
           "message": "此要求讀取或寫入其資料的索引。\n\nPinecone 以 **各索引專屬的主機** 提供其資料，而該主機只有控制平面知道，因此此值不會隨要求送出：它決定要求的送往位置。  主機每個索引只查詢一次，之後重複使用。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "每頁筆數"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.bGltaXQ.short_desc": {
@@ -4607,7 +4607,7 @@
           "message": "要重新排序的文件，每份為至少包含 **排序欄位** 所指定欄位的雜湊。"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmFua19maWVsZHM.display_name": {
-          "source": "Rank Fields",
+          "source": "Rank fields",
           "message": "排序欄位"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmFua19maWVsZHM.short_desc": {
@@ -4631,7 +4631,7 @@
           "message": "要傳回多少份重新排序後的文件。  預設為全部。"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.display_name": {
-          "source": "Return Documents",
+          "source": "Return documents",
           "message": "傳回文件"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.short_desc": {
@@ -4667,7 +4667,7 @@
           "message": "列出 Pinecone 託管的模型，以及各模型支援的向量類型、維度與參數。\n\n這也是嵌入、重新排序與整合式嵌入索引等動作中模型下拉選單的來源，因此提供的選項為 Pinecone 目前實際提供者，而非本模組撰寫時固定的清單。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dHlwZQ.display_name": {
-          "source": "Model Type",
+          "source": "Model type",
           "message": "模型類型"
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dHlwZQ.short_desc": {

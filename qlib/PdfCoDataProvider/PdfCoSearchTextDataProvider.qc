@@ -46,7 +46,7 @@ public class PdfCoSearchTextRequestDataType inherits HashDataType {
             },
             "searchString": {
                 "type": StringType,
-                "display_name": "Search String",
+                "display_name": "Search string",
                 "short_desc": "The text string to search for in the PDF",
                 "desc": "The text string to search for in the PDF",
                 "required": True,

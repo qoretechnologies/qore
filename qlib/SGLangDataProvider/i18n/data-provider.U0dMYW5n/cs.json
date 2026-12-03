@@ -376,7 +376,7 @@
           "message": "Textový obsah zprávy. Může být `NOTHING` u zpráv asistenta, které obsahují pouze `tool_calls`."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.bmFtZQ.display_name": {
-          "source": "Author Name",
+          "source": "Author name",
           "message": "Jméno autora"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.bmFtZQ.short_desc": {
@@ -464,7 +464,7 @@
           "message": "Jedinečný identifikátor tohoto volání nástroje. Stejné `id` musí být vráceno v odpovídajícím zprávě role `tool` obsahující výsledek nástroje."
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.dHlwZQ.display_name": {
-          "source": "Tool Type",
+          "source": "Tool type",
           "message": "Typ nástroje"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.dHlwZQ.short_desc": {
@@ -500,7 +500,7 @@
           "message": "Řídí náhodnost výstupu. Rozsah `0.0` až `2.0`.\n\n- `0.0` — deterministický (greedy dekódování)\n- `0.7` — vyvážená kreativita (typická výchozí hodnota pro chat)\n- `1.5`+ — vysoce variabilní / kreativní\n\nNa většině nasazení SGLang je výchozí hodnota `1.0`."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
+          "source": "Max tokens",
           "message": "Max Tokens"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.short_desc": {
@@ -620,7 +620,7 @@
           "message": "Povinné – musí zavolat nástroj"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Formát odpovědi"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -692,7 +692,7 @@
           "message": "Název modelu embeddingu, který se má použít. Volitelné; ve výchozím nastavení se použije model nakonfigurovaný v připojení SGLang prostřednictvím `getModel()`.\n\n**Poznámka**: SGLang obsluhuje přesně jeden model na server, takže přepsání `model` dává smysl pouze při směrování na bránu s více modely."
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.display_name": {
-          "source": "Encoding Format",
+          "source": "Encoding format",
           "message": "Formát kódování"
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.short_desc": {

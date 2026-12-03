@@ -248,7 +248,7 @@ public class ShippoCreateOrderRequestDataType inherits HashDataType {
             },
             "weight_unit": {
                 "type": SoftStringType,
-                "display_name": "Weight Unit",
+                "display_name": "Weight unit",
                 "short_desc": "Weight unit",
                 "desc": "The unit of measurement for weight (g, oz, lb, kg)",
                 "required": True,

@@ -439,7 +439,7 @@ public class PineconeManifest {
 
         #! How many results a listing returns per page
         const LimitOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Page Size",
+            "display_name": "Page size",
             "short_desc": "How many results to return per page",
         };
 
@@ -871,7 +871,7 @@ public class PineconeManifest {
                         "lift": True,
                         "fields": {
                             "model": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Embedding Model",
+                                "display_name": "Embedding model",
                                 "short_desc": "The hosted model that embeds your text",
                                 "desc": "The hosted embedding model that turns your text into vectors.  "
                                     "The model fixes the vector dimension and the metric unless you "
@@ -999,7 +999,7 @@ public class PineconeManifest {
                 "fields": VersionHeaderFields + PagingFields + {
                     "index_name": IndexNameOverlay,
                     "include_deleted": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Deleted",
+                        "display_name": "Include deleted",
                         "short_desc": "Also list backups of deleted indexes with this name",
                         "desc": "Also list backups from every index that has ever used this name, "
                             "including deleted ones.  Without it, a name with no active index answers "
@@ -2329,7 +2329,7 @@ public class PineconeManifest {
                         "preselected": True,
                     },
                     "rank_fields": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Rank Fields",
+                        "display_name": "Rank fields",
                         "short_desc": "Which document field the model reads",
                         "desc": "Which document field the model reads.  Most models take exactly one.",
                         "preselected": True,
@@ -2343,7 +2343,7 @@ public class PineconeManifest {
                         "preselected": True,
                     },
                     "return_documents": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Return Documents",
+                        "display_name": "Return documents",
                         "short_desc": "Return each document, not just its index and score",
                     },
                     "parameters": <RestSchemaFieldOverlayInfo>{
@@ -2367,7 +2367,7 @@ public class PineconeManifest {
                 "groups": (GroupInference,),
                 "fields": VersionHeaderFields + {
                     "type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Model Type",
+                        "display_name": "Model type",
                         "short_desc": "List only embedding or only reranking models",
                         # the description is given explicitly because the parameter's own description and
                         # its schema's say the same thing in different words, and joining them produces

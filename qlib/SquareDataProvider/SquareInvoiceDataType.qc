@@ -70,7 +70,7 @@ public class SquareInvoiceDataType inherits HashDataType {
             },
             "invoice_number": {
                 "type": StringOrNothingType,
-                "display_name": "Invoice Number",
+                "display_name": "Invoice number",
                 "short_desc": "The invoice number",
                 "desc": "A user-defined invoice number",
                 "example_value": "INV-001",
@@ -97,7 +97,7 @@ public class SquareInvoiceDataType inherits HashDataType {
             },
             "delivery_method": {
                 "type": StringOrNothingType,
-                "display_name": "Delivery Method",
+                "display_name": "Delivery method",
                 "short_desc": "How the invoice is delivered",
                 "desc": "The delivery method for the invoice (EMAIL, SHARE_MANUALLY, SMS)",
             },
@@ -109,13 +109,13 @@ public class SquareInvoiceDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the invoice was created",
                 "desc": "The timestamp when the invoice was created (RFC 3339 format)",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the invoice was last updated",
                 "desc": "The timestamp when the invoice was last updated (RFC 3339 format)",
             },

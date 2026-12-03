@@ -217,6 +217,8 @@ public class SegmentDataProviderTest inherits QUnit::Test {
     }
 
     dataTypeTests() {
+        assertEq("Updated at",
+            (new SegmentTrackingPlanDataType()).getFields(){"updatedAt"}.getDisplayName());
         # Test source data type
         SegmentSourceDataType sourceType();
         hash<string, AbstractDataField> fields = sourceType.getFields();

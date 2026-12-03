@@ -63,13 +63,13 @@ public class UnleashedSalesOrderDataType inherits HashDataType {
             },
             "CompletedDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Completed Date",
+                "display_name": "Completed date",
                 "short_desc": "Completion date",
                 "desc": "The date the order was completed",
             },
             "RequiredDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Required Date",
+                "display_name": "Required date",
                 "short_desc": "Required delivery date",
                 "desc": "The required delivery date",
             },
@@ -147,13 +147,13 @@ public class UnleashedSalesOrderDataType inherits HashDataType {
             },
             "DeliveryName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Name",
+                "display_name": "Delivery name",
                 "short_desc": "Delivery contact name",
                 "desc": "The name for delivery",
             },
             "DeliveryStreetAddress": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Street Address",
+                "display_name": "Delivery street address",
                 "short_desc": "Delivery street address",
                 "desc": "The street address for delivery",
             },
@@ -171,7 +171,7 @@ public class UnleashedSalesOrderDataType inherits HashDataType {
             },
             "DeliveryRegion": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Region",
+                "display_name": "Delivery region",
                 "short_desc": "Delivery region/state",
                 "desc": "The region/state for delivery",
             },
@@ -232,7 +232,7 @@ public class UnleashedSalesOrderLineDataType inherits HashDataType {
             },
             "LineNumber": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Line Number",
+                "display_name": "Line number",
                 "short_desc": "Line number",
                 "desc": "The line number within the order",
             },
@@ -244,7 +244,7 @@ public class UnleashedSalesOrderLineDataType inherits HashDataType {
             },
             "OrderQuantity": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Order Quantity",
+                "display_name": "Order quantity",
                 "short_desc": "Quantity ordered",
                 "desc": "The quantity ordered",
             },
@@ -268,7 +268,7 @@ public class UnleashedSalesOrderLineDataType inherits HashDataType {
             },
             "LineTotal": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Line Total",
+                "display_name": "Line total",
                 "short_desc": "Total for line",
                 "desc": "The total amount for this line before tax",
             },

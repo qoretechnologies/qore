@@ -164,7 +164,7 @@ public class OpenAiImageCreateRequestType inherits HashDataType {
                 ),
             },
             "n": {
-                "display_name": "Number of Images",
+                "display_name": "Number of images",
                 "short_desc": "The number of images to generate between 1 and 10",
                 "desc": "The number of images to generate. For `dall-e-3`, only `n = 1` is supported",
                 "type": AbstractDataProviderTypeMap."int",
@@ -178,7 +178,7 @@ public class OpenAiImageCreateRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "output_format": {
-                "display_name": "Output Format",
+                "display_name": "Output format",
                 "short_desc": "The output format for the generated image(s)",
                 "desc": "The output format for the generated image(s). This parameter is only supported for "
                     "`gpt-image-1` and defaults to `png`",

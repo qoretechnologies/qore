@@ -830,6 +830,8 @@ public class StripeDataProviderTest inherits QUnit::Test {
 
 
     registeredActionTest() {
+        assertEq("REST client",
+            StripeDataProvider::StripeDataProvider::ConstructorOptions{"restclient"}.display_name);
         # actionPresentationTest() walks the action set, which is only the schema-derived actions; the
         # event actions are registered separately, so the catalogue is what has to be audited to cover
         # every action this application publishes

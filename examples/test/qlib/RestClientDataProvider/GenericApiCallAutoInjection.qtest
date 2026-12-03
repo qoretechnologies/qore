@@ -979,6 +979,8 @@ public class GenericApiCallAutoInjectionTest inherits QUnit::Test {
     }
 
     testActionOutputTypeMatchesProvider() {
+        assertEq("Response body",
+            GenericApiCallResponseDataType.getFields(){"body"}.getDisplayName());
         # the action's output_type must describe the same shape the provider actually returns
         # (otherwise UI type introspection lies about response fields)
         AbstractDataProvider call_child = getCallChild();

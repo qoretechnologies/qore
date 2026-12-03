@@ -563,6 +563,9 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
 
     #! A schedule offered by a workflow action is one of the API's own, so choosing it sends the request
     private platformScheduleTest() {
+        assertEq("Start date",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("UnstructuredIo", "job-finished")
+                .options{"start_date"}.display_name);
         hash<string, hash<auto>> requests = {
             "create-workflow": {"name": "wf", "workflow_type": "basic"},
             "update-workflow": {"workflow_id": "00000000-0000-4000-8000-000000000001"},

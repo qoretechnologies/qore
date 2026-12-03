@@ -484,7 +484,7 @@
           "message": "El nombre del archivo"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "Formato de salida"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -740,7 +740,7 @@
           "message": "Agrupación de líneas avanzada"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.b3V0cHV0RGF0YUZvcm1hdA.display_name": {
-          "source": "Output Data Format",
+          "source": "Output data format",
           "message": "Formato de datos de salida"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.b3V0cHV0RGF0YUZvcm1hdA.short_desc": {
@@ -952,7 +952,7 @@
           "message": "El nombre del archivo"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "Formato de salida"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -1244,7 +1244,7 @@
           "message": "El nombre del archivo"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.c291cmNlX3R5cGU.display_name": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "Tipo de origen"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.c291cmNlX3R5cGU.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "Establézcalo en `True` para forzar la representación con una versión anterior de Chromium a fin de solucionar problemas específicos de la versión"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.b3V0cHV0RGF0YUZvcm1hdA.display_name": {
-          "source": "Output Data Format",
+          "source": "Output data format",
           "message": "Formato de datos de salida"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.b3V0cHV0RGF0YUZvcm1hdA.short_desc": {
@@ -2900,7 +2900,7 @@
           "message": "Tiempo de expiración del enlace de salida en minutos (predeterminado: `60`)"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.b3V0cHV0RGF0YUZvcm1hdA.display_name": {
-          "source": "Output Data Format",
+          "source": "Output data format",
           "message": "Formato de datos de salida"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.b3V0cHV0RGF0YUZvcm1hdA.short_desc": {
@@ -3896,7 +3896,7 @@
           "message": "Tamaño de fuente en puntos (predeterminado: `12`)"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dGV4dA.display_name": {
-          "source": "Default Value",
+          "source": "Default value",
           "message": "Valor predeterminado"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dGV4dA.short_desc": {
@@ -4384,7 +4384,7 @@
           "message": "Pares de nombre/valor de campo de formulario a rellenar en el formulario PDF"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmllbGRz.field.ZmllbGROYW1l.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "Nombre del campo"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmllbGRz.field.ZmllbGROYW1l.short_desc": {
@@ -4912,7 +4912,7 @@
           "message": "El nombre del archivo"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.c2VhcmNoU3RyaW5n.display_name": {
-          "source": "Search String",
+          "source": "Search string",
           "message": "Cadena de búsqueda"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.c2VhcmNoU3RyaW5n.short_desc": {
@@ -5896,7 +5896,7 @@
           "message": "El nombre del archivo"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.c2VhcmNoU3RyaW5n.display_name": {
-          "source": "Search String",
+          "source": "Search string",
           "message": "Cadena de búsqueda"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.c2VhcmNoU3RyaW5n.short_desc": {
@@ -6484,7 +6484,7 @@
           "message": "ID de plantilla del analizador de documentos que se va a utilizar"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.b3V0cHV0Rm9ybWF0.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "Formato de salida"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.b3V0cHV0Rm9ybWF0.short_desc": {

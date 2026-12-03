@@ -46,14 +46,14 @@ public class UnleashedCreditNotesDataProvider inherits UnleashedDataProviderBase
         #! Search options for credit notes
         const SearchOptions = {
             "creditNumber": <DataProviderOptionInfo>{
-                "display_name": "Credit Number",
+                "display_name": "Credit number",
                 "short_desc": "Filter by credit note number",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter by specific credit note number",
                 "preselected": True,
             },
             "creditStatus": <DataProviderOptionInfo>{
-                "display_name": "Credit Status",
+                "display_name": "Credit status",
                 "short_desc": "Filter by credit note status",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter by credit note status",

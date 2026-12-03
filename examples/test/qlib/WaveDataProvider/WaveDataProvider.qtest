@@ -508,6 +508,9 @@ public class WaveDataProviderTest inherits QUnit::Test {
 
     #! Action catalog tests - verify action registrations have proper options
     actionCatalogTests() {
+        assertEq("Due date",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Wave", "create-invoice")
+                .options{"dueDate"}.display_name);
         checkJson();
         # Verify Wave app is registered
         *hash<DataProviderAppInfo> app = DataProviderActionCatalog::getApp("Wave");

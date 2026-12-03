@@ -31,7 +31,7 @@ public class OneDriveWatchChangesDataProvider inherits OneDriveDataProviderBase,
         #! Watch constructor options
         const WatchConstructorOptions = ConstructorOptions + {
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "Polling interval in seconds",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Polling interval in seconds (minimum `" + MinPollInterval + "`, default `"

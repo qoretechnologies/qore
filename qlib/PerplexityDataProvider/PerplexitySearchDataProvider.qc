@@ -116,7 +116,7 @@ public class PerplexitySearchResultDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "last_updated": {
-                "display_name": "Last Updated",
+                "display_name": "Last updated",
                 "short_desc": "When the result was last updated",
                 "desc": "The date when the search result page was last updated",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -152,7 +152,7 @@ public class PerplexitySearchRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "max_tokens": {
-                "display_name": "Max Tokens",
+                "display_name": "Max tokens",
                 "short_desc": "Maximum tokens per search response",
                 "desc": "Maximum tokens per search response. Default: 10,000, maximum: 1,000,000",
                 "type": AbstractDataProviderTypeMap."*int",

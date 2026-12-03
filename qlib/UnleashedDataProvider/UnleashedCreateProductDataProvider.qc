@@ -118,14 +118,14 @@ public class UnleashedCreateProductRequestDataType inherits HashDataType {
         const Fields = {
             "ProductCode": {
                 "type": SoftStringType,
-                "display_name": "Product Code",
+                "display_name": "Product code",
                 "short_desc": "Unique product code",
                 "desc": "The unique product code (required, cannot be modified after creation)",
                 "required": True,
             },
             "ProductDescription": {
                 "type": SoftStringType,
-                "display_name": "Product Description",
+                "display_name": "Product description",
                 "short_desc": "Product description",
                 "desc": "The product description (required)",
                 "required": True,

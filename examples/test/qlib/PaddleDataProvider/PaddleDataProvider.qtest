@@ -630,6 +630,8 @@ public class PaddleDataProviderTest inherits QUnit::Test {
     }
 
     registrationTest() {
+        assertEq("REST client",
+            PaddleDataProvider::PaddleDataProvider::ConstructorOptions{"restclient"}.display_name);
         # a module that loads and registers its app is still invisible to the catalogue unless it can be
         # found BY NAME without being loaded first: "qctl update-index" resolves the factory and the
         # connection scheme through these two maps, and an app missing from them simply never appears in

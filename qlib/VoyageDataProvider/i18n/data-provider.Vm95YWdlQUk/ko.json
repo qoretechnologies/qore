@@ -412,7 +412,7 @@
           "message": "임베딩으로 변환할 텍스트 콘텐츠입니다. 단일 문자열이거나 배치 처리를 위한 문자열 목록일 수 있습니다.\n\n**예시**:\n- 단일 텍스트: `\"How do I reset my password?\"`\n- 배치: `[\"Product A description\", \"Product B description\", \"Product C description\"]`\n\n요청당 최대 **1,000**개 항목입니다. 총 토큰 제한은 모델에 따라 다릅니다."
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXRfdHlwZQ.display_name": {
-          "source": "Input Type",
+          "source": "Input type",
           "message": "입력 유형"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXRfdHlwZQ.short_desc": {
@@ -504,7 +504,7 @@
           "message": "부호 없는 이진 - 최소 스토리지 (32배 감소)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.display_name": {
-          "source": "Encoding Format",
+          "source": "Encoding format",
           "message": "인코딩 형식"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.short_desc": {

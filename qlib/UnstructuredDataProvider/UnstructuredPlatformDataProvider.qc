@@ -180,7 +180,7 @@ public class UnstructuredConnectorFieldDataType inherits HashDataType {
     private {
         const Fields = {
             "name": {
-                "display_name": "Field Name",
+                "display_name": "Field name",
                 "short_desc": "The configuration key",
                 "desc": "The key to use in the connector's `config` hash.",
                 "type": AbstractDataProviderTypeMap."string",

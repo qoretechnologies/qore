@@ -258,7 +258,7 @@ public class ShippoAlcoholDataType inherits HashDataType {
             },
             "recipient_type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Recipient Type",
+                "display_name": "Recipient type",
                 "short_desc": "Alcohol recipient type",
                 "desc": "License type of the recipient (mandatory for FedEx only)",
                 "allowed_values": (
@@ -428,7 +428,7 @@ public class ShippoShipmentExtraDataType inherits HashDataType {
             },
             "po_number": {
                 "type": new ShippoLabelReferenceFieldDataType(AutoHashOrNothingType),
-                "display_name": "PO Number",
+                "display_name": "PO number",
                 "short_desc": "Purchase order number",
                 "desc": "Purchase order number field on the label (FedEx and UPS only). Contains "
                     "`prefix`, `value`, and `ref_sort` keys",

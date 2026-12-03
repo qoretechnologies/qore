@@ -205,6 +205,8 @@ public class PerplexityDataProviderTest inherits QUnit::Test {
     }
 
     dataTypeTest() {
+        assertEq("Total tokens",
+            PerplexityUsageDataType.getFields(){"total_tokens"}.getDisplayName());
         checkModule();
         # Test chat completion request type
         PerplexityChatCompletionRequestType req_type();

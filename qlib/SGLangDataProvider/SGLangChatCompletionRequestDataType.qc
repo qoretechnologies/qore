@@ -37,7 +37,7 @@ public class SGLangChatToolCallDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "type": {
-                "display_name": "Tool Type",
+                "display_name": "Tool type",
                 "short_desc": "Type of tool invoked",
                 "desc": "Type of tool invoked.  Currently `function` is the only supported type for "
                     "OpenAI-compatible tool calling.",
@@ -95,7 +95,7 @@ public class SGLangChatMessageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "name": {
-                "display_name": "Author Name",
+                "display_name": "Author name",
                 "short_desc": "Optional name of the author",
                 "desc": "Optional name identifying the specific author of the message.  May be used "
                     "with `user` or `tool` roles to distinguish multiple participants.",
@@ -130,17 +130,17 @@ public class SGLangUsageDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "prompt_tokens": {
-                "display_name": "Prompt Tokens",
+                "display_name": "Prompt tokens",
                 "desc": "Number of tokens consumed by the prompt.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "completion_tokens": {
-                "display_name": "Completion Tokens",
+                "display_name": "Completion tokens",
                 "desc": "Number of tokens emitted in the completion.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "total_tokens": {
-                "display_name": "Total Tokens",
+                "display_name": "Total tokens",
                 "desc": "Total number of tokens processed (prompt + completion).",
                 "type": AbstractDataProviderTypeMap."*int",
             },
@@ -204,7 +204,7 @@ public class SGLangChatCompletionRequestDataType inherits HashDataType {
                 "example_value": 0.7,
             },
             "max_tokens": {
-                "display_name": "Max Tokens",
+                "display_name": "Max tokens",
                 "short_desc": "Maximum tokens to emit in the completion",
                 "desc": "Maximum number of tokens to generate in the completion.  The total token "
                     "count (prompt + completion) must fit within the model's context window; if it "
@@ -293,7 +293,7 @@ public class SGLangChatCompletionRequestDataType inherits HashDataType {
                 ),
             },
             "response_format": {
-                "display_name": "Response Format",
+                "display_name": "Response format",
                 "short_desc": "Force structured (e.g. JSON) output",
                 "desc": "Hash that forces a structured response shape.  The most common use is JSON "
                     "mode: `{type: \"json_object\"}`.\n\n"

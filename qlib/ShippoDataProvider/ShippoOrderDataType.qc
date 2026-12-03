@@ -154,7 +154,7 @@ public class ShippoOrderDataType inherits HashDataType {
             },
             "weight_unit": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Weight Unit",
+                "display_name": "Weight unit",
                 "short_desc": "Weight unit",
                 "desc": "The unit of measurement for weight",
             },
@@ -234,7 +234,7 @@ public class ShippoLineItemDataType inherits HashDataType {
             },
             "weight_unit": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Weight Unit",
+                "display_name": "Weight unit",
                 "short_desc": "Weight unit",
                 "desc": "The unit of measurement for weight",
             },

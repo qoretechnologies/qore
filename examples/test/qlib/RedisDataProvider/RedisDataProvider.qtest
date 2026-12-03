@@ -482,6 +482,8 @@ public class RedisDataProviderTest inherits QUnit::Test {
     }
 
     testActionDataDependentOptions() {
+        assertEq("New key",
+            (new RedisDataProvider::RedisKeyRequestDataType()).getFields(){"newkey"}.getDisplayName());
         list<string> expected_actions = (
             "set-string", "get-string", "set-hash", "get-hash",
             "push-list", "pop-list", "publish-message",

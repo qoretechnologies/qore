@@ -496,8 +496,8 @@
           "message": "If `true` (default `false`), returns detailed information about score computation as part of a hit"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZnJvbV9xdWVyeQ.display_name": {
-          "source": "From Query",
-          "message": "From Query"
+          "source": "From query",
+          "message": "From query"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZnJvbV9xdWVyeQ.short_desc": {
           "source": "Starting document offset",
@@ -640,8 +640,8 @@
           "message": "Period to retain the search context for scrolling.\n\nBy default, this value cannot exceed `1d` (24 hours). You can change this limit using the `search.max_keep_alive` cluster-level setting"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2VhcmNoX3R5cGU.display_name": {
-          "source": "Search Type",
-          "message": "Search Type"
+          "source": "Search type",
+          "message": "Search type"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2VhcmNoX3R5cGU.short_desc": {
           "source": "Search type",
@@ -664,8 +664,8 @@
           "message": "If `true`, returns sequence number and primary term of the last modification of each hit"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2l6ZV9xdWVyeQ.display_name": {
-          "source": "Size Query",
-          "message": "Size Query"
+          "source": "Size query",
+          "message": "Size query"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2l6ZV9xdWVyeQ.short_desc": {
           "source": "Number of hits",
@@ -688,8 +688,8 @@
           "message": "A comma-separated list of `<field>:<direction>` pairs"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.X3NvdXJjZV9xdWVyeQ.display_name": {
-          "source": "Source Query",
-          "message": "Source Query"
+          "source": "Source query",
+          "message": "Source query"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.X3NvdXJjZV9xdWVyeQ.short_desc": {
           "source": "Source fields to return",
@@ -1776,8 +1776,8 @@
           "message": "L-Infinity"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWV0aG9kX25hbWU.display_name": {
-          "source": "Method Name",
-          "message": "Method Name"
+          "source": "Method name",
+          "message": "Method name"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWV0aG9kX25hbWU.short_desc": {
           "source": "ANN method",
@@ -2064,8 +2064,8 @@
           "message": "Explicit version number for concurrency control. The specified version must match the current version of the document for the request to succeed"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.dmVyc2lvbl90eXBl.display_name": {
-          "source": "Version Type",
-          "message": "Version Type"
+          "source": "Version type",
+          "message": "Version type"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.dmVyc2lvbl90eXBl.short_desc": {
           "source": "Version type",
@@ -2376,8 +2376,8 @@
           "message": "The scroll ID from a previous scroll response. If provided, continues the scroll. If not provided, starts a new scroll."
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.c2l6ZQ.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.c2l6ZQ.short_desc": {
           "source": "Hits per scroll page",

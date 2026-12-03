@@ -67,6 +67,8 @@ public class SalesforceRestDataProviderTest inherits QUnit::Test {
     }
 
     testActionDataDependentOptions() {
+        assertEq("OAuth2 client ID",
+            SalesforceRestDataProvider::SalesforceRestDataProviderBase::ConstructorOptions{"oauth2_client_id"}.display_name);
         list<string> expected_actions = (
             "create", "find_single", "find", "update", "upsert", "delete",
         );

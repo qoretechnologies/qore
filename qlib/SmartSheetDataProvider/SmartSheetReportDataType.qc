@@ -52,13 +52,13 @@ public class SmartSheetReportDataType inherits DataProvider::HashDataType {
                 "desc": "URL that represents a direct link to the report in Smartsheet",
             },
             "createdAt": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "type": SoftDateOrNothingType,
                 "short_desc": "Creation date",
                 "desc": "The date and time the report was created",
             },
             "modifiedAt": {
-                "display_name": "Modified At",
+                "display_name": "Modified at",
                 "type": SoftDateOrNothingType,
                 "short_desc": "Last modified date",
                 "desc": "The date and time the report was last modified",

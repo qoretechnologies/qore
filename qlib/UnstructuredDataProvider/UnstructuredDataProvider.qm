@@ -252,7 +252,7 @@ module UnstructuredDataProvider {
                         "preselected": True,
                     },
                     "poll_interval": <ActionOptionInfo>{
-                        "display_name": "Poll Interval",
+                        "display_name": "Poll interval",
                         "short_desc": "How often to check for finished jobs, in seconds",
                         "desc": "How often to check for finished jobs, in seconds; the minimum is `"
                             + UnstructuredJobWatchDataProvider::MinPollInterval + "`.",
@@ -260,7 +260,7 @@ module UnstructuredDataProvider {
                         "default_value": UnstructuredJobWatchDataProvider::DefaultPollInterval,
                     },
                     "start_date": <ActionOptionInfo>{
-                        "display_name": "Start Date",
+                        "display_name": "Start date",
                         "short_desc": "Only fire for jobs created after this date",
                         "desc": "Only fire for jobs created on or after this date.  Without it, the "
                             "first cycle fires for every finished job in the account.",

@@ -37,7 +37,7 @@ public class UnleashedCustomerDataType inherits HashDataType {
             },
             "CustomerCode": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Customer Code",
+                "display_name": "Customer code",
                 "short_desc": "Customer code",
                 "desc": "The unique customer code (required for create, cannot be modified after creation)",
             },
@@ -55,7 +55,7 @@ public class UnleashedCustomerDataType inherits HashDataType {
             },
             "CreditLimit": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Credit Limit",
+                "display_name": "Credit limit",
                 "short_desc": "Customer credit limit",
                 "desc": "The customer's credit limit",
             },
@@ -85,13 +85,13 @@ public class UnleashedCustomerDataType inherits HashDataType {
             },
             "ContactFirstName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Contact First Name",
+                "display_name": "Contact first name",
                 "short_desc": "Primary contact first name",
                 "desc": "First name of the primary contact",
             },
             "ContactLastName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Contact Last Name",
+                "display_name": "Contact last name",
                 "short_desc": "Primary contact last name",
                 "desc": "Last name of the primary contact",
             },
@@ -103,13 +103,13 @@ public class UnleashedCustomerDataType inherits HashDataType {
             },
             "PhoneNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "Phone number",
                 "desc": "Customer's phone number",
             },
             "FaxNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Fax Number",
+                "display_name": "Fax number",
                 "short_desc": "Fax number",
                 "desc": "Customer's fax number",
             },
@@ -157,13 +157,13 @@ public class UnleashedCustomerDataType inherits HashDataType {
             },
             "CustomerType": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Customer Type",
+                "display_name": "Customer type",
                 "short_desc": "Customer type name",
                 "desc": "The customer type name",
             },
             "CustomerTypeGuid": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Customer Type GUID",
+                "display_name": "Customer type GUID",
                 "short_desc": "Customer type identifier",
                 "desc": "The unique identifier for the customer type",
             },

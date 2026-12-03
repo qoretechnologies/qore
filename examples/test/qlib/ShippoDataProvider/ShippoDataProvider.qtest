@@ -285,6 +285,8 @@ public class ShippoDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Weight unit",
+            (new ShippoOrderDataType()).getFields(){"weight_unit"}.getDisplayName());
         checkJson();
         # Test address data type
         ShippoDataProvider::ShippoAddressDataType addressType();

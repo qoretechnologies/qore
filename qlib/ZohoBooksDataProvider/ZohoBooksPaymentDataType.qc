@@ -37,7 +37,7 @@ public class ZohoBooksPaymentDataType inherits HashDataType {
                 "type": SoftStringType,
             },
             "payment_number": {
-                "display_name": "Payment Number",
+                "display_name": "Payment number",
                 "short_desc": "Payment number",
                 "desc": "The payment number",
                 "type": SoftStringOrNothingType,
@@ -49,7 +49,7 @@ public class ZohoBooksPaymentDataType inherits HashDataType {
                 "type": SoftStringType,
             },
             "customer_name": {
-                "display_name": "Customer Name",
+                "display_name": "Customer name",
                 "short_desc": "Customer name",
                 "desc": "The name of the customer",
                 "type": SoftStringOrNothingType,
@@ -67,13 +67,13 @@ public class ZohoBooksPaymentDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "date": {
-                "display_name": "Payment Date",
+                "display_name": "Payment date",
                 "short_desc": "Date of the payment",
                 "desc": "The date of the payment (`YYYY-MM-DD` format)",
                 "type": SoftStringOrNothingType,
             },
             "payment_mode": {
-                "display_name": "Payment Mode",
+                "display_name": "Payment mode",
                 "short_desc": "Mode of payment",
                 "desc": "The mode of payment used",
                 "type": SoftStringOrNothingType,
@@ -87,7 +87,7 @@ public class ZohoBooksPaymentDataType inherits HashDataType {
                 ),
             },
             "reference_number": {
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "An optional reference number (e.g., check number)",
                 "type": SoftStringOrNothingType,
@@ -105,13 +105,13 @@ public class ZohoBooksPaymentDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "currency_code": {
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Currency code",
                 "desc": "The currency code (e.g., USD, EUR)",
                 "type": SoftStringOrNothingType,
             },
             "exchange_rate": {
-                "display_name": "Exchange Rate",
+                "display_name": "Exchange rate",
                 "short_desc": "Currency exchange rate",
                 "desc": "The exchange rate for currency conversion",
                 "type": SoftFloatOrNothingType,
@@ -129,7 +129,7 @@ public class ZohoBooksPaymentDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "account_name": {
-                "display_name": "Account Name",
+                "display_name": "Account name",
                 "short_desc": "Account name",
                 "desc": "The name of the account receiving the payment",
                 "type": SoftStringOrNothingType,
@@ -141,13 +141,13 @@ public class ZohoBooksPaymentDataType inherits HashDataType {
                 "type": SoftAutoListOrNothingType,
             },
             "created_time": {
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "When the payment was created",
                 "desc": "The timestamp when the payment was created",
                 "type": SoftStringOrNothingType,
             },
             "last_modified_time": {
-                "display_name": "Last Modified Time",
+                "display_name": "Last modified time",
                 "short_desc": "When the payment was last modified",
                 "desc": "The timestamp when the payment was last modified",
                 "type": SoftStringOrNothingType,

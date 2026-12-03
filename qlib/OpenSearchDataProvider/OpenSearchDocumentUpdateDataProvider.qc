@@ -329,7 +329,7 @@ public class OpenSearchDocumentUpdateResponseDataType inherits DataProvider::Has
             },
             "_seq_no": {
                 "type": IntType,
-                "display_name": "Sequence Number",
+                "display_name": "Sequence number",
                 "short_desc": "Sequence number",
                 "desc": "The sequence number assigned to the document for the indexing operation. Sequence numbers "
                     "are used to ensure an older version of a document doesn't overwrite a newer version",

@@ -67,7 +67,7 @@ public class ZohoBooksItemDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "product_type": {
-                "display_name": "Product Type",
+                "display_name": "Product type",
                 "short_desc": "Type of product",
                 "desc": "The type of product",
                 "type": SoftStringOrNothingType,
@@ -89,7 +89,7 @@ public class ZohoBooksItemDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "tax_name": {
-                "display_name": "Tax Name",
+                "display_name": "Tax name",
                 "short_desc": "Tax name",
                 "desc": "The name of the tax applied",
                 "type": SoftStringOrNothingType,
@@ -101,7 +101,7 @@ public class ZohoBooksItemDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "purchase_rate": {
-                "display_name": "Purchase Rate",
+                "display_name": "Purchase rate",
                 "short_desc": "Purchase price",
                 "desc": "The purchase price of the item",
                 "type": SoftFloatOrNothingType,
@@ -129,13 +129,13 @@ public class ZohoBooksItemDataType inherits HashDataType {
                 ),
             },
             "created_time": {
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "When the item was created",
                 "desc": "The timestamp when the item was created",
                 "type": SoftStringOrNothingType,
             },
             "last_modified_time": {
-                "display_name": "Last Modified Time",
+                "display_name": "Last modified time",
                 "short_desc": "When the item was last modified",
                 "desc": "The timestamp when the item was last modified",
                 "type": SoftStringOrNothingType,

@@ -232,6 +232,8 @@ public class SmartSheetDataProviderTest inherits QUnit::Test {
     }
 
     dataTypeTests() {
+        assertEq("Created at",
+            (new SmartSheetGroupDataType()).getFields(){"createdAt"}.getDisplayName());
         SmartSheetDataProvider::SmartSheetSheetDataType sheet_type();
         hash<auto> fields = sheet_type.getFields();
         assertEq(True, fields.hasKey("id"), "sheet type has id field");
