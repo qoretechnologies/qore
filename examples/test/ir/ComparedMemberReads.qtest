@@ -144,6 +144,34 @@ class ComparedMemberReadsTest inherits QUnit::Test {
         assertLine(out, "ref object: [True, True, False, False, True, True, True, True, False]");
         # a reference to a local of a frame that has ended
         assertLine(out, "ref kept: [True, False, False, True]");
+        # unqualified self calls on objects of classes that inherit the method's class privately (private) or
+        # private:internal: a private:internal method is found from the code of its class, also beside a
+        # method of the same name of a subclass
+        foreach hash<auto> k in (({"kind": "private", "cls": "CmPrivate", "v": 1},
+            {"kind": "private child", "cls": "CmPrivateChild", "v": 2},
+            {"kind": "internal", "cls": "CmInternal", "v": 3})) {
+            string kind = k.kind;
+            assertLine(out, sprintf("%s pin: \"CmAccess::pin %d\"", kind, k.v));
+            assertLine(out, sprintf("%s pfin: \"CmAccess::pfin %d\"", kind, k.v));
+            # a final method called from the code of a subclass
+            assertLine(out, sprintf("%s own fin: \"CmAccess::fin %d\"", kind, k.v));
+            # negative: a deleted object
+            foreach string m in (("pin", "fin")) {
+                assertLine(out, sprintf("%s %s deleted: OBJECT-ALREADY-DELETED: cannot call %s::%s() on an object "
+                    "that has already been deleted", kind, m, k.cls, m));
+            }
+            if (kind =~ /^private/) {
+                assertLine(out, sprintf("%s fin: \"CmAccess::fin %d\"", kind, k.v));
+                assertLine(out, sprintf("%s prv: \"CmAccess::prv %d\"", kind, k.v));
+            } else {
+                # negative: from the code of the parent class, the public and private methods of the class are not
+                # found by name on an object of a class that inherits it private:internal, a final one neither
+                foreach string m in (("fin", "prv")) {
+                    assertLine(out, sprintf("%s %s: METHOD-DOES-NOT-EXIST: no method %s::%s() has been defined and "
+                        "no pseudo-method <object>::%s() is available (class lang: Qore)", kind, m, k.cls, m, m));
+                }
+            }
+        }
         # negative: the exceptions
         assertLine(out, "raises between: CM-ERROR: between");
         assertLine(out, "deleted member: False");
@@ -246,6 +274,21 @@ class ComparedMemberReadsTest inherits QUnit::Test {
                 assertEq(on ? 0 : 1, countInMethod(dump, method, "qore_rt_call_target_needs_no_check_aot"),
                     control.name + " " + method);
                 assertEq(on ? 1 : 0, countInMethod(dump, method, "qore_rt_call_target_is_valid_object"),
+                    control.name + " " + method);
+            }
+            # the self calls of private:internal methods on objects of classes that inherit privately
+            foreach string method in (("accPin", "accPfin")) {
+                assertEq(on ? 0 : 1, countInMethod(dump, method, "qore_rt_call_target_needs_no_check_aot"),
+                    control.name + " " + method);
+                assertEq(on ? 1 : 0, countInMethod(dump, method, "qore_rt_call_target_is_valid_object"),
+                    control.name + " " + method);
+            }
+            # negative: a final method that is not private:internal is found by name on an object of another class,
+            # which can miss it (a class that inherits its class private:internal): the call target is checked
+            foreach string method in (("accFin", "privFin", "internalFin")) {
+                assertEq(1, countInMethod(dump, method, "qore_rt_call_target_needs_no_check_aot"),
+                    control.name + " " + method);
+                assertEq(0, countInMethod(dump, method, "qore_rt_call_target_is_valid_object"),
                     control.name + " " + method);
             }
             # the second and third reads of the member in one expression take the first read's value
