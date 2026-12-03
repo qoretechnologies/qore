@@ -6769,6 +6769,33 @@ public:
     DLLLOCAL bool enterMethodEvalContext(const char* nme, QoreProgram* pgm, const qore_class_private* class_ctx,
         bool found, ExceptionSink* xsink) const;
 
+    //! returns true if the Program of a method lookup of getMethodForEval() is \a current (getProgram()), the common
+    //! case, whose context enterMethodEvalContext() neither checks nor enters: a class whose source Program is the
+    //! current one, or a class without one (a builtin class) whose namespace's Program is the current one or none
+    DLLLOCAL bool methodEvalContextIsCurrent(const QoreProgram* current) const {
+        if (const QoreProgram* source = spgm.load()) {
+            return source == current;
+        }
+        return methodEvalContextNsIsCurrent(current);
+    }
+
+    //! as enterMethodEvalContext() for a call of the method \a w that a call site's cache resolved, when the Program
+    //! of the lookup is not the current one (methodEvalContextIsCurrent()): the Program is entered with \a entry,
+    //! which is handed over to the call that follows as getMethodForEval() hands over the entry of its lookup, so
+    //! that the call enters the Program once (qore#8207, qore#8383)
+    /** the arguments of the call must be evaluated and released before, so that no other code adopts the entry
+    */
+    DLLLOCAL bool enterMethodEvalContext(const char* nme, QoreProgram* pgm, const qore_class_private* class_ctx,
+        const QoreMethod& w, struct QoreMethodDispatchEntry& entry, ExceptionSink* xsink) const;
+
+    //! the case of methodEvalContextIsCurrent() of a class without a source Program
+    DLLLOCAL bool methodEvalContextNsIsCurrent(const QoreProgram* current) const;
+
+    //! keeps the Program entry of a method lookup for the call of the method \a w that follows (activates it), or
+    //! releases it if that call does not run in the Program entered (qore#8207)
+    DLLLOCAL static void handOverDispatchEntry(struct QoreMethodDispatchEntry& entry, const QoreMethod& w,
+        QoreProgram* explicit_pgm_ctx);
+
     //! calls the method \a w of \a self that getMethodForEval() found for \a nme and \a class_ctx, as evalMethod()
     //! calls the method that it finds, without the lookup (a call site's cache, qore#8162)
     /** The checks of evalMethod() that do not depend on the lookup's key are made: a deleted object and a class that

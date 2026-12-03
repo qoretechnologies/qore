@@ -10354,6 +10354,39 @@ QORE_INTERN_ALWAYS_INLINE void qore_class_private::inMethodEvalContext(const cha
     f();
 }
 
+QORE_INTERN_ALWAYS_INLINE void qore_class_private::handOverDispatchEntry(QoreMethodDispatchEntry& entry,
+        const QoreMethod& w, QoreProgram* explicit_pgm_ctx) {
+    assert(entry.pgm_entry.isEntered());
+    // Keep the entry for the immediately following call only when qore_get_method_pgm_context() will return the
+    // exact same Program that lookup entered and that Program allowed runtime entry; otherwise release it now so
+    // we never leave pending_program_entry active or an unrelated Program entered across the call.
+    bool keep = entry.pgm_entry.hasContext();
+    if (keep) {
+        QoreProgram* entered = entry.pgm_entry.getProgram();
+        if (!qore_check_pgm_context(entered)) {
+            keep = false;
+        } else {
+            const qore_class_private* method_cls = get(*w.getClass());
+            QoreProgram* m_spgm = method_cls->spgm.load();
+            if (m_spgm) {
+                keep = (m_spgm == entered);
+            } else if (explicit_pgm_ctx) {
+                keep = (explicit_pgm_ctx == entered);
+            } else if (method_cls->released_spgm_id.load()) {
+                keep = false;
+            } else {
+                QoreProgram* m_nspgm = method_cls->ns ? method_cls->ns->getProgram() : nullptr;
+                keep = (m_nspgm == entered);
+            }
+        }
+    }
+    if (keep) {
+        entry.pgm_entry.activate();
+    } else {
+        entry.release();
+    }
+}
+
 const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProgram* pgm,
         const qore_class_private* class_ctx, ExceptionSink* xsink,
         QoreMethodDispatchEntry* dispatch_entry, QoreProgram* explicit_pgm_ctx) const {
@@ -10493,34 +10526,7 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
     }
 
     if (dispatch_entry && entry.pgm_entry.isEntered()) {
-        // Keep the entry for the immediately following call only when qore_get_method_pgm_context() will return the
-        // exact same Program that lookup entered and that Program allowed runtime entry; otherwise release it now so
-        // we never leave pending_program_entry active or an unrelated Program entered across the call.
-        bool keep = entry.pgm_entry.hasContext();
-        if (keep) {
-            QoreProgram* entered = entry.pgm_entry.getProgram();
-            if (!qore_check_pgm_context(entered)) {
-                keep = false;
-            } else {
-                const qore_class_private* method_cls = get(*w->getClass());
-                QoreProgram* m_spgm = method_cls->spgm.load();
-                if (m_spgm) {
-                    keep = (m_spgm == entered);
-                } else if (explicit_pgm_ctx) {
-                    keep = (explicit_pgm_ctx == entered);
-                } else if (method_cls->released_spgm_id.load()) {
-                    keep = false;
-                } else {
-                    QoreProgram* m_nspgm = method_cls->ns ? method_cls->ns->getProgram() : nullptr;
-                    keep = (m_nspgm == entered);
-                }
-            }
-        }
-        if (keep) {
-            entry.pgm_entry.activate();
-        } else {
-            entry.release();
-        }
+        handOverDispatchEntry(entry, *w, explicit_pgm_ctx);
     }
 
     return w;
@@ -10576,6 +10582,52 @@ bool qore_class_private::enterMethodEvalContext(const char* nme, QoreProgram* pg
     bool entered = false;
     inMethodEvalContext(nme, pgm, class_ctx, found, xsink, [&entered]() { entered = true; });
     return entered;
+}
+
+bool qore_class_private::methodEvalContextNsIsCurrent(const QoreProgram* current) const {
+    // as enterMethodEvalContext() for a class without a source Program
+    if (!ns || released_spgm_id.load()) {
+        return false;
+    }
+    QoreProgram* lookup_pgm = ns->getProgram();
+    return !lookup_pgm || lookup_pgm == current;
+}
+
+bool qore_class_private::enterMethodEvalContext(const char* nme, QoreProgram* pgm,
+        const qore_class_private* class_ctx, const QoreMethod& w, QoreMethodDispatchEntry& entry,
+        ExceptionSink* xsink) const {
+    // the checks of the block of getMethodForEval() around its lookup, with its entry of the Program, which is
+    // handed over to the call as the lookup hands it over (qore#8207, qore#8383)
+    entry.source_pgm_holder.set(this);
+    QoreProgram* source_pgm = entry.source_pgm_holder.get();
+    const qore_program_id_t released = source_pgm ? 0 : released_spgm_id.load();
+    QoreProgram* current_pgm = released ? getProgram() : nullptr;
+    if (entry.source_pgm_holder.sourceDeleted()
+            || (released ? (!current_pgm || released != current_pgm->getProgramId())
+                : (!source_pgm && !ns && ns_deleted))) {
+        entry.release();
+        raiseDeletedOwnerMethodCall(nme, xsink);
+        return false;
+    }
+    QoreProgram* lookup_pgm = source_pgm ? source_pgm : (released ? pgm : (ns ? ns->getProgram() : pgm));
+    QoreProgram* entry_pgm = lookup_pgm ? lookup_pgm : getProgram();
+    bool isolation_refused = false;
+    if (entry.pgm_entry.enter(entry_pgm, source_pgm, &isolation_refused)) {
+        entry.release();
+        return false;
+    }
+    if (isolation_refused) {
+        // a method is always refused (raiseIsolatedMethodLookup()); raised with the entry held, as the lookup raises
+        // it: the refused entry has no context and is never handed off
+        QoreMethodDispatchEntryReleaser refused_release;
+        refused_release.set(entry);
+        raiseIsolatedMethodLookup(nme, entry_pgm, class_ctx, true, xsink);
+        return false;
+    }
+    if (entry.pgm_entry.isEntered()) {
+        handOverDispatchEntry(entry, w, nullptr);
+    }
+    return true;
 }
 
 QoreValue qore_class_private::evalFoundMethod(const QoreMethod& w, QoreObject* self, const char* nme,
