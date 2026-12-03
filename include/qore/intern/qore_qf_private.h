@@ -437,10 +437,13 @@ struct qore_qf_private {
         both files locked, to a file that is not a standard I/O object and whose own descriptor is a standard
         descriptor (number 0, 1 or 2) and to a target that is not a standard I/O object and is or shares a standard
         stream (qore#8338, qore#8347); File::redirect() checks the standard I/O objects themselves
+        @param self_obj if not null, the object of this file, which the calling code must own (qore#8356)
+        @param target_obj if not null, the object of \a file, which the calling code must own (qore#8356)
 
         @return 0 for success, -1 for an error (an exception is raised)
     */
-    DLLLOCAL int redirect(qore_qf_private& file, ExceptionSink* xsink, bool guard_standard = false) {
+    DLLLOCAL int redirect(qore_qf_private& file, ExceptionSink* xsink, bool guard_standard = false,
+            const QoreObject* self_obj = nullptr, const QoreObject* target_obj = nullptr) {
         if (&file == this)
             return 0;
 
@@ -466,6 +469,15 @@ struct qore_qf_private {
         if (guard_standard && ((!isStandardStream() && hasStandardDescriptor())
                 || (!file.isStandardStream() && file.refersToStandardStream()))
             && checkStandardStreamRedirect(xsink)) {
+            return -1;
+        }
+
+        // the file made to refer to the other's descriptor is an object of the code that redirects it: sandboxed code
+        // redirects only between files that its sandbox owns, so that a file that another owner lends it is neither
+        // copied into a file of its own nor changed (qore#8356); after the standard-stream rule, whose refusal comes
+        // first, and with both files locked, as that rule is
+        if ((self_obj && qore_check_caller_owns_object(*self_obj, "redirect", xsink))
+                || (target_obj && qore_check_caller_owns_object(*target_obj, "redirect a File to", xsink))) {
             return -1;
         }
 

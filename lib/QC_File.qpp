@@ -1389,6 +1389,9 @@ stderr.redirect(my_file);
     @throw FILE-REDIRECT-ERROR the underlying call to \c dup2() failed
     @throw ILLEGAL-EXPRESSION this exception is only thrown if called on or with a system constant object (@ref stdin,
     @ref stdout, @ref stderr) when @ref no-terminal-io is set
+    @throw SANDBOX-OBJECT-ACCESS-ERROR the calling code is sandboxed at the enforcement level of tenant isolation (or
+    acts for such code), and its sandbox did not create the current object or \a target_file (see
+    @ref sandbox_file_redirect)
     @throw SHARED-OBJECT-ERROR code that a restricting sandbox or a sandbox with an isolation domain governs called it
     on or with a standard I/O object, or with a %File whose descriptor shares the open file description of one (see
     @ref Qore::File "File")
@@ -1397,6 +1400,11 @@ stderr.redirect(my_file);
     operations of the argument's file descriptor and vice-versa, however the internal state and file path information
     is not kept synchronized between the linked objects in %Qore, which must be taken into consideration when
     performing operations on objects linked through calls to this method.
+
+    @note The current object refers to the descriptor of \a target_file afterwards, with the provenance of the current
+    object (the code that created it), not that of \a target_file: sandboxed code at the enforcement level of tenant
+    isolation therefore redirects only between files that its sandbox created, in either direction, and a file that
+    the host or another tenant lends it cannot be redirected to or from (see @ref sandbox_file_redirect)
 
     @note The method holds the locks of both files while it redirects the descriptor; they are taken in the same order
     whichever of the two files is redirected to the other, so that redirects in opposite directions between the same
@@ -1417,7 +1425,8 @@ nothing File::redirect(Qore::File[File] target_file) [flags=NAMED_ARGS] {
 
     // a File whose own descriptor is a standard descriptor would replace the process's standard stream, and a target
     // that is or shares a standard stream would be shared (qore#8338, qore#8347): checked with both files locked
-    qore_file_redirect_guarded(*f, **target_file, xsink);
+    // the calling code must own both objects (qore#8356): checked after the standard-stream rule
+    qore_file_redirect_guarded(*f, **target_file, *self, *obj_target_file, xsink);
 }
 
 //! Returns a hash with read and write files on an internal FIFO pipe
