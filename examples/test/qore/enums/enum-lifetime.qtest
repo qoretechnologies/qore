@@ -2,6 +2,8 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
+%allow-weak-references
+%allow-opaque-references
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 
@@ -15,7 +17,23 @@ class EnumLifetimeTest inherits QUnit::Test {
         addTestCase("enum copies and variable overwrites retain and release ownership", \copiesAndOverwrites());
         addTestCase("enum values survive nested Programs and exception cleanup", \nestedPrograms());
         addTestCase("enum constants survive repeated calls and casts", \constantCalls());
+        addTestCase("enum assignment modes preserve the enum value", \assignmentModes());
         set_return_value(main());
+    }
+
+    assignmentModes() {
+        auto original = LifetimeCaller::One;
+        reference<auto> alias = \original;
+        auto copied = alias;
+        original = NOTHING;
+        auto weak := copied;
+        auto opaque @= copied;
+        copied = NOTHING;
+        assertTrue(weak.isEnum());
+        assertTrue(opaque.isEnum());
+        assertTrue(weak === opaque);
+        weak = NOTHING;
+        assertEq(LifetimeCaller::One, opaque);
     }
 
     private auto echo(auto value) {

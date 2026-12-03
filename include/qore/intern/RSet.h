@@ -1709,6 +1709,14 @@ struct QoreDbgScanSlot {
 */
 DLLLOCAL bool q_dbg_wait_scan_complete(const std::vector<QoreDbgScanSlot>& slots, int tid, uint64_t scan,
         uint64_t self);
+
+//! debug builds: waits until at least \a n threads wait on the scan completion wait for the scan of thread \a tid
+/** A thread is counted once it waits on the condition: it has released the lock there, so a child created with
+    fork() after this returns inherits it as a waiter of the condition.
+
+    @return true if the threads wait, false if the time limit expired first or \a tid has no scan slot
+*/
+DLLLOCAL bool q_dbg_wait_scan_done_waiters(int tid, unsigned n, int timeout_ms);
 #endif
 
 #endif

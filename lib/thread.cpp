@@ -20462,6 +20462,33 @@ bool q_cancel_in_cancellable_wait(int tid, const char* reason, int64 timeout_ms)
     return thread_list.dbgCancelInWait(tid, reason, timeout_ms);
 }
 
+bool QoreThreadList::dbgWaitForIdleThreads(int64 max_threads, int64 timeout_ms, ExceptionSink* xsink) {
+    if (max_threads < 0 || max_threads > MAX_QORE_THREADS || timeout_ms < 0 || timeout_ms > INT_MAX) {
+        return false;
+    }
+    const int64 deadline = q_get_monotonic_us() + timeout_ms * 1000;
+    for (;;) {
+        {
+            AutoLocker al(join_lck);
+            while (getNumThreads() > max_threads) {
+                int64 remaining = deadline - q_get_monotonic_us();
+                if (remaining <= 0 || join_cond.waitWithInterrupt(&join_lck, (remaining + 999) / 1000, xsink)
+                        == QORE_COND_RESULT_INTERRUPTED) {
+                    return false;
+                }
+            }
+        }
+        // An external worker can release its TID before its native join completes.
+        if (!tp_thread_counter.getCount()) {
+            return true;
+        }
+        int64 remaining = deadline - q_get_monotonic_us();
+        if (remaining <= 0 || tp_thread_counter.waitForZero(xsink, (remaining + 999) / 1000)) {
+            return false;
+        }
+    }
+}
+
 bool q_wait_for_cancellable_wait(int tid, int64 timeout_ms) {
     if (tid < 0 || tid >= MAX_QORE_THREADS) {
         return false;
@@ -21212,27 +21239,28 @@ static bool qore_check_program_interrupt(ExceptionSink* xsink, const char* opera
 }
 
 QoreHashNode* qore_make_thread_cancel_info(const qore_cancel_scope* scope, const QoreStringNode* reason, int tid,
-        bool full) {
+        bool full, bool typed) {
     assert(hashdeclThreadCancelInfo);
-    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclThreadCancelInfo, nullptr), nullptr);
+    // the argument of THREAD-CANCELLED is an untyped hash (qore#8313): handlers of any exception read keys of \c arg
+    // that another error has (ex: "ex.arg.status_code ?? -1"), which raise INVALID-MEMBER on a hashdecl
+    ReferenceHolder<QoreHashNode> h(typed ? new QoreHashNode(hashdeclThreadCancelInfo, nullptr)
+        : new QoreHashNode(autoTypeInfo), nullptr);
     qore_hash_private* ph = qore_hash_private::get(**h);
+    // the reason and the ID of a scope are only given to the code of the Program that created it
+    QoreValue scope_id;
     if (scope) {
-        ph->setKeyValueIntern("source", new QoreStringNode("scope"));
-        // the reason and the ID of a scope are only given to the code of the Program that created it
         if (full) {
             reason = scope->getRequestReason();
-            ph->setKeyValueIntern("scope_id", scope->getId());
+            scope_id = scope->getId();
         } else {
             reason = nullptr;
         }
-        ph->setKeyValueIntern("expired", scope->isExpired());
-    } else {
-        ph->setKeyValueIntern("source", new QoreStringNode("thread"));
-        ph->setKeyValueIntern("expired", false);
     }
-    if (reason) {
-        ph->setKeyValueIntern("reason", reason->stringRefSelf());
-    }
+    // every key of ThreadCancelInfo, also in the untyped hash, so that both have the same keys
+    ph->setKeyValueIntern("source", new QoreStringNode(scope ? "scope" : "thread"));
+    ph->setKeyValueIntern("reason", reason ? reason->stringRefSelf() : nullptr);
+    ph->setKeyValueIntern("scope_id", scope_id);
+    ph->setKeyValueIntern("expired", scope ? scope->isExpired() : false);
     ph->setKeyValueIntern("tid", static_cast<int64>(tid));
     return h.release();
 }
@@ -21855,7 +21883,7 @@ QoreHashNode* qore_thread_cancel_info() {
         bool in_scope = check_cancel_in_scope(tid, &reason_ptr);
         ReferenceHolder<QoreStringNode> reason(reason_ptr, nullptr);
         if (in_scope) {
-            return qore_make_thread_cancel_info(nullptr, *reason, tid);
+            return qore_make_thread_cancel_info(nullptr, *reason, tid, true, true);
         }
     }
     if (bits & QCR_SCOPE_CANCEL) {
@@ -21863,7 +21891,7 @@ QoreHashNode* qore_thread_cancel_info() {
         if (td) {
             if (const qore_cancel_scope* scope = qore_find_requested_scope(td)) {
                 return qore_make_thread_cancel_info(scope, nullptr, tid,
-                    scope->isCreatorProgram(qore_cancel_scope_code_program_id(td)));
+                    scope->isCreatorProgram(qore_cancel_scope_code_program_id(td)), true);
             }
         }
     }

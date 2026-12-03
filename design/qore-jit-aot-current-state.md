@@ -318,7 +318,8 @@ Native compilation always runs asynchronously on a background thread; promotion
 is non-blocking, so a function keeps executing through the IR interpreter until
 its compiled form is ready. Program teardown drains only that Program's own
 pending background compiles (matched via `QoreIRFunction::pgm`; a compile with no
-owning program is treated as matching any teardown), so destroying one Program
+owning program is treated as matching any teardown), before it deletes any of its
+data (its constants first), so destroying one Program
 never serializes behind unrelated Programs' compilation.  It waits for the
 compile in progress only while that compile lowers the Program's IR or publishes
 its result; a compile in the LLVM phase is detached and its result discarded, so

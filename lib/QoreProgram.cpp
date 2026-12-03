@@ -3146,28 +3146,40 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
     bool need_cleanup = false;
     bool leave = false;
     {
+        AutoLocker al(plock);
+        // wait for all threads to terminate
+        waitForAllThreadsToTerminateIntern();
+        // a foreign thread that runs in the Program at the end of the process is not waited for, and the data
+        // that it uses is not destroyed (see leaveForeignThreads())
+        leave = foreignThreadsLeftIntern() && !ptid
+            && (getOtherForeignThreadCountIntern() > 0 || leaveForeignThreadsInModuleCode());
+        if (leave) {
+            // the Program is kept allocated for the thread
+            leaveAllocated();
+        } else if (!ptid) {
+            // no foreign thread can enter the Program from now on (see canEnterIntern()): the decision above is
+            // final, and is made before any of the Program's data is destroyed
+            foreign_teardown_tid = foreignThreadsLeftIntern() || foreign_wait_deadline_us ? q_gettid() : 0;
+            need_cleanup = true;
+        }
+    }
+
+    if (need_cleanup) {
+        // the background JIT compiles of the Program's code read its data, which is deleted from here on, starting
+        // with its constants: they are drained (and no more are accepted) first (issue #8319).  This is done without
+        // the Program's lock: a compile does not take it, while the threads that enter the Program meanwhile do; they
+        // are waited for again below
+        QoreJIT::instance().waitForBgCompileQueue(pgm);
+
         ReferenceHolder<QoreListNode> l(xsink);
         {
             AutoLocker al(plock);
-            // wait for all threads to terminate
+            // threads could enter the Program while its compiles were drained
             waitForAllThreadsToTerminateIntern();
-            // a foreign thread that runs in the Program at the end of the process is not waited for, and the data
-            // that it uses is not destroyed (see leaveForeignThreads())
-            leave = foreignThreadsLeftIntern() && !ptid
-                && (getOtherForeignThreadCountIntern() > 0 || leaveForeignThreadsInModuleCode());
-            if (leave) {
-                // the Program is kept allocated for the thread
-                leaveAllocated();
-            } else if (!ptid) {
-                // no foreign thread can enter the Program from now on (see canEnterIntern()): the decision above is
-                // final, and is made before any of the Program's data is destroyed
-                foreign_teardown_tid = foreignThreadsLeftIntern() || foreign_wait_deadline_us ? q_gettid() : 0;
-                if (!ns_const) {
-                    l = new QoreListNode(autoTypeInfo);
-                    qore_root_ns_private::clearConstants(*RootNS, **l);
-                    ns_const = true;
-                }
-                need_cleanup = true;
+            if (!ns_const) {
+                l = new QoreListNode(autoTypeInfo);
+                qore_root_ns_private::clearConstants(*RootNS, **l);
+                ns_const = true;
             }
         }
         // the objects of the Program's own classes that its constants hold, if anything else holds them, are deleted
@@ -4583,6 +4595,15 @@ void qore_program_private::del(ExceptionSink* xsink) {
     // ptid, which refuses new ones (qore#5874)
     assert(!compile_holds);
 
+    // drain the background JIT compiles that reference this Program before any of its data is deleted: the compile
+    // thread holds raw pointers to the QoreIRFunction objects owned by this Program (and the LocalVars and AST they
+    // reference), and the lowering reads its data, such as its constants and global variables (issue #8319).
+    // waitForTerminationAndClear(), the caller, drained them before it deleted any data, and no more were accepted
+    // since (bg_compile_closed), so this normally finds nothing to wait for; it keeps the order for any other caller.
+    // Only this Program's compiles are drained - the queued and in-progress compiles of other Programs are left
+    // running, so teardown is not serialized behind the entire global compile queue.
+    QoreJIT::instance().waitForBgCompileQueue(pgm);
+
     // dereference all external data, once no child Program copies it
     {
         AutoLocker al(plock);
@@ -4654,14 +4675,6 @@ void qore_program_private::del(ExceptionSink* xsink) {
         deleteOwnedConstantObjects(xsink);
         //printd(5, "qore_program_private::del() this: %p cleared constants\n", this);
     }
-
-    // drain background JIT compilations that reference THIS program before
-    // deleting namespace data: the bg thread holds raw pointers to QoreIRFunction
-    // objects (and the program-owned LocalVars/AST they reference) owned by this
-    // program.  Only this program's compiles need draining — other programs'
-    // queued/in-progress compiles are left running, so teardown is not serialized
-    // behind the entire global compile queue.
-    QoreJIT::instance().waitForBgCompileQueue(pgm);
 
     {
         // the declarations of the namespace that survive it (referenced by values or by other Programs) keep the

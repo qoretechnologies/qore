@@ -1473,6 +1473,18 @@ vda.run();
         }
     }
 
+    #! Completes debugger configuration after the client installs its breakpoints
+    /** A launched program can continue past its bootstrap stop. For an attached program the adapter processes
+        the stop events held during configuration and reports any thread that remains stopped.
+
+        @param args optional request arguments. No fields are required.
+        @return nothing
+
+        @par Example
+        @code{.json}
+{"seq": 2, "type": "request", "command": "configurationDone"}
+        @endcode
+    */
     public nothing vsc_configurationDone(*hash args) {
         # the configuration phase has ended: the launched program held at its first bootstrap stop (see the
         # attach handling in processEvents()) may now run.  Resume it if it is held; if it has not yet reached

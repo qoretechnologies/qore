@@ -619,7 +619,23 @@ struct qore_ds_private : public QoreDbiForkObject {
 
     // interface for the parent class
     DatasourceStatementHelper* dsh;
-    std::map<std::string, const TypedHashDecl*> typed_result_hashdecl_cache;
+    //! the type of typed_result_hashdecl_cache
+    typedef std::map<std::string, const TypedHashDecl*> typed_result_hashdecl_cache_t;
+    //! the typed result hashdecls minted for the connection's result shapes, by shape signature; protected by m
+    /** Created with the first hashdecl and destroyed when the cache is cleared (see getTypedResultHashDecl() and
+        clearTypedResultHashDeclCache()).  The map is held by pointer so that a child process created with fork() can
+        give up an inherited map without any operation on it (not even a swap, which writes to its root node): a thread
+        of the parent can have left it inconsistent or partly freed
+    */
+    std::unique_ptr<typed_result_hashdecl_cache_t> typed_result_hashdecl_cache;
+    //! true if typed_result_hashdecl_cache is the copy that a child process created with fork() inherited
+    /** Set by forkChild() in the child, before any other thread of the child runs, also for a closed datasource;
+        otherwise protected by m.  A thread of the parent can have been changing the cache when the process was copied
+        (between the insertion of a node and the assignment of its hashdecl, or while releasing the hashdecls with
+        the connection closed already), so the copy is given up without being traversed before the child reads,
+        clears or destroys the cache; see discardInheritedTypedResultHashDeclCache()
+    */
+    bool typed_result_hashdecl_cache_inherited = false;
 
     //! returns the autocommit flag; see autocommit
     DLLLOCAL bool getAutoCommit() const {
@@ -705,8 +721,12 @@ struct qore_ds_private : public QoreDbiForkObject {
     }
 
     //! initializes the lock again in a child process created with fork(); see QoreDbiForkObject
+    /** The typed result hashdecl cache is marked as inherited without being touched; see
+        typed_result_hashdecl_cache_inherited
+    */
     DLLLOCAL void forkChild() noexcept override {
         m.reinitAfterFork();
+        typed_result_hashdecl_cache_inherited = true;
     }
 
     //! returns true if the connection is open and was opened by an ancestor of this process
@@ -955,6 +975,16 @@ struct qore_ds_private : public QoreDbiForkObject {
     DLLLOCAL void statementExecuted(int rc);
 
     DLLLOCAL void clearTypedResultHashDeclCache();
+
+    //! gives up the typed result hashdecl cache that a child process created with fork() inherited; caller holds m
+    /** The pointer to the inherited map is kept reachable until the process ends (see qore_dbi_keep_abandoned())
+        without any operation on the map (it can have been copied in the middle of an update or of its destruction);
+        its hashdecls are not released.  The cache that the child fills afterwards is its own and is cleared normally.
+        If the pointer cannot be kept (an allocation error), nothing is changed and the cache stays marked as inherited.
+
+        @return true if an inherited cache was given up, false if the cache is the process's own
+    */
+    DLLLOCAL bool discardInheritedTypedResultHashDeclCache();
 
     DLLLOCAL const TypedHashDecl* getTypedResultHashDecl(const char* driver_name, const std::string& signature,
             const qore_dbi_typed_result_members_t& members, ExceptionSink* xsink);

@@ -61,6 +61,14 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
         addTestCase("an attempt that fails when the time of the connect runs out", \testAttemptErrorAtDeadline());
         addTestCase("an attempt of a request that fails when the time of the request runs out",
             \testRequestAttemptErrorAtDeadline());
+        addTestCase("a connect whose deadline expires before the retry acquire", \testConnectBeforeAcquireAtDeadline());
+        addTestCase("a wss auto connect whose deadline expires before the retry acquire",
+            \testWssAutoBeforeAcquireAtDeadline());
+        addTestCase("a request whose deadline expires before the retry acquire", \testRequestBeforeAcquireAtDeadline());
+        addTestCase("an async request whose deadline expires before the retry acquire",
+            \testAsyncBeforeAcquireAtDeadline());
+        addTestCase("a retry that waited for a concurrent creator keeps its acquisition error",
+            \testRetriedPoolWaitKeepsAcquireError());
         addTestCase("sandboxed or restricted code cannot set the attempt test hook", \testHookRefused());
         set_return_value(main());
     }
@@ -109,7 +117,8 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
     }
 
     #! checks the error of a connect that the timeout ended; returns the error
-    private hash<ExceptionInfo> checkTimeout(string scheme, *hash<ExceptionInfo> err, string label) {
+    private hash<ExceptionInfo> checkTimeout(string scheme, *hash<ExceptionInfo> err, string label,
+            bool require_stages = True) {
         label = scheme + " " + label;
         if (!err) {
             fail(label + ": the connect did not fail");
@@ -128,19 +137,22 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
             # the acquisition of the connection, whose protocol is negotiated
             assertRegex(sprintf("^no connection to 127\\.0\\.0\\.1:%d was acquired within the request's time", port),
                 err.desc, label + ": " + got);
-            # the timings of the waits of the race are in the argument (qore#7694)
-            assertEq(Type::List, err.arg.stages.type(), label + ": the timings of the race's waits");
-            assertTrue(err.arg.stages.size() > 0, label + ": at least one wait is timed");
-            assertEq(("stage", "start_ms", "asked_ms", "took_ms", "signaled"), err.arg.stages[0].keys(),
-                label + ": the timing of a wait");
-            assertTrue(exists err.arg.total_ms, label + ": the race's total time");
+            # the timings of the waits of the race are in the argument when the deadline ended a race (qore#7694);
+            # require stages whenever a happy-eyeballs race timeout is reported (or on a single-attempt connect)
+            if (require_stages || err.desc =~ /happy-eyeballs/) {
+                assertEq(Type::List, err.arg.stages.type(), label + ": the timings of the race's waits");
+                assertTrue(err.arg.stages.size() > 0, label + ": at least one wait is timed");
+                assertEq(("stage", "start_ms", "asked_ms", "took_ms", "signaled"), err.arg.stages[0].keys(),
+                    label + ": the timing of a wait");
+                assertTrue(exists err.arg.total_ms, label + ": the race's total time");
+            }
         }
         return err;
     }
 
     #! checks the error of a connect that the timeout ended after a retried attempt
     private checkRetriedTimeout(string scheme, *hash<ExceptionInfo> err, string label) {
-        err = checkTimeout(scheme, err, label);
+        err = checkTimeout(scheme, err, label, False);
         label = scheme + " " + label;
         # the transport's error, as the connection reports it
         assertRegex("; the attempt before failed with HTTPCLIENT-CONNECT-ERROR: .*connection to 127\\.0\\.0\\.1:"
@@ -232,19 +244,205 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
         checkAttemptTimeout(err, refused_port, "request");
     }
 
+    #! the deadline passes after a failed attempt's post-failure check, before the retry's acquireStreamUntil()
+    #! wait starts (Window B, qore#8309)
+    testConnectBeforeAcquireAtDeadline() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the retry acquire is held with a test hook of a debug build");
+        }
+        int refused_port = getRefusedPort();
+        Counter acquires();
+        setBeforeAcquireDeadlineHook(acquires);
+        on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook");
+
+        WebSocketClient ws(sub (*data msg) {}, {
+            "url": sprintf("ws://127.0.0.1:%d/", refused_port),
+            "timeout": 1000,
+            "connect_timeout": 5000,
+            "max_request_retries": 20,
+        });
+        *hash<ExceptionInfo> err = connect(ws);
+        assertEq(2, acquires.getCount(), "the deadline passed during the second acquire's hook");
+        checkAttemptTimeout(err, refused_port, "ws before-acquire");
+        assertFalse(ws.isOpen(), "the client is not connected");
+    }
+
+    #! a wss auto connect whose second acquire expires before waiting reports the same attempt-failed timeout as
+    #! when the deadline expired right after the first failure (qore#8309)
+    testWssAutoBeforeAcquireAtDeadline() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the retry acquire is held with a test hook of a debug build");
+        }
+        Counter acquires();
+        setBeforeAcquireDeadlineHook(acquires);
+        on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook");
+
+        WebSocketClient ws = getClient("wss", {
+            "timeout": 1500,
+            "connect_timeout": 200,
+            "max_request_retries": 20,
+        });
+        *hash<ExceptionInfo> err = connect(ws);
+        assertEq(2, acquires.getCount(), "the deadline passed during the second acquire's hook");
+        assertTrue(exists err, "wss connect timed out");
+        assertEq("HTTPCLIENT-TIMEOUT", err.err, "wss connect timed out with HTTPCLIENT-TIMEOUT");
+        assertRegex(sprintf("^no connection to 127\\.0\\.0\\.1:%d was acquired within the request's time: "
+            "the time ran out when an attempt failed; the attempt before failed with HTTPCLIENT-CONNECT-ERROR: ",
+            port), err.desc, "wss before-acquire uses unified attempt-failed wording: " + err.desc);
+        assertEq("HTTPCLIENT-CONNECT-ERROR", err.arg.last_attempt_error.err, "wss last_attempt_error preserved");
+        assertFalse(ws.isOpen(), "the client is not connected");
+    }
+
+    #! the same Window B attribution for request() (qore#8309)
+    testRequestBeforeAcquireAtDeadline() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the retry acquire is held with a test hook of a debug build");
+        }
+        int refused_port = getRefusedPort();
+        Counter acquires();
+        setBeforeAcquireDeadlineHook(acquires);
+        on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook");
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "request_timeout": 1000,
+            "connect_timeout": 5000,
+            "max_request_retries": 20,
+            "protocol": "h1",
+        });
+        on_exit delete mgr;
+        *hash<ExceptionInfo> err;
+        try {
+            mgr.request(sprintf("http://127.0.0.1:%d/", refused_port), "GET", "/");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq(2, acquires.getCount(), "the deadline passed during the second acquire's hook");
+        checkAttemptTimeout(err, refused_port, "request before-acquire");
+    }
+
+    #! the same Window B attribution for submitRequestAsync() (qore#8309)
+    testAsyncBeforeAcquireAtDeadline() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the retry acquire is held with a test hook of a debug build");
+        }
+        int refused_port = getRefusedPort();
+        Counter acquires();
+        setBeforeAcquireDeadlineHook(acquires);
+        on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook");
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "request_timeout": 1000,
+            "connect_timeout": 5000,
+            "max_request_retries": 20,
+            "protocol": "h1",
+        });
+        on_exit delete mgr;
+        *hash<ExceptionInfo> err;
+        try {
+            mgr.submitRequestAsync(sprintf("http://127.0.0.1:%d/", refused_port), "GET", "/");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq(2, acquires.getCount(), "the deadline passed during the second acquire's hook");
+        checkAttemptTimeout(err, refused_port, "async before-acquire");
+    }
+
+    #! a retry that waited on a concurrent creator keeps its acquisition error instead of misattributing to the
+    #! previous failed connection (qore#8309)
+    testRetriedPoolWaitKeepsAcquireError() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the concurrent creator coordination uses a debug test hook");
+        }
+        string url = sprintf("https://127.0.0.1:%d/", port);
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "request_timeout": 350,
+            "connect_timeout": 200,
+            "max_request_retries": 5,
+        });
+        on_exit {
+            call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook");
+            call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCreationClaimedHook");
+            delete mgr;
+        }
+        Counter t2_done(1);
+        Queue t2_claimed();
+        Counter acquires();
+        Counter claims();
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCreationClaimedHook",
+            sub (string key) {
+                claims.inc();
+                # Claim 1 is Thread 1's first attempt; Claim 2 is Thread 2's concurrent creation
+                if (claims.getCount() == 2) {
+                    t2_claimed.push(True);
+                }
+            });
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook",
+            sub (string u, *int deadline_us) {
+                acquires.inc();
+                if (acquires.getCount() == 2) {
+                    # Thread 1 is about to retry: start Thread 2 and wait until Thread 2 actually owns creating{key}
+                    background sub () {
+                        on_exit t2_done.dec();
+                        try {
+                            mgr.request(url, "GET", "/", NOTHING, NOTHING, 2000ms);
+                        } catch () {
+                        }
+                    }();
+                    t2_claimed.get(5s);
+                }
+            });
+
+        *hash<ExceptionInfo> err;
+        try {
+            mgr.request(url, "GET", "/");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        t2_done.waitForZero(5s);
+        assertTrue(exists err, "retried request timed out");
+        assertEq("HTTPCLIENT-TIMEOUT", err.err, "timed out with HTTPCLIENT-TIMEOUT");
+        assertRegex(sprintf("^no connection to 127\\.0\\.0\\.1:%d was acquired within the request's time: "
+            "(another request is creating the connection|the request's time ran out before the wait)", port),
+            err.desc, "kept pool-wait acquisition timeout: " + err.desc);
+        assertNRegex("happy-eyeballs|the time ran out when an attempt failed", err.desc,
+            "waited retry was neither a fresh happy-eyeballs race nor misattributed: " + err.desc);
+    }
+
     #! the process-wide test hook of the connection manager cannot be set by code that a sandbox governs, nor by code
     #! that may not control the process (qore#7475)
     testHookRefused() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the test hook exists only in a debug build of the library");
         }
-        on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAttemptFailedHook");
+        on_exit {
+            call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAttemptFailedHook");
+            call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook");
+            call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCreationClaimedHook");
+        }
         string src = "%modern
 %requires HttpClientIo
 string sub setHook() {
     try {
         call_static_method(\"HttpClientIo::HttpClientConnectionManager\", \"dbgSetAttemptFailedHook\",
             sub (hash<ExceptionInfo> ex, *int deadline_us) {});
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub setBeforeAcquireHook() {
+    try {
+        call_static_method(\"HttpClientIo::HttpClientConnectionManager\", \"dbgSetBeforeAcquireHook\",
+            sub (string url, *int deadline_us) {});
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub setCreationClaimedHook() {
+    try {
+        call_static_method(\"HttpClientIo::HttpClientConnectionManager\", \"dbgSetCreationClaimedHook\",
+            sub (string key) {});
         return \"ok\";
     } catch (hash<ExceptionInfo> ex) {
         return ex.err;
@@ -258,12 +456,20 @@ string sub setHook() {
             sm.setNetworkDefaultPolicy(True);
             p.setSandboxManager(sm);
             assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("setHook"), "a sandboxed Program");
+            assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("setBeforeAcquireHook"),
+                "a sandboxed Program (before-acquire hook)");
+            assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("setCreationClaimedHook"),
+                "a sandboxed Program (creation-claimed hook)");
         }
         {
             Program p(PO_NO_PROCESS_CONTROL);
             p.parse(src, "restricted");
             # the method's functional domain refuses the call
             assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("setHook"), "a Program without process control");
+            assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("setBeforeAcquireHook"),
+                "a Program without process control (before-acquire hook)");
+            assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("setCreationClaimedHook"),
+                "a Program without process control (creation-claimed hook)");
         }
     }
 
@@ -302,6 +508,28 @@ string sub setHook() {
             }
         };
         call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAttemptFailedHook", hook);
+    }
+
+    #! sets the test hook that holds the second acquireStreamUntil() call until the request deadline passes (qore#8309)
+    private setBeforeAcquireDeadlineHook(Counter acquires) {
+        code hook = sub (string url, *int deadline_us) {
+            acquires.inc();
+            if (acquires.getCount() < 2 || !deadline_us) {
+                return;
+            }
+            Mutex m();
+            Condition c();
+            m.lock();
+            on_exit m.unlock();
+            while (True) {
+                int left_us = deadline_us - clock_get_monotonic_us();
+                if (left_us < 0) {
+                    break;
+                }
+                c.wait(m, left_us / 1000 + 1);
+            }
+        };
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook", hook);
     }
 
     #! checks the timeout of a request whose attempt failed when its time ran out

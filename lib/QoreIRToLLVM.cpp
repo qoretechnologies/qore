@@ -20970,11 +20970,27 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
             }
             return !reachability->reachesAnyAvoiding(phi_it->second, def_it->second, uses);
         };
+        // Pre-pass: identify QoreValue Phis, their self_incoming / base_temps status, and single_use_phi_incoming.
+        // A QoreValue Phi that borrows its incoming values (neither consumable nor owning) has no cleanup slot of its
+        // own; an outer Phi that receives such a borrowing Phi as an incoming value must not be treated as a Phi of
+        // temporaries (consumable_phis), or it would allocate a cleanup slot and retain a reference to the borrowed
+        // value until its next evaluation or frame exit (qore#8312).
+        struct PhiClassInfo {
+            const QoreIRPhiInstruction* phi;
+            bool base_temps;
+            bool self_incoming;
+            bool is_loop_header;
+            bool may_hold_temp;
+        };
+        std::vector<PhiClassInfo> qv_phis;
+        std::unordered_set<uint32_t> qv_phi_ids;
+        qv_phis.reserve(phis.size());
         for (const QoreIRPhiInstruction* phi : phis) {
             if (phi->value_kind != QoreIRPhiValueKind::QoreValue || phi->incoming.empty()) {
                 continue;
             }
-            bool temps = true;
+            qv_phi_ids.insert(phi->result.id);
+            bool base_temps = true;
             bool self_incoming = false;
             for (const auto& inc : phi->incoming) {
                 if (inc.value.id == phi->result.id) {
@@ -20984,31 +21000,55 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
                 auto uses_it = phi_uses.find(inc.value.id);
                 if (uses_it == phi_uses.end() || uses_it->second != 1
                         || (used_elsewhere.count(inc.value.id) && !taken_over_after_uses(phi, inc.value.id))) {
-                    temps = false;
+                    base_temps = false;
                 } else {
                     single_use_phi_incoming.insert(inc.value.id);
                 }
             }
-            if (!self_incoming) {
-                if (temps) {
-                    consumable_phis.insert(phi->result.id);
+            auto def_it = value_def_block.find(phi->result.id);
+            bool is_loop_header = def_it != value_def_block.end() && def_it->second && def_it->second->is_loop_header;
+            bool may_hold_temp = (self_incoming || is_loop_header) ? phi_may_hold_temporary(phi) : false;
+            qv_phis.push_back({phi, base_temps, self_incoming, is_loop_header, may_hold_temp});
+        }
+        // Seed owning_phis with loop-header and self-incoming Phis that can hold a temporary (qore#5883):
+        // - a loop header's Phi that can hold a temporary owns its value, which the loop otherwise released under it
+        // - a Phi among its own incoming values that holds no temporary borrows its value, as it always did
+        for (const PhiClassInfo& info : qv_phis) {
+            if ((info.self_incoming || info.is_loop_header) && info.may_hold_temp) {
+                owning_phis.insert(info.phi->result.id);
+            }
+        }
+        // Least fixed point for consumable_phis: a QoreValue Phi with base_temps is consumable only when every
+        // non-self incoming QoreValue Phi also has a slot of its own (in consumable_phis or owning_phis) (qore#8312).
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (const PhiClassInfo& info : qv_phis) {
+                uint32_t id = info.phi->result.id;
+                if (!info.base_temps || consumable_phis.count(id)) {
                     continue;
                 }
-                // a loop header's Phi that can hold a temporary owns its value, which the loop otherwise released
-                // under it: the accumulator of a fold over a fused pipeline, whose value can be the value of a map
-                // stage or of the fold's expression in a slot that the next element replaces (qore#5883)
-                auto def_it = value_def_block.find(phi->result.id);
-                if (def_it != value_def_block.end() && def_it->second && def_it->second->is_loop_header
-                        && phi_may_hold_temporary(phi)) {
-                    owning_phis.insert(phi->result.id);
+                if (info.self_incoming && !info.may_hold_temp) {
+                    continue;
                 }
-                continue;
-            }
-            // a Phi among its own incoming values that holds no temporary borrows its value, as it always did
-            if (phi_may_hold_temporary(phi)) {
-                owning_phis.insert(phi->result.id);
-                if (temps) {
-                    consumable_phis.insert(phi->result.id);
+                bool all_incoming_phis_have_slot = true;
+                for (const auto& inc : info.phi->incoming) {
+                    if (inc.value.id == id) {
+                        continue;
+                    }
+                    if (qv_phi_ids.count(inc.value.id)
+                            && !consumable_phis.count(inc.value.id)
+                            && !owning_phis.count(inc.value.id)) {
+                        all_incoming_phis_have_slot = false;
+                        break;
+                    }
+                }
+                if (all_incoming_phis_have_slot) {
+                    consumable_phis.insert(id);
+                    if (!info.self_incoming) {
+                        owning_phis.erase(id);
+                    }
+                    changed = true;
                 }
             }
         }
@@ -21016,34 +21056,39 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
         // temporary that it is the only user of takes that temporary over in a slot of its own, and takes a reference
         // of its own to its other incoming values, which the Phi that uses it took otherwise: a fold's value on the
         // edge that gives the accumulator, the first element or the value of the fold's expression (qore#5883)
-        for (const QoreIRPhiInstruction* phi : phis) {
-            if (phi->value_kind != QoreIRPhiValueKind::QoreValue || phi->incoming.empty()
-                    || consumable_phis.count(phi->result.id) || owning_phis.count(phi->result.id)
-                    || !single_use_phi_incoming.count(phi->result.id)) {
-                continue;
-            }
-            auto user_it = phi_users.find(phi->result.id);
-            if (user_it == phi_users.end() || (!consumable_phis.count(user_it->second)
-                    && !owning_phis.count(user_it->second))) {
-                continue;
-            }
-            for (const auto& inc : phi->incoming) {
-                if (inc.value.id != phi->result.id && single_use_phi_incoming.count(inc.value.id)) {
-                    owning_phis.insert(phi->result.id);
-                    // when its block goes on to the block of the Phi that uses it, that Phi takes its slot over on
-                    // every path before it gets its next value: its slot is empty then, and nothing is released
-                    auto def_it = value_def_block.find(phi->result.id);
-                    auto user_def_it = value_def_block.find(user_it->second);
-                    if (def_it != value_def_block.end() && user_def_it != value_def_block.end()
-                            && def_it->second && !def_it->second->instructions.empty()) {
-                        const QoreIRInstruction* term = def_it->second->instructions.back().get();
-                        if (term->opcode == QoreIROpcode::Br
-                                && static_cast<const QoreIRBranchInstruction*>(term)->target
-                                    == user_def_it->second) {
-                            emptied_phi_slots.emplace(phi->result.id, user_it->second);
+        changed = true;
+        while (changed) {
+            changed = false;
+            for (const PhiClassInfo& info : qv_phis) {
+                const QoreIRPhiInstruction* phi = info.phi;
+                if (consumable_phis.count(phi->result.id) || owning_phis.count(phi->result.id)
+                        || !single_use_phi_incoming.count(phi->result.id)) {
+                    continue;
+                }
+                auto user_it = phi_users.find(phi->result.id);
+                if (user_it == phi_users.end() || (!consumable_phis.count(user_it->second)
+                        && !owning_phis.count(user_it->second))) {
+                    continue;
+                }
+                for (const auto& inc : phi->incoming) {
+                    if (inc.value.id != phi->result.id && single_use_phi_incoming.count(inc.value.id)) {
+                        owning_phis.insert(phi->result.id);
+                        // when its block goes on to the block of the Phi that uses it, that Phi takes its slot over on
+                        // every path before it gets its next value: its slot is empty then, and nothing is released
+                        auto def_it = value_def_block.find(phi->result.id);
+                        auto user_def_it = value_def_block.find(user_it->second);
+                        if (def_it != value_def_block.end() && user_def_it != value_def_block.end()
+                                && def_it->second && !def_it->second->instructions.empty()) {
+                            const QoreIRInstruction* term = def_it->second->instructions.back().get();
+                            if (term->opcode == QoreIROpcode::Br
+                                    && static_cast<const QoreIRBranchInstruction*>(term)->target
+                                        == user_def_it->second) {
+                                emptied_phi_slots.emplace(phi->result.id, user_it->second);
+                            }
                         }
+                        changed = true;
+                        break;
                     }
-                    break;
                 }
             }
         }

@@ -1134,7 +1134,9 @@ public class WebSocketConnection {
     }
 
     #! This method is called when the connection is closed
-    /** Called by the @ref WebSocketHandler::WebSocketHandler "WebSocketHandler"; getCloseCode() and getCloseReason()
+    /** Called by the @ref WebSocketHandler::WebSocketHandler "WebSocketHandler" after removing the connection from the
+        handler's list and calling @ref WebSocketHandler::WebSocketHandler::deregisterConnectionImpl()
+        "deregisterConnectionImpl()". getCloseCode() and getCloseReason()
         return the status code and reason with which the connection was closed
 
         The implementation in this class is empty; implement this method in a subclass to provide custom behavior

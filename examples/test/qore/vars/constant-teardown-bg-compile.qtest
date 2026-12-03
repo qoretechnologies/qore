@@ -1,0 +1,199 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - JIT background compile thread and Program teardown across threads
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+
+# the process module bounds the time a child can run; without it, a child that hangs stalls the test until the test
+# runner's limit
+%try-module process
+%define NoProcess
+%endtry
+
+%exec-class ConstantTeardownBgCompileTest
+
+#! A Program drains the background compiles of its code before it deletes any of its data
+/** The native code of a function is compiled in a background thread, whose lowering reads the data of the function's
+    Program.  A Program being deleted cleared its constants and its global variables, and only then waited for the
+    background compiles of its code (qore_program_private::waitForTerminationAndClear() and del()), so a compile that
+    was lowering the code at that time could read freed data (issue #8319).
+
+    The debug build stops the compile of a function of a child Program at the start of its lowering, before it reads
+    any data of the Program; the Program is then deleted in another thread, and the test checks, once the teardown
+    waits for the compile, that the constant and the global variable of the Program, whose objects record their
+    destruction, are still alive.  Each case runs in a child process, so that a crash or a hang fails an assertion
+    rather than the test run.
+*/
+class ConstantTeardownBgCompileTest inherits QUnit::Test {
+    public {
+        #! milliseconds to wait for each step of a child
+        const StepTimeout = 60000;
+
+        #! the longest that a child can run; a child that hangs fails its case
+        const ChildTimeout = 120s;
+
+        #! the execution modes of the child Programs
+        const Modes = ("tiered", "jit");
+
+        #! the child script; its argument is the execution mode of the Program deleted
+        const Child = "%modern
+%no-child-restrictions
+
+const T = " + StepTimeout + ";
+ExecMode em = ARGV[0] == \"jit\" ? EM_JIT : EM_TIERED;
+
+# the objects of the child Program that are destroyed, in the order of their destruction
+our list<string> destroyed = ();
+our Mutex m();
+sub note(string what) {
+    m.lock();
+    on_exit m.unlock();
+    push destroyed, what;
+}
+list<string> sub get_destroyed() {
+    m.lock();
+    on_exit m.unlock();
+    return destroyed;
+}
+
+Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+p.setExecMode(em);
+p.importFunction(\"note\");
+p.parse(\"
+class Box {
+    public { string name; int value; }
+    constructor(string name, int value) { self.name = name; self.value = value; }
+    destructor() { note(name); }
+}
+const Item = new Box(\\\"constant\\\", 3);
+const Names = {\\\"a\\\": \\\"first\\\", \\\"b\\\": \\\"second\\\"};
+our Box Global = new Box(\\\"global\\\", 4);
+int sub f(int n) {
+    int sum = 0;
+    for (int i = 0; i < n; ++i) {
+        sum += Item.value + Global.value + Names.a.size() + Names{\\\"b\\\"}.size();
+    }
+    return sum;
+}\", \"p\");
+# initializes the global variable
+p.run();
+
+int d0 = call_function(\"dbg_get_bg_compile_discarded_count\");
+call_function(\"dbg_hold_bg_compile\", \"lowering\", \"f\");
+# a compile left held would keep the child from ending if a step fails
+on_exit if (call_function(\"dbg_bg_compile_held\")) {
+    call_function(\"dbg_continue_bg_compile\", T);
+}
+int sum = p.callFunction(\"f\", 2);
+bool held = call_function(\"dbg_wait_bg_compile_held\", \"lowering\", T);
+Counter deleted(1);
+background sub () {
+    delete p;
+    deleted.dec();
+}();
+# the teardown waits for the compile, which is about to read the Program's code and data
+bool waited = call_function(\"dbg_wait_bg_compile_teardown_waiting\", T);
+# none of the Program's data is deleted yet
+string while_waiting = get_destroyed().join(\",\");
+int pending = deleted.getCount();
+# the compile is stopped again at the start of the LLVM phase, where the teardown detaches it, so that it is
+# discarded on every run
+call_function(\"dbg_hold_bg_compile\", \"llvm\", \"f\");
+bool continued = call_function(\"dbg_continue_bg_compile\", T);
+bool held_llvm = call_function(\"dbg_wait_bg_compile_held\", \"llvm\", T);
+deleted.waitForZero();
+# the Program's data is deleted once the compile reads none of it
+string deleted_while_held = get_destroyed().join(\",\");
+bool continued_llvm = call_function(\"dbg_continue_bg_compile\", T);
+call_function(\"dbg_wait_bg_compile_idle\");
+int discarded = call_function(\"dbg_get_bg_compile_discarded_count\") - d0;
+printf(\"sum=%d held=%y waited=%y pending=%d while_waiting=<%s> continued=%y held_llvm=%y \"
+    \"deleted_while_held=<%s> continued_llvm=%y discarded=%d\\n\", sum, held, waited, pending, while_waiting, continued,
+    held_llvm, deleted_while_held, continued_llvm, discarded);
+";
+    }
+
+    private {
+        string qore_bin;
+    }
+
+    constructor() : QUnit::Test("ConstantTeardownBgCompileTest", "1.0") {
+        qore_bin = TestInterpreter::qore_interpreter();
+        foreach string mode in (Modes) {
+            addTestCase(mode + ": a Program's data outlives the lowering of its code", \teardownTest(), (mode,));
+        }
+        set_return_value(main());
+    }
+
+    #! the teardown of a Program waits for the lowering of its function before it deletes its constants and globals
+    teardownTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the background compile holds require a debug build");
+        }
+        hash<auto> r = runChild(Child, mode);
+        assertEq(0, r.rc, r.output);
+        # 2 * (3 + 4 + 5 + 6)
+        assertRegex("sum=36 held=True waited=True pending=1 ", r.output,
+            "the teardown waited for the compile stopped at the start of its lowering");
+        assertRegex(" while_waiting=<> ", r.output,
+            "no constant or global variable of the Program was deleted while its code was being lowered");
+        assertRegex(" continued=True held_llvm=True deleted_while_held=<constant,global> continued_llvm=True "
+            "discarded=1", r.output,
+            "the Program's data was deleted after the lowering, and the compile was detached and discarded");
+        assertNRegex("compiled 'f@[^']*' and promoted", r.output, "no compiled code of the function was installed");
+    }
+
+    #! returns the argument quoted for the shell
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a child script and returns its exit status and output
+    /** @param code the script
+        @param mode the execution mode of the child Program, given to the script as its argument
+
+        The child process's own Program runs in the AST interpreter, so that only the child Program's function is
+        compiled in the background
+    */
+    private hash<auto> runChild(string code, string mode) {
+        TmpDir tmp("qore-constant-teardown-bg-compile-");
+        string script = tmp.path + "/child.q";
+        File f();
+        f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(code);
+        f.close();
+        # every function is submitted for native compilation at its first call
+        hash<string, string> env = {"QORE_JIT_THRESHOLD": "1", "QORE_JIT_TIMING": "1"};
+        list<string> args = ("--enable-debug", "--exec-mode=ast", script, mode);
+%ifdef NoProcess
+        # the variables are assigned by the shell, which runs the child itself
+        string output = backquote(sprintf("%s %s %s 2>&1; echo \"rc=$?\"",
+            (map sprintf("%s=%s", $1.key, $1.value), env.pairIterator()).join(" "), shellQuote(qore_bin),
+            (map shellQuote($1), args).join(" ")));
+        *list<*string> rc = (output =~ x/rc=([0-9]+)\s*$/);
+        assertTrue(exists rc, "the child's status is known: " + output);
+        return {"rc": rc[0].toInt(), "output": output};
+%else
+        StringOutputStream out();
+        StringOutputStream err();
+        Process p(qore_bin, args, {"stdout": out, "stderr": err, "env": Process::getEnvironment() + env});
+        # a hang fails the case instead of stalling the run
+        bool done = p.wait(ChildTimeout);
+        if (!done) {
+            p.terminate();
+            p.wait();
+        }
+        string output = out.getData() + err.getData();
+        assertTrue(done, "the child ended: " + output);
+        return {"rc": p.exitCode(), "output": output};
+%endif
+    }
+}

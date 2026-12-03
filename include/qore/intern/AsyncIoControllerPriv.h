@@ -3293,6 +3293,32 @@ public:
     //! Debug-only: waits until the pause taken by dbgTakeDeliveryPause() is ended
     DLLLOCAL static void dbgWaitAfterDelivery(DbgPausePoint point);
 
+    //! Debug-only: records the deadline that the controller armed for the timeout of the operation with the owner
+    //! @p owner (a monotonic-clock time in microseconds; see dbgGetCompletionTiming())
+    DLLLOCAL static void dbgNoteArmedDeadline(const std::string& owner, int64 deadline_us);
+
+    //! Debug-only: records that the controller is pushing the completion of the operation with the owner @p owner to
+    //! its result Queue now (see dbgGetCompletionTiming())
+    DLLLOCAL static void dbgNoteCompletionEnqueued(const std::string& owner);
+
+    //! Debug-only: returns the timing that the controller recorded for the operation with the owner @p owner, if it
+    //! has recorded any (qore#7694)
+    /** The armed deadline of the operation's timeout and the time at which its completion was pushed to its result
+        Queue, on the monotonic clock of the controller (the one of clock_get_monotonic_us()), in microseconds.  A
+        waiter that returns long after the operation's timeout can compare its own return time with the two to tell
+        a completion that the controller enqueued late from a waiter that was resumed late.  The controller keeps the
+        timing of the last 4096 operations that armed a deadline; owners that are used by more than one operation hold
+        the timing of the last.
+
+        @param owner the owner that the operation was submitted with
+        @param armed_deadline_us set to the armed deadline of the operation's timeout, 0 if none was armed
+        @param enqueued_us set to the time of the push of the completion, 0 if it has not been pushed
+
+        @return true if the controller has timing for the owner
+    */
+    DLLLOCAL static bool dbgGetCompletionTiming(const std::string& owner, int64& armed_deadline_us,
+        int64& enqueued_us);
+
     //! Debug-only: the points of the cancellation of a Program's operations at which a test can pause (qore#6703)
     enum DbgCancelPausePoint : int {
         //! a callback worker that has taken a step of an operation (continuePoll()) waits before it enters the

@@ -167,8 +167,6 @@ DatasourcePool::DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, const char
     warning_callback(nullptr),
     config(ndsl, user, pass, db, charset, hostname, port, opts, q, a),
     valid(false) {
-    //assert(mn > 0);
-    //assert(mx > min);
     //assert(db != 0 && db[0]);
 
     assert(!(a && !q));
@@ -232,6 +230,13 @@ DatasourcePool::~DatasourcePool() {
 // common constructor code
 void DatasourcePool::init(ExceptionSink* xsink) {
     assert(xsink);
+    // the connections opened here are stored in pool[] and tid_list[], which have room for max connections; a pool
+    // with no minimum or with a minimum above its maximum would write past them (qore#8316)
+    if (!min || min > max) {
+        xsink->raiseException("DATASOURCEPOOL-CONSTRUCTOR-ERROR", "the minimum number of connections (%u) must be > 0 "
+            "and <= the maximum number of connections (%u)", min, max);
+        return;
+    }
     // ths initial Datasource creation could throw an exception if there is an error in a driver option, for example
     std::unique_ptr<Datasource> ds(config.get(this, xsink));
     if (*xsink)

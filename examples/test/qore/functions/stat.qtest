@@ -46,6 +46,7 @@ public class StatTest inherits QUnit::Test {
                 file.close();
             }
             date first = hstat(path).mtime;
+            # the updates must be apart in time for their timestamps to differ, so this delay is part of the test
             usleep(10ms);
             {
                 File file();

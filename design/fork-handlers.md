@@ -308,6 +308,15 @@ starts such an initialization then blocks inside the guard.
 
 Besides the locks:
 
+- **Scan completion waits**: the process-wide scan wait mutex and its condition variable (`scan_done_wait()` in
+  `lib/RSet.cpp`, rank 1000, `"scan_done_wait"`) are registered before threads start and recreated in the child.
+  Registration has no function-local static initialization guard, and the state stays alive during process exit.
+  Without it, a child created while a scan of another thread waited on the condition inherited that thread's waiter,
+  and glibc's broadcast waits until the waiters of the group it closes have left, so the child's second wake-up of a
+  waiting scan waited forever; a child created while another thread held the mutex waited forever for it.  As with
+  other collector locks, this does not make a copied object whose r-section is held by a vanished parent thread
+  usable in the child.  `examples/test/qore/misc/fork-scan-done-wait.qtest` forks while a scan waits on the condition
+  (`dbg_wait_scan_done_waiters()`, debug builds) and while another thread holds the mutex.
 - **Thread list**: only the forking thread's entry is kept; the entries of the other threads are freed (their
   thread data is not, since Programs can still refer to it), with their cancellation state, wait registrations
   and wakeup descriptors.

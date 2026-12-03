@@ -2862,8 +2862,8 @@ static void ut_fork_waits_for_lock_holders(UnitTestCounters& c) {
         "thread_counters", "thread_list", "cond_waker", "stack_lck", "external_thread_reaper", "u_tld_seq",
         "program_registry", "program_cleanup", "breakpoints", "constant_value_locks", "opaque_target_shards",
         "encodings", "utc_offset_zones", "module_options", "app_registry", "complex_types", "external_types",
-        "aot_deferred_types", "builtin_locations", "class_ids", "scan_waits", "node_watches", "async_io_logger",
-        "cipher_cache", "digest_cache", "jit_cache", "jit_bg_queue", "aot_pending_constants",
+        "aot_deferred_types", "builtin_locations", "class_ids", "scan_waits", "scan_done_wait", "node_watches",
+        "async_io_logger", "cipher_cache", "digest_cache", "jit_cache", "jit_bg_queue", "aot_pending_constants",
         "aot_regex_cache", "llvm_target_init", "environment", "program_thread_containers", "dbg_start_hold",
         "dbg_finish_hold", "type_wait_entry", "type_epoch_holds", "type_tombstones", "generic_cache_registry",
         "type_owner_registry", "type_info_registry", "cache_stripes", "function_call_names", "ir_inline_sites",
@@ -3162,6 +3162,87 @@ static void ut_fork_lazy_value_in_first_use(UnitTestCounters& c) {
         UT_ASSERT_EQ(c, 0, ut_wait_child(pid), "the child computes the value itself");
     }
     UT_ASSERT_EQ(c, 1, value.get(), "the parent keeps the value of the first computation");
+}
+
+//! A child process created with fork() gives up the typed DBI result cache that it inherited without traversing it
+/** Another thread of the parent holds the datasource's lock in the middle of an insertion into the cache (the node
+    is inserted, its hashdecl is not assigned yet) when the process is forked.  The child handler initializes the lock
+    again, so the child can read the copy: before the cache was given up in the child, closing the inherited
+    connection and destroying a closed datasource released the null hashdecl (SIGSEGV), and a lookup of the same
+    shape returned it.  No driver is called: an open inherited connection is given up without the driver, and the
+    cache needs no connection.
+*/
+static void ut_fork_dbi_typed_result_cache(UnitTestCounters& c) {
+    enum class CacheUse { Close, Lookup, Destroy };
+    static const char* signature = "interrupted-insertion";
+    for (CacheUse use : {CacheUse::Close, CacheUse::Lookup, CacheUse::Destroy}) {
+        bool open = use == CacheUse::Close;
+        std::unique_ptr<Datasource> ds(new Datasource(nullptr, nullptr));
+        qore_ds_private* priv = qore_ds_private::get(*ds);
+        priv->isopen = open;
+        priv->open_generation = qore_fork_get_generation();
+        std::mutex m;
+        std::condition_variable cv;
+        bool ready = false;
+        bool release = false;
+        std::thread writer([&]() {
+            AutoLocker al(priv->m);
+            // the state of the insertion in getTypedResultHashDecl() between operator[] and the assignment
+            priv->typed_result_hashdecl_cache.reset(new qore_ds_private::typed_result_hashdecl_cache_t);
+            (*priv->typed_result_hashdecl_cache)[signature];
+            std::unique_lock<std::mutex> ul(m);
+            ready = true;
+            cv.notify_all();
+            cv.wait(ul, [&]() { return release; });
+            // the parent's insertion does not complete with a hashdecl here: the entry is removed
+            priv->typed_result_hashdecl_cache->clear();
+        });
+        {
+            std::unique_lock<std::mutex> ul(m);
+            cv.wait(ul, [&]() { return ready; });
+        }
+        pid_t pid = fork();
+        if (!pid) {
+            // a guard only: a child that waits forever is killed
+            alarm(10);
+            if (use == CacheUse::Destroy) {
+                // the datasource is closed; its destruction must not release the inherited cache
+                ds.reset();
+                _exit(0);
+            }
+            ExceptionSink xsink;
+            if (open && (ds->close(&xsink) || xsink)) {
+                _exit(1);
+            }
+            // the same shape: the child mints a hashdecl of its own instead of reading the inherited entry
+            const TypedHashDecl* hd = priv->getTypedResultHashDecl("test", signature, {}, &xsink);
+            bool ok = hd && !xsink && priv->typed_result_hashdecl_cache
+                && priv->typed_result_hashdecl_cache->size() == 1 && !priv->typed_result_hashdecl_cache_inherited;
+            xsink.clear();
+            // the child's own cache is released normally
+            ds.reset();
+            _exit(ok ? 0 : 2);
+        }
+        {
+            std::lock_guard<std::mutex> lg(m);
+            release = true;
+            cv.notify_all();
+        }
+        writer.join();
+        priv->isopen = false;
+        UT_ASSERT(c, pid > 0, "fork() succeeds during a typed DBI result cache insertion");
+        if (pid > 0) {
+            const char* what = use == CacheUse::Close
+                ? "the child closes the inherited connection without releasing the inherited typed result cache"
+                : (use == CacheUse::Lookup
+                    ? "the child mints its own typed result hashdecl instead of reading the inherited cache"
+                    : "the child destroys a closed datasource without releasing the inherited typed result cache");
+            UT_ASSERT_EQ(c, 0, ut_wait_child(pid), what);
+        }
+        UT_ASSERT(c, !priv->typed_result_hashdecl_cache_inherited, "the parent's cache is its own");
+        UT_ASSERT(c, priv->typed_result_hashdecl_cache && priv->typed_result_hashdecl_cache->empty(),
+            "the parent completes its own cache update");
+    }
 }
 
 namespace {
@@ -28669,6 +28750,28 @@ static QoreValue f_dbg_async_io_pause_after_delivery(const QoreListNode* params,
         get_param_value(params, 0).getAsBool());
 }
 
+//! Debug-only: returns the timing that the async I/O controller recorded for the operation with an owner (qore#7694)
+/** Returns a hash with the members \c armed_deadline_us (the deadline that the controller armed for the operation's
+    timeout, 0 if none) and \c enqueued_us (the time at which it pushed the operation's completion to its result
+    Queue, 0 if it has not), both on the monotonic clock of clock_get_monotonic_us() in microseconds, or @ref nothing
+    if the controller has no timing for the owner (the timing of the last 4096 owners that armed a deadline is kept; an
+    owner that more than one operation was submitted with holds the timing of the last).  A waiter that returns long
+    after its operation's timeout compares its own return time with the two to tell a completion that the controller
+    enqueued late from a waiter that was resumed late.
+ */
+static QoreValue f_dbg_get_async_io_completion_timing(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringValueHelper owner(get_hard_value_param(params, 0));
+    int64 armed = 0, enqueued = 0;
+    if (!AsyncIoControllerPriv::dbgGetCompletionTiming(owner->c_str(), armed, enqueued)) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("armed_deadline_us", armed, xsink);
+    rv->setKeyValue("enqueued_us", enqueued, xsink);
+    return rv.release();
+}
+
 //! Debug-only: makes the next callback worker that sends the result of a continuePoll() step of an async I/O
 //! operation to the I/O thread wait after sending it, or ends that wait
 /** Tests use this to check what a thread that has received an operation's result observes before the callback
@@ -34421,6 +34524,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_fork_aot_lazy_constant_lock(c);
     ut_fork_smart_lock_sites(c);
     ut_fork_lazy_value_in_first_use(c);
+    ut_fork_dbi_typed_result_cache(c);
     ut_once_init_concurrent(c);
     ut_llvm_target_init_once(c);
     Http3ClientResponseRegistrationTest::run(c);
@@ -36949,6 +37053,12 @@ static QoreValue f_dbg_wait_for_cancellable_wait(const QoreListNode* params, Run
         get_param_value(params, 1).getAsBigInt());
 }
 
+//! Waits for teardown to reach the given application-thread count and finish joining external workers
+static QoreValue f_dbg_wait_for_idle_threads(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return thread_list.dbgWaitForIdleThreads(get_param_value(params, 0).getAsBigInt(),
+        get_param_value(params, 1).getAsBigInt(), xsink);
+}
+
 //! returns the size of the innermost running IR-interpreter frame's temp cleanup vector on the current thread
 /** A break or continue that leaves a temp scope without draining it used to leave a sentinel on this vector every
     time it executed, so the vector grew without bound in a long-running loop and every later cleanup scan got
@@ -37307,6 +37417,28 @@ static QoreValue f_dbg_scan_wait_notify(const QoreListNode* params, RuntimeConfi
     }
     q_set_scan_wait_notify(*c);
     return QoreValue();
+}
+
+//! waits until threads wait on the scan completion wait for the scan of a thread
+/** A thread is counted once it waits on the condition, so a child created with fork() after this returns inherits it
+    as a waiter of the condition; tests use this to make that deterministic.
+
+    @param tid the thread whose scan is waited for
+    @param n the number of threads to wait for
+    @param timeout_ms the time limit
+
+    @return True if the threads wait, False if the time limit expired first or the thread ID has no scan slot
+*/
+static QoreValue f_dbg_wait_scan_done_waiters(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 tid = get_param_value(params, 0).getAsBigInt();
+    int64 n = get_param_value(params, 1).getAsBigInt();
+    int64 timeout_ms = get_param_value(params, 2).getAsBigInt();
+    if (tid < 0 || tid > INT_MAX || n < 0 || n > UINT_MAX || timeout_ms < 0 || timeout_ms > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_wait_scan_done_waiters(): invalid thread, count or timeout");
+        return QoreValue();
+    }
+    return q_dbg_wait_scan_done_waiters(static_cast<int>(tid), static_cast<unsigned>(n),
+        static_cast<int>(timeout_ms));
 }
 
 //! Tests the weak-source fast path with or without a reader already holding the member lock (#7301).
@@ -44091,6 +44223,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_generic_parent_check_steps", f_dbg_generic_parent_check_steps, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_get_async_io_completion_timing", f_dbg_get_async_io_completion_timing, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashOrNothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "owner");
     qns.addBuiltinVariant("dbg_aot_stack_bound_calls", f_dbg_aot_stack_bound_calls, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_live_internal_owner_sets", f_dbg_live_internal_owner_sets, QCF_NO_FLAGS,
@@ -44212,6 +44346,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_wait_for_cancellable_wait", f_dbg_wait_for_cancellable_wait, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_wait_for_idle_threads", f_dbg_wait_for_idle_threads, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "max_threads", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_get_ir_cleanup_entries", f_dbg_get_ir_cleanup_entries, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_ir_instantiated_local_entries", f_dbg_get_ir_instantiated_local_entries,
@@ -44228,6 +44365,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
     qns.addBuiltinVariant("dbg_scan_wait_notify", f_dbg_scan_wait_notify, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "c");
+    qns.addBuiltinVariant("dbg_wait_scan_done_waiters", f_dbg_wait_scan_done_waiters, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 3, softBigIntTypeInfo, QORE_PARAM_NO_ARG, "tid", softBigIntTypeInfo, QORE_PARAM_NO_ARG, "n",
+        timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_try_unique_weak_member", f_dbg_try_unique_weak_member, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", stringTypeInfo, QORE_PARAM_NO_ARG, "member",
         boolTypeInfo, QORE_PARAM_NO_ARG, "hold_read_lock");

@@ -1836,6 +1836,71 @@ void AsyncIoControllerPriv::dbgWaitAfterDelivery(DbgPausePoint point) {
     }
 }
 
+// the timing of the completions of the operations, by owner, for dbg_get_async_io_completion_timing() (qore#7694): the
+// armed deadline of an operation's timeout and the time of the push of its completion; the table keeps the last
+// 4096 owners that armed a deadline
+namespace {
+struct AsyncIoDebugCompletionTimings {
+    struct Entry {
+        int64 armed_deadline_us = 0;
+        int64 enqueued_us = 0;
+    };
+
+    static constexpr size_t MaxEntries = 4096;
+
+    QoreThreadLock lock;
+    std::unordered_map<std::string, Entry> entries;
+    //! the owners in the order in which they were first recorded, to drop the oldest
+    std::deque<std::string> order;
+
+    static AsyncIoDebugCompletionTimings& get() {
+        static AsyncIoDebugCompletionTimings* timings = new AsyncIoDebugCompletionTimings;
+        return *timings;
+    }
+};
+}
+
+void AsyncIoControllerPriv::dbgNoteArmedDeadline(const std::string& owner, int64 deadline_us) {
+    AsyncIoDebugCompletionTimings& t = AsyncIoDebugCompletionTimings::get();
+    AutoLocker al(t.lock);
+    auto it = t.entries.find(owner);
+    if (it == t.entries.end()) {
+        if (t.order.size() >= AsyncIoDebugCompletionTimings::MaxEntries) {
+            t.entries.erase(t.order.front());
+            t.order.pop_front();
+        }
+        t.order.push_back(owner);
+        it = t.entries.emplace(owner, AsyncIoDebugCompletionTimings::Entry()).first;
+    }
+    // a new operation of the same owner replaces the timing of the earlier one
+    it->second.armed_deadline_us = deadline_us;
+    it->second.enqueued_us = 0;
+}
+
+void AsyncIoControllerPriv::dbgNoteCompletionEnqueued(const std::string& owner) {
+    AsyncIoDebugCompletionTimings& t = AsyncIoDebugCompletionTimings::get();
+    // taken before the lock, so that the time is not the time that the lock was held up
+    int64 now_us = q_get_monotonic_us();
+    AutoLocker al(t.lock);
+    auto it = t.entries.find(owner);
+    if (it != t.entries.end() && !it->second.enqueued_us) {
+        it->second.enqueued_us = now_us;
+    }
+}
+
+bool AsyncIoControllerPriv::dbgGetCompletionTiming(const std::string& owner, int64& armed_deadline_us,
+        int64& enqueued_us) {
+    AsyncIoDebugCompletionTimings& t = AsyncIoDebugCompletionTimings::get();
+    AutoLocker al(t.lock);
+    auto it = t.entries.find(owner);
+    if (it == t.entries.end()) {
+        return false;
+    }
+    armed_deadline_us = it->second.armed_deadline_us;
+    enqueued_us = it->second.enqueued_us;
+    return true;
+}
+
 // the pauses of the cancellation of a Program's operations requested by the dbg_async_io_pause_cancel_point() test
 // hook; see dbgPauseCancelPoint()
 namespace {
@@ -9644,6 +9709,9 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 // Initialize timeout and push to heap
                 if (pinfo.timeout_date_us == 0 && pinfo.timeout_us >= 0) {
                     pinfo.timeout_date_us = qore_io_timeout_date_us(now_us, pinfo.timeout_us);
+#ifdef DEBUG
+                    dbgNoteArmedDeadline(pinfo.owner, pinfo.timeout_date_us);
+#endif
                     armTimeoutHeap(t, pinfo);
                 }
                 try_queue(pinfo, false);
@@ -14832,6 +14900,8 @@ void AsyncIoControllerPriv::deliverResult(Queue* queue, QoreObject* queue_obj, Q
 #ifdef DEBUG
         // taken before the push, so that the thread that receives the result sees that it was taken
         const bool dbg_pause = dbgTakeDeliveryPause(DBG_PAUSE_DELIVERY);
+        // the time of the push, for dbg_get_async_io_completion_timing() (qore#7694)
+        dbgNoteCompletionEnqueued(owner);
 #endif
         // pushed with the Queue's object, as Queue::push() does: the collector then sees the references the result
         // holds (to the operation, for one), so a result left in a Queue that the operation references is collected

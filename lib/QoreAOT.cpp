@@ -21457,6 +21457,24 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
     return true;
 }
 
+#ifdef DEBUG
+//! Test hook of debug builds (qore#8318): fails the compile of an outlined function or method variant
+/** The variant of the function or method named by \c QORE_AOT_TEST_FAIL_OUTLINED_VARIANT (as in its variant key
+    before the parameters: \c Class::method, \c Class::_static_method for a static method) takes the exit of a failed
+    generic fast-entry IR lowering when the outliner has outlined it: the exits after the outlining are those of the
+    fast entries, which an outlined body has only as a generic specialization, so no test reaches them otherwise
+*/
+static bool aotTestFailOutlinedVariant(const std::string& variant_key) {
+    QoreEnvironmentValue name_holder("QORE_AOT_TEST_FAIL_OUTLINED_VARIANT");
+    const char* name = name_holder.c_str();
+    if (!name || !*name) {
+        return false;
+    }
+    size_t len = strlen(name);
+    return variant_key.size() > len && variant_key[len] == '(' && !variant_key.compare(0, len, name);
+}
+#endif
+
 static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, bool preserve_debug_calls,
         llvm::LLVMContext& ctx, llvm::Module& module,
         llvm::DIBuilder& di_builder, llvm::DICompileUnit* di_cu,
@@ -23506,6 +23524,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 // functions (see design/aot-function-outlining.md).  The
                 // transform is reversed after LLVM lowering so metadata and
                 // debug-IR serialization see the original function.
+                // an exit that deletes ir_func undoes the outlining first, as the destructor's undo() reads the
+                // function (qore#8318)
                 AOTFunctionOutliner fn_outliner;
                 if (!metadata_only) {
                     fn_outliner.run(ir_func);
@@ -23538,10 +23558,16 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 QoreIRFunction* fast_ir_func = ir_func;
                 bool generic_specialized_fast_entry = analyzed_fast_entry
                     && analyzed_fast_entry->generic_specialized_fast_entry;
-                if (!metadata_only && generic_specialized_fast_entry) {
+                // a debug build's test hook fails an outlined variant here (qore#8318)
+                bool test_fail_outlined = false;
+#ifdef DEBUG
+                test_fail_outlined = fn_outliner.active() && aotTestFailOutlinedVariant(variant_key);
+#endif
+                if (!metadata_only && (generic_specialized_fast_entry || test_fail_outlined)) {
                     QoreIRFunction* specialized_ir = nullptr;
-                    std::string specialization_error;
-                    if (tryLowerFunction(uvb, function_name.c_str(), pgm,
+                    std::string specialization_error = test_fail_outlined
+                        ? "failure injected by QORE_AOT_TEST_FAIL_OUTLINED_VARIANT" : "";
+                    if (!test_fail_outlined && tryLowerFunction(uvb, function_name.c_str(), pgm,
                             specialized_ir, specialization_error, func,
                             analyzed_fast_entry->specialization_receiver_type_info,
                             analyzed_fast_entry->specialization_type_param_instantiation,
@@ -23558,6 +23584,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         setAOTCompileFatal(fatal_error, "function",
                             variant_key, "generic fast-entry IR lowering",
                             specialization_error);
+                        fn_outliner.undo();
                         delete ir_func;
                         return;
                     }
@@ -23611,6 +23638,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             ++failed_count;
                             setAOTCompileFatal(fatal_error, "function", variant_key,
                                 "fast-entry parameter type setup", "cancelled");
+                            fn_outliner.undo();
                             delete ir_func;
                             return;
                         }
@@ -23791,6 +23819,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 ++failed_count;
                                 setAOTCompileFatal(fatal_error, "function", variant_key,
                                     "fast-entry parameter mapping", "cancelled");
+                                fn_outliner.undo();
                                 delete ir_func;
                                 return;
                             }
@@ -23854,6 +23883,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             ++failed_count;
                             setAOTCompileFatal(fatal_error, "function", variant_key,
                                 "fast-entry LLVM lowering", fast_error);
+                            fn_outliner.undo();
                             delete ir_func;
                             return;
                         }
@@ -24061,6 +24091,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                     // Automatic function-body outlining for pathological
                     // methods (see design/aot-function-outlining.md); the
                     // transform is reversed after LLVM lowering.
+                    // an exit that deletes ir_func undoes the outlining first, as the destructor's undo() reads the
+                    // function (qore#8318)
                     AOTFunctionOutliner fn_outliner;
                     if (!metadata_only) {
                         fn_outliner.run(ir_func);
@@ -24089,10 +24121,16 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                     QoreIRFunction* fast_ir_func = ir_func;
                     bool generic_specialized_fast_entry = analyzed_fast_entry
                         && analyzed_fast_entry->generic_specialized_fast_entry;
-                    if (!metadata_only && generic_specialized_fast_entry) {
+                    // a debug build's test hook fails an outlined variant here (qore#8318)
+                    bool test_fail_outlined = false;
+#ifdef DEBUG
+                    test_fail_outlined = fn_outliner.active() && aotTestFailOutlinedVariant(variant_key);
+#endif
+                    if (!metadata_only && (generic_specialized_fast_entry || test_fail_outlined)) {
                         QoreIRFunction* specialized_ir = nullptr;
-                        std::string specialization_error;
-                        if (tryLowerFunction(uvb, method_name.c_str(), pgm,
+                        std::string specialization_error = test_fail_outlined
+                            ? "failure injected by QORE_AOT_TEST_FAIL_OUTLINED_VARIANT" : "";
+                        if (!test_fail_outlined && tryLowerFunction(uvb, method_name.c_str(), pgm,
                                 specialized_ir, specialization_error, nullptr,
                                 analyzed_fast_entry->specialization_receiver_type_info,
                                 analyzed_fast_entry->specialization_type_param_instantiation,
@@ -24109,6 +24147,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             setAOTCompileFatal(fatal_error, "method",
                                 variant_key, "generic fast-entry IR lowering",
                                 specialization_error);
+                            fn_outliner.undo();
                             delete ir_func;
                             return;
                         }
@@ -24157,6 +24196,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 ++failed_count;
                                 setAOTCompileFatal(fatal_error, "method", variant_key,
                                     "fast-entry parameter type setup", "cancelled");
+                                fn_outliner.undo();
                                 delete ir_func;
                                 return;
                             }
@@ -24187,6 +24227,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 setAOTCompileFatal(fatal_error, "method", variant_key, "fast-entry declaration",
                                     "the fast entry '" + fast_entry_name + "' is declared with another type than "
                                     "its return kind gives");
+                                fn_outliner.undo();
                                 delete ir_func;
                                 return;
                             }
@@ -24323,6 +24364,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                     ++failed_count;
                                     setAOTCompileFatal(fatal_error, "method", variant_key,
                                         "fast-entry parameter mapping", "cancelled");
+                                    fn_outliner.undo();
                                     delete ir_func;
                                     return;
                                 }
@@ -24374,6 +24416,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 ++failed_count;
                                 setAOTCompileFatal(fatal_error, "method", variant_key,
                                     "fast-entry LLVM lowering", fast_error);
+                                fn_outliner.undo();
                                 delete ir_func;
                                 return;
                             }

@@ -119,6 +119,21 @@ protected:
     DLLLOCAL int parseReceiverDispatch(QoreParseContext& parse_context, const QoreClass& receiver,
             const QoreMethod& lexical, const QoreTypeInfo* receiver_type, bool readonly_receiver, int err);
 
+    //! returns true if a call of the pseudo-method function \a func through a hash receiver of type \a receiver calls
+    //! the code that the hash can hold under the name instead (#2703)
+    /** It does when the pseudo-method does not accept the positional arguments of the call (\a call_args, whose
+        arguments are initialized) and the receiver can hold code under the name: a hash whose values can be code, or
+        a hashdecl with a member of the name that can hold code; for a variable of an auto type, the type that an
+        assignment narrowed it to decides, which its value has.  The call is then not bound to the pseudo-method:
+        at run time it calls the code under the name, as every method call of a hash does first, or the pseudo-method
+        of the name if there is none.  A call of a pseudo-method that accepts its arguments is bound to it.
+
+        @param member_rt the type of the result of the call: the return type of the code type of the member of a
+        hashdecl, or nullptr if it is not known
+    */
+    DLLLOCAL bool parseCallsHashMember(const QoreTypeInfo* receiver, const QoreFunction* func,
+            const QoreParseCallArgs& call_args, const QoreTypeInfo*& member_rt) const;
+
     //! binds a named call of the method \a meth of the class \a nqc through a receiver that can have no value (*X);
     //! \a call_args as for parseBindMethod()
     DLLLOCAL int parseBindOrNothingNamedCall(QoreParseContext& parse_context, const QoreClass* nqc,

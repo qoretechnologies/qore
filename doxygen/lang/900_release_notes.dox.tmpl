@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Reloading Modules During Process Shutdown Raises LOAD-MODULE-ERROR on Cycles
+    Loading a module from a destructor during process teardown now tears down late-loaded modules in dependency order
+    before their providers, and refuses reloading a module currently being unloaded or reloading an already-unloaded
+    module name a second time with \c LOAD-MODULE-ERROR (see @ref module_teardown_loading;
+    <a href="https://github.com/qoretechnologies/qore/issues/5578">issue 5578</a>).
+
     @par A Backslash at the End of a Line Continues a String
     A backslash directly before the end of a line in a double-quoted string now removes the line break, so that a long
     string can be continued on the next line; it was kept as a newline before (see @ref string_escape_chars;
@@ -1302,6 +1308,8 @@
       threads at once (see "Data of a Module in a Program" in the module development guide)
     - a value returned by builtin code together with an exception is released, so API callers receive no value
       with an exception (see \c q_func_t)
+    - the three-argument @ref q_get_data(const QoreValue&,const char*&,size_t&) "q_get_data()" overload
+      is deprecated in favor of the overload that takes caller-owned string storage
     - \c QoreFile::write() returns \c int64
     - \c QoreProgram::deref() without an \c ExceptionSink releases the Program's own dependency reference with the last
       reference, and the Program is destroyed once nothing depends on it, instead of at once, so a Program must first
@@ -1604,6 +1612,12 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/7456">issue 7456</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Strict List and Hash Element Reads
+    @ref <list>::at() "<list>::at()" and @ref <hash>::at() "<hash>::at()" raise \c LIST-INDEX-ERROR or
+    \c HASH-KEY-ERROR for a missing element instead of returning @ref nothing, and @ref <list>::get() "<list>::get()"
+    and @ref <hash>::get() "<hash>::get()" return a default value instead (see @ref hash_key_presence;
+    <a href="https://github.com/qoretechnologies/qore/issues/2703">issue 2703</a>).
+
     @par Integer Bit Length and Bit Count
     @ref <int>::bitLength() "<int>::bitLength()" and @ref <int>::bitCount() "<int>::bitCount()" return the minimal
     two's-complement bit length excluding the sign bit and the count of bits differing from the sign bit
@@ -3369,6 +3383,11 @@
     - @ref zohoinvoicerestclientintro "ZohoInvoiceRestClient": REST client for the Zoho Invoice API
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
+
+    - a @ref Qore::SQL::DatasourcePool "DatasourcePool" created with a maximum below 3 and no minimum, or a minimum
+      above 10 and no maximum, has a @ref datasourcepool_min_max "default minimum or maximum" that fits the other one,
+      instead of opening more connections than the pool had room for and corrupting memory
+      (<a href="https://github.com/qoretechnologies/qore/issues/8316">issue 8316</a>)
 
     - @ref Qore::parse_base64_string() "parse_base64_string()" accepts a line break directly before the padding, as
       @ref Qore::make_base64_string() "make_base64_string()" writes with a maximum line length, and

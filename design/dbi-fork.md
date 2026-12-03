@@ -45,6 +45,22 @@ the statement.
 The memory given up is a fixed amount for each inherited connection and statement; connections that the child opens
 itself are freed normally.
 
+The typed result hashdecl cache (`qore_ds_private::typed_result_hashdecl_cache`, filled by
+`qore_dbi_make_typed_select_result()` and `qore_dbi_make_typed_select_rows_result()` for `selectTyped()` and
+`selectRowsTyped()`) is given up the same way, without traversing it. A parent thread can have been changing it under
+`qore_ds_private::m` when the process was copied: between the node insertion of `operator[]` and the assignment of the
+hashdecl in `getTypedResultHashDecl()` (a null hashdecl, or a tree in the middle of a rebalance), or while
+`clearTypedResultHashDeclCache()` releases the hashdecls, which can happen after `isopen` became false. The child
+handler (`qore_ds_private::forkChild()`) therefore marks the cache of every datasource as inherited
+(`typed_result_hashdecl_cache_inherited`), open or closed, without touching the map. The first lookup or cleanup in the
+child (`getTypedResultHashDecl()`, `clearTypedResultHashDeclCache()` from `close()`, `abandon()` or the destructor)
+hands the pointer to the inherited map to process-lifetime storage (`qore_dbi_keep_abandoned()`) under `m`. The cache
+is held by pointer (allocated with its first hashdecl, destroyed when it is cleared) so that no operation runs on the
+inherited map, not even a swap, which writes to its root node: a parent thread in the middle of `clear()` has freed
+nodes that the copied header still points to. The hashdecls of the inherited map are neither read nor released in the
+child; the child's cache is its own and is cleared normally. A grandchild inherits
+the child's cache and gives it up the same way.
+
 ## When the child gives up a connection
 
 Each check names what the caller does with the connection (`QoreDbiForkCheck`, `include/qore/intern/DbiForkRegistry.h`):

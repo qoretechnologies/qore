@@ -281,9 +281,10 @@ hashdecl CallStackInfo {
     *int statementid;
 }
 
-//! The cancellation request of a thread: the \c arg of a \c THREAD-CANCELLED exception
-/** Given as the \c arg of every \c THREAD-CANCELLED exception and returned by
-    @ref Qore::thread_cancel_info() "thread_cancel_info()"; see @ref cancel_scopes
+//! The cancellation request of a thread
+/** Returned by @ref Qore::thread_cancel_info() "thread_cancel_info()"; the \c arg of every \c THREAD-CANCELLED
+    exception has the same keys in an untyped hash (\c hash<auto>), so that a handler of any exception can read keys
+    that the arguments of other errors have; see @ref cancel_scopes
 
     @since %Qore 3.0
 */
@@ -344,8 +345,9 @@ int num = num_threads();
     before the new thread has started running, until it has terminated (see @ref thread_join()); the count is the
     number of TIDs that @ref thread_list() returns when no thread starts or ends between the two calls
 
-    @note a thread whose work has ended is counted until its teardown is complete, which is after any
-    @ref on_exit code has run; use @ref thread_join() to wait until a thread is gone (see the teardown order there)
+    @note a thread whose work has ended is counted until its %Qore teardown is complete, which is after any
+    @ref on_exit code has run and before the native end of the thread; use @ref thread_join() to wait until a thread
+    is gone (see the teardown order there)
 */
 int num_threads() [flags=RET_VALUE_ONLY;dom=THREAD_INFO] {
     return thread_list.getNumThreads();
@@ -366,8 +368,11 @@ int num_threads() [flags=RET_VALUE_ONLY;dom=THREAD_INFO] {
     -# thread-local data and cleanup functions are released
     -# the thread is removed from the list returned by @ref thread_list() and no longer counted by
        @ref num_threads(); this is when @ref thread_join() returns
+    -# the native thread ends: its native thread-local data is destroyed and the library joins the native thread;
+       this step runs no %Qore code, and the end of the process normally waits for it
     .
-    Only this function waits for the last step.
+    Only this function waits for the fourth step.  It does not wait for the native end of the thread, which follows
+    it; the TID can be given to a new thread from the fourth step on.
 
     @param tid the TID of the thread to wait for, as returned by the @ref background "background" operator
     @param limit the maximum time to wait; an integer is interpreted as milliseconds, a relative date/time value
@@ -1498,7 +1503,8 @@ bool active_exception() [dom=PROCESS;flags=CURRENT_THREAD_ONLY] {
     so every pending request is honored at the next cancellation check point of code it applies to, whatever the
     order of the requests.  A repeat request of the same requester replaces its reason if it gives one.
 
-    The \c THREAD-CANCELLED exception's \c arg is a @ref Qore::ThreadCancelInfo "ThreadCancelInfo" hash whose
+    The \c THREAD-CANCELLED exception's \c arg is a hash with the keys of a
+    @ref Qore::ThreadCancelInfo "ThreadCancelInfo" hash (an untyped hash; see @ref cancel_scopes) whose
     \c source is \c "thread".  The request stays pending until @ref Qore::clear_thread_cancel() "clear_thread_cancel()"
     is called or the thread (or the @ref Qore::Thread::ThreadPool "ThreadPool" task) ends; to make a request that
     only you can withdraw, request a @ref Qore::Thread::CancellationScope "CancellationScope" instead (see
@@ -1613,7 +1619,8 @@ bool thread_cancelled() [dom=THREAD_INFO;flags=CONSTANT] {
 }
 
 //! Returns the cancellation request that the next cancellation check point of the current thread would raise as \c THREAD-CANCELLED
-/** The request is the same as the \c arg of the \c THREAD-CANCELLED exception that it raises: an external request
+/** The request is the one that the \c arg of the \c THREAD-CANCELLED exception that it raises gives, with the same keys
+    (the \c arg is an untyped hash with them): an external request
     (@ref Qore::cancel_thread() "cancel_thread()") is given before the request of a
     @ref Qore::Thread::CancellationScope "CancellationScope", and of several requested scopes the outermost.  As for
     @ref Qore::thread_cancelled() "thread_cancelled()", an active deferral does not change the result, and a sandbox
@@ -1645,7 +1652,7 @@ if (info.source == "scope") {
 
     External requests are those made with @ref Qore::cancel_thread() "cancel_thread()" and
     @ref Qore::Program::cancelThread() "Program::cancelThread()" (\c source \c "thread" in the exception's
-    @ref Qore::ThreadCancelInfo "ThreadCancelInfo" argument).  This function discards every one of them, also those
+    argument).  This function discards every one of them, also those
     of other requesters.  It never withdraws the request of a @ref Qore::Thread::CancellationScope "CancellationScope"
     (only the scope's release does), a sandbox limit or a program interrupt: to withdraw only your own request, make
     it through a cancellation scope (see @ref cancel_scopes).

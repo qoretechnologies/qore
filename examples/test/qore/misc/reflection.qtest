@@ -1985,10 +1985,14 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedPseudoMethodVariantCount(HashPseudoClass, "hasKey", ("key",));
         assertNamedPseudoMethodVariantCount(HashPseudoClass, "hasKeyValue", ("key",));
         assertNamedPseudoMethodVariantCount(HashPseudoClass, "compareKeys", ("other_hash",));
+        assertNamedPseudoMethodVariantCount(HashPseudoClass, "at", ("key",));
+        assertNamedPseudoMethodVariantCount(HashPseudoClass, "get", ("key", "default_value"));
         assertNamedPseudoMethodVariantCount(NothingPseudoClass, "hasKey", ("key",));
         assertNamedPseudoMethodVariantCount(NothingPseudoClass, "hasKeyValue", ("key",));
         assertNamedPseudoMethodVariantCount(ListPseudoClass, "join", ("separator",));
         assertNamedPseudoMethodVariantCount(ListPseudoClass, "contains", ("value",));
+        assertNamedPseudoMethodVariantCount(ListPseudoClass, "at", ("index",));
+        assertNamedPseudoMethodVariantCount(ListPseudoClass, "get", ("index", "default_value"));
         assertNamedPseudoMethodVariantCount(ListPseudoClass, "rangeIterator", ("value",));
         assertNamedPseudoMethodVariantCount(ObjectPseudoClass, "hasCallableMethod", ("method",));
         assertNamedPseudoMethodVariantCount(ObjectPseudoClass, "hasCallableNormalMethod", ("method",));
@@ -3419,6 +3423,10 @@ class ReflectionTest inherits QUnit::Test {
         assertTrue(HashPseudoClass.getMethod("keys").getVariants()[0].isConstMethod());
         assertFalse(HashPseudoClass.getMethod("values").getVariants()[0].isConstMethod());
         assertFalse(HashPseudoClass.getMethod("keyIterator").getVariants()[0].isConstMethod());
+        foreach string method in ("at", "get") {
+            assertFalse(ListPseudoClass.getMethod(method).getVariants()[0].isConstMethod(), method);
+            assertFalse(HashPseudoClass.getMethod(method).getVariants()[0].isConstMethod(), method);
+        }
         assertTrue(ObjectPseudoClass.getMethod("keys").getVariants()[0].isConstMethod());
         assertFalse(ObjectPseudoClass.getMethod("iterator").getVariants()[0].isConstMethod());
         assertFalse(ObjectPseudoClass.getMethod("getCallReference").getVariants()[0].isConstMethod());

@@ -325,7 +325,7 @@ public:
     QoreString* getAndResetSQL();
 #endif
 
-    // min must be 1 or more, max must be greater than min
+    // 1 <= mn <= mx; init() raises DATASOURCEPOOL-CONSTRUCTOR-ERROR otherwise
     DLLLOCAL DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, const char* user, const char* pass, const char* db, const char* charset, const char* hostname, unsigned mn, unsigned mx, int port = 0, const QoreHashNode* opts = 0, Queue* q = nullptr, QoreValue a = QoreValue());
     DLLLOCAL DatasourcePool(const DatasourcePool& old, ExceptionSink* xsink);
 

@@ -1444,6 +1444,14 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     whose name another thread of the process is loading at the time fails with \c LOAD-MODULE-ERROR without
     parsing the module, and a load of the name in another thread during a compilation waits for it to end.
 
+    @subsection module_teardown_loading Loading Modules During Process Shutdown
+    If a destructor loads a module during process teardown, %Qore rebuilds the module teardown dependency graph so the
+    late-loaded module is deleted before any provider module it requires.  To prevent endless reload loops at shutdown,
+    reloading a module whose deletion is currently in progress (for example, a self-requiring cycle from its own
+    destructor) raises \c LOAD-MODULE-ERROR; a module that was already unloaded earlier in the same shutdown may be
+    reloaded at most once, and any subsequent reload of the same module name during that shutdown raises
+    \c LOAD-MODULE-ERROR.
+
     @subsection aot_module_runtime_identity AOT Module Runtime Compatibility
 
     The native code of an AOT-compiled module (\c "*.qmod" built by @ref qcc_tool "qcc") calls into the %Qore
