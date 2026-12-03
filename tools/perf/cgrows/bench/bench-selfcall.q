@@ -2,7 +2,7 @@
 # unqualified self calls in a method (qore#8359): L=pi (a private:internal method on an object of the method's class),
 # ps (the same on an object of a subclass, whose call target is checked), pv (a public method that the subclass does
 # not override, on an object of the subclass, found by name); calls of a reference to a private:internal method of
-# self on an object of a subclass (qore#8371): rp (an argument with a call, checked before and after it), rq (a plain
+# self on an object of a subclass (qore#8371): rp (an argument with a call, checked before it), rq (a plain
 # argument); N iterations
 class SB {
     private:internal int pin(int a) { return a + 1; }
