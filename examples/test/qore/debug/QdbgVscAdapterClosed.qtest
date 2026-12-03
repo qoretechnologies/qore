@@ -1,0 +1,76 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# qdbg-vsc-adapter ends at once when its debug server closes the connection without an answer: with no time limit for
+# the answers of the server (-w -1), the end of the connection ends the wait, as no timer would
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires Util
+%requires ./ClosingDebugServer.qm
+
+%exec-class QdbgVscAdapterClosedTest
+
+public class QdbgVscAdapterClosedTest inherits QUnit::Test {
+    private {
+        string qore_exe = QdbgVscAdapterClosedTest::getQoreExecutable();
+        string adapter = normalize_dir(get_script_dir() + "/../../../../bin/qdbg-vsc-adapter");
+        string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+    }
+
+    constructor() : Test("QdbgVscAdapterClosed", "1.0", \ARGV) {
+        addTestCase("the server closes the connection before its welcome", \closedBeforeWelcomeTest());
+        addTestCase("the server closes the connection without an answer to a command", \closedBeforeAnswerTest());
+        set_return_value(main());
+    }
+
+    #! returns the qore executable to run qdbg-vsc-adapter with; a relative path is made absolute
+    static string getQoreExecutable() {
+        string exe = TestInterpreter::qore_interpreter();
+        if (exe =~ /\// && !absolute_path(exe)) {
+            exe = normalize_dir(getcwd() + DirSep + exe);
+        }
+        return exe;
+    }
+
+    # the connection ends before the welcome of the server: the connect fails with the end of the connection
+    closedBeforeWelcomeTest() {
+        hash<auto> res = runAgainstClosingServer(False);
+        assertTrue(res.client, "qdbg-vsc-adapter connected: " + res.out);
+        assertNeq(0, res.rc, res.out);
+        assertRegex("QORE-DEBUG: the debug server \"ws://127\\.0\\.0\\.1:[0-9]+\" closed the connection without a "
+            "welcome", res.out);
+    }
+
+    # the connection ends when the first command arrives, after the welcome: the command fails with the end of the
+    # connection
+    closedBeforeAnswerTest() {
+        hash<auto> res = runAgainstClosingServer(True);
+        assertTrue(res.client, "qdbg-vsc-adapter connected: " + res.out);
+        assertNeq(0, res.rc, res.out);
+        assertRegex("QORE-DEBUG: the debug server \"ws://127\\.0\\.0\\.1:[0-9]+\" closed the connection without an "
+            "answer to the command", res.out);
+    }
+
+    #! runs the pgmlist command of qdbg-vsc-adapter with no time limit for answers against a server that accepts its
+    #! WebSocket connection and closes it: at once, or after its welcome when the command arrives
+    /** @return the output and exit code of qdbg-vsc-adapter, and whether the server had qdbg-vsc-adapter as its
+        client
+    */
+    private hash<auto> runAgainstClosingServer(bool welcome) {
+        ClosingDebugServer server(welcome);
+        on_exit server.finish();
+
+        *string module_dir = ENV.QORE_MODULE_DIR;
+        string cmd = sprintf("QORE_MODULE_DIR='%s' '%s' '%s' -w -1 -a ws://127.0.0.1:%d -X pgmlist < /dev/null 2>&1",
+            qlib_dir + (module_dir ? ":" + module_dir : ""), qore_exe, adapter, server.getPort());
+        int rc;
+        string out = backquote(cmd, \rc);
+        return {"out": out, "rc": rc, "client": server.finish()};
+    }
+}
