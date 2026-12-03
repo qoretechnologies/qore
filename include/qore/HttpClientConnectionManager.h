@@ -686,8 +686,15 @@ protected:
     /** Without this, N threads racing to create a connection on a cold
         pool key would each create a connection — N handshakes when 1
         suffices.  The first thread sets @c creating_, others wait on
-        @c create_cond_.  Wait is bounded by @c connect_timeout_ms;
-        on timeout, the waiter takes over creation.
+        @c create_cond_.  Wait is bounded by @ref getConnectWaitTimeoutMs()
+        (@c connect_timeout_ms + @c ConnectWaitGraceMs when
+        @c connect_timeout_ms is positive; covers the creator's connect wait,
+        not DNS); a negative @c connect_timeout_ms waits without a limit; a
+        timeout of 0 takes over at once.  On timeout, the waiter takes over
+        creation.  The wait is a cancellation point: a thread cancel or
+        program interrupt ends it with @c THREAD-CANCELLED /
+        @c PROGRAM-INTERRUPTED without reserving a connection or taking over
+        creation.
     */
     std::mutex create_lock_;
     std::condition_variable create_cond_;

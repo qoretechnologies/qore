@@ -3875,6 +3875,8 @@ AbstractPollOperation<auto> Socket::startPollReadServerSentEvent() {
     The poll operation returned will upgrade a client connection to an SSL/TLS connection using any certificate and
     private key set for the socket.
 
+    If the handshake fails or the pending operation is discarded, the socket clears its pending TLS state.
+
     The @ref Qore::AbstractPollOperation::getOutput() "AbstractPollOperation::getOutput()" method returns a hash
     with the following keys:
     - \c secure: True if SSL/TLS is active on the socket
@@ -3905,6 +3907,8 @@ AbstractPollOperation<auto> Socket::startPollUpgradeClientToSSL() {
 
     The poll operation returned will upgrade a server connection to an SSL/TLS connection using the certificate and
     private key set on the socket.
+
+    If the handshake fails or the pending operation is discarded, the socket clears its pending TLS state.
 
     The @ref Qore::AbstractPollOperation::getOutput() "AbstractPollOperation::getOutput()" method returns a hash
     with the following keys:

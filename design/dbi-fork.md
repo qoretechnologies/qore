@@ -121,7 +121,10 @@ initializes the object's locks and conditions again (as for a `QFLM_RESET` lock)
 The data that a parent thread could have been changing under these locks is not used in the child: the inherited
 connection is given up without traversing its containers, the pool rebuilds its free list from scratch and finds
 the forking thread's connection in `tid_list` (an array of integers, written with the containers), and the
-statement drops its data.
+statement drops its data.  The pool's `pool` and `tid_list` arrays grow with its connections (qore#8328): a new array
+is filled before it replaces the old one, the capacity is stored after both arrays, and the connection count after
+the new entries, with compiler fences between these stores; `fork()` copies memory at a point in each thread's
+program order, so the child reads the first `cmax` entries of either the old or the new arrays.
 
 ## What is not covered
 

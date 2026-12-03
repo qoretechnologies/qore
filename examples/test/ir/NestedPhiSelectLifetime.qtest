@@ -100,7 +100,8 @@ class NestedPhiSelectLifetimeTest inherits QUnit::Test {
 
     private string run(list<string> args) {
         string loader_var = PlatformOS == "Darwin" ? "DYLD_LIBRARY_PATH" : "LD_LIBRARY_PATH";
-        string loader_val = ENV{loader_var} ? lib_dir + ":" + ENV{loader_var} : lib_dir;
+        *string old_paths = PlatformOS == "Darwin" ? ENV.DYLD_LIBRARY_PATH : ENV.LD_LIBRARY_PATH;
+        string loader_val = old_paths ? lib_dir + ":" + old_paths : lib_dir;
         string command = "env " + loader_var + "=" + quote(loader_val) + " QORE_LIBDIR=" + quote(lib_dir) + " "
             + (map quote($1), args).join(" ");
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);

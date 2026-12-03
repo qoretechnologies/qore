@@ -6835,6 +6835,24 @@ static bool irFunctionDebuggerAttached(const QoreIRFunction* func) {
             std::memory_order_relaxed);
 }
 
+//! returns the sum of two integers; integer arithmetic wraps (see "Undefined Arithmetic" in the operators' docs)
+/** The native leaves compute in unsigned arithmetic, whose overflow is defined, as the result of a signed operation
+    that overflows is undefined in C++ (qore#5578)
+*/
+static inline int64_t ir_leaf_int_add(int64_t lhs, int64_t rhs) {
+    return static_cast<int64_t>(static_cast<uint64_t>(lhs) + static_cast<uint64_t>(rhs));
+}
+
+//! returns the difference of two integers; integer arithmetic wraps (see ir_leaf_int_add())
+static inline int64_t ir_leaf_int_sub(int64_t lhs, int64_t rhs) {
+    return static_cast<int64_t>(static_cast<uint64_t>(lhs) - static_cast<uint64_t>(rhs));
+}
+
+//! returns the product of two integers; integer arithmetic wraps (see ir_leaf_int_add())
+static inline int64_t ir_leaf_int_mul(int64_t lhs, int64_t rhs) {
+    return static_cast<int64_t>(static_cast<uint64_t>(lhs) * static_cast<uint64_t>(rhs));
+}
+
 static bool tryExecuteSimpleClosureIncrement(const QoreClosureBase* cb,
         const LocalVar* local, int64_t delta, QoreValue& result, ExceptionSink* xsink) {
     if (!cb || !local) {
@@ -6851,7 +6869,7 @@ static bool tryExecuteSimpleClosureIncrement(const QoreClosureBase* cb,
     if (cv->isReadOnly() || cv->finalized || cv->val.getType() != NT_INT) {
         return false;
     }
-    int64_t result_val = cv->val.getAsBigInt() + delta;
+    int64_t result_val = ir_leaf_int_add(cv->val.getAsBigInt(), delta);
     discard(cv->val.assign(static_cast<int64>(result_val)), xsink);
     result = QoreValue();
     return !(xsink && *xsink);
@@ -7445,9 +7463,9 @@ bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
         int64_t lhs = inst->native_leaf_lhs_param == -2 ? captured : argument;
         int64_t rhs = inst->native_leaf_rhs_param == -2 ? captured : argument;
         switch (inst->native_leaf_opcode) {
-            case QoreIROpcode::AddInt: result = QoreValue(lhs + rhs); break;
-            case QoreIROpcode::SubInt: result = QoreValue(lhs - rhs); break;
-            case QoreIROpcode::MulInt: result = QoreValue(lhs * rhs); break;
+            case QoreIROpcode::AddInt: result = QoreValue(ir_leaf_int_add(lhs, rhs)); break;
+            case QoreIROpcode::SubInt: result = QoreValue(ir_leaf_int_sub(lhs, rhs)); break;
+            case QoreIROpcode::MulInt: result = QoreValue(ir_leaf_int_mul(lhs, rhs)); break;
             case QoreIROpcode::AndInt: result = QoreValue(lhs & rhs); break;
             case QoreIROpcode::OrInt: result = QoreValue(lhs | rhs); break;
             case QoreIROpcode::XorInt: result = QoreValue(lhs ^ rhs); break;
@@ -7637,7 +7655,7 @@ bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
                         if (index < 0 || !local_assigned[index]) {
                             return false;
                         }
-                        local_values[index] += increment->delta;
+                        local_values[index] = ir_leaf_int_add(local_values[index], increment->delta);
                         writeResult(local_values[index]);
                         break;
                     }
@@ -7669,10 +7687,10 @@ bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
                             return false;
                         }
                         switch (operation->opcode) {
-                            case QoreIROpcode::AddInt: writeResult(lhs + rhs); break;
-                            case QoreIROpcode::SubInt: writeResult(lhs - rhs); break;
+                            case QoreIROpcode::AddInt: writeResult(ir_leaf_int_add(lhs, rhs)); break;
+                            case QoreIROpcode::SubInt: writeResult(ir_leaf_int_sub(lhs, rhs)); break;
                             case QoreIROpcode::MulInt:
-                            case QoreIROpcode::MulAssignAny: writeResult(lhs * rhs); break;
+                            case QoreIROpcode::MulAssignAny: writeResult(ir_leaf_int_mul(lhs, rhs)); break;
                             case QoreIROpcode::ModInt:
                                 if (!rhs || (lhs == INT64_MIN && rhs == -1)) { return false; }
                                 writeResult(lhs % rhs);
@@ -7758,13 +7776,13 @@ bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
             int64_t rhs = rhs_value.getAsBigInt();
             switch (inst->native_leaf_opcode) {
                 case QoreIROpcode::AddAny:
-                    result = QoreValue(lhs + rhs);
+                    result = QoreValue(ir_leaf_int_add(lhs, rhs));
                     return true;
                 case QoreIROpcode::SubAny:
-                    result = QoreValue(lhs - rhs);
+                    result = QoreValue(ir_leaf_int_sub(lhs, rhs));
                     return true;
                 case QoreIROpcode::MulAny:
-                    result = QoreValue(lhs * rhs);
+                    result = QoreValue(ir_leaf_int_mul(lhs, rhs));
                     return true;
                 case QoreIROpcode::AndAny:
                     result = QoreValue(lhs & rhs);
@@ -7887,13 +7905,13 @@ bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
         ? arg_values[inst->native_leaf_rhs_param].getAsBigInt() : inst->native_leaf_rhs_int;
     switch (inst->native_leaf_opcode) {
         case QoreIROpcode::AddInt:
-            result = QoreValue(lhs + rhs);
+            result = QoreValue(ir_leaf_int_add(lhs, rhs));
             return true;
         case QoreIROpcode::SubInt:
-            result = QoreValue(lhs - rhs);
+            result = QoreValue(ir_leaf_int_sub(lhs, rhs));
             return true;
         case QoreIROpcode::MulInt:
-            result = QoreValue(lhs * rhs);
+            result = QoreValue(ir_leaf_int_mul(lhs, rhs));
             return true;
         case QoreIROpcode::AndInt:
             result = QoreValue(lhs & rhs);
@@ -28572,6 +28590,9 @@ void qore_ir_dbg_inline_site_states(int64& eligible, int64& suspended) {
 #endif
 
 QoreIRFunction::~QoreIRFunction() {
+#ifdef DEBUG
+    qore_aot_dbg_assert_not_outlined(this);
+#endif
     // no eviction may run on the guard profiles once they are being freed (issue #6421)
     if (guard_profile_types) {
         qore_generic_cache_unregister(guard_profile_types.get());

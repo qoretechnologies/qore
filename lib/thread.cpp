@@ -3473,13 +3473,13 @@ void ThreadEntry::abandonAfterFork() {
     waiting_fd.store(-1, std::memory_order_relaxed);
     wake_reg_depth = 0;
 #ifdef DEBUG
-    // the thread's wait does not go on in the child, where its TID can be given to another thread
+    // the thread's wait does not go on in the child
     dbg_in_wait.store(false);
 #endif
     // the descriptors are the child's own copies
     closeCancelWakeup();
-    // the TID is released as by releaseIntern(): a thread that gets it in the child is not the abandoned thread (a
-    // waiter in joinThread() and a cancellation scope of the abandoned thread tell them apart by the count)
+    // the TID is released as by releaseIntern(), so that a waiter in joinThread() and a cancellation scope of the
+    // abandoned thread see it released (by the count); the child never gives it out again (forkChild())
     ++release_count;
     status = QTS_AVAIL;
 }
@@ -22069,10 +22069,19 @@ void QoreCondWaker::run() {
 }
 
 void QoreThreadList::forkChild(int tid) {
-    // the threads of the parent other than the forking thread do not exist in the child
+    // the threads of the parent other than the forking thread do not exist in the child; their TIDs are never given out
+    // again, as the copies of objects can record them as the holders of locks (qore#8345): a thread of the child with
+    // such a TID would take the lock as its own, and a scan could not tell a vanished holder from a running one
     for (int i = 0; i < MAX_QORE_THREADS; ++i) {
         if (i != tid && !entry[i].available()) {
             entry[i].abandonAfterFork();
+            // TID 0 is the signal thread's, which the child starts again with the same TID (a lock that a signal
+            // handler held at a fork() that did not stop the signal thread is not recognized; see
+            // design/fork-handlers.md)
+            if (i) {
+                vanished_tids[i >> 6] |= static_cast<uint64_t>(1) << (i & 63);
+                qore_tids_vanished = true;
+            }
         }
     }
     num_threads = (tid > 0 && !entry[tid].available()) ? 1 : 0;
@@ -22092,6 +22101,12 @@ void QoreThreadList::forkChild(int tid) {
     dbg_wait_lck.reinitAfterFork();
     qore_condition_ops(dbg_wait_cond).reinitAfterFork();
 #endif
+}
+
+bool qore_tids_vanished = false;
+
+bool qore_tid_vanished_intern(int tid) noexcept {
+    return thread_list.vanished(tid);
 }
 
 void qore_fork_child_threads_ended() {

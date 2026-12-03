@@ -1,0 +1,186 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires QUnit
+
+%exec-class ObserverReleaseOnceTest
+
+#! a mutation observer that runs a statement of its own on the observed Datasource at PRE_EXEC, whose connection is
+#! lost (a write fence whose statement loses the connection)
+class FenceObserver {
+    public {
+        #! the Datasource that the fence statement runs on
+        Datasource ds;
+        #! True to lose the connection in the next fence statement
+        bool lose;
+        #! the number of fence statements run
+        int fences;
+    }
+
+    constructor(Datasource ds) {
+        self.ds = ds;
+    }
+
+    *hash<SqlMutationDecisionInfo> event(hash<SqlMutationEventInfo> ev) {
+        if (ev.event != SQL_MUTATION_EVENT_PRE_EXEC) {
+            return;
+        }
+        ++fences;
+        if (lose) {
+            lose = False;
+            # the dbitest driver reports a lost connection for the fence statement
+            ds.setOption("fault", "abort-on-exec");
+            on_exit {
+                ds.setOption("fault", "");
+            }
+            ds.exec("update fence set n = n + 1");
+        } else {
+            ds.exec("update fence set n = n + 1");
+        }
+    }
+}
+
+#! A lost connection in a statement run by a mutation observer releases the transaction lock once (issue #8360)
+/** The observer's statement runs on the same Datasource while the outer call holds the transaction lock; the
+    connection loss that the driver reports in it releases the lock, and the outer call must not release it again.
+*/
+class ObserverReleaseOnceTest inherits QUnit::Test {
+    public {
+        const OpInfo = <SqlMutationInfo>{
+            "op_id": "op-8360",
+            "path_id": "orders.insert",
+            "op_code": 7,
+            "effect": SQL_MUTATION_EFFECT_MAY_GROW,
+            "max_growth_bytes": 1048576,
+        };
+    }
+
+    constructor() : QUnit::Test("ObserverReleaseOnceTest", "1.0", \ARGV) {
+        addTestCase("a call that starts a transaction", \newTransactionTest());
+        addTestCase("a call in a transaction", \inTransactionTest());
+        addTestCase("a call in autocommit mode", \autocommitTest());
+        addTestCase("a prepared statement", \statementTest());
+        set_return_value(main());
+    }
+
+    newTransactionTest() {
+        Datasource ds = getDs(False);
+        FenceObserver obs = observe(ds);
+        obs.lose = True;
+        {
+            SqlMutationDeclaration decl(ds, OpInfo);
+            assertThrows("DBI-TEST-CONNECTION-ERROR", \ds.exec(), "insert into t values (1)");
+        }
+        assertEq(1, obs.fences);
+        checkReleased(ds);
+        checkUsable(ds, obs);
+    }
+
+    inTransactionTest() {
+        Datasource ds = getDs(False);
+        FenceObserver obs = observe(ds);
+        {
+            SqlMutationDeclaration decl(ds, OpInfo);
+            # the first statement starts the transaction; the second one's fence loses the connection
+            assertEq(1, ds.exec("insert into t values (1)"));
+            assertTrue(ds.inTransaction());
+            obs.lose = True;
+            assertThrows("DBI-TEST-CONNECTION-ERROR", \ds.exec(), "insert into t values (2)");
+        }
+        assertEq(2, obs.fences);
+        checkReleased(ds);
+        checkUsable(ds, obs);
+    }
+
+    autocommitTest() {
+        Datasource ds = getDs(True);
+        FenceObserver obs = observe(ds);
+        obs.lose = True;
+        {
+            SqlMutationDeclaration decl(ds, OpInfo);
+            assertThrows("DBI-TEST-CONNECTION-ERROR", \ds.exec(), "insert into t values (1)");
+        }
+        assertEq(1, obs.fences);
+        checkReleased(ds);
+        # in autocommit mode no transaction follows the call
+        obs.fences = 0;
+        ds.open();
+        assertEq(1, ds.exec("insert into t values (1)"));
+        assertEq(1, obs.fences);
+        assertFalse(ds.inTransaction());
+    }
+
+    statementTest() {
+        Datasource ds = getDs(False);
+        FenceObserver obs = observe(ds);
+        obs.lose = True;
+        {
+            SqlMutationDeclaration decl(ds, OpInfo);
+            SQLStatement stmt(ds);
+            stmt.prepare("insert into t values (1)");
+            try {
+                stmt.exec();
+                fail("the statement did not raise the lost connection");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DBI-TEST-CONNECTION-ERROR", ex.err);
+            }
+        }
+        checkReleased(ds);
+        checkUsable(ds, obs);
+    }
+
+    #! another thread takes the transaction lock at once: this thread released it, and only once
+    private checkReleased(Datasource ds) {
+        assertFalse(ds.inTransaction());
+        Queue result();
+        # the lock is taken without waiting: a lock still held by this thread times out
+        ds.setTransactionLockTimeout(1);
+        background sub () {
+            try {
+                ds.open();
+                ds.exec("insert into t values (3)");
+                # in autocommit mode the statement committed and holds no transaction
+                if (!ds.getAutoCommit()) {
+                    ds.rollback();
+                }
+                result.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertEq("ok", result.get());
+        ds.setTransactionLockTimeout(120000);
+    }
+
+    #! the Datasource reconnects and runs a transaction with its fence
+    private checkUsable(Datasource ds, FenceObserver obs) {
+        obs.fences = 0;
+        ds.open();
+        {
+            SqlMutationDeclaration decl(ds, OpInfo);
+            assertEq(1, ds.exec("insert into t values (4)"));
+        }
+        assertEq(1, obs.fences);
+        assertTrue(ds.inTransaction());
+        ds.commit();
+        assertFalse(ds.inTransaction());
+    }
+
+    private static Datasource getDs(bool autocommit) {
+        Datasource ds("dbitest:u/p@db");
+        ds.setAutoCommit(autocommit);
+        ds.open();
+        return ds;
+    }
+
+    private static FenceObserver observe(Datasource ds) {
+        FenceObserver obs(ds);
+        ds.setMutationObserver(\obs.event(), SQL_MUTATION_MASK_ALL);
+        return obs;
+    }
+}

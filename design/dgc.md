@@ -803,6 +803,22 @@ that both then take the third scan's result, and that 16 threads scanning one se
 `ut_dgc_scan_wait_cycle()` in the C++ unit tests checks that a wait that would close a cycle is not made and that a
 wait for a scan waiting for a release ends.
 
+### A scan that collides with a lock of a vanished thread fails
+
+In a child process created with `fork()`, a copied object can have its r-section or write lock held by a thread of
+the parent that does not exist in the child; nothing ever releases it, and that thread's scan never completes. A scan
+that collided with it waited for ever, or retried at once at every collision when the child had reset the scan slot
+of the vanished scan (issue #8345). The child never gives those TIDs to its own threads, so a holder recorded with one
+is always a vanished thread (`qore_tid_vanished()`), and `setConflictIntern()` records that
+(`RNotifier::owner_vanished`) instead of a notification or a scan to wait for. The scan then rolls back and fails
+(`RSetHelper::failed()`): it commits nothing and neither waits nor retries, which is the one exception to the rule
+above that every abandoned pass waits. A dereference whose scan failed decides nothing, as does one that finds the
+r-section of its object held by a vanished thread (`upgradeReadToRSection()` returns false) or its write lock (the
+read lock is not taken), and `RSet::canDelete()`
+keeps a set with a member locked by one; the graph is not collectable in the child. The checks are only made where the
+lock is found held. See design/fork-handlers.md, "What the child repairs", for the state of vanished threads that is
+still not handled.
+
 ### A scan that waits holds no lock
 
 A scan holds its root's scan lock (`RObject::rscan`, taken by `RScanHelper`) for as long as it runs, so that scans

@@ -706,17 +706,85 @@ struct AOTSlotMap {
     */
     std::set<std::pair<const void*, const void*>> handler_slot_maps_built;
 
+    //! Kinds of the slots of the map, for the diagnostic of a slot assigned while native code is generated
+    enum class SlotKind {
+        Local,
+        Global,
+        Expression,
+        //! the call target of a method variant without an expression (getAdditionalMethodSlot())
+        AdditionalMethod,
+        LValuePath,
+        RegexCase,
+    };
+
+    //! A slot assigned while native code is generated from the map (see beginCodegen())
+    struct CodegenAllocation {
+        SlotKind kind;
+        //! the key of the slot: the expression's NaN-boxed bits, or the pointer for the other kinds
+        uint64_t key;
+        //! the IR opcode diagnostic given for an expression slot, if any
+        std::string source;
+        //! the file of the call that assigned the slot
+        const char* file;
+        //! the line of the call that assigned the slot
+        int line;
+    };
+
+    //! The error of the first code generation from the map that assigned slots, if any
+    /** It stays set when the code is generated again from the map (ex: a function lowered again without being
+        outlined after its lowering failed): the slots that the failed generation assigned are in the map then, so
+        the code generated again would not assign them, but the walk still does not assign them either.
+    */
+    std::string codegen_error;
+
+    //! Starts native code generation from the map; calls nest
+    /** Every slot that native code uses must be assigned by the slot map walk (buildAOTSlotMap()), as a
+        metadata-only compile (ex: \c qcc \c -m \c --from-objects) writes the slot tables of the code of separately
+        compiled objects from the walk alone, without generating the code again.  A slot assigned while code is
+        generated would be missing there, and the code of the object would use an index that the tables of the
+        linked module do not have, so each one is recorded and the compile fails (see endCodegen()).
+    */
+    void beginCodegen() {
+        ++codegen_depth;
+    }
+
+    //! Ends native code generation started with beginCodegen()
+    /** @return the slots assigned since the outermost beginCodegen(), if this call ends it; the list is cleared
+    */
+    std::vector<CodegenAllocation> endCodegen() {
+        assert(codegen_depth > 0);
+        std::vector<CodegenAllocation> rv;
+        if (!--codegen_depth) {
+            rv.swap(codegen_allocations);
+        }
+        return rv;
+    }
+
+    //! Returns true if this is the outermost native code generation from the map (see beginCodegen())
+    bool inOutermostCodegen() const {
+        return codegen_depth == 1;
+    }
+
+    //! Returns the slots assigned since the outermost beginCodegen() so far
+    const std::vector<CodegenAllocation>& getCodegenAllocations() const {
+        return codegen_allocations;
+    }
+
+    //! Returns a description of the slots assigned while native code was generated, for a compile error
+    DLLLOCAL static std::string describeCodegenAllocations(const std::vector<CodegenAllocation>& allocations);
+
     //! Check if a slot already exists for a LocalVar*
     bool hasLocalSlot(const void* local) const {
         return local_slots.find(local) != local_slots.end();
     }
 
     //! Get or assign a slot for a LocalVar*
-    int32_t getLocalSlot(const void* local) {
+    int32_t getLocalSlot(const void* local, const char* file = __builtin_FILE(), int line = __builtin_LINE()) {
         auto it = local_slots.find(local);
         if (it != local_slots.end()) {
             return it->second;
         }
+        noteCodegenAllocation(SlotKind::Local, reinterpret_cast<uintptr_t>(local), std::string(), file, line);
         int32_t slot = 0;
         for (const auto& i : local_slots) {
             slot = std::max(slot, i.second + 1);
@@ -726,18 +794,20 @@ struct AOTSlotMap {
     }
 
     //! Get or assign a slot for a Var* (global or thread-local)
-    int32_t getGlobalSlot(const void* var) {
+    int32_t getGlobalSlot(const void* var, const char* file = __builtin_FILE(), int line = __builtin_LINE()) {
         auto it = global_slots.find(var);
         if (it != global_slots.end()) {
             return it->second;
         }
+        noteCodegenAllocation(SlotKind::Global, reinterpret_cast<uintptr_t>(var), std::string(), file, line);
         int32_t slot = static_cast<int32_t>(global_slots.size());
         global_slots[var] = slot;
         return slot;
     }
 
     //! Get or assign a slot for an expression (NaN-boxed QoreValue bits)
-    int32_t getExprSlot(uint64_t expr_bits, const std::string& source = std::string()) {
+    int32_t getExprSlot(uint64_t expr_bits, const std::string& source = std::string(),
+            const char* file = __builtin_FILE(), int line = __builtin_LINE()) {
         if (!source.empty() && expr_slot_sources.find(expr_bits) == expr_slot_sources.end()) {
             expr_slot_sources[expr_bits] = source;
         }
@@ -745,6 +815,7 @@ struct AOTSlotMap {
         if (it != expr_slots.end()) {
             return it->second;
         }
+        noteCodegenAllocation(SlotKind::Expression, expr_bits, source, file, line);
         int32_t slot = allocateExprSlot();
         expr_slots[expr_bits] = slot;
         return slot;
@@ -760,12 +831,15 @@ struct AOTSlotMap {
 
         @throw std::length_error if the slot table would exceed the size of the context
     */
-    int32_t getAdditionalMethodSlot(const DotEvalDirectTarget& target) {
+    int32_t getAdditionalMethodSlot(const DotEvalDirectTarget& target, const char* file = __builtin_FILE(),
+            int line = __builtin_LINE()) {
         assert(target.qc && target.method && target.variant && !target.pseudo);
         auto it = additional_method_slots.find(target.variant);
         if (it != additional_method_slots.end()) {
             return it->second;
         }
+        noteCodegenAllocation(SlotKind::AdditionalMethod, reinterpret_cast<uintptr_t>(target.variant), std::string(),
+            file, line);
         int32_t slot = allocateExprSlot();
         additional_method_targets.emplace(slot, target);
         additional_method_slots.emplace(target.variant, slot);
@@ -778,30 +852,45 @@ struct AOTSlotMap {
     }
 
     //! Get or assign a slot for a QoreIRLValuePathInstruction*
-    int32_t getLVPathSlot(const void* inst) {
+    int32_t getLVPathSlot(const void* inst, const char* file = __builtin_FILE(), int line = __builtin_LINE()) {
         auto it = lv_path_slots.find(inst);
         if (it != lv_path_slots.end()) {
             return it->second;
         }
+        noteCodegenAllocation(SlotKind::LValuePath, reinterpret_cast<uintptr_t>(inst), std::string(), file, line);
         int32_t slot = static_cast<int32_t>(lv_path_slots.size());
         lv_path_slots[inst] = slot;
         return slot;
     }
 
     //! Get or assign a slot for a CaseNodeRegex* (SwitchRegexMatch)
-    int32_t getRegexCaseSlot(const void* regex_case) {
+    int32_t getRegexCaseSlot(const void* regex_case, const char* file = __builtin_FILE(),
+            int line = __builtin_LINE()) {
         auto it = regex_case_slots.find(regex_case);
         if (it != regex_case_slots.end()) {
             return it->second;
         }
+        noteCodegenAllocation(SlotKind::RegexCase, reinterpret_cast<uintptr_t>(regex_case), std::string(), file,
+            line);
         int32_t slot = static_cast<int32_t>(regex_case_slots.size());
         regex_case_slots[regex_case] = slot;
         return slot;
     }
 
 private:
+    //! the nesting depth of beginCodegen()
+    int codegen_depth = 0;
+    //! the slots assigned while native code was generated
+    std::vector<CodegenAllocation> codegen_allocations;
     //! the next slot of the expression index space (getExprSlot(), getAdditionalMethodSlot())
     int32_t next_expr_slot = 0;
+
+    //! Records a slot assigned while native code is generated
+    void noteCodegenAllocation(SlotKind kind, uint64_t key, const std::string& source, const char* file, int line) {
+        if (codegen_depth) {
+            codegen_allocations.push_back(CodegenAllocation{kind, key, source, file, line});
+        }
+    }
 
     //! returns the next slot of the expression index space
     /** @throw std::length_error if the slot table would exceed the size of the context
@@ -1262,9 +1351,10 @@ extern "C" DLLEXPORT const char* qore_aot_runtime_identity;
 
 //! Returns the AOT runtime identity that qcc records in the modules it compiles
 /** This is \c qore_aot_runtime_identity unless the \c QORE_AOT_TEST_RUNTIME_IDENTITY environment variable is set,
-    which only tests use to compile a module for a different runtime.
+    which only tests use to compile a module for a different runtime.  Exported for qcc, which checks the objects
+    that it links into a module with it.
 */
-DLLLOCAL std::string qore_aot_get_compile_runtime_identity();
+DLLEXPORT std::string qore_aot_get_compile_runtime_identity();
 
 //! The builtin API identity of this libqore build (qore#7183)
 /** A digest of the API metadata of libqore's qpp files: the names, parents, functional domains, code flags and
@@ -2065,6 +2155,19 @@ public:
 //! @param seed_ir_local_slots true to give the function's locals their IR slot ids; false for the helper of a
 //! background expression, which shares the slot table of the function containing it
 void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir_local_slots = true);
+
+//! Adds the slots of IR whose code only a compile that generates code walks, failing if it needs slots of its own
+/** A metadata-only compile (ex: \c qcc \c -m \c --from-objects) does not walk such IR (ex: the separately lowered IR
+    of a generic fast entry), so the slots that its code uses must be those that the walks of every compile mode
+    assign (see AOTSlotMap::beginCodegen()).
+
+    @param func the IR function to walk
+    @param slots the slot map, which the walks of every compile mode have built
+    @param error set to the description of the slots that the IR needs that \a slots did not have
+
+    @return true if \a slots had every slot of \a func, false if not
+*/
+DLLLOCAL bool buildAOTCodegenOnlySlotMap(const QoreIRFunction& func, AOTSlotMap& slots, std::string& error);
 
 //! Build a QoreAOTContext by walking a freshly-lowered IR function in the same order.
 /** The fresh IR must have been produced from the same source as the compile-time IR,

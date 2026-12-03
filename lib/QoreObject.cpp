@@ -4361,6 +4361,36 @@ QoreValue qore_object_private::getReferencedMemberNoMethodResolvedPrehashed(
         : QoreValue();
 }
 
+int qore_object_private::compareMemberBitsResolvedPrehashed(const char* mem, size_t hash,
+        const qore_class_private* member_class_ctx, uint64_t bits, QoreValue& value,
+        ExceptionSink* xsink) const {
+    const qore_class_private* cls = qore_class_private::get(*theclass);
+    if (const QoreMemberInfo* ami = cls->findAccessorMember(mem)) {
+        value = cls->evalMemberAccessorGet(obj, mem, *ami, xsink);
+        return *xsink ? -1 : 0;
+    }
+    QoreSafeVarRWReadLocker sl(rml);
+
+    if (status == OS_DELETED) {
+        makeAccessDeletedObjectException(xsink, mem, theclass->getName());
+        return -1;
+    }
+
+    const QoreHashNode* odata = member_class_ctx ? getInternalData(member_class_ctx) : data;
+    const HashMember* m = odata ? qore_hash_private::get(*odata)->findMemberPrehashed(mem, hash) : nullptr;
+    QoreValue v = m ? m->val : QoreValue();
+    uint64_t vbits;
+    static_assert(sizeof(vbits) == sizeof(v), "a value is 64 bits");
+    memcpy(&vbits, &v, sizeof(vbits));
+    // the value cannot be released while the read lock is held; an identical value is equal to the other one with
+    // isEqualHard(), as the native code of a hard comparison decides for the same bits
+    if (vbits == bits && !v.isFloat() && (!v.isPointer() || !v.getPtr() || !v.getPtr()->needs_eval())) {
+        return 1;
+    }
+    value = v.refSelf();
+    return 0;
+}
+
 void qore_object_private::setValue(const char* key, QoreValue val, ExceptionSink* xsink) {
     // get the current class context
     const qore_class_private* class_ctx = runtime_get_class();
@@ -4754,6 +4784,7 @@ void qore_object_private::unsetRealReference() {
 
 #ifdef DEBUG
 std::atomic<qore_dbg_deref_decide_hook_t> qore_dbg_deref_decide_hook{nullptr};
+std::atomic<qore_dbg_deref_rsection_hook_t> qore_dbg_deref_rsection_hook{nullptr};
 std::atomic<qore_dbg_deref_marked_hook_t> qore_dbg_deref_marked_hook{nullptr};
 std::atomic<qore_dbg_deref_delete_hook_t> qore_dbg_deref_delete_hook{nullptr};
 std::atomic<qore_dbg_deref_last_hook_t> qore_dbg_deref_last_hook{nullptr};
@@ -4865,10 +4896,21 @@ void qore_object_private::customDeref(ExceptionSink* xsink, bool real) {
                         return;
                     }
 
-                    // rset can be changed unless the rsection is acquired
-                    sl.acquireRSection();
+                    // rset can be changed unless the rsection is acquired; one held by a thread that does not exist in
+                    // this child of fork() is never released, and the object's graph is not collectable in this
+                    // process: nothing is decided (qore#8345)
+                    if (!sl.acquireRSection()) {
+                        printd(QRO_LVL, "qore_object_private::customDeref() this: %p '%s' rsection held by a thread "
+                            "that does not exist in this process; nothing decided\n", this, getClassName());
+                        return;
+                    }
 #ifdef DEBUG
                     q_inc_deref_rsection_count();
+                    // tests hold the dereference here, with the rsection held, so that a child process created with
+                    // fork() meanwhile has an object whose rsection a thread that does not exist in it holds
+                    if (qore_dbg_deref_rsection_hook_t hook = qore_dbg_deref_rsection_hook.load()) {
+                        hook(getClassName());
+                    }
 #endif
 
                     int rc;
@@ -4940,6 +4982,12 @@ void qore_object_private::customDeref(ExceptionSink* xsink, bool real) {
                         // recalculate rset immediately
                         {
                             RSetHelper rsh(*this, xsink);
+                            // a scan that collided with a lock held by a thread that does not exist in this child of
+                            // fork() committed nothing, and the graph is not collectable in this process: deciding
+                            // again would scan again (qore#8345)
+                            if (rsh.failed()) {
+                                return;
+                            }
                             // a scan another thread made instead can predate an edge the set is marked for
                             if (!rsh.skipped()) {
                                 rescanned = true;

@@ -3633,8 +3633,9 @@ int qore_class_private::enterSourceProgramForInitSlow(QoreDeclaringProgramHelper
             if (current_pgm && released == current_pgm->getProgramId()) {
                 return 0;
             }
-        } else if (ns || !ns_deleted) {
-            // a class without a source Program, such as a builtin class
+        } else if (!ns_deleted.load(std::memory_order_acquire)) {
+            // a class without a source Program, such as a builtin class (the namespace pointer is cleared only with
+            // ns_deleted set, which is read instead of it, as the thread that clears it runs meanwhile)
             return 0;
         }
     }
@@ -10293,7 +10294,8 @@ int qore_class_private::runtimeCheckObjectCallOwner(const char* nme, ExceptionSi
         if (current_pgm && released == current_pgm->getProgramId()) {
             return 0;
         }
-    } else if (ns || !ns_deleted) {
+    } else if (!ns_deleted.load(std::memory_order_acquire)) {
+        // the namespace pointer is cleared only with ns_deleted set (see namespaceDeleted())
         return 0;
     }
     raiseDeletedOwnerMethodCall(nme, xsink);
@@ -10341,7 +10343,7 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
         // a source Program being deleted (see QoreSourceProgramHolder::sourceDeleted()) cannot run the method either
         if (entry.source_pgm_holder.sourceDeleted()
                 || (released ? (!current_pgm || released != current_pgm->getProgramId())
-                    : (!source_pgm && !ns && ns_deleted))) {
+                    : (!source_pgm && ns_deleted.load(std::memory_order_acquire)))) {
             // the error is raised before the entry is released, as the source Program reference released with it
             // can be the last one (qore#8207)
             raiseDeletedOwnerMethodCall(nme, xsink);

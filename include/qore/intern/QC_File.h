@@ -90,19 +90,35 @@ DLLLOCAL inline int check_system_object_only(const QoreObject* self, const char*
     return self->isSystemObject() ? qore_check_system_object_change(m, xsink) : 0;
 }
 
-//! Returns true if the descriptor of the file shares the open file description of a process-wide standard stream
-//! (qore#8338)
-/** The file shares it after File::redirect() onto a standard stream, or onto a File that shares one, or when a
-    standard stream was redirected onto a File whose description it shares
+//! Returns true if the descriptor of the file is, or shares the open file description of, a process-wide standard
+//! stream (qore#8338, qore#8347)
+/** The descriptor is a standard stream if its number is 0, 1 or 2; it shares one after File::redirect() onto a standard
+    stream, or onto a File that shares one, or when a standard stream was redirected onto a File whose description it
+    shares (the mark of a shared description is never cleared; see QoreFileDescriptionShare)
 */
-DLLLOCAL bool qore_file_shares_standard_stream(const QoreFile& f);
+DLLLOCAL bool qore_file_refers_to_standard_stream(const QoreFile& f);
+
+//! Returns true if the file is a standard I/O object or its own descriptor is number 0, 1 or 2 (qore#8347)
+DLLLOCAL bool qore_file_has_standard_descriptor(const QoreFile& f);
+
+//! Redirects the file onto the target as QoreFile::redirect(), refusing for code that check_system_object_change()
+//! refuses a file whose own descriptor is a standard descriptor (number 0, 1 or 2) and a target that is or shares a
+//! standard stream, checked with both files locked (qore#8338, qore#8347)
+/** The standard I/O objects themselves are checked by the caller (File::redirect()).  Then the calling code must own
+    both objects (qore_check_caller_owns_object(); the standard I/O objects are left out), also checked with both files
+    locked (qore#8356)
+
+    @return 0 for success, -1 for an error (an exception is raised)
+*/
+DLLLOCAL int qore_file_redirect_guarded(QoreFile& f, QoreFile& target, const QoreObject& self_obj,
+    const QoreObject& target_obj, ExceptionSink* xsink);
 
 //! Refuses a call that acts on the open file description, the file or the terminal of a process-wide standard stream
 //! for code that check_system_object_change() refuses (qore#8338)
 /** Called by the methods of File and ReadOnlyFile that act on what the descriptor refers to rather than on the object
     (its position, locks, owner, terminal attributes) and by File::redirect() for its target: they are refused for a
-    system object as by check_system_object_change(), and also for a File that shares the open file description of a
-    standard stream
+    system object as by check_system_object_change(), and also for a File whose descriptor is a standard descriptor
+    (number 0, 1 or 2) or shares the open file description of a standard stream
 
     @return 0 if the call is allowed, -1 (with SHARED-OBJECT-ERROR raised) if not
 */
@@ -111,7 +127,25 @@ DLLLOCAL inline int check_standard_stream_change(const QoreObject* self, const Q
     if (self->isSystemObject()) {
         return qore_check_system_object_change(m, xsink);
     }
-    return qore_file_shares_standard_stream(f) ? qore_check_system_object_change(m, xsink, true) : 0;
+    return qore_file_refers_to_standard_stream(f) ? qore_check_system_object_change(m, xsink, true) : 0;
+}
+
+//! Refuses a call that closes or replaces the descriptor of a process-wide standard stream for code that
+//! check_system_object_change() refuses (qore#8347)
+/** Called by the methods that close or replace the object's own descriptor (open(), open2(), close(), redirect() for
+    the object, the methods that reopen a File): they are refused for a system object as by
+    check_system_object_change(), and also for a File whose own descriptor is number 0, 1 or 2, as closing or replacing
+    it closes or replaces the process's standard stream.  A File that only shares a standard stream's open file
+    description holds a descriptor of its own, which these methods only close or replace
+
+    @return 0 if the call is allowed, -1 (with SHARED-OBJECT-ERROR raised) if not
+*/
+DLLLOCAL inline int check_standard_descriptor_change(const QoreObject* self, const QoreFile& f, const char* m,
+        ExceptionSink* xsink) {
+    if (self->isSystemObject()) {
+        return qore_check_system_object_change(m, xsink);
+    }
+    return qore_file_has_standard_descriptor(f) ? qore_check_system_object_change(m, xsink, true) : 0;
 }
 
 //! Refuses a call that attaches \a v (a queue, a target file) to a file that a process-wide registration accepted

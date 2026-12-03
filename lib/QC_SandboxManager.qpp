@@ -41,6 +41,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstring>
 #include <deque>
 #include <map>
 #include <memory>
@@ -2044,6 +2045,66 @@ SandboxManager::checkNetworkConnect("169.254.169.254", 80);
 */
 static nothing SandboxManager::checkNetworkConnect(string host, int port) [dom=NETWORK] {
     qore_sandbox_check_network_connect(host->c_str(), port, xsink);
+}
+
+//! Returns @ref True if the filesystem policy in force for the calling code allows the given access to a path
+/** The policy is the one that a filesystem operation of the calling code would be checked with at this point (the
+    sandboxes in force for it, see @ref sandbox_filesystem); nothing is accessed.  Code that does an operation for its
+    caller uses it to choose how to do it: @ref FsUtil::create_file_no_replace() "FsUtil::create_file_no_replace()"
+    creates its file unnamed in a directory where the policy allows creating but not deleting files (see
+    @ref sandbox_unnamed_files).
+
+    The path is resolved as for the operation (see @ref sandbox_fs_path_resolution); it does not have to exist.  The
+    answer tells nothing that an operation refused by the policy would not tell.
+
+    @param path the path to check
+    @param access_modes the access, a combination of the @ref sandbox_fs_modes "QSEC_*" filesystem access modes;
+    all of them must be allowed
+
+    @return @ref True if the policy allows the access, or if no policy is in force for the calling code; @ref False if
+    it does not allow it
+
+    @throw SANDBOX-PATH-ERROR the path cannot be resolved (for example, a component of it cannot be searched), as for
+    the operation; the path contains a NUL character (see @ref path_nul_characters)
+    @throw SANDBOX-ARGUMENT-ERROR \a access_modes is 0 or has bits that are not filesystem access modes
+
+    @note This method is in the \c FILESYSTEM @ref function_domains "functional domain": code restricted from the
+    file system cannot call it, but module code that such code calls can call it
+
+    @par Example:
+    @code{.py}
+bool can_delete = SandboxManager::isFilesystemAccessAllowed("/var/spool/out/.tmp", QSEC_DELETE);
+    @endcode
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isFilesystemAccessAllowed(string path, int access_modes) [dom=FILESYSTEM] {
+    if (!access_modes || (access_modes & ~QSEC_ALL)) {
+        xsink->raiseException("SANDBOX-ARGUMENT-ERROR", "SandboxManager::isFilesystemAccessAllowed(): invalid access "
+            "modes " QLLD, access_modes);
+        return QoreValue();
+    }
+    if (q_check_path(*path, "SANDBOX-PATH-ERROR", xsink)) {
+        return QoreValue();
+    }
+    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+    if (!smh) {
+        // no policy applies, so the access would not be checked
+        return true;
+    }
+    ExceptionSink xsink2;
+    if (smh->checkFilesystemAccess(path->c_str(), (int)access_modes, &xsink2)) {
+        return true;
+    }
+    // only a denial is the answer; any other error (the path cannot be resolved) is raised as for the operation
+    QoreValue err = xsink2.getExceptionErr();
+    QoreStringDataHelper err_str(err);
+    if (err_str && !strcmp(err_str.c_str(), "FILESYSTEM-ACCESS-DENIED")) {
+        xsink2.clear();
+        return false;
+    }
+    xsink->assimilate(xsink2);
+    return QoreValue();
 }
 
 //! Registers a fixed privileged resource operation before entering sandbox execution

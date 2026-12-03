@@ -4,7 +4,8 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # File::chown() must enforce the sandbox filesystem policy even when the File object has no name
-# (for example after File::redirect() to a standard stream, or a pipe from File::getPipe()) (qore#8334).
+# (for example after File::redirect() onto a pipe from File::getPipe(), or a pipe itself) (qore#8334); restricted code
+# cannot redirect a File onto a standard stream at all (qore#8338).
 
 %modern
 %no-child-restrictions
@@ -18,6 +19,17 @@
 %exec-class FileChownSandboxTest
 
 class FileChownSandboxTest inherits QUnit::Test {
+    public {
+        #! the refusal of File::redirect() onto a standard stream for restricted code (qore#8338)
+        const RedirectRefused = "SHARED-OBJECT-ERROR: code that is restricted or acts for restricted code, or that a "
+            "sandbox with an isolation domain governs, cannot call File::redirect() with a system constant object: "
+            "the process-wide standard I/O objects are shared by every Program of the process";
+
+        #! the refusal of File::chown() on a File without a name under a restricting filesystem policy (qore#8334)
+        const NamelessRefused = "^FILESYSTEM-ACCESS-DENIED: cannot change the owner of the file: it has no name that "
+            "the security policy can be applied to$";
+    }
+
     private {
         TmpDir tmp("qore-file-chown-sandbox-");
         string allowed_dir;
@@ -48,12 +60,13 @@ class FileChownSandboxTest inherits QUnit::Test {
 
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        exec_mode = getExecMode();
+        # the execution mode of this interpreter, which the child process runs in
+        exec_mode = TestInterpreter::exec_mode(get_script_path());
 
         addTestCase("named file chown under filesystem policy", \testNamedFile());
         addTestCase("pipe file chown under filesystem policy", \testPipeFile());
         addTestCase("redirected standard stream chown in child process", \testRedirectedStdinChild());
-        addTestCase("PO_NO_FILESYSTEM refuses File class", \testPoNoFilesystem());
+        addTestCase("PO_NO_FILESYSTEM refuses the File and FilePollOperation classes", \testPoNoFilesystem());
         set_return_value(main());
     }
 
@@ -61,18 +74,6 @@ class FileChownSandboxTest inherits QUnit::Test {
         File f();
         f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
         f.write(data);
-    }
-
-    private static *string getExecMode() {
-        for (int i = 0; i < QORE_ARGV.size(); ++i) {
-            *string mode = (QORE_ARGV[i] =~ x/^--exec-mode=(.+)$/)[0];
-            if (mode) {
-                return mode;
-            }
-            if (QORE_ARGV[i] == "--exec-mode" && i + 1 < QORE_ARGV.size()) {
-                return QORE_ARGV[i + 1];
-            }
-        }
     }
 
     private static string shellQuote(string value) {
@@ -157,8 +158,20 @@ class FileChownSandboxTest inherits QUnit::Test {
             "pipe write end not refused inside createSystemPolicyCall() capability");
     }
 
-    #! Runs redirected-stdin File::chown() cases in a child process whose stdin is redirected from outside_file,
-    #! so the test's own standard streams are never touched.
+    #! Runs the redirect cases in a child process whose stdin is redirected from outside_file, so the test's own
+    #! standard streams are never touched
+    /** Each context runs two cases: \c stdin redirects a File onto stdin (a standard stream that refers to a host file
+        outside the policy) and changes its owner; \c pipe redirects a File onto the write end of a pipe from
+        File::getPipe(), which leaves it without a name as a redirect onto a standard stream does, and changes its
+        owner.
+
+        Code that a restricting sandbox governs (also one that allows only the whole filesystem), or a system-policy
+        capability that serves such code, cannot redirect a File onto a standard stream (qore#8338): its \c stdin case
+        is refused by File::redirect() with \c SHARED-OBJECT-ERROR before File::chown() is reached.  Its \c pipe case
+        reaches File::chown() on a File without a name, which a restricting filesystem policy refuses with
+        \c FILESYSTEM-ACCESS-DENIED (qore#8334), and a policy that does not restrict the filesystem allows.  Code that
+        no sandbox governs and code that a trusted (allow-all) sandbox governs may do both.
+    */
     testRedirectedStdinChild() {
         if (!Option::HAVE_UNIX_FILEMGT) {
             testSkip("UNIX_FILEMGT not available");
@@ -170,32 +183,49 @@ string allowed_dir = ARGV[0];
 string allowed_file = ARGV[1];
 string outside_dir = ARGV[2];
 
-string sub run_case(*SandboxManager sm, bool with_barrier = False) {
+# redirects a File opened on fpath onto stdin (kind stdin) or onto the write end of a pipe (kind pipe), then changes
+# its owner
+const RedirectChown = \"sub redirect_chown(string fpath, string kind) {
+    File f();
+    f.open2(fpath, O_RDWR);
+    if (kind == 'stdin') {
+        f.redirect(stdin);
+    } else {
+        hash<PipeInfo> pi = File::getPipe();
+        f.redirect(pi.write);
+    }
+    f.chown(-1, -1);
+}\";
+
+string sub run_case(*SandboxManager sm, string kind, bool with_barrier = False) {
     Program p(PO_NEW_STYLE);
     if (sm) {
         p.setSandboxManager(sm);
     }
-    p.parse(\"sub run(string fpath, *code cap) {
-        if (cap) {
-            cap(fpath);
-            return;
-        }
-        File f();
-        f.open2(fpath, O_RDWR);
-        f.redirect(stdin);
-        f.chown(-1, -1);
-    }\", \"child\");
+    p.parse(RedirectChown + \"
+sub run(string fpath, string kind, *code cap) {
+    if (cap) {
+        cap(fpath, kind);
+        return;
+    }
+    redirect_chown(fpath, kind);
+}\", \"child\");
     try {
         if (with_barrier) {
-            code cap = SandboxManager::createSystemPolicyCall(sub (string fpath) {
+            code cap = SandboxManager::createSystemPolicyCall(sub (string fpath, string kind) {
                 File f();
                 f.open2(fpath, O_RDWR);
-                f.redirect(stdin);
+                if (kind == \"stdin\") {
+                    f.redirect(stdin);
+                } else {
+                    hash<PipeInfo> pi = File::getPipe();
+                    f.redirect(pi.write);
+                }
                 f.chown(-1, -1);
             });
-            p.callFunction(\"run\", allowed_file, cap);
+            p.callFunction(\"run\", allowed_file, kind, cap);
         } else {
-            p.callFunction(\"run\", allowed_file);
+            p.callFunction(\"run\", allowed_file, kind);
         }
         return \"ok\";
     } catch (hash<ExceptionInfo> ex) {
@@ -206,44 +236,53 @@ string sub run_case(*SandboxManager sm, bool with_barrier = False) {
 # 1. default-deny with only allowed_dir -> must refuse
 SandboxManager sm_restrict();
 sm_restrict.addFilesystemAllowedPath(allowed_dir, QSEC_READ | QSEC_WRITE);
-printf(\"restrict=%s\\n\", run_case(sm_restrict));
 
 # 2. default-allow with denied outside_dir -> must refuse
 SandboxManager sm_deny();
 sm_deny.setFilesystemDefaultPolicy(True);
 sm_deny.addFilesystemDeniedPath(outside_dir);
-printf(\"deny=%s\\n\", run_case(sm_deny));
 
-# 3. composition (outer restricting + inner allow-all) -> must refuse
+# 4. allow-all (no filesystem restrictions) -> must succeed
 SandboxManager sm_allow();
 sm_allow.setFilesystemDefaultPolicy(True);
-{
+
+# 7. trusted (allow-all for every policy) -> must succeed
+SandboxManager sm_trusted();
+sm_trusted.setFilesystemDefaultPolicy(True);
+sm_trusted.setNetworkDefaultPolicy(True);
+sm_trusted.setUncontrolledApiPolicy(True);
+
+foreach string kind in ((\"stdin\", \"pipe\")) {
+    printf(\"restrict_%s=%s\\n\", kind, run_case(sm_restrict, kind));
+    printf(\"deny_%s=%s\\n\", kind, run_case(sm_deny, kind));
+
+    # 3. composition (outer restricting + inner allow-all) -> must refuse
     Program outer(PO_NEW_STYLE);
     outer.setSandboxManager(sm_restrict);
-    outer.parse(\"sub go(string fpath, SandboxManager inner_sm) {
+    outer.parse(\"sub go(string fpath, string kind, SandboxManager inner_sm, string inner_code) {
         Program inner(PO_NEW_STYLE);
         inner.setSandboxManager(inner_sm);
-        inner.parse(\\\"sub run(string p) { File f(); f.open2(p, O_RDWR); f.redirect(stdin); f.chown(-1, -1); }\\\", \\\"in\\\");
-        inner.callFunction(\\\"run\\\", fpath);
+        inner.parse(inner_code, 'in');
+        inner.callFunction('redirect_chown', fpath, kind);
     }\", \"out\");
     string comp_rv;
     try {
-        outer.callFunction(\"go\", allowed_file, sm_allow);
+        outer.callFunction(\"go\", allowed_file, kind, sm_allow, RedirectChown);
         comp_rv = \"ok\";
     } catch (hash<ExceptionInfo> ex) {
         comp_rv = ex.err + \": \" + ex.desc;
     }
-    printf(\"composed=%s\\n\", comp_rv);
+    printf(\"composed_%s=%s\\n\", kind, comp_rv);
+
+    printf(\"allow_all_%s=%s\\n\", kind, run_case(sm_allow, kind));
+    printf(\"trusted_%s=%s\\n\", kind, run_case(sm_trusted, kind));
+
+    # 5. createSystemPolicyCall() capability that serves code that a restricting manager governs
+    printf(\"barrier_%s=%s\\n\", kind, run_case(sm_restrict, kind, True));
+
+    # 6. no sandbox -> must succeed
+    printf(\"unsandboxed_%s=%s\\n\", kind, run_case(NOTHING, kind));
 }
-
-# 4. allow-all (no filesystem restrictions) -> must succeed
-printf(\"allow_all=%s\\n\", run_case(sm_allow));
-
-# 5. createSystemPolicyCall() capability -> must succeed
-printf(\"barrier=%s\\n\", run_case(sm_restrict, True));
-
-# 6. no sandbox -> must succeed
-printf(\"unsandboxed=%s\\n\", run_case(NOTHING));
 ");
 
         string err_file = tmp.path + DirSep + "redirect-child.err";
@@ -265,12 +304,31 @@ printf(\"unsandboxed=%s\\n\", run_case(NOTHING));
                 res{m[0]} = m[1];
             }
         }
-        assertRegex("^FILESYSTEM-ACCESS-DENIED: ", res.restrict, "redirected stdin refused under default-deny policy");
-        assertRegex("^FILESYSTEM-ACCESS-DENIED: ", res.deny, "redirected stdin refused under default-allow + denied path");
-        assertRegex("^FILESYSTEM-ACCESS-DENIED: ", res.composed, "redirected stdin refused under composed policy");
-        assertEq("ok", res.allow_all, "redirected stdin allowed under allow-all sandbox");
-        assertEq("ok", res.barrier, "redirected stdin allowed inside createSystemPolicyCall() capability");
-        assertEq("ok", res.unsandboxed, "redirected stdin allowed without sandbox");
+        assertEq(14, res.size(), "the child reported every case; output: " + out);
+
+        # restricted code, also through a capability that serves it, cannot redirect a File onto stdin (qore#8338):
+        # File::chown() is never reached; a manager that allows only the whole filesystem still restricts
+        foreach string ctx in (("restrict", "deny", "composed", "allow_all", "barrier")) {
+            assertEq(RedirectRefused, res{ctx + "_stdin"}, sprintf("%s: redirect onto stdin refused", ctx));
+        }
+
+        # a File without a name (redirected onto a pipe) is refused by a restricting filesystem policy (qore#8334)
+        assertRegex(NamelessRefused, res.restrict_pipe,
+            "redirected File without a name refused under default-deny policy");
+        assertRegex(NamelessRefused, res.deny_pipe,
+            "redirected File without a name refused under default-allow + denied path");
+        assertRegex(NamelessRefused, res.composed_pipe,
+            "redirected File without a name refused under composed policy");
+
+        # contexts that no restricting filesystem policy governs
+        assertEq("ok", res.allow_all_pipe,
+            "redirected File without a name allowed under allow-all filesystem sandbox");
+        assertEq("ok", res.trusted_stdin, "redirected stdin allowed under trusted (allow-all) sandbox");
+        assertEq("ok", res.trusted_pipe, "redirected File without a name allowed under trusted (allow-all) sandbox");
+        assertEq("ok", res.barrier_pipe,
+            "redirected File without a name allowed inside createSystemPolicyCall() capability");
+        assertEq("ok", res.unsandboxed_stdin, "redirected stdin allowed without sandbox");
+        assertEq("ok", res.unsandboxed_pipe, "redirected File without a name allowed without sandbox");
     }
 
     testPoNoFilesystem() {
@@ -278,5 +336,10 @@ printf(\"unsandboxed=%s\\n\", run_case(NOTHING));
         assertThrows("ILLEGAL-CLASS-INSTANTIATION", "FILESYSTEM", sub () {
             p.parse("sub run() { File f(); f.chown(-1, -1); }", "po-no-fs");
         }, NOTHING, "PO_NO_FILESYSTEM refuses File::chown()");
+        # the FilePollOperation class has the FILESYSTEM domain, as File does (qore#8347)
+        p = new Program(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        assertThrows("ILLEGAL-CLASS-INSTANTIATION", "FILESYSTEM", sub () {
+            p.parse("sub run(File f) { new FilePollOperation(f, \"/dev/null\", True); }", "po-no-fs-poll");
+        }, NOTHING, "PO_NO_FILESYSTEM refuses FilePollOperation");
     }
 }

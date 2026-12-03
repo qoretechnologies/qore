@@ -1408,8 +1408,9 @@ of a function with 200 catch blocks) and register allocation superlinear. So
 `QoreIRToLLVM::sinkFrameSlotAddresses()`, after the optimization passes (JIT and
 AOT, beside `expandFloatToIntForTarget()`), gives each block that uses such a GEP
 a copy of its own, which folds into a frame index and offset there; it applies
-to the static allocas with at least 64 such GEPs, which leaves ordinary functions
-as they are. A slot that is not an alloca of the entry block
+to the static allocas with at least 16 such GEPs, which leaves ordinary functions
+as they are (a large function with a few dozen slots had the superlinear cost as
+well: qore#8233). A slot that is not an alloca of the entry block
 of at most 8 bytes keeps the inline form (the invoke and exit tables stop at
 it), and a finalization that finds one anyway refuses the function. Only the
 allocas of the tables that are read move, so every ordinary function, which

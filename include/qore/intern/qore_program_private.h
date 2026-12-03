@@ -3473,7 +3473,7 @@ public:
     DLLLOCAL int preregisterNewThread(ExceptionSink* xsink) {
         // declared before the lock, so that a transition is published after it is released
         ProgramThreadActivityPublisher activity;
-        bool module_closed = false;
+        [[maybe_unused]] bool module_closed = false;
         {
             // grab program-level lock
             AutoLocker al(plock);
@@ -4460,12 +4460,19 @@ public:
     }
 
     //! Appends the TIDs of the threads in this Program to \a tids (qore#6750); takes plock
+    /** The threads counted in the Program (tidmap) and those in it with a fast entry, whose records are checked with
+        plock held as getThreadList() checks them (qore#5702): a thread that calls into the Program is in it with a
+        fast entry.  A snapshot: a thread that enters the Program afterwards is not in it (the caller hides it), and
+        each one is confirmed by the caller with a walk of its stack.  Only the readers of the Program's threads pay
+        the check of the records, not the entries into the Program
+    */
     DLLLOCAL void getThreadTids(std::vector<int>& tids) {
         AutoLocker al(plock);
         tids.reserve(tids.size() + tidmap.size());
         for (auto& i : tidmap) {
             tids.push_back(i.first);
         }
+        fastEntryTidsIntern(tids);
     }
 
     // gets a list of all thread IDs using this Program

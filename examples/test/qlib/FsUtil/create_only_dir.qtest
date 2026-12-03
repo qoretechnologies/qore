@@ -1,0 +1,503 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - exclusive creation and no-overwrite copies of files with unnamed files (Linux O_TMPFILE and linkat()) and their absence elsewhere, in a directory where the sandbox file-system policy allows creating but not deleting files
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# create_file_no_replace(), copy_file() and copy_path() without overwrite, and the exclusive create action of
+# FileDataProvider work in a directory where the sandbox file-system policy allows creating and writing files but not
+# deleting them: the file is created unnamed and linked to its path, so that no temporary name has to be removed, and
+# nothing is left behind on any error.  Where unnamed files are not supported, they raise UNNAMED-FILE-UNSUPPORTED in
+# such a directory before anything is written.  Where the policy also allows deleting, or without a policy, the
+# temporary file that is renamed to the path is used as before (qore#8259).
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires DataProvider
+%requires FileDataProvider
+
+%exec-class CreateOnlyDirTest
+
+class CreateOnlyDirTest inherits QUnit::Test {
+    private {
+        #! the test directory
+        string dir;
+        #! the directory where the policy allows everything
+        string allowed;
+        #! the directory where the policy allows reading, creating and writing, but not deleting
+        string create_only;
+        #! the directory where the policy allows only reading
+        string read_only;
+        #! the directory where the policy allows creating and writing, but neither reading nor deleting
+        string write_only;
+        #! the directory where the policy allows creating, writing and deleting, but not reading
+        string no_read;
+        #! the sources of the copies
+        string sources;
+        #! a path in the create-only directory that the policy denies
+        string denied;
+        #! the sandbox
+        Program sandbox;
+        #! True if unnamed files are supported in the test directory
+        bool supported;
+        #! the description of the error if not
+        string unsupported_desc;
+    }
+
+    #! the code of the sandbox: each operation returns "ok" or the error
+    const SandboxCode = '%modern
+%requires FsUtil
+%requires DataProvider
+%requires FileDataProvider
+string sub run(code c) {
+    try {
+        c();
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub run_desc(code c) {
+    try {
+        c();
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ": " + ex.desc;
+    }
+}
+string sub create(string path, string data, int mode = 0666, bool exact = False) {
+    return run(sub () { create_file_no_replace(path, sub (File f) { f.write(data); }, mode, exact); });
+}
+string sub create_desc(string path, string data) {
+    return run_desc(sub () { create_file_no_replace(path, sub (File f) { f.write(data); }); });
+}
+string sub create_failing(string path) {
+    return run(sub () { create_file_no_replace(path, sub (File f) { f.write("partial"); throw "WRITER-ERROR"; }); });
+}
+string sub copy_file_nr(string src, string dst) {
+    return run(sub () { copy_file(src, dst); });
+}
+string sub copy_path_nr(string src, string dst) {
+    return run(sub () { copy_path(src, dst); });
+}
+string sub fdp_create(string path, string data) {
+    return run(sub () {
+        FileCreateDataProvider dp();
+        dp.doRequest({"path": path, "data": data, "exclusive": True});
+    });
+}
+string sub fdp_create_locked(string root, string name, string data) {
+    return run(sub () {
+        FileDataProvider dp({"root": root, "lock": True});
+        dp.getChildProviderEx("create").doRequest({"path": name, "data": data, "exclusive": True});
+    });
+}
+';
+
+    constructor() : QUnit::Test("FsUtil in a create-only directory", "1.0", \ARGV) {
+        addTestCase("create_file_no_replace() in a create-only directory", \createTest());
+        addTestCase("copy_file() and copy_path() without overwrite into a create-only directory", \copyTest());
+        addTestCase("the exclusive create of FileDataProvider in a create-only directory", \fileDataProviderTest());
+        addTestCase("an existing target is never replaced, and nothing is left", \existingTargetTest());
+        addTestCase("a policy that refuses the creation leaves nothing", \refusedTest());
+        addTestCase("a target that appears while the file is written", \concurrentTargetTest());
+        addTestCase("a failure of the writer leaves nothing", \writerFailureTest());
+        addTestCase("a directory where the policy allows creating and writing but not reading", \writeOnlyTest());
+        addTestCase("a directory where the policy allows deleting but not reading", \noReadTest());
+        addTestCase("unnamed files not supported", \unsupportedTest());
+        addTestCase("the temporary file is used where deleting is allowed", \deleteAllowedTest());
+        addTestCase("code restricted from the file system cannot call the functions", \restrictedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = make_tmp_dir("qore-fsutil-create-only-");
+        allowed = dir + DirSep + "allowed";
+        create_only = dir + DirSep + "create-only";
+        read_only = dir + DirSep + "read-only";
+        write_only = dir + DirSep + "write-only";
+        no_read = dir + DirSep + "no-read";
+        sources = dir + DirSep + "sources";
+        denied = create_only + DirSep + "denied";
+        map mkdir($1), (allowed, create_only, read_only, write_only, no_read, sources);
+
+        try {
+            File f();
+            f.openUnnamed(create_only);
+            supported = True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "UNNAMED-FILE-UNSUPPORTED") {
+                rethrow;
+            }
+            unsupported_desc = ex.desc;
+        }
+
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(allowed, QSEC_ALL);
+        manager.addFilesystemAllowedPath(create_only, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
+        manager.addFilesystemAllowedPath(read_only, QSEC_READ);
+        manager.addFilesystemAllowedPath(write_only, QSEC_WRITE | QSEC_CREATE);
+        manager.addFilesystemAllowedPath(no_read, QSEC_WRITE | QSEC_CREATE | QSEC_DELETE);
+        manager.addFilesystemAllowedPath(sources, QSEC_READ);
+        manager.addFilesystemDeniedPath(denied);
+        sandbox = new Program(PO_NEW_STYLE);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse(SandboxCode, "sandbox");
+    }
+
+    globalTearDown() {
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    setUp() {
+        # every test starts with empty target directories
+        foreach string d in ((allowed, create_only, read_only, write_only, no_read)) {
+            foreach string name in (listNames(d)) {
+                remove_path(d + DirSep + name);
+            }
+        }
+    }
+
+    tearDown() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            setCreateHook();
+            call_function("dbg_file_unnamed_mode", 0);
+        }
+    }
+
+    createTest() {
+        string path = create_only + DirSep + "out.pdf";
+        string data = strmul("delivery ", 20000);
+        string r = sandbox.callFunction("create", path, data);
+        if (!supported) {
+            assertEq("UNNAMED-FILE-UNSUPPORTED", r);
+            assertEq((), listNames(create_only), "nothing is created");
+            return;
+        }
+        assertEq("ok", r);
+        assertEq(data, readFile(path), "the data is complete");
+        assertEq(("out.pdf",), listNames(create_only), "no temporary file is left");
+        assertEq(0, hstat(path).mode & 0111, "the mode given (0666) is applied with the umask: no execute bits");
+
+        # the mode set exactly
+        string p2 = create_only + DirSep + "exact";
+        assertEq("ok", sandbox.callFunction("create", p2, "exact", 0751, True));
+        assertEq(0751, hstat(p2).mode & 0777, "the mode is set exactly");
+        assertEq("exact", readFile(p2));
+        assertEq(("exact", "out.pdf"), listNames(create_only), "no temporary file is left");
+    }
+
+    copyTest() {
+        string src = sources + DirSep + "copy-src";
+        string data = strmul("copied ", 30000);
+        if (!exists hstat(src)) {
+            writeFile(src, data);
+            chmod(src, 0640);
+        }
+        string r = sandbox.callFunction("copy_file_nr", src, create_only + DirSep + "copy");
+        if (!supported) {
+            assertEq("UNNAMED-FILE-UNSUPPORTED", r);
+            assertEq("UNNAMED-FILE-UNSUPPORTED", sandbox.callFunction("copy_path_nr", src, create_only + DirSep
+                + "copy2"));
+            assertEq((), listNames(create_only), "nothing is created");
+            return;
+        }
+        assertEq("ok", r);
+        assertEq(data, readFile(create_only + DirSep + "copy"), "the copy is complete");
+        assertEq(0640, hstat(create_only + DirSep + "copy").mode & 0777, "the copy has the mode of the source");
+        assertEq("ok", sandbox.callFunction("copy_path_nr", src, create_only + DirSep + "copy2"));
+        assertEq(data, readFile(create_only + DirSep + "copy2"));
+        # into the directory itself, with the name of the source
+        assertEq("ok", sandbox.callFunction("copy_file_nr", src, create_only));
+        assertEq(data, readFile(create_only + DirSep + "copy-src"));
+        assertEq(("copy", "copy-src", "copy2"), listNames(create_only), "no temporary file is left");
+        assertEq(data, readFile(src), "the source is kept");
+
+        if (Option::HAVE_UNIX_FILEMGT) {
+            # a dangling symbolic link at the target is followed as before: the file is created where it leads
+            string link = create_only + DirSep + "dangling";
+            symlink("link-target", link);
+            assertEq("ok", sandbox.callFunction("copy_file_nr", src, link));
+            assertEq(data, readFile(create_only + DirSep + "link-target"), "the file is created where the link leads");
+            assertEq("SYMBOLIC-LINK", hlstat(link).type, "the link is kept");
+            # now it leads to an existing file, which is not replaced
+            assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("copy_file_nr", src, link));
+            assertEq(("copy", "copy-src", "copy2", "dangling", "link-target"), listNames(create_only));
+        }
+    }
+
+    fileDataProviderTest() {
+        string r = sandbox.callFunction("fdp_create", create_only + DirSep + "fdp", "provider data");
+        if (!supported) {
+            assertEq("UNNAMED-FILE-UNSUPPORTED", r);
+            assertEq("UNNAMED-FILE-UNSUPPORTED", sandbox.callFunction("fdp_create_locked", create_only, "locked",
+                "x"));
+            assertEq((), listNames(create_only), "nothing is created");
+            return;
+        }
+        assertEq("ok", r);
+        assertEq("provider data", readFile(create_only + DirSep + "fdp"));
+        # a provider locked to the directory: its own confinement allows everything there, the caller's policy does
+        # not allow deleting
+        assertEq("ok", sandbox.callFunction("fdp_create_locked", create_only, "locked", "locked data"));
+        assertEq("locked data", readFile(create_only + DirSep + "locked"));
+        assertEq(("fdp", "locked"), listNames(create_only), "no temporary file is left");
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("fdp_create", create_only + DirSep + "fdp", "other"));
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("fdp_create_locked", create_only, "locked", "other"));
+        assertEq("provider data", readFile(create_only + DirSep + "fdp"), "the existing file is kept");
+        assertEq("locked data", readFile(create_only + DirSep + "locked"), "the existing file is kept");
+        assertEq(("fdp", "locked"), listNames(create_only), "nothing is left");
+    }
+
+    writeOnlyTest() {
+        string path = write_only + DirSep + "upload";
+        string data = strmul("upload ", 20000);
+        string src = sources + DirSep + "write-only-src";
+        writeFile(src, "copied");
+        chmod(src, 0640);
+        string r = sandbox.callFunction("create", path, data);
+        if (!supported) {
+            assertEq("UNNAMED-FILE-UNSUPPORTED", r);
+            assertEq((), listNames(write_only), "nothing is created");
+            return;
+        }
+        # the existence of the target cannot be checked before the file is written: the link checks it
+        assertEq("ok", r);
+        assertEq(data, readFile(path), "the data is complete");
+        assertEq("ok", sandbox.callFunction("create", write_only + DirSep + "exact", "exact", 0640, True));
+        assertEq(0640, hstat(write_only + DirSep + "exact").mode & 0777, "the mode is set exactly");
+        # the exclusive create of FileDataProvider uses create_file_no_replace()
+        assertEq("ok", sandbox.callFunction("fdp_create", write_only + DirSep + "fdp", "provider data"));
+        assertEq("provider data", readFile(write_only + DirSep + "fdp"));
+        # a copy examines its target (a directory, the source itself), which needs read access: it is refused, and
+        # nothing is created
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("copy_file_nr", src, write_only + DirSep + "copy"));
+        assertEq(("exact", "fdp", "upload"), listNames(write_only), "no temporary file is left");
+
+        # an existing target is never replaced, and nothing is left
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("create", path, "other"));
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("fdp_create", path, "other"));
+        assertEq(data, readFile(path), "the existing file is kept");
+        list<string> expected = ("exact", "fdp", "upload");
+        if (Option::HAVE_UNIX_FILEMGT) {
+            # a dangling symbolic link cannot be examined without read access: it is an existing entry, which the
+            # link does not replace
+            string link = write_only + DirSep + "dangling";
+            symlink("link-target", link);
+            assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("create", link, "other"));
+            assertEq("SYMBOLIC-LINK", hlstat(link).type, "the link is kept");
+            assertFalse(exists hlstat(write_only + DirSep + "link-target"), "nothing is created where it leads");
+            expected = ("dangling", "exact", "fdp", "upload");
+        }
+        assertEq(expected, listNames(write_only), "nothing is left");
+    }
+
+    #! the temporary file cannot be checked before it is removed without read access: the unnamed file is used, so
+    #! that nothing is left behind on any error
+    noReadTest() {
+        string path = no_read + DirSep + "out";
+        string r = sandbox.callFunction("create", path, "data");
+        if (!supported) {
+            assertEq("UNNAMED-FILE-UNSUPPORTED", r);
+            assertEq((), listNames(no_read), "nothing is created");
+            return;
+        }
+        assertEq("ok", r);
+        assertEq("data", readFile(path));
+        assertEq(("out",), listNames(no_read), "no temporary file is left");
+        # an existing target, which cannot be checked before the file is written, and a failure of the writer
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("create", path, "other"));
+        assertEq("WRITER-ERROR", sandbox.callFunction("create_failing", no_read + DirSep + "failed"));
+        assertEq("data", readFile(path), "the existing file is kept");
+        assertEq(("out",), listNames(no_read), "nothing is left");
+    }
+
+    existingTargetTest() {
+        checkSupported();
+        string path = create_only + DirSep + "existing";
+        writeFile(path, "kept");
+        hash<StatInfo> before = hstat(path);
+        string src = sources + DirSep + "existing-src";
+        writeFile(src, "new");
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("create", path, "new"));
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("copy_file_nr", src, path));
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("copy_path_nr", src, path));
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("fdp_create", path, "new"));
+        assertEq("kept", readFile(path), "the target is unchanged");
+        assertEq(before.inode, hstat(path).inode, "the target is the same file");
+        assertEq(("existing",), listNames(create_only), "nothing is left");
+    }
+
+    refusedTest() {
+        # a path in the create-only directory that the policy denies
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("create", denied, "x"));
+        # a directory where the policy does not allow creating
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("create", read_only + DirSep + "f", "x"));
+        string src = sources + DirSep + "refused-src";
+        writeFile(src, "x");
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("copy_file_nr", src, read_only + DirSep + "f"));
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("fdp_create", read_only + DirSep + "f", "x"));
+        # a directory outside of the policy
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("create", dir + DirSep + "outside", "x"));
+        assertEq((), listNames(create_only), "nothing is left in the create-only directory");
+        assertEq((), listNames(read_only), "nothing is created in the read-only directory");
+        assertFalse(exists hlstat(dir + DirSep + "outside"));
+    }
+
+    concurrentTargetTest() {
+        checkSupported();
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test hook needs a debug build of the library");
+        }
+        string path = create_only + DirSep + "late";
+        *list<string> seen;
+        setCreateHook(sub (string p) {
+            assertEq(path, p, "the hook gets the target path");
+            seen = listNames(create_only);
+            # another process creates the target while the file is written
+            File f();
+            f.open2(p, O_CREAT | O_EXCL | O_WRONLY, 0644);
+            f.write("theirs");
+        });
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("create", path, "ours"));
+        assertEq((), seen, "the file being written has no name in the directory");
+        assertEq("theirs", readFile(path), "the target created in between is kept");
+        assertEq(("late",), listNames(create_only), "nothing is left");
+
+        # the same for a copy and the exclusive create of FileDataProvider
+        string src = sources + DirSep + "late-src";
+        writeFile(src, "ours");
+        foreach string op in (("copy_file_nr", "fdp_create")) {
+            string target = create_only + DirSep + "late-" + op;
+            setCreateHook(sub (string p) {
+                File f();
+                f.open2(p, O_CREAT | O_EXCL | O_WRONLY, 0644);
+                f.write("theirs");
+            });
+            string r = op == "copy_file_nr"
+                ? sandbox.callFunction(op, src, target)
+                : sandbox.callFunction(op, target, "ours");
+            assertEq("PATH-EXISTS-ERROR", r, op);
+            assertEq("theirs", readFile(target), op + ": the target created in between is kept");
+        }
+        assertEq(("late", "late-copy_file_nr", "late-fdp_create"), listNames(create_only), "nothing is left");
+    }
+
+    writerFailureTest() {
+        checkSupported();
+        assertEq("WRITER-ERROR", sandbox.callFunction("create_failing", create_only + DirSep + "failed"));
+        assertEq((), listNames(create_only), "nothing is left");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # an exception of the hook (after the file was created, before it is written)
+            setCreateHook(sub (string p) { throw "HOOK-ERROR"; });
+            assertEq("HOOK-ERROR", sandbox.callFunction("create", create_only + DirSep + "failed", "x"));
+            assertEq((), listNames(create_only), "nothing is left");
+        }
+    }
+
+    unsupportedTest() {
+        if (supported && !Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("unnamed files are supported, and simulating their absence needs a debug build of the library");
+        }
+        if (supported) {
+            call_function("dbg_file_unnamed_mode", 2);
+        }
+        string path = create_only + DirSep + "f";
+        string r = sandbox.callFunction("create_desc", path, "x");
+        assertRegex("^UNNAMED-FILE-UNSUPPORTED: ", r);
+        assertRegex("allows creating but not deleting files", r, "the error names the reason");
+        # the writer is not called: nothing is written
+        assertEq("UNNAMED-FILE-UNSUPPORTED", sandbox.callFunction("create_failing", path));
+        string src = sources + DirSep + "unsupported-src";
+        writeFile(src, "x");
+        assertEq("UNNAMED-FILE-UNSUPPORTED", sandbox.callFunction("copy_file_nr", src, path));
+        assertEq("UNNAMED-FILE-UNSUPPORTED", sandbox.callFunction("fdp_create", path, "x"));
+        assertEq((), listNames(create_only), "nothing is created");
+        # where deleting is allowed, and without a policy, the temporary file is used
+        assertEq("ok", sandbox.callFunction("create", allowed + DirSep + "f", "allowed"));
+        assertEq("allowed", readFile(allowed + DirSep + "f"));
+        create_file_no_replace(read_only + DirSep + "f", sub (File f) { f.write("no policy"); });
+        assertEq("no policy", readFile(read_only + DirSep + "f"));
+    }
+
+    deleteAllowedTest() {
+        # the file is written to a temporary file in the directory that is renamed to the path: the hook sees it
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            # without the hook: the files are created, and nothing is left
+            assertEq("ok", sandbox.callFunction("create", allowed + DirSep + "f", "allowed"));
+            create_file_no_replace(read_only + DirSep + "f", sub (File f) { f.write("no policy"); });
+            assertEq(("f",), listNames(allowed));
+            assertEq(("f",), listNames(read_only));
+            return;
+        }
+        *list<string> seen;
+        setCreateHook(sub (string p) { seen = listNames(dirname(p)); });
+        assertEq("ok", sandbox.callFunction("create", allowed + DirSep + "f", "allowed"));
+        assertEq(1, seen.size(), "the temporary file is in the directory while it is written");
+        assertRegex("^\\..*\\.tmp$", seen[0] ?? "", "the temporary file");
+        assertEq("allowed", readFile(allowed + DirSep + "f"));
+        assertEq(("f",), listNames(allowed), "the temporary file is renamed");
+        # without a policy, also in a directory that the sandbox could only read
+        seen = NOTHING;
+        create_file_no_replace(read_only + DirSep + "f", sub (File f) { f.write("no policy"); });
+        assertEq(1, seen.size(), "the temporary file is in the directory while it is written");
+        assertRegex("^\\..*\\.tmp$", seen[0] ?? "", "the temporary file");
+        assertEq(("f",), listNames(read_only), "the temporary file is renamed");
+        if (supported) {
+            # the unnamed file in the create-only directory, for comparison
+            seen = NOTHING;
+            assertEq("ok", sandbox.callFunction("create", create_only + DirSep + "f", "create-only"));
+            assertEq((), seen, "the unnamed file is not in the directory while it is written");
+        }
+    }
+
+    restrictedTest() {
+        foreach string code in (("create_file_no_replace(\"a\", sub (File f) {});", "copy_file(\"a\", \"b\");")) {
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+            assertThrows("PARSE-EXCEPTION", "functional domain: FILESYSTEM", \p.parse(),
+                ("%requires FsUtil\nsub f() { " + code + " }", "restricted"), code);
+        }
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        p.parse("%requires FsUtil\nstring sub run(string path) { try { call_function("
+            "\"FsUtil::create_file_no_replace\", path, sub (File f) {}); return \"ok\"; } catch "
+            "(hash<ExceptionInfo> ex) { return ex.err; } }", "restricted-runtime");
+        assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("run", create_only + DirSep + "r"));
+        assertEq((), listNames(create_only), "nothing is created");
+    }
+
+    #! skips the test if unnamed files are not supported here
+    private checkSupported() {
+        if (!supported) {
+            testSkip(sprintf("unnamed files are not supported here: %s", unsupported_desc));
+        }
+    }
+
+    # sets or removes the test hook of FsUtil (a debug build of the library only)
+    private static setCreateHook(*code<nothing(string)> hook) {
+        call_function("FsUtil::dbg_set_create_no_replace_hook", hook);
+    }
+
+    private static list<string> listNames(string path) {
+        Dir d();
+        d.chdir(path);
+        return sort(d.listNames() ?? ());
+    }
+
+    private static writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        f.write(data);
+        f.close();
+    }
+
+    private static string readFile(string path) {
+        return ReadOnlyFile::readTextFile(path);
+    }
+}

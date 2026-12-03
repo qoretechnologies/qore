@@ -103,6 +103,12 @@ DLLLOCAL extern std::atomic<qore_dbg_constant_store_hook_t> qore_dbg_constant_st
 typedef void (*qore_dbg_deref_decide_hook_t)(const char* class_name);
 DLLLOCAL extern std::atomic<qore_dbg_deref_decide_hook_t> qore_dbg_deref_decide_hook;
 
+//! called by qore_object_private::customDeref() when a dereference that has a collection decision to make holds the
+//! object's rsection, before it reads the object's recursive set; called with the rsection held; set by
+//! dbg_hold_deref_rsection()
+typedef void (*qore_dbg_deref_rsection_hook_t)(const char* class_name);
+DLLLOCAL extern std::atomic<qore_dbg_deref_rsection_hook_t> qore_dbg_deref_rsection_hook;
+
 //! called by qore_object_private::customDeref() when a dereference has marked the object as being destroyed and
 //! released the object's lock, before the dereference completes and deletes the object; called with no lock held;
 //! set by dbg_hold_deref_marked()
@@ -253,6 +259,14 @@ DLLLOCAL void qore_dbg_quic_flush_releases_held(int64_t session_id);
 //! set by dbg_http2_fail_next_submit(): the next request submitted on an HTTP/2 client session fails as when the
 //! session has no stream ID left (NGHTTP2_ERR_STREAM_ID_NOT_AVAILABLE; qore#7443)
 DLLLOCAL extern std::atomic<bool> qore_dbg_h2_fail_next_submit;
+
+//! set by dbg_file_unnamed_mode(): how File::openUnnamed() and File::linkUnnamed() behave, for tests (qore#8259)
+/** - 0: normally
+    - 1: File::linkUnnamed() links with the /proc/self/fd fallback, as when linkat(AT_EMPTY_PATH) needs a privilege
+    - 2: File::openUnnamed() fails as on a file system without unnamed files (EOPNOTSUPP)
+    - 3: File::linkUnnamed() fails as when linkat(AT_EMPTY_PATH) needs a privilege and /proc is not available
+*/
+DLLLOCAL extern std::atomic<int> qore_dbg_file_unnamed_mode;
 
 //! armed by dbg_fs_swap_on_open(): replaces a symbolic link before the next open of it that the sandbox filesystem
 //! policy checked, between the check of its name and the open (qore#7498)

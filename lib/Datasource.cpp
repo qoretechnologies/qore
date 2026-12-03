@@ -721,14 +721,44 @@ int qore_ds_private::getConnectChoosersIntern(const qore_ds_creators_t& cr, Qore
         ExceptionSink* xsink) const {
     try {
         assert(cr && !cr->empty());
+        // the setters of the options that choose the connection target (qore#8343): the options can choose the
+        // target, or part of it (a data source name, a connection string or URL, a server, a file), so their setters
+        // chose the connection as the setters of the connection values do; read in a leaf section, as
+        // getOptionSnapshotIntern() reads them, and filtered by the driver's declarations outside it
+        qore_ds_option_setter_map_t opts;
+        std::string pending_name;
+        qore_ds_setter_t pending_setter;
+        {
+            QoreDsLock al(m, QoreDsLock::Leaf);
+            opts = opt_setters;
+            // an option that is being given to the driver of an open connection counts too
+            if (pending_opt_setter) {
+                pending_name = pending_opt_name;
+                pending_setter = pending_opt_setter;
+            }
+        }
+        const qore_dbi_private* driver = dsl ? qore_dbi_private::get(*dsl) : nullptr;
+        // fail-closed: without a driver, every option counts
+        auto is_destination = [driver](const std::string& name) -> bool {
+            return !driver || driver->isDestinationOption(name.c_str());
+        };
+
         std::unique_ptr<qore_ds_connect_choosers_private> np(new qore_ds_connect_choosers_private);
-        np->entries.reserve(cr->size() + QDCP_COUNT);
+        np->entries.reserve(cr->size() + QDCP_COUNT + opts.size() + 1);
         for (const qore_ds_setter_t& i : *cr) {
             np->add(i);
         }
         // the setters of the values in use: owned by the thread that holds the connection, which calls this
         for (unsigned i = 0; i < QDCP_COUNT; ++i) {
             np->add(param_setter[i]);
+        }
+        for (const auto& i : opts) {
+            if (is_destination(i.first)) {
+                np->add(i.second);
+            }
+        }
+        if (pending_setter && is_destination(pending_name)) {
+            np->add(pending_setter);
         }
         if (!c.priv) {
             c.priv = np.release();

@@ -144,8 +144,10 @@ public class ThreadCancelTest inherits QUnit::Test {
     private static waitBlocked(int tid) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             usleep(100ms);
-        } else if (!call_function("dbg_wait_for_cancellable_wait", tid, 30000)) {
-            throw "TEST-ERROR", sprintf("thread %d did not block", tid);
+        } else {
+            if (!call_function("dbg_wait_for_cancellable_wait", tid, 30000)) {
+                throw "TEST-ERROR", sprintf("thread %d did not block", tid);
+            }
         }
     }
 
