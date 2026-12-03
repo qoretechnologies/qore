@@ -221,11 +221,9 @@ public:
         forkRegister();
     }
 
-    //! creates a datasource for the choice of the code of \a source (qore#8320); see Datasource::clearChooserSource()
-    DLLLOCAL ManagedDatasource(DBIDriver *ndsl, const std::shared_ptr<const qore_ds_option_setter>& source)
-            : Datasource(ndsl, this, source), tl_timeout_ms(DEFAULT_TL_TIMEOUT) {
-        forkRegister();
-    }
+    //! creates a datasource for the choice of the code of \a source (qore#8320); see
+    //! qore_ds_private::clearChooserSource()
+    DLLLOCAL ManagedDatasource(DBIDriver *ndsl, const std::shared_ptr<const qore_ds_option_setter>& source);
 
     DLLLOCAL ManagedDatasource(const ManagedDatasource& old) : Datasource(old, this),
             tl_timeout_ms(old.getTransactionLockTimeout()) {

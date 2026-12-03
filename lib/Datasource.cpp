@@ -1989,16 +1989,14 @@ Datasource* qore_ds_private::createPoolConnection(DBIDriver* driver, DatasourceS
     return ds.release();
 }
 
-Datasource::Datasource(DBIDriver* ndsl, DatasourceStatementHelper* dsh,
-        const std::shared_ptr<const qore_ds_option_setter>& source)
-        : priv(new qore_ds_private(this, ndsl, dsh,
-            qore_ds_make_creators(qore_ds_option_setter::getCaller(source.get())))) {
+void qore_ds_private::setChooserSource(Datasource& ds, const std::shared_ptr<const qore_ds_option_setter>& source) {
     assert(source);
-    priv->chooser_source = source;
-}
-
-void Datasource::clearChooserSource() {
-    priv->chooser_source.reset();
+    qore_ds_private* p = ds.priv;
+    // the object is not shared yet; the creators that the constructor recorded for the calling code are replaced
+    QoreDsLock al(p->m);
+    qore_ds_pending_params::View v(p->pending, al);
+    v.creators() = qore_ds_make_creators(qore_ds_option_setter::getCaller(source.get()));
+    p->chooser_source = source;
 }
 
 Datasource::Datasource(const Datasource& old, DatasourceStatementHelper* dsh) : priv(new qore_ds_private(*old.priv, this, dsh)) {

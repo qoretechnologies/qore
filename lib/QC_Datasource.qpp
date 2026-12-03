@@ -166,7 +166,7 @@ static ManagedDatasource* ds_create_from_hash(const QoreHashNode* opts, Queue* q
 
     // a value or option set later is the setting code's own
     if (source) {
-        ds->clearChooserSource();
+        qore_ds_private::clearChooserSource(**ds);
     }
 
     return ds.release();
@@ -2848,7 +2848,9 @@ Datasource DatasourceCreatorSnapshot::newDatasource() {
     QoreValue config = s->getConfig();
     ManagedDatasource* ds;
     if (config.getType() == NT_STRING) {
-        ds = ds_create_from_conf(*config.get<const QoreStringNode>(), nullptr, QoreValue(), xsink, &s->getCreator());
+        // a short string is stored inline in the value, with no string node
+        QoreStringValueHelper str(config);
+        ds = ds_create_from_conf(**str, nullptr, QoreValue(), xsink, &s->getCreator());
     } else {
         assert(config.getType() == NT_HASH);
         ds = ds_create_from_hash(config.get<const QoreHashNode>(), nullptr, QoreValue(), xsink, &s->getCreator());

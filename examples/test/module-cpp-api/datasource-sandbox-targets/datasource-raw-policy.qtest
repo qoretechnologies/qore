@@ -99,6 +99,7 @@ bool sub creation_allowed() {
         addTestCase("the policy is read at each open", \testLive());
         addTestCase("a composition allows only if every member allows", \testComposition());
         addTestCase("a creator snapshot chooses for its creator", \testSnapshot());
+        addTestCase("a creator snapshot reads a short datasource string", \testSnapshotShortString());
         addTestCase("a pool made from a pool is the caller's own", \testNewPoolOwn());
         set_return_value(main());
     }
@@ -351,5 +352,24 @@ bool sub creation_allowed() {
         Datasource ds3 = own.newDatasource();
         assertThrows("DATASOURCE-ACCESS-DENIED", sub () { ds3.open(); ds3.close(); }, NOTHING,
             "a sandboxed snapshot used by trusted code");
+    }
+
+    testSnapshotShortString() {
+        # strings of up to 6 bytes can be held in a value with no string node; a snapshot reads its datasource string
+        # in either form (qore#8320): the strings are made at run time, as a constant is folded at parse time
+        string sep = ":";
+        foreach string conf in (("x" + sep + "u@d"), ("y" + sep), "z" + sep + "@db" + "1") {
+            DatasourceCreatorSnapshot s(conf);
+            DatasourceCreatorSnapshot c = s.copy();
+            foreach DatasourceCreatorSnapshot snapshot in ((s, c)) {
+                *hash<ExceptionInfo> ex;
+                try {
+                    snapshot.newDatasource();
+                } catch (hash<ExceptionInfo> e) {
+                    ex = e;
+                }
+                assertEq(True, ex.err =~ /^DATASOURCE-/, sprintf("%y: %y", conf, ex.err));
+            }
+        }
     }
 }
