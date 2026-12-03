@@ -5286,7 +5286,7 @@ public class HttpAsyncSocketIoController {
                 AutoWriteLock al(m);
                 # not for a listener whose connections were closed: the socket is closed (qore#7692); nor for a
                 # registration of the listener that is no longer its own (qore#8029)
-                if (acceptRegistrationStaleUnlocked(linfo, sock)
+                if (acceptRegistrationStaleUnlocked(linfo, owner, sock)
                         || (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock))) {
                     return;
                 }
@@ -5321,7 +5321,7 @@ public class HttpAsyncSocketIoController {
                 AutoWriteLock al(m);
                 # not for a listener whose connections were closed: the socket is closed (qore#7692); nor for a
                 # registration of the listener that is no longer its own (qore#8029)
-                if (acceptRegistrationStaleUnlocked(linfo, sock)
+                if (acceptRegistrationStaleUnlocked(linfo, owner, sock)
                         || (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock))) {
                     return;
                 }
@@ -5369,7 +5369,7 @@ public class HttpAsyncSocketIoController {
             AutoWriteLock al(m);
             # not for a listener whose connections were closed: the socket is closed (qore#7692); nor for a
             # registration of the listener that is no longer its own (qore#8029)
-            if (acceptRegistrationStaleUnlocked(linfo, sock)
+            if (acceptRegistrationStaleUnlocked(linfo, owner, sock)
                     || (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock))) {
                 return;
             }
@@ -5390,9 +5390,18 @@ public class HttpAsyncSocketIoController {
         registration holds it), after the result matched it: the connection is served with the configuration of no
         registration that exists, so the socket is closed (qore#8029).  The lock must be held, so that the match
         and the publication of the connection are one step with the removal.
+
+        The entry is found by the key that the accept operation was submitted with, not by the listening socket,
+        which can have been deleted meanwhile (a deleted object is no value, qore#7760): a listener whose listening
+        socket was deleted during TLS setup is still the current registration, and its accepts are stopped when the
+        handshake is submitted (see submitSslOp(), qore#8199)
+
+        @param linfo the configuration of the listener registration that the result matched
+        @param owner the hash that the listener is registered with
+        @param sock the accepted connection's socket, closed if the registration is stale
     */
-    private bool acceptRegistrationStaleUnlocked(hash<HttpListenerInfo> linfo, Socket sock) {
-        *hash<HttpListenerInfo> cur = linfo.listener ? listeners{linfo.listener.uniqueHash()} : NOTHING;
+    private bool acceptRegistrationStaleUnlocked(hash<HttpListenerInfo> linfo, string owner, Socket sock) {
+        *hash<HttpListenerInfo> cur = listeners{owner};
         if (cur && cur.registration == linfo.registration) {
             return False;
         }
