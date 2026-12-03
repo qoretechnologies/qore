@@ -26,9 +26,8 @@ class AOTDebugRunningFrameStepTest inherits QUnit::Test {
     public {
         #! the output of the AST interpreter, the benchmark: 10 step events while worker() and the top-level code run
         #! from the attach to the end of worker(), then 16, sorted
-        const Expected = "rv=3 running=10 after=16\n"
+        const Expected = "rv=3 running=10 after=15\n"
             "step probe.q:29\n"
-            "step probe.q:30\n"
             "step probe.q:31\n"
             "step probe.q:31\n"
             "step probe.q:32\n"
@@ -62,7 +61,10 @@ class AOTDebugRunningFrameStepTest inherits QUnit::Test {
         string tmp_dir;
 
         # worker() is running, blocked on a queue, when the recorder attaches; the main thread's top-level code is
-        # running too.  The steps of both after the attach must be recorded, then those of a call entered afterwards
+        # running too.  The steps of both after the attach must be recorded, then those of a call entered afterwards.
+        # worker() signals that it started and blocks in one statement, whose step event comes before the attach
+        # wherever the thread is in it when the recorder attaches: as two statements, a worker descheduled between
+        # them stepped the blocking statement after the attach (one more step event, in every execution mode)
         const ProbeSource = "%modern
 %allow-debugger
 
@@ -91,8 +93,8 @@ our Queue started();
 our Queue go();
 
 int sub worker() {
-    started.push(1);
-    go.get();
+    go.get(started.push(1) ?? 0);
+    # (one statement: see the comment above ProbeSource)
     int sum = 0;
     for (int i = 0; i < 3; ++i) {
         sum += i;
