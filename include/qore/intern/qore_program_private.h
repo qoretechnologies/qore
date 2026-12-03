@@ -3473,7 +3473,7 @@ public:
     DLLLOCAL int preregisterNewThread(ExceptionSink* xsink) {
         // declared before the lock, so that a transition is published after it is released
         ProgramThreadActivityPublisher activity;
-        bool module_closed = false;
+        [[maybe_unused]] bool module_closed = false;
         {
             // grab program-level lock
             AutoLocker al(plock);
