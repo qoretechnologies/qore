@@ -30083,7 +30083,9 @@ static QoreValue f_dbg_fork_while_handler_held(const QoreListNode* params, Runti
     given, if any, and exits with the value it returns (99 if it raised an exception).  DEBUG builds only.
 
     @return a hash: \c status: the exit status of the child (-1 if it did not exit normally), \c waited: True if
-    fork() waited for the thread holding the lock
+    fork() waited for the thread holding the lock to release it, \c reached: True if the prepare hook reached the
+    target fork handler, \c striped_reset: True if the lock is a striped leaf lock that was not held across fork()
+    because \c QFLM_STRIPED is \c QFLM_RESET (ThreadSanitizer builds)
 
     @throw DBG-FORK-ERROR no lock with the given name exists, or fork() failed
 */
@@ -30103,7 +30105,8 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
     // with ThreadSanitizer, the striped leaf locks are not acquired before fork() (QFLM_STRIPED), so a stripe is not
     // held across it either: TSan reports a race between the holder's unlock and the child's placement-new reset
     bool hold_lock = !is_striped || QFLM_STRIPED == QFLM_ACQUIRE;
-    std::thread holder([&t, lock, hold_lock]() {
+    std::atomic<bool> unlocked{false};
+    std::thread holder([&t, lock, hold_lock, &unlocked]() {
         std::unique_lock<std::mutex> held(*lock, std::defer_lock);
         if (hold_lock) {
             held.lock();
@@ -30114,6 +30117,9 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
         t.cv.wait(ul, [&t] { return t.release; });
         ul.unlock();
         if (held.owns_lock()) {
+            // store before unlock so the release-acquire chain through *lock guarantees the parent sees true
+            // immediately after fork() iff the prepare handler actually acquired *lock
+            unlocked.store(true, std::memory_order_release);
             held.unlock();
         }
         // the lock is released after the test state's mutex, which the prepare hook holds while it releases this
@@ -30142,6 +30148,7 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
         _exit(status);
     }
     int fork_errno = errno;
+    bool saw_unlocked = unlocked.load(std::memory_order_acquire);
     qore_fork_prepare_hook = nullptr;
     fork_hold_test = nullptr;
     {
@@ -30158,10 +30165,19 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
     int status = ut_wait_child(pid);
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     rv->setKeyValue("status", status, xsink);
-    rv->setKeyValue("waited", t.hook_saw_held && hold_lock, xsink);
+    rv->setKeyValue("waited", t.hook_saw_held && hold_lock && saw_unlocked, xsink);
     rv->setKeyValue("reached", t.hook_saw_held, xsink);
     rv->setKeyValue("striped_reset", is_striped && !hold_lock, xsink);
     return rv.release();
+}
+
+//! Debug-only: returns True if libqore was built with ThreadSanitizer
+static QoreValue f_dbg_is_tsan(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef QORE_UT_TSAN
+    return true;
+#else
+    return false;
+#endif
 }
 
 //! Debug-only: returns the number of armed epoch holds of type retirement (QoreTypeEpochHold; qore#7549)
@@ -44771,6 +44787,7 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_fork_while_type_lock_held", f_dbg_fork_while_type_lock_held, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "name", codeOrNothingTypeInfo,
         QORE_PARAM_NO_ARG, "child");
+    qns.addBuiltinVariant("dbg_is_tsan", f_dbg_is_tsan, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_type_epoch_holds", f_dbg_type_epoch_holds, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_arm_parse_scope_gate", f_dbg_arm_parse_scope_gate, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

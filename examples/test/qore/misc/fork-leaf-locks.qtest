@@ -240,7 +240,12 @@ class ForkLeafLocksTest inherits QUnit::Test {
             }
         }
         assertEq(Stripes, reached, "fork() reached the cache_stripes prepare handler for each stripe");
-        if (striped_reset) {
+        # Compare striped_reset against the independent build-level TSan indicator (dbg_is_tsan()), so a regression
+        # that flips QFLM_STRIPED to QFLM_RESET in a non-TSan build fails instead of silently taking the TSan branch.
+        # debug-builtin-guard: forkWhileTypeLockHeld() above skips when !Option::HAVE_LIBRARY_DEBUGGING
+        bool is_tsan = call_function("dbg_is_tsan");
+        assertEq(is_tsan, striped_reset, "striped_reset matches whether libqore was built with ThreadSanitizer");
+        if (is_tsan) {
             # Under ThreadSanitizer, QFLM_STRIPED is QFLM_RESET (to stay under TSan's 128-lock deadlock-detector
             # limit), so cache_stripes are not acquired before fork() and the helper does not hold them across fork().
             assertEq(0, waited, "under TSan QFLM_STRIPED is QFLM_RESET so stripes are not held across fork()");
