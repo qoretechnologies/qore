@@ -15,7 +15,8 @@
     before they delete the variant's IR function, which the destructor of the outliner otherwise read after it was
     freed (qore#8318: qcc crashed or corrupted its heap).  Those exits are the fast entries' and a body that is
     outlined has a fast entry only as a generic specialization, so a debug build's test hook
-    (QORE_AOT_TEST_FAIL_OUTLINED_VARIANT) makes the compile of the outlined variant take one of them; a release build
+    (QORE_AOT_TEST_FAIL_OUTLINED_VARIANT) makes the compile of the outlined variant take one of them, and a debug
+    build aborts when an outlined IR function is freed before its outlining is undone (qore#8332); a release build
     has no such hook, and the test skips.
 */
 class AOTOutlinedVariantFailureTest inherits QUnit::Test {

@@ -760,6 +760,16 @@ struct AOTSlotMap {
         return rv;
     }
 
+    //! Returns true if this is the outermost native code generation from the map (see beginCodegen())
+    bool inOutermostCodegen() const {
+        return codegen_depth == 1;
+    }
+
+    //! Returns the slots assigned since the outermost beginCodegen() so far
+    const std::vector<CodegenAllocation>& getCodegenAllocations() const {
+        return codegen_allocations;
+    }
+
     //! Returns a description of the slots assigned while native code was generated, for a compile error
     DLLLOCAL static std::string describeCodegenAllocations(const std::vector<CodegenAllocation>& allocations);
 
@@ -1341,9 +1351,10 @@ extern "C" DLLEXPORT const char* qore_aot_runtime_identity;
 
 //! Returns the AOT runtime identity that qcc records in the modules it compiles
 /** This is \c qore_aot_runtime_identity unless the \c QORE_AOT_TEST_RUNTIME_IDENTITY environment variable is set,
-    which only tests use to compile a module for a different runtime.
+    which only tests use to compile a module for a different runtime.  Exported for qcc, which checks the objects
+    that it links into a module with it.
 */
-DLLLOCAL std::string qore_aot_get_compile_runtime_identity();
+DLLEXPORT std::string qore_aot_get_compile_runtime_identity();
 
 //! The builtin API identity of this libqore build (qore#7183)
 /** A digest of the API metadata of libqore's qpp files: the names, parents, functional domains, code flags and

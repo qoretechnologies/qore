@@ -5290,6 +5290,28 @@ private:
 };
 
 //! Performs the outline transform on a function and exactly reverses it.
+#ifdef DEBUG
+//! Debug builds: the IR functions that an outliner holds (see qore_aot_dbg_assert_not_outlined())
+static std::mutex aot_dbg_outlined_lock;
+static std::unordered_set<const QoreIRFunction*> aot_dbg_outlined;
+
+void qore_aot_dbg_assert_not_outlined(const QoreIRFunction* func) {
+    std::lock_guard<std::mutex> lg(aot_dbg_outlined_lock);
+    // the IR function of an outliner is freed before the outliner has undone or committed the transform
+    assert(!aot_dbg_outlined.count(func));
+}
+
+//! Debug builds: records that an outliner holds \a func (\a held true) or no longer does
+static void aot_dbg_set_outlined(const QoreIRFunction* func, bool held) {
+    std::lock_guard<std::mutex> lg(aot_dbg_outlined_lock);
+    if (held) {
+        aot_dbg_outlined.insert(func);
+    } else {
+        aot_dbg_outlined.erase(func);
+    }
+}
+#endif
+
 class AOTFunctionOutliner {
 public:
     std::vector<AOTOutlinedHelper> helpers;
@@ -5334,6 +5356,9 @@ public:
             }
         }
         fn = func;
+#ifdef DEBUG
+        aot_dbg_set_outlined(fn, true);
+#endif
         // the largest value id of the function, which the values that the transform creates raise, is restored by
         // undo(), whose function is serialized as it was (#6201); the ids of those values are not given again
         saved_max_value_id = fn->max_value_id;
@@ -5534,6 +5559,9 @@ public:
         }
         // the debug IR serialized after this is that of the function as it was (#6201)
         assert(shapeOf(*fn) == original_shape);
+#ifdef DEBUG
+        aot_dbg_set_outlined(fn, false);
+#endif
         fn = nullptr;
     }
 
@@ -5554,6 +5582,9 @@ public:
         all_body_locals_saved = false;
         saved_local_sets = {};
         local_sets_saved = false;
+#ifdef DEBUG
+        aot_dbg_set_outlined(fn, false);
+#endif
         fn = nullptr;
     }
 
@@ -6323,6 +6354,31 @@ private:
         undo_records.push_back(rec);
         helpers.push_back(std::move(h));
     }
+};
+
+//! Frees the IR function of an AOTFunctionOutliner when it goes out of scope, after undoing its outlining
+/** The undo reads the function, so the function is freed only after it (qore#8318, qore#8332).  Declared after the
+    outliner, it is destroyed before it, on every exit of the scope.  Code that takes the function over sets the
+    pointer to null.
+*/
+class AOTOutlinedIRFunctionOwner {
+public:
+    AOTOutlinedIRFunctionOwner(QoreIRFunction*& func, AOTFunctionOutliner& outliner)
+            : func(func), outliner(outliner) {
+    }
+
+    ~AOTOutlinedIRFunctionOwner() {
+        outliner.undo();
+        delete func;
+        func = nullptr;
+    }
+
+    AOTOutlinedIRFunctionOwner(const AOTOutlinedIRFunctionOwner&) = delete;
+    AOTOutlinedIRFunctionOwner& operator=(const AOTOutlinedIRFunctionOwner&) = delete;
+
+private:
+    QoreIRFunction*& func;
+    AOTFunctionOutliner& outliner;
 };
 
 //! Lower every outlined function-body helper into the module before the
@@ -21911,6 +21967,19 @@ static bool aotTestFailOutlinedVariant(const std::string& variant_key) {
     size_t len = strlen(name);
     return variant_key.size() > len && variant_key[len] == '(' && !variant_key.compare(0, len, name);
 }
+
+//! Test hook of debug builds (qore#8332): the standard entry's native code generation of the function variant named
+//! by \c QORE_AOT_TEST_CODEGEN_ASSIGN_SLOT (as for aotTestFailOutlinedVariant()) assigns a slot that the AOT slot map
+//! walk did not (QoreIRToLLVM::setAOTTestAssignSlot())
+static bool aotTestCodegenAssignSlot(const std::string& variant_key) {
+    QoreEnvironmentValue name_holder("QORE_AOT_TEST_CODEGEN_ASSIGN_SLOT");
+    const char* name = name_holder.c_str();
+    if (!name || !*name) {
+        return false;
+    }
+    size_t len = strlen(name);
+    return variant_key.size() > len && variant_key[len] == '(' && !variant_key.compare(0, len, name);
+}
 #endif
 
 static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, bool preserve_debug_calls,
@@ -23968,6 +24037,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 // an exit that deletes ir_func undoes the outlining first, as the destructor's undo() reads the
                 // function (qore#8318)
                 AOTFunctionOutliner fn_outliner;
+                // frees the IR function on every exit from here, after undoing its outlining, which reads it
+                AOTOutlinedIRFunctionOwner ir_func_owner(ir_func, fn_outliner);
                 if (!metadata_only) {
                     fn_outliner.run(ir_func);
                 }
@@ -24023,7 +24094,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             ++failed_count;
                             setAOTCompileFatal(fatal_error, "function", variant_key, "slot map construction",
                                 slot_error);
-                            delete ir_func;
                             return;
                         }
                         fast_ir_func = specialized_fast_ir.get();
@@ -24034,7 +24104,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             variant_key, "generic fast-entry IR lowering",
                             specialization_error);
                         fn_outliner.undo();
-                        delete ir_func;
                         return;
                     }
                 }
@@ -24088,7 +24157,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             setAOTCompileFatal(fatal_error, "function", variant_key,
                                 "fast-entry parameter type setup", "cancelled");
                             fn_outliner.undo();
-                            delete ir_func;
                             return;
                         }
                         BatchCalleeParamKind kind = i < fast_entry_param_kinds.size()
@@ -24222,6 +24290,9 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         }
                     }
 
+#ifdef DEBUG
+                    lowerer.setAOTTestAssignSlot(aotTestCodegenAssignSlot(variant_key));
+#endif
                     std_entry_ok = lowerer.lowerFunction(*ir_func, module, llvm_error);
 
                     if (!std_entry_ok && fn_outliner.active()) {
@@ -24269,7 +24340,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 setAOTCompileFatal(fatal_error, "function", variant_key,
                                     "fast-entry parameter mapping", "cancelled");
                                 fn_outliner.undo();
-                                delete ir_func;
                                 return;
                             }
                             // the argument of a parameter that the caller of a reference parameter fast entry binds
@@ -24333,7 +24403,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             setAOTCompileFatal(fatal_error, "function", variant_key,
                                 "fast-entry LLVM lowering", fast_error);
                             fn_outliner.undo();
-                            delete ir_func;
                             return;
                         }
                     }
@@ -24403,10 +24472,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                     ++failed_count;
                     setAOTCompileFatal(fatal_error, "function", variant_key,
                         "LLVM lowering", llvm_error);
-                    delete ir_func;
                     return;
                 }
-                delete ir_func;
             } else {
                 printd(2, "AOT: IR lowering failed for '%s': %s\n", variant_key.c_str(), lower_error.c_str());
                 if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
@@ -24543,6 +24610,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                     // an exit that deletes ir_func undoes the outlining first, as the destructor's undo() reads the
                     // function (qore#8318)
                     AOTFunctionOutliner fn_outliner;
+                    // frees the IR function on every exit from here, after undoing its outlining, which reads it
+                    AOTOutlinedIRFunctionOwner ir_func_owner(ir_func, fn_outliner);
                     if (!metadata_only) {
                         fn_outliner.run(ir_func);
                     }
@@ -24594,7 +24663,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 ++failed_count;
                                 setAOTCompileFatal(fatal_error, "method", variant_key, "slot map construction",
                                     slot_error);
-                                delete ir_func;
                                 return;
                             }
                             fast_ir_func = specialized_fast_ir.get();
@@ -24605,7 +24673,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 variant_key, "generic fast-entry IR lowering",
                                 specialization_error);
                             fn_outliner.undo();
-                            delete ir_func;
                             return;
                         }
                     }
@@ -24654,7 +24721,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 setAOTCompileFatal(fatal_error, "method", variant_key,
                                     "fast-entry parameter type setup", "cancelled");
                                 fn_outliner.undo();
-                                delete ir_func;
                                 return;
                             }
                             BatchCalleeParamKind kind = i < fast_entry_param_kinds.size()
@@ -24685,7 +24751,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                     "the fast entry '" + fast_entry_name + "' is declared with another type than "
                                     "its return kind gives");
                                 fn_outliner.undo();
-                                delete ir_func;
                                 return;
                             }
                             fast_fn->eraseFromParent();
@@ -24822,7 +24887,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                     setAOTCompileFatal(fatal_error, "method", variant_key,
                                         "fast-entry parameter mapping", "cancelled");
                                     fn_outliner.undo();
-                                    delete ir_func;
                                     return;
                                 }
                                 const void* key = reinterpret_cast<const void*>(sig->lv[i]);
@@ -24874,7 +24938,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 setAOTCompileFatal(fatal_error, "method", variant_key,
                                     "fast-entry LLVM lowering", fast_error);
                                 fn_outliner.undo();
-                                delete ir_func;
                                 return;
                             }
                         }
@@ -24951,10 +25014,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         ++failed_count;
                         setAOTCompileFatal(fatal_error, "method", variant_key,
                             "LLVM lowering", llvm_error);
-                        delete ir_func;
                         return;
                     }
-                    delete ir_func;
                 } else {
                     printd(2, "AOT: IR lowering failed for '%s': %s\n",
                         variant_key.c_str(), lower_error.c_str());
@@ -36697,6 +36758,7 @@ std::string AOTSlotMap::describeCodegenAllocations(const std::vector<CodegenAllo
                 break;
             }
             case SlotKind::LValuePath: desc += "lvalue path"; break;
+            case SlotKind::AdditionalMethod: desc += "method call target"; break;
             case SlotKind::RegexCase: desc += "regex case"; break;
         }
         if (!alloc.source.empty()) {

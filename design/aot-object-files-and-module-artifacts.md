@@ -74,9 +74,22 @@ module's tables, and the code reads past them (the expression slots of `find`, q
 `AOTSlotMap` enforces it.  `QoreIRToLLVM::lowerFunction()` brackets the code generation of an AOT function with
 `AOTSlotMap::beginCodegen()`/`endCodegen()`; each get-or-assign accessor records a slot that it assigns in
 between (with the file and line of its call), and the compile fails with an internal AOT error that describes the
-slots.  The error stays in the map (`AOTSlotMap::codegen_error`): a function whose outlined lowering fails is
-lowered again without outlining from the same map, which then has the slots that the failed lowering assigned, so
-the second lowering would not assign them and would hide the violation.
+slots.  The call targets of the overrides that the code imports (`getAdditionalMethodSlot()`, #5578 step 5a-1) are
+exempt except in a per-file object: the batch analysis of the code generation selects them, and the tables of an
+image compiled whole are written from the map.  The outermost lowering checks the slots before it commits the
+function, so a function that fails the check is removed from the LLVM module like any other failed lowering, and
+its caller can lower it again.  The error stays in the map (`AOTSlotMap::codegen_error`): a function whose
+outlined lowering fails is lowered again without outlining from the same map, which then has the slots that the
+failed lowering assigned, so the second lowering would not assign them and would hide the violation.  A debug
+build's test hook (`QORE_AOT_TEST_CODEGEN_ASSIGN_SLOT=<function>`) makes the code generation of a function assign
+a slot, for `examples/test/ir/AOTSlotMapGuard.qtest`.
+
+The walk's slots match the code's only if the walk and the code are the same qcc's, so the links that combine
+module objects (`qcc -m --from-objects` and an archive, `qcc -a`) refuse an object whose build information records
+another AOT runtime identity than the linking qcc's (`check_link_inputs_runtime_identity()` in `qcc-main.cpp`): the
+linked module records the linking qcc's identity, so the loader could not refuse it later.  A link of script
+objects does not check it: each script object registers with its own identity, which the runtime checks
+(`AOT-RUNTIME-MISMATCH`).
 IR whose code only a compile that generates code walks (the separately lowered IR of a generic fast entry) is
 walked with `buildAOTCodegenOnlySlotMap()`, which fails the same way if the IR needs a slot that the walks of
 every compile mode did not assign, or gives one of the function's locals a slot other than the one that it has.

@@ -5767,6 +5767,47 @@ static bool check_link_inputs_debugging(const std::vector<std::string>& paths, c
     return true;
 }
 
+//! Refuses module objects compiled by another qcc than this one (another AOT runtime identity)
+/** A module linked from objects (qcc -m --from-objects, or an archive from objects) takes its slot tables and
+    descriptors from this qcc's walk of the module's sources and stamps this qcc's AOT runtime identity, so the native
+    code of an object compiled by another qcc, whose slot numbering and runtime calls can differ, would load as if it
+    matched and run against the wrong slots; the runtime cannot detect it then
+*/
+static bool check_link_inputs_runtime_identity(const std::vector<std::string>& paths, const char* mode_label) {
+    const std::string identity = qore_aot_get_compile_runtime_identity();
+    for (const std::string& path : paths) {
+        std::vector<AOTDumpMetadataBlob> blobs;
+        std::set<std::string> seen;
+        collect_object_metadata_quiet(path.c_str(), blobs, seen);
+        for (const AOTDumpMetadataBlob& blob : blobs) {
+            if (blob.bytes.size() < 8 || read_u32_le(blob.bytes.data()) != QORE_AOT_BINARY_MAGIC) {
+                continue;
+            }
+            std::vector<std::pair<std::string, std::string>> info;
+            std::string error;
+            if (!readBuildInfo(blob.bytes.data(), static_cast<uint32_t>(blob.bytes.size()), info, error)) {
+                fprintf(stderr, "error: %s: the build information of '%s' cannot be read: %s; recompile it with "
+                    "this qcc\n", mode_label, path.c_str(), error.c_str());
+                return false;
+            }
+            const std::string* object_identity = nullptr;
+            for (const auto& [key, value] : info) {
+                if (key == "aot-runtime-identity") {
+                    object_identity = &value;
+                    break;
+                }
+            }
+            if (!object_identity || *object_identity != identity) {
+                fprintf(stderr, "error: %s: '%s' was compiled for AOT runtime identity '%s', but this qcc has AOT "
+                    "runtime identity '%s'; recompile it with this qcc\n", mode_label, path.c_str(),
+                    object_identity ? object_identity->c_str() : "<none>", identity.c_str());
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 static std::string hex64_string(uint64_t value) {
     char buf[17];
     snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(value));
@@ -10870,6 +10911,9 @@ int main(int argc, char** argv) {
         if (!check_link_inputs_debugging(object_paths, "archive")) {
             return 1;
         }
+        if (!check_link_inputs_runtime_identity(object_paths, "archive")) {
+            return 1;
+        }
         qcc_init_qore();
         std::string error;
         bool ok = QoreAOT::archiveModuleFromObjects(
@@ -10943,6 +10987,9 @@ int main(int argc, char** argv) {
         }
 
         if (!check_link_inputs_debugging(object_paths, "--from-objects")) {
+            return 1;
+        }
+        if (!check_link_inputs_runtime_identity(object_paths, "--from-objects")) {
             return 1;
         }
         qcc_init_qore();
