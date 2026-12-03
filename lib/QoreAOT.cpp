@@ -21799,8 +21799,9 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                         fast_error);
                 }
                 if (!fast_lowered) {
-                    // a failed lowering has already erased a function that nothing calls (its cleanup in
-                    // QoreIRToLLVM::lowerFunctionIntern()), so the function is looked up again by its name
+                    // a failed lowering may have erased the function already (the cleanup in
+                    // QoreIRToLLVM::lowerFunctionIntern() erases a function that nothing calls), so it is looked up
+                    // again by its name
                     if (llvm::Function* f = module.getFunction(fast_name)) {
                         f->eraseFromParent();
                     }
