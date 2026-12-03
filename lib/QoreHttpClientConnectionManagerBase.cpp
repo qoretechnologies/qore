@@ -482,6 +482,19 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
 
     std::string key = qore_http_manager_ops(b).poolKey(host, port, ssl_required);
 
+    // the number of pooled connections of the key; called with pool_lock_ held for writing
+    auto pool_count_locked = [b, &key]() -> int {
+        auto it = b->pool_.find(key);
+        return it == b->pool_.end() ? 0 : (int)it->second.size();
+    };
+
+    // creating_ was a std::unordered_set<std::string> in the public header; its type changed in the module API 2.4
+    // (qore#8364) with the size and alignment of the member unchanged, so that the layout of the class does not
+    // change; a change of either must be a decision about the module API (design/module-api-version.md)
+    static_assert(sizeof(b->creating_) == sizeof(std::unordered_set<std::string>)
+        && alignof(decltype(b->creating_)) == alignof(std::unordered_set<std::string>),
+        "the layout of HttpClientConnectionManagerBase::creating_ is part of the module API");
+
     // the network sandbox of the calling code, which every pooled connection handed to it must be allowed by
     SimpleRefHolder<QoreSandboxManager> policy(qore_socket_ref_policy_sandbox_manager());
 
@@ -525,6 +538,38 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
         return nullptr;
     };
 
+    // The creation slot of the pool key in creating_, taken by this acquisition with the guard's address as its
+    // owner token.  The guard ends the slot (erases it and wakes the threads waiting for it) on every exit path, but
+    // only while the slot is still its own: a waiter that took over the creation after its wait bound (step 2)
+    // replaced the token, and closeAll() and retirement clear every slot; a guard whose slot is no longer its own
+    // ends nothing, so that the creation of the current owner is not ended under it (qore#8364).  The address is a
+    // unique token: no two guards that are alive at the same time have the same address.
+    struct CreatingGuard {
+        HttpClientConnectionManagerBase* mgr;
+        const std::string& key;
+        //! true while this acquisition has taken the slot (it can have been taken over since then)
+        bool owned = false;
+
+        ~CreatingGuard() {
+            release();
+        }
+
+        //! ends the creation of the key now if the slot is still this guard's; later calls and the destructor do
+        //! nothing
+        void release() {
+            if (!owned) {
+                return;
+            }
+            owned = false;
+            std::lock_guard<std::mutex> cl(mgr->create_lock_);
+            auto i = mgr->creating_.find(key);
+            if (i != mgr->creating_.end() && i->second == this) {
+                mgr->creating_.erase(i);
+                mgr->create_cond_.notify_all();
+            }
+        }
+    };
+
     while (true) {
         // the sandbox's decisions on the pooled connections
         HttpClientConnectionManagerBase::SandboxScan scan(*policy);
@@ -560,15 +605,20 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
         }
 #endif
 
-        // 2. No live connection — serialize creation per key.  First
-        // thread sets `creating_[key]`, others wait on `create_cond_`
+        // 2. No live connection — serialize creation per key.  The first
+        // thread takes the key's creation slot in `creating_` with its
+        // guard's address as the owner token; others wait on `create_cond_`
         // up to getConnectWaitTimeoutMs() (connect_timeout_ms +
         // ConnectWaitGraceMs when positive, matching the creator's own
         // ready wait; without a limit if negative; immediate takeover if
-        // 0; qore#8335).  On timeout, the waiter takes over.
+        // 0; qore#8335).  On timeout, the waiter takes over the slot
+        // explicitly by replacing its owner token; the creator it replaced
+        // then ends nothing when it completes (qore#8364).
+        CreatingGuard cg{b, key};
         {
             std::unique_lock<std::mutex> cl(b->create_lock_);
-            if (b->creating_.count(key)) {
+            auto it = b->creating_.find(key);
+            if (it != b->creating_.end()) {
                 SocketSyncPoll::assertNotOnIoThread("HttpClientConnectionManagerBase",
                     wait_for_ready ? "acquireConnection" : "acquireConnectionAsync", xsink);
                 if (*xsink) {
@@ -596,7 +646,10 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
                 const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now()
                     + std::chrono::milliseconds(no_limit ? 0 : wait_ms);
                 bool became_free = true;
-                while (b->creating_.count(key)) {
+                // the slot is ended only by its current owner (or cleared by closeAll() and retirement), so the
+                // wait ends when the creation that the slot stands for has ended, not when a creator that was
+                // taken over completes (qore#8364)
+                while ((it = b->creating_.find(key)) != b->creating_.end()) {
                     if (!no_limit && std::chrono::steady_clock::now() >= deadline) {
                         became_free = false;
                         break;
@@ -613,34 +666,17 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
                 }
                 if (became_free) {
                     // Another thread finished creating — loop back and
-                    // try the pool scan again.
+                    // try the pool scan again (the guard owns nothing).
                     continue;
                 }
-                // Timeout — take over creation.  Fall through.
+                // Timeout — take over creation explicitly: the slot's owner becomes this thread, and the creator
+                // that it replaces neither ends the slot nor wakes its waiters when it completes (qore#8364)
+                it->second = &cg;
+            } else {
+                b->creating_.emplace(key, &cg);
             }
-            b->creating_.insert(key);
+            cg.owned = true;
         }
-
-        // RAII to clear creating_ on any exit path.  scope_guard
-        // pattern using a small lambda holder.
-        struct CreatingGuard {
-            HttpClientConnectionManagerBase* mgr;
-            std::string key;
-            bool released = false;
-            ~CreatingGuard() {
-                release();
-            }
-            //! ends the creation of the key now; later calls and the destructor do nothing
-            void release() {
-                if (released) {
-                    return;
-                }
-                released = true;
-                std::lock_guard<std::mutex> cl(mgr->create_lock_);
-                mgr->creating_.erase(key);
-                mgr->create_cond_.notify_all();
-            }
-        } cg{b, key};
 
         // 3. Recheck pool under write lock + capacity check.  Another
         // thread may have added a usable connection between our scan
@@ -698,8 +734,7 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
 
             // Capacity check
             if (!live_to_return && b->opts_.max_connections_per_host) {
-                auto it = b->pool_.find(key);
-                int count = (it == b->pool_.end()) ? 0 : (int)it->second.size();
+                int count = pool_count_locked();
                 if (count >= b->opts_.max_connections_per_host) {
                     // when the sandbox of the calling code allows none of the connections, its denial is the reason
                     // that the caller gets none; otherwise the connections it may use are busy
@@ -759,9 +794,21 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
         // the close notification, so the notification can still be to
         // come, and the connection outlives this reference while the I/O
         // thread holds it.
+        //
+        // The capacity check of step 3 does not count a connection that is
+        // still being created, so a creator that took over the creation of
+        // another (step 2) can complete when the other's connection has
+        // filled the pool: a connection that finds the pool at
+        // max_connections_per_host is surplus.  It is not pooled: it is
+        // handed to its caller, which holds its stream reservation, with no
+        // pool key and no manager back-pointer, so it is not counted against
+        // the pool, sends no close notification, and is closed when the
+        // caller releases its last reference (qore#8364).
         HttpClientConnectionBase* conn_raw = conn.release();
         bool reserved;
         bool closed = false;
+        // true if the pool has reached max_connections_per_host: the connection is not pooled
+        bool surplus = false;
         {
             std::unique_lock<std::shared_mutex> wl(b->pool_lock_);
             if (b->shutdown_) {
@@ -778,7 +825,12 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
             reserved = conn_raw->tryReserveStream(streaming_send);
             // a connection whose close notification has been sent, which can happen after the reservation, gets
             // no pool key: no notification would remove it from the pool (see setPoolKey())
-            if ((!reserved && (conn_raw->isClosed() || conn_raw->isDraining())) || !conn_raw->setPoolKey(key)) {
+            if (!reserved && (conn_raw->isClosed() || conn_raw->isDraining())) {
+                closed = true;
+            } else if (b->opts_.max_connections_per_host
+                    && pool_count_locked() >= b->opts_.max_connections_per_host) {
+                surplus = true;
+            } else if (!conn_raw->setPoolKey(key)) {
                 closed = true;
             } else {
                 b->pool_[key].push_back(conn_raw);
@@ -806,6 +858,21 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
             } closed_releaser{b, conn_raw, xsink};
             raise_new_connection_error(conn_raw, xsink);
             return nullptr;
+        }
+
+        if (surplus) {
+            // the connection does not notify the manager, whose pool does not hold it; the creator's reference
+            // becomes the caller's, and the connection is closed when the caller releases it
+            conn_raw->setManager(nullptr);
+            if (!reserved) {
+                ExceptionSink rel_xsink;
+                conn_raw->deref(&rel_xsink);
+                rel_xsink.clear();
+                xsink->raiseException("HTTPCLIENT-CAPACITY-ERROR",
+                    "freshly-created connection unexpectedly at capacity");
+                return nullptr;
+            }
+            return conn_raw;
         }
 
         // The newly-created connection has 0 active streams and 0

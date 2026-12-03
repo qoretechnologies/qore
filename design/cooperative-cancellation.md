@@ -901,8 +901,10 @@ uses of the same locks are not cancellation points.
   that is not an I/O thread) for another thread's creation of the connection to the same origin
   (`HttpClientConnectionManagerBase::create_cond_`, a `std::condition_variable`) waits with
   `qore_cond_wait_cancellable()`, so a cancellation or interrupt ends it at once with nothing reserved (qore#8307);
-  it waits for up to the connect timeout, and without a limit for a negative connect timeout, as the connection
-  itself does
+  it waits for up to the connect timeout plus the creator's grace (qore#8335), and without a limit for a negative
+  connect timeout, as the connection itself does, and then takes the creation over by replacing its owner; a creator
+  that is cancelled after it was taken over ends neither the creation nor the wait of the other waiters, which only
+  the current owner ends (qore#8364)
 
 #### Debugger callbacks
 
