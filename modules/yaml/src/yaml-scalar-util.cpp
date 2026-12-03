@@ -700,8 +700,97 @@ static CoreScalarType yaml_core_plain_type(const char* val, size_t len, Exceptio
     return !*xsink && yaml_core_is_float(val, len, xsink) ? CoreScalarType::Float : CoreScalarType::String;
 }
 
-bool yaml_core_key_needs_quotes(const char* key, size_t len, ExceptionSink* xsink) {
-    return yaml_core_plain_type(key, len, xsink) != CoreScalarType::String;
+// YAML 1.1 readers also resolve booleans, merge/value keys, timestamps and additional numeric spellings.
+static bool yaml_legacy_key_needs_quotes(const char* key, ExceptionSink* xsink) {
+    for (const char* word : {"y", "Y", "n", "N", "yes", "Yes", "YES", "no", "No", "NO",
+            "on", "On", "ON", "off", "Off", "OFF", "<<", "="}) {
+        if (!strcmp(key, word)) {
+            return true;
+        }
+    }
+
+    auto span = [xsink](const char* text, const char* chars) -> size_t {
+        size_t n = 0;
+        while (text[n] && strchr(chars, text[n])) {
+            if (++n % 100 == 0 && qore_check_cancel(xsink, "YAML mapping key emission")) {
+                break;
+            }
+        }
+        return n;
+    };
+    const char* p = key;
+    if (*p == '+' || *p == '-') {
+        ++p;
+    }
+    if (*p == '0' && (p[1] == 'b' || p[1] == 'x')) {
+        const char* digits = p[1] == 'b' ? "01_" : "0123456789abcdefABCDEF_";
+        p += 2;
+        return *p && !p[span(p, digits)];
+    }
+    const char* digits = "0123456789";
+    const char* digits_sep = "0123456789_";
+    bool whole = *p >= '0' && *p <= '9';
+    if (!whole && !(*p == '.' && p[1] >= '0' && p[1] <= '9')) {
+        return false;
+    }
+    p += span(p, digits_sep);
+    if (*p == '-' && p - key == 4 && span(key, digits) == 4) {
+        // A date or timestamp. Include the single-digit month, day, and hour used by YAML 1.1.
+        ++p;
+        size_t month = span(p, digits);
+        if (!month || month > 2 || p[month] != '-') {
+            return false;
+        }
+        p += month + 1;
+        size_t day = span(p, digits);
+        if (!day || day > 2) {
+            return false;
+        }
+        p += day;
+        if (!*p) {
+            return true;
+        }
+        if (*p != 'T' && *p != 't' && *p != ' ' && *p != '\t') {
+            return false;
+        }
+        ++p;
+        // Quote time-like suffixes without interpreting their calendar or timezone values.
+        return *p && !p[span(p, "0123456789:.+-Z \t")];
+    }
+
+    unsigned components = 0;
+    while (*p == ':') {
+        if (++components % 100 == 0 && qore_check_cancel(xsink, "YAML mapping key emission")) {
+            return false;
+        }
+        ++p;
+        size_t component = span(p, digits);
+        if (!component || component > 2 || (component == 2 && *p > '5')) {
+            return false;
+        }
+        p += component;
+    }
+    if (*p == '.') {
+        ++p;
+        p += span(p, digits_sep);
+    }
+    if (*p == 'e' || *p == 'E') {
+        ++p;
+        if (*p == '+' || *p == '-') {
+            ++p;
+        }
+        size_t exponent = span(p, digits);
+        if (!exponent) {
+            return false;
+        }
+        p += exponent;
+    }
+    return !*p;
+}
+
+bool yaml_key_needs_quotes(const char* key, size_t len, ExceptionSink* xsink) {
+    return yaml_core_plain_type(key, len, xsink) != CoreScalarType::String
+        || (!*xsink && yaml_legacy_key_needs_quotes(key, xsink));
 }
 
 QoreValue yaml_parse_core_schema_scalar(const char* val, size_t len, yaml_scalar_style_t style,

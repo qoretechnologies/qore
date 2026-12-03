@@ -314,7 +314,7 @@ int QoreYamlStreamWriter::writeKey(const QoreStringNode* key, ExceptionSink* xsi
     TempEncodingHelper str(key, QCS_UTF8, xsink);
     if (*xsink) return -1;
 
-    bool quote = yaml_core_key_needs_quotes(str->c_str(), str->strlen(), xsink);
+    bool quote = yaml_key_needs_quotes(str->c_str(), str->strlen(), xsink);
     if (*xsink) return -1;
 
     if (!yaml_scalar_event_initialize(&event, nullptr, (yaml_char_t*)YAML_STR_TAG,

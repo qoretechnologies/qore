@@ -185,8 +185,8 @@ string str = make_yaml(data, YAML::Canonical);
 
     @throw YAML-EMITTER-ERROR object found; YAML library error
 
-    Mapping keys that the YAML 1.2 core schema would read as numbers, booleans, or null are quoted to
-    preserve their string type in other YAML readers.
+    Mapping keys that can be read as typed scalars or special keys in YAML 1.1 or 1.2 are quoted
+    to preserve their string type, including response codes, dates, and the literal merge key <tt>&lt;&lt;</tt>.
 
     @note As of yaml module version 1.1, the default output format is YAML 1.2. Use @ref Yaml1_1 to emit YAML 1.1
     format.
