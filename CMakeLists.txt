@@ -1251,7 +1251,9 @@ if (NOT NGHTTP2_FOUND_SYSTEM)
     set(_SAVE_NG2_ENABLE_DOC ${ENABLE_DOC})
     set(_SAVE_NG2_PIC ${CMAKE_POSITION_INDEPENDENT_CODE})
     set(_QORE_NGHTTP2_DISABLE_FIND_PACKAGE_DEFINED)
-    set(_QORE_NGHTTP2_DISABLED_FIND_PACKAGES Jansson Libevent Jemalloc)
+    # nghttp2 looks for ngtcp2 and nghttp3 only for its HTTP/3 applications, which a lib-only build does not build;
+    # a cached path of an ngtcp2 or nghttp3 that is no longer installed would otherwise fail the configuration
+    set(_QORE_NGHTTP2_DISABLED_FIND_PACKAGES Jansson Libevent Jemalloc Libngtcp2 Libnghttp3)
     foreach(_qore_pkg IN LISTS _QORE_NGHTTP2_DISABLED_FIND_PACKAGES)
         set(_qore_var "CMAKE_DISABLE_FIND_PACKAGE_${_qore_pkg}")
         if (DEFINED ${_qore_var})
