@@ -2259,7 +2259,9 @@ QoreString::QoreString(const char* str, size_t size, const QoreEncoding* new_qor
     priv->allocated = size + STR_CLASS_EXTRA;
     priv->ownedBuffer() = qore_string_ctor_alloc(priv, sizeof(char) * priv->allocated);
     priv->sb.sync(priv->allocated);
-    memcpy(priv->ownedBuffer(), str, size);
+    if (size) {
+        memcpy(priv->ownedBuffer(), str, size);
+    }
     priv->ownedBuffer()[size] = '\0';
     priv->encoding = new_qore_encoding;
 }
@@ -3683,6 +3685,9 @@ void QoreString::concat(const std::string& str) {
 
 void QoreString::concat(const char* str, size_t size) {
     QORE_ASSERT_MUTABLE(this);
+    if (!size) {
+        return;
+    }
     // only growth or a view moves the text (the test is the one that check_char() makes)
     if (priv->view_parent || priv->len + size >= priv->allocated) {
         str = priv->growKeepingSource(priv->len + size, str);

@@ -1889,6 +1889,17 @@ static void ut_string_compare_soft_and_concat_chars(UnitTestCounters& c) {
         t.concat(&src, 2, &xsink);
         UT_ASSERT(c, t.equal("xäö"), "concat(): the first characters in UTF-8");
     }
+    // QoreString(nullptr, 0) and concat(nullptr, 0) must not pass null to memcpy() (Refs #8368)
+    {
+        QoreString s(static_cast<const char*>(nullptr), 0, QCS_UTF8);
+        UT_ASSERT_EQ(c, (size_t)0, s.size(), "QoreString(nullptr, 0): empty string");
+        UT_ASSERT(c, s.equal(""), "QoreString(nullptr, 0): NUL-terminated empty");
+        s.concat(static_cast<const char*>(nullptr), 0);
+        UT_ASSERT_EQ(c, (size_t)0, s.size(), "concat(nullptr, 0) on empty: still empty");
+        s.concat("abc", 3);
+        s.concat(static_cast<const char*>(nullptr), 0);
+        UT_ASSERT(c, s.equal("abc"), "concat(nullptr, 0) on non-empty: unchanged");
+    }
     UT_ASSERT(c, !xsink, "concat(): no exception");
     xsink.clear();
 }
