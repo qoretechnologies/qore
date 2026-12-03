@@ -32,10 +32,14 @@ class AOTInsensitiveReadParamFastEntryTest inherits QUnit::Test {
             "read_truth", "hashdecl_key", "hashdecl_unknown_key", "plain_unknown_key", "list_size", "list_index",
             "list_index_type", "list_first_last", "list_foreach_sum", "list_foreach_type");
 
+        #! (deny_default, whose parameter has a default value and is bound by the generic call path, which does not
+        #! count, and debug_program, a Program that a debugger may attach to, have their results compared only)
+
         #! the cases whose callee uses the parameter otherwise, which are still bound (the results of all cases are
         #! compared with the interpreter's)
         const DeniedCases = ("deny_return", "deny_copy", "deny_pass", "deny_write", "deny_capture", "deny_fulltype",
-            "deny_values", "deny_instanceof", "deny_phi", "deny_mixed", "deny_list_append", "deny_list_return_type");
+            "deny_values", "deny_instanceof", "deny_phi", "deny_mixed", "deny_list_append", "deny_list_return_type",
+            "deny_on_exit", "deny_on_error", "deny_ref", "deny_background");
     }
 
     private {

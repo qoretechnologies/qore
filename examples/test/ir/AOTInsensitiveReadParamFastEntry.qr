@@ -49,6 +49,20 @@ int sub deny_mixed(hash<auto> h) { int n = h.size(); hash<auto> c = h; return n 
 int sub deny_list_append(list<auto> l) { l += 1; return l.size(); }
 string sub deny_list_return_type(list<auto> l) { list<auto> r = l; return r.fullType(); }
 
+# the uses that a handler, a reference, another thread or a default value make of the parameter
+int sub deny_on_exit(hash<auto> h) { int n = 0; on_exit n = h.size(); return n; }
+int sub deny_on_error(hash<auto> h) { try { on_error return h.size(); throw "X"; } catch () { } return 0; }
+int sub read_via_ref(reference<hash<auto>> r) { return r.size(); }
+int sub deny_ref(hash<auto> h) { return read_via_ref(\h); }
+int sub deny_background(hash<auto> h) {
+    Counter c(1);
+    int n = 0;
+    background sub () { n = h.size(); c.dec(); }();
+    c.waitForZero();
+    return n;
+}
+int sub deny_default(hash<auto> h = {"d": 1}) { return h.size(); }
+
 # a callback that changes the caller's container while the callee holds its parameter
 int sub with_callback(hash<auto> h, code cb) { cb(); return h.size(); }
 
@@ -92,6 +106,17 @@ int sub c_deny_phi() { hash<string, int> n = {"a": 1}; return deny_phi(n, True);
 int sub c_deny_mixed() { hash<string, int> n = {"a": 1}; return deny_mixed(n); }
 int sub c_deny_list_append() { list<int> n = (1, 2); return deny_list_append(n); }
 string sub c_deny_list_return_type() { list<int> n = (1, 2); return deny_list_return_type(n); }
+int sub c_deny_on_exit() { hash<string, int> n = {"a": 1}; return deny_on_exit(n); }
+int sub c_deny_on_error() { hash<string, int> n = {"a": 1, "b": 2}; return deny_on_error(n); }
+int sub c_deny_ref() { hash<string, int> n = {"a": 1}; return deny_ref(n); }
+int sub c_deny_background() { hash<string, int> n = {"a": 1, "b": 2}; return deny_background(n); }
+int sub c_deny_default() { hash<string, int> n = {"a": 1}; return deny_default(n); }
+# a Program that a debugger may attach to: its functions are not given the rule, and read the parameter as the others do
+int sub c_debug_program() {
+    Program p(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+    p.parse("int sub rd(hash<auto> h) { return h.size(); } int sub go() { hash<string, int> n = {'a': 1, 'b': 2}; return rd(n); }", "dbg");
+    return p.callFunction("go");
+}
 int sub c_with_callback() {
     hash<string, int> n = {"a": 1};
     code cb = sub () { n.b = 2; };
@@ -155,6 +180,12 @@ sub main() {
     run("deny_mixed", \c_deny_mixed());
     run("deny_list_append", \c_deny_list_append());
     run("deny_list_return_type", \c_deny_list_return_type());
+    run("deny_on_exit", \c_deny_on_exit());
+    run("deny_on_error", \c_deny_on_error());
+    run("deny_ref", \c_deny_ref());
+    run("deny_background", \c_deny_background());
+    run("deny_default", \c_deny_default());
+    run("debug_program", \c_debug_program());
     run("with_callback", \c_with_callback());
 }
 

@@ -4250,6 +4250,11 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
     // Only an admitted native invocation owns its parameter references. The guard and debugger
     // forwarding path return without the body's local cleanup.
     llvm::IRBuilder<> init(locals_entry->getTerminator());
+    // set when the entry binds a parameter with a helper that can raise (a parameter of the plain type hash or list, or
+    // of the type `any`: memory that the copy of a container with a complex type cannot allocate); lowerFunction()
+    // then checks the sink once, in the entry block after it has bound every parameter, and takes the exit of an
+    // exception (entry_bind_may_raise)
+    entry_bind_may_raise = false;
     // A boxed IR-only body local owns its alloca value for the whole function:
     // every write that replaces the value stores an owned reference.  Register
     // the ownership here, before any block is lowered, rather than at the first
@@ -4340,10 +4345,27 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
                 // an object parameter marks its object with a real reference while the function runs, as the binding of
                 // a parameter on the runtime stack does (qore#8327): the entry owns the reference that the mark
                 // goes with, so the borrowed form (no reference of its own, nothing to release at the exit) is not
-                // used for it
+                // used for it.  Known limit: only a parameter of the type `object` is marked; the binding on the
+                // runtime stack marks the object of any variable (check_lvalue_object_in_out()), so an object that
+                // a parameter of the type `auto` or `any` holds is not (design/qore-jit-aot-current-state.md)
                 const bool object_param = QoreTypeInfo::getBaseType(get_or_nothing_base_type(param_ti)) == NT_OBJECT;
-                if (!strip_any && !strip_plain && !object_param && fast_entry_borrowed_args
-                        && fast_entry_borrowed_args->count(key)) {
+                if (!strip_any && !object_param && fast_entry_borrowed_args && fast_entry_borrowed_args->count(key)) {
+                    if (strip_plain) {
+                        // a hash or a list with no complex type is borrowed as it is (the common call); one with a
+                        // complex type is copied without it, and the copy is owned by the frame, which releases it
+                        // at its exit with the parameters (qore#8015)
+                        auto strip_fn = module.getOrInsertFunction("qore_rt_strip_plain_borrowed_param",
+                                llvm::FunctionType::get(i64_type, {i64_type, i32_type, ptr_type}, false));
+                        llvm::Value* stripped = init.CreateCall(strip_fn, {arg_val,
+                            llvm::ConstantInt::get(i32_type, var->getTypeInfo() == listTypeInfo ? 1 : 0),
+                            xsink_arg});
+                        entry_bind_may_raise = true;
+                        llvm::AllocaInst* strip_slot = storage.CreateAlloca(i64_type, nullptr, "param_strip_copy");
+                        init.CreateStore(stripped, strip_slot);
+                        fast_entry_param_allocas.push_back(strip_slot);
+                        arg_val = init.CreateSelect(init.CreateICmpEQ(stripped,
+                            llvm::ConstantInt::get(i64_type, VAL_NOTHING)), arg_val, stripped);
+                    }
                     if (may_be_container) {
                         // the copy is owned by the frame, which releases it at its exit with the parameters; the
                         // borrowed argument is not
@@ -4396,13 +4418,16 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
                 } else {
                     if (strip_any) {
                         auto strip_fn = module.getOrInsertFunction("qore_rt_strip_any_param",
-                                llvm::FunctionType::get(i64_type, {i64_type}, false));
-                        arg_val = init.CreateCall(strip_fn, {arg_val});
+                                llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+                        arg_val = init.CreateCall(strip_fn, {arg_val, xsink_arg});
+                        entry_bind_may_raise = true;
                     } else if (strip_plain) {
                         auto strip_fn = module.getOrInsertFunction("qore_rt_strip_plain_container_param",
-                                llvm::FunctionType::get(i64_type, {i64_type, i32_type}, false));
+                                llvm::FunctionType::get(i64_type, {i64_type, i32_type, ptr_type}, false));
                         arg_val = init.CreateCall(strip_fn, {arg_val,
-                            llvm::ConstantInt::get(i32_type, var->getTypeInfo() == listTypeInfo ? 1 : 0)});
+                            llvm::ConstantInt::get(i32_type, var->getTypeInfo() == listTypeInfo ? 1 : 0),
+                            xsink_arg});
+                        entry_bind_may_raise = true;
                     }
                     if (may_be_container) {
                         auto share_fn = module.getOrInsertFunction("qore_rt_weak_share_param",
@@ -4419,6 +4444,7 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
                         // the object is marked with a real reference, which the exit releases with the value
                         // (isRealReferenceAlloca())
                         fast_entry_object_param_keys.insert(key);
+                        fast_entry_object_param_allocas.insert(alloca);
                         auto mark_fn = module.getOrInsertFunction("qore_rt_object_slot_replace",
                             llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type}, false));
                         init.CreateCall(mark_fn, {llvm::ConstantInt::get(i64_type, VAL_NOTHING), arg_val, xsink_arg});
@@ -4571,6 +4597,7 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
             fast_entry_param_allocas.push_back(param_alloca);
             fast_entry_param_allocas_by_local[param_key] = param_alloca;
             fast_entry_object_param_keys.insert(param_key);
+            fast_entry_object_param_allocas.insert(param_alloca);
             auto param_mark = module.getOrInsertFunction("qore_rt_object_slot_replace",
                 llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type}, false));
             init.CreateCall(param_mark, {llvm::ConstantInt::get(i64_type, VAL_NOTHING), param_arg, xsink_arg});
@@ -5170,11 +5197,8 @@ size_t QoreIRToLLVM::getReloadChainCostBudget() {
 // documented in QoreIRToLLVM.h
 bool QoreIRToLLVM::isRealReferenceAlloca(const llvm::AllocaInst* alloca) const {
     // the parameter of a fast entry marks its object (see fast_entry_object_param_keys)
-    for (const void* key : fast_entry_object_param_keys) {
-        auto param_it = fast_entry_param_allocas_by_local.find(key);
-        if (param_it != fast_entry_param_allocas_by_local.end() && param_it->second == alloca) {
-            return true;
-        }
+    if (fast_entry_object_param_allocas.count(alloca)) {
+        return true;
     }
     if (!current_ir_func || (current_ir_func->real_reference_locals.empty()
             && current_ir_func->real_reference_ir_only_locals.empty())) {
@@ -19742,6 +19766,7 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     fast_entry_param_allocas.clear();
     fast_entry_param_allocas_by_local.clear();
     fast_entry_object_param_keys.clear();
+    fast_entry_object_param_allocas.clear();
     fast_entry_converted_arg_refs.clear();
     debug_fast_entry_end = nullptr;
     owned_ir_local_allocas.clear();
@@ -20234,6 +20259,9 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
         if (!aot_mode && current_ir_func && current_ir_func->source_dpgm_addr) {
             builder->CreateStore(llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(ctx)), stmt_cache_ptr);
         }
+
+        // the check of a helper that bound a parameter is made by the first instruction (below)
+        entry_bind_check_pending = entry_bind_may_raise;
     }
 
     // Compute remaining use counts for each register and identify registers
@@ -21926,6 +21954,23 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
                 fprintf(stderr, "LLVM-INST: opcode=%d in block=%s\n",
                         static_cast<int>(inst->opcode), builder->GetInsertBlock()->getName().str().c_str());
                 fflush(stderr);
+            }
+            // a helper that bound a parameter of the fast entry raised an exception (MEMORY-ALLOCATION-ERROR): the value
+            // of that parameter is the argument as given, held in its alloca like the others, so the exit of an
+            // exception releases them all and the body does not run, as an exception of the binding on the runtime
+            // stack leaves the call
+            if (entry_bind_check_pending) {
+                entry_bind_check_pending = false;
+                auto has_ex = module.getOrInsertFunction("qore_rt_has_exception",
+                        llvm::FunctionType::get(i64_type, {ptr_type}, false));
+                llvm::Value* raised = builder->CreateICmpNE(builder->CreateCall(has_ex, {xsink_arg}),
+                        llvm::ConstantInt::get(i64_type, 0));
+                if (!error_return_block) {
+                    error_return_block = llvm::BasicBlock::Create(ctx, "error_return", llvm_func);
+                }
+                llvm::BasicBlock* bound = llvm::BasicBlock::Create(ctx, "fast_entry_bound", llvm_func);
+                emitCondBrWithSsaPreamble(module, llvm_func, raised, error_return_block, bound);
+                builder->SetInsertPoint(bound);
             }
             // Flush any deferred exception check BEFORE entering a try scope.
             // In deferred_exception_checking mode we skip xsink checks for

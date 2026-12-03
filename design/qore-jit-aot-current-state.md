@@ -276,6 +276,55 @@ takes the generic path, as the variant's signature could not be read before the 
 creator-context check of a function reference applies unchanged.  `callref-closure-entry.qtest` compares the results
 with the AST interpreter.
 
+### Binding of parameters at the fast entry
+
+A call that takes the fast entry of compiled code binds no parameter on the thread's local variable stack: the entry
+keeps each parameter in a native slot (`QoreIRToLLVM::preCreateLocalAllocas()`).  The call-site test
+(`qore_ir_fast_entry_args_need_no_binding()`) admits an argument whose type the parameter does not accept unchecked
+only by these rules, each with a kill switch that makes the calls it admits bound again:
+
+- unused container (step 1): a narrower hash or list for a parameter that the callee never reaches; no prologue work;
+  `QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY`
+- object (qore#8015, step 2a): an object of a class for a parameter of the type `object`, also across modules; the
+  prologue marks the object with a real reference; `QORE_DISABLE_AOT_OBJECT_PARAM_FAST_ENTRY`
+- plain container (step 2b): any hash for `hash` and any list for `list`, in the module of the callee; the prologue
+  copies a container with a complex type without it, as the binding does (`qore_rt_strip_plain_container_param()`);
+  `QORE_DISABLE_AOT_PLAIN_CONTAINER_PARAM_FAST_ENTRY`
+- insensitive read (step 2b): any hash for `hash<auto>` and any list for `list<auto>`, in the module of the callee,
+  when every use of the parameter is a read that cannot tell the container from a plain one
+  (`qore_ir_collect_insensitive_read_params()`); no prologue work;
+  `QORE_DISABLE_AOT_INSENSITIVE_READ_PARAM_FAST_ENTRY`
+
+The kill switches of the plain container and object rules gate only the call-site test; the prologue of a function whose
+parameter has the plain type always makes its conversion (it returns a hash or list that has no complex type as it is,
+with no copy and no reference of its own).  A parameter whose argument the caller lends (the borrowed form: the entry
+takes no reference and the exit releases none) is converted by `qore_rt_strip_plain_borrowed_param()`, which returns
+NOTHING when the argument needs no copy and otherwise the owned copy, which the exit releases like the value of a local;
+only that copy makes the parameter take a reference (`qore_aot_fast_entry_param_takes_ref()` does not count a plain
+container parameter, whose copy is made only for an argument with a complex type).  The test of an argument that needs
+no copy is a few instructions of the helper (about 13 per parameter, measured 2026-12: plain-given calls cost 45 (jit)
+and 64 (qcc) instructions more per call than before the binding was done at the entry, which is what the strip costs).
+
+Memory that the copy of a container cannot allocate raises MEMORY-ALLOCATION-ERROR, as the binding on the runtime stack
+raises it (`instantiateFastCallParams()`): the conversion helpers (`qore_rt_strip_plain_container_param()`,
+`qore_rt_strip_any_param()`) catch the `std::bad_alloc`, leave the parameter holding the argument as given and raise in
+the sink, and the first instruction of the function checks the sink once (`entry_bind_check_pending`) and takes the
+exit of an exception, which releases every parameter; the body does not run.  The conversions
+(`map_get_plain_hash()`, `map_get_plain_list()`) release the argument only once the copy is made, so that a failed copy
+leaves the argument with its reference.  The same holds on the runtime stack: `UserVariantBase::setupCall()`, `instantiateFastCallParams()`,
+`instantiateInterpreterFastCallParams()` and the direct-parameter binding of the interpreter catch the `std::bad_alloc` of
+the conversion, raise MEMORY-ALLOCATION-ERROR and release the argument and the parameters bound before it, so that a
+failed copy raises the same exception on every path.  `AOTParamBindingAllocFailure.qtest` checks this in every mode.
+
+An object parameter marks its object with a real reference for the call, as the binding on the runtime stack marks the
+object of a variable (`check_lvalue_object_in_out()`, qore#8327), and the exit releases the mark with the value
+(`qore_rt_object_slot_release()`).  The parity is partial: the binding on the runtime stack marks the object that any
+variable holds, the fast entry only the object of a parameter whose type is `object` (a class-typed parameter keeps the
+object alive through the runtime stack of the caller, and a parameter of the type `auto`, or `any`, is not marked: an
+object that such a parameter holds as the only reference to it is not marked with a real reference while the function
+runs).  This is a known limit of the fast entry, not a difference that a program can observe through the reference
+counts the language exposes.
+
 ## Tiered Execution
 
 Tiered mode lowers `%modern` functions to IR when their Program is committed, so

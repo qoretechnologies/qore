@@ -184,17 +184,21 @@ bool QoreIRToLLVM::materializeOwnedFastEntries(llvm::Module& module, std::string
 /** The rule of the prologue of a fast entry (QoreIRToLLVM::preCreateLocalAllocas(), the reference marked with
     QORE_FAST_ENTRY_ARG_REF_MD): a boxed parameter that is not borrowed (BatchCalleeInfo::param_noescape, the borrowed
     parameters of the AOT fast entries in QoreAOT.cpp), or that is borrowed but strips the complex type of its
-    argument; a parameter of a native ABI kind takes no reference.  materializeOwnedFastEntries() checks that the copy
-    of the entry has the reference of each argument that a call hands over to it (issue #6105)
+    argument (a parameter of the type `any`) or is an object parameter; a borrowed parameter of a plain container type
+    takes none (its copy, if the argument has a complex type, is made by qore_rt_strip_plain_borrowed_param() and owned
+    by the entry); a parameter of a native ABI kind takes no reference.  materializeOwnedFastEntries() checks that the
+    copy of the entry has the reference of each argument that a call hands over to it (issue #6105)
 */
 static bool qore_aot_fast_entry_param_takes_ref(const BatchCalleeInfo& info, const UserSignature* sig, unsigned i) {
     if (i >= info.num_params || (i < info.param_kinds.size() && info.param_kinds[i] != BatchCalleeParamKind::Boxed)) {
         return false;
     }
     if (i < info.param_noescape.size() && info.param_noescape[i]) {
+        // an object parameter is never borrowed: the entry marks its object with a real reference that it releases
+        // with the value (qore#8327)
         return sig && i < sig->numParams()
             && (q_type_strips_complex_type(sig->lv[i]->getTypeInfoForLValue())
-                || q_type_binds_plain_container(sig->lv[i]->getTypeInfo()));
+                || QoreTypeInfo::getBaseType(get_or_nothing_base_type(sig->lv[i]->getTypeInfo())) == NT_OBJECT);
     }
     return true;
 }
