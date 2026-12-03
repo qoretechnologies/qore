@@ -7712,6 +7712,9 @@ QoreValue reference_fast_read(const lvalue_ref& lr, const ClosureVarValue& cvv, 
     the same order, and the read runs no code and reads no context.  The variable is read here only if:
     - the VarRefNode is not a declaration (VarRefNode::isGlobalDecl()): a declaration can also assign the variable
       when it is evaluated, as the constructor call of a VarRefNewObjectNode does (\our Foo x())
+    - its evaluation has no effect (ParseNode::has_effect()): a node whose evaluation runs code before it reads the
+      variable is evaluated, e.g. the AOTGlobalVarRefInitNode that a qcc executable has for such a declaration
+      (qore#8291), which is not a declaration
     - the variable is neither imported nor thread_local (Var::referenceFastReadable()); Var::eval() of such a variable
       does not depend on the Program that the thread runs
     - the variable holds neither a reference nor a weak reference (Var::referenceFastRead())
@@ -7733,7 +7736,7 @@ QORE_INTERN_NOINLINE QoreValue reference_fast_read_global(const lvalue_ref& lr, 
         bool& needs_deref, bool& read, ExceptionSink* xsink) {
     assert(v.getType() == VT_GLOBAL);
     const Var* var = v.ref.var;
-    if (v.isGlobalDecl() || !var->referenceFastReadable()) {
+    if (v.isGlobalDecl() || v.has_effect() || !var->referenceFastReadable()) {
         read = false;
         return QoreValue();
     }
@@ -7806,7 +7809,8 @@ QoreValue qore_local_reference_eval(const ReferenceNode& ref, bool& needs_deref,
     // a reference to a closure-bound variable itself has the variable as its lvalue (ClosureVarValue::getReference()),
     // which is read without the context of the reference if that changes nothing (qore#7268)
     // a reference to a global variable of the current Program that is not imported is read the same way, unless its
-    // lvalue is a declaration (reference_fast_read_global(); qore#8263)
+    // lvalue is a declaration or a node whose evaluation has an effect (reference_fast_read_global(); qore#8263,
+    // qore#8291)
     if (lr->vexp.getType() == NT_VARREF) {
         const VarRefNode* v = lr->vexp.get<const VarRefNode>();
         if (v->getType() == VT_IMMEDIATE) {
