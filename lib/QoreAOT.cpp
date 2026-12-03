@@ -5289,29 +5289,41 @@ private:
     }
 };
 
-//! Performs the outline transform on a function and exactly reverses it.
 #ifdef DEBUG
 //! Debug builds: the IR functions that an outliner holds (see qore_aot_dbg_assert_not_outlined())
-static std::mutex aot_dbg_outlined_lock;
-static std::unordered_set<const QoreIRFunction*> aot_dbg_outlined;
+/** Allocated once and never freed: an IR function can be freed during the destruction of static objects at exit,
+    after a static registry would have been destroyed (as for the JIT singleton in QoreJIT.cpp)
+*/
+struct AOTDbgOutlinedRegistry {
+    std::mutex lock;
+    std::unordered_set<const QoreIRFunction*> funcs;
+};
+
+static AOTDbgOutlinedRegistry& aot_dbg_outlined() {
+    static AOTDbgOutlinedRegistry* registry = new AOTDbgOutlinedRegistry;
+    return *registry;
+}
 
 void qore_aot_dbg_assert_not_outlined(const QoreIRFunction* func) {
-    std::lock_guard<std::mutex> lg(aot_dbg_outlined_lock);
+    AOTDbgOutlinedRegistry& registry = aot_dbg_outlined();
+    std::lock_guard<std::mutex> lg(registry.lock);
     // the IR function of an outliner is freed before the outliner has undone or committed the transform
-    assert(!aot_dbg_outlined.count(func));
+    assert(!registry.funcs.count(func));
 }
 
 //! Debug builds: records that an outliner holds \a func (\a held true) or no longer does
 static void aot_dbg_set_outlined(const QoreIRFunction* func, bool held) {
-    std::lock_guard<std::mutex> lg(aot_dbg_outlined_lock);
+    AOTDbgOutlinedRegistry& registry = aot_dbg_outlined();
+    std::lock_guard<std::mutex> lg(registry.lock);
     if (held) {
-        aot_dbg_outlined.insert(func);
+        registry.funcs.insert(func);
     } else {
-        aot_dbg_outlined.erase(func);
+        registry.funcs.erase(func);
     }
 }
 #endif
 
+//! Performs the outline transform on a function and exactly reverses it.
 class AOTFunctionOutliner {
 public:
     std::vector<AOTOutlinedHelper> helpers;
@@ -21787,7 +21799,11 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                         fast_error);
                 }
                 if (!fast_lowered) {
-                    direct_fast_fn->eraseFromParent();
+                    // a failed lowering has already erased a function that nothing calls (its cleanup in
+                    // QoreIRToLLVM::lowerFunctionIntern()), so the function is looked up again by its name
+                    if (llvm::Function* f = module.getFunction(fast_name)) {
+                        f->eraseFromParent();
+                    }
                     direct_fast_fn = nullptr;
                     if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
                         fprintf(stderr,
@@ -23984,12 +24000,15 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 // namespace-qualified `variant_key` stays the AOT function
                 // table entry's `name` so runtime variant reconstruction via
                 // `getVariantKey(qualified_name, variant)` still matches.
+                // the outliner of the function body (see below), and the owner that frees the IR function on every
+                // exit from here, also by an exception, after undoing its outlining, which reads the function
+                AOTFunctionOutliner fn_outliner;
+                AOTOutlinedIRFunctionOwner ir_func_owner(ir_func, fn_outliner);
                 ir_func->name = aotLLVMSymbolName(compile_module, variant_key);
 
                 // Skip if another variant with the same LLVM function name was already compiled
                 llvm::Function* existing = module.getFunction(ir_func->name);
                 if (existing && !existing->empty()) {
-                    delete ir_func;
                     continue;
                 }
 
@@ -24013,7 +24032,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                     if (!debug_ir_func) {
                         ++failed_count;
                         setAOTCompileFatal(fatal_error, "function", variant_key, "debug IR lowering", debug_error);
-                        delete ir_func;
                         return;
                     }
                 }
@@ -24033,12 +24051,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 // Automatic function-body outlining for pathological
                 // functions (see design/aot-function-outlining.md).  The
                 // transform is reversed after LLVM lowering so metadata and
-                // debug-IR serialization see the original function.
-                // an exit that deletes ir_func undoes the outlining first, as the destructor's undo() reads the
-                // function (qore#8318)
-                AOTFunctionOutliner fn_outliner;
-                // frees the IR function on every exit from here, after undoing its outlining, which reads it
-                AOTOutlinedIRFunctionOwner ir_func_owner(ir_func, fn_outliner);
+                // debug-IR serialization see the original function; ir_func_owner undoes it on every exit before
+                // it frees the function (qore#8318)
                 if (!metadata_only) {
                     fn_outliner.run(ir_func);
                 }
@@ -24561,12 +24575,15 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                     // The LLVM symbol is sanitized for object/linker use; the
                     // logical variant key remains in `cf.name` below for
                     // runtime slot-map registration.
+                    // the outliner of the method body (see below), and the owner that frees the IR function on every
+                    // exit from here, also by an exception, after undoing its outlining, which reads the function
+                    AOTFunctionOutliner fn_outliner;
+                    AOTOutlinedIRFunctionOwner ir_func_owner(ir_func, fn_outliner);
                     ir_func->name = aotLLVMSymbolName(compile_module, variant_key);
 
                     // Skip if another variant with the same LLVM function name was already compiled
                     llvm::Function* existing = module.getFunction(ir_func->name);
                     if (existing && !existing->empty()) {
-                        delete ir_func;
                         continue;
                     }
 
@@ -24588,7 +24605,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             ++failed_count;
                             setAOTCompileFatal(fatal_error, "method", variant_key, "debug IR lowering",
                                 debug_error);
-                            delete ir_func;
                             return;
                         }
                     }
@@ -24606,12 +24622,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
 
                     // Automatic function-body outlining for pathological
                     // methods (see design/aot-function-outlining.md); the
-                    // transform is reversed after LLVM lowering.
-                    // an exit that deletes ir_func undoes the outlining first, as the destructor's undo() reads the
-                    // function (qore#8318)
-                    AOTFunctionOutliner fn_outliner;
-                    // frees the IR function on every exit from here, after undoing its outlining, which reads it
-                    AOTOutlinedIRFunctionOwner ir_func_owner(ir_func, fn_outliner);
+                    // transform is reversed after LLVM lowering; ir_func_owner undoes it on every exit before it
+                    // frees the function (qore#8318)
                     if (!metadata_only) {
                         fn_outliner.run(ir_func);
                     }
