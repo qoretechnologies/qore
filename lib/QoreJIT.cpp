@@ -36,6 +36,7 @@
 #include "qore/intern/qore_program_private.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstdio>
 #include <unistd.h>
 #include <llvm/IR/LLVMContext.h>
@@ -411,56 +412,6 @@ static std::unordered_set<const void*> qore_ir_collect_local_keys(const QoreIRFu
     return keys;
 }
 
-//! Returns the locals assigned on entry to a block: the intersection of the assigned sets of its predecessors
-/** A predecessor not visited yet has the top element (every local assigned), the identity of the intersection, so
-    it is left out; with no predecessor visited, the result is \a universe.  A block without predecessors has none.
-*/
-static std::unordered_set<const void*> qore_ir_intersect_assigned(
-        const std::vector<std::unordered_set<const void*>>& out_sets, const std::vector<char>& visited,
-        const std::unordered_set<const void*>& universe, const std::vector<size_t>& preds,
-        bool* cancelled = nullptr) {
-    if (preds.empty()) {
-        return {};
-    }
-    size_t first = 0;
-    while (first < preds.size() && !visited[preds[first]]) {
-        ++first;
-    }
-    if (first == preds.size()) {
-        return universe;
-    }
-    std::unordered_set<const void*> rv = out_sets[preds[first]];
-    for (size_t i = first + 1; i < preds.size(); ++i) {
-        if (i && !(i % 100)
-                && qore_check_cancel(nullptr, "IR native local predecessor intersection")) {
-            if (cancelled) {
-                *cancelled = true;
-            }
-            return rv;
-        }
-        if (!visited[preds[i]]) {
-            continue;
-        }
-        const auto& pred_out = out_sets[preds[i]];
-        size_t local_count = 0;
-        for (auto it = rv.begin(); it != rv.end();) {
-            if (++local_count % 100 == 0
-                    && qore_check_cancel(nullptr, "IR native local assigned-set intersection")) {
-                if (cancelled) {
-                    *cancelled = true;
-                }
-                return rv;
-            }
-            if (!pred_out.count(*it)) {
-                it = rv.erase(it);
-            } else {
-                ++it;
-            }
-        }
-    }
-    return rv;
-}
-
 std::unordered_set<const void*> qore_ir_get_native_unsafe_locals(
         const QoreIRFunction& ir_func, const std::unordered_set<const void*>& initially_assigned) {
     return qore_ir_analyze_local_assignment(ir_func, initially_assigned).unsafe_locals;
@@ -485,21 +436,20 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
         return incomplete();
     }
 
+    const size_t block_count = ir_func.blocks.size();
     std::unordered_map<const QoreIRBasicBlock*, size_t> block_index;
-    for (size_t i = 0; i < ir_func.blocks.size(); ++i) {
+    for (size_t i = 0; i < block_count; ++i) {
         if (i && !(i % 100) && qore_check_cancel(nullptr, "IR native local block index setup")) {
             return incomplete();
         }
         block_index.emplace(ir_func.blocks[i].get(), i);
     }
 
-    std::vector<std::vector<size_t>> preds(ir_func.blocks.size());
-    std::vector<std::vector<size_t>> succs(ir_func.blocks.size());
+    std::vector<std::vector<size_t>> preds(block_count);
+    std::vector<std::vector<size_t>> succs(block_count);
     // the block of the step event of each block that a debugger's flow request enters
     std::unordered_map<size_t, size_t> flow_source;
-    // the assigned set at the step event of the flow request that enters each such block
-    std::unordered_map<size_t, std::unordered_set<const void*>> flow_in;
-    for (size_t i = 0; i < ir_func.blocks.size(); ++i) {
+    for (size_t i = 0; i < block_count; ++i) {
         if (i && !(i % 100) && qore_check_cancel(nullptr, "IR native local successor analysis")) {
             return incomplete();
         }
@@ -537,25 +487,110 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
         slot_to_key.emplace(entry.second, reinterpret_cast<const void*>(entry.first));
     }
 
-    std::unordered_set<const void*> assigned_universe = all_keys;
-    assigned_universe.insert(initially_assigned.begin(), initially_assigned.end());
-    std::vector<std::unordered_set<const void*>> in_sets(ir_func.blocks.size());
-    // the assigned sets at the ends of the blocks; a block not visited yet has the top element (every local
-    // assigned), which is not stored: see qore_ir_intersect_assigned()
-    std::vector<std::unordered_set<const void*>> out_sets(ir_func.blocks.size());
-    std::vector<char> visited(ir_func.blocks.size(), 0);
+    // The sets of locals are bitsets over a dense numbering of every local that a set can hold: the locals of the
+    // function's instructions (all_keys), the locals assigned on entry and the shared locals that outlined helpers
+    // write.  A set costs one bit per local and no allocation, where a hash set of the same locals cost an
+    // allocation per element; the sets of all blocks are still one per block (qore#8329).
+    std::unordered_map<const void*, size_t> key_index;
+    std::vector<const void*> index_key;
+    key_index.reserve(all_keys.size() + initially_assigned.size());
+    index_key.reserve(all_keys.size() + initially_assigned.size());
+    auto add_key = [&](const void* key) {
+        if (key_index.emplace(key, index_key.size()).second) {
+            index_key.push_back(key);
+        }
+    };
+    for (const void* key : all_keys) {
+        add_key(key);
+    }
+    for (const void* key : initially_assigned) {
+        add_key(key);
+    }
+    {
+        size_t inst_count = 0;
+        for (const auto& block : ir_func.blocks) {
+            for (const auto& inst_ptr : block->instructions) {
+                if (++inst_count % 1000 == 0
+                        && qore_check_cancel(nullptr, "IR native local numbering")) {
+                    return incomplete();
+                }
+                const QoreIRInstruction* inst = inst_ptr.get();
+                if (inst && inst->opcode == QoreIROpcode::CallAOTHelper) {
+                    for (const LocalVar* lv : static_cast<const QoreIRCallAOTHelperInstruction*>(inst)
+                            ->written_shared_locals) {
+                        add_key(reinterpret_cast<const void*>(lv));
+                    }
+                }
+            }
+        }
+    }
+
+    using Word = uint64_t;
+    constexpr size_t word_bits = 64;
+    // the number of words of a set
+    const size_t words = (index_key.size() + word_bits - 1) / word_bits;
+    auto set_bit = [](Word* set, size_t bit) {
+        set[bit / word_bits] |= Word(1) << (bit % word_bits);
+    };
+    auto clear_bit = [](Word* set, size_t bit) {
+        set[bit / word_bits] &= ~(Word(1) << (bit % word_bits));
+    };
+    auto test_bit = [](const Word* set, size_t bit) -> bool {
+        return (set[bit / word_bits] >> (bit % word_bits)) & 1;
+    };
+    auto copy_set = [&](Word* dst, const Word* src) {
+        std::copy(src, src + words, dst);
+        rv.work_units += words;
+    };
+    auto equal_sets = [&](const Word* a, const Word* b) -> bool {
+        rv.work_units += words;
+        return std::equal(a, a + words, b);
+    };
+    // the number of a local that the analysis found: a key not numbered cannot occur, as the numbering covers each
+    // key that an instruction gives; if one did, the analysis is incomplete
+    auto find_bit = [&](const void* key, size_t& bit) -> bool {
+        auto it = key_index.find(key);
+        if (it == key_index.end()) {
+            assert(false);
+            return false;
+        }
+        bit = it->second;
+        return true;
+    };
+
+    // the locals assigned on entry, every local of the function (the top element of the assigned sets) and the
+    // locals of its instructions
+    std::vector<Word> entry_set(words), universe_set(words), all_keys_set(words);
+    for (const void* key : all_keys) {
+        size_t bit = key_index[key];
+        set_bit(universe_set.data(), bit);
+        set_bit(all_keys_set.data(), bit);
+    }
+    for (const void* key : initially_assigned) {
+        size_t bit = key_index[key];
+        set_bit(universe_set.data(), bit);
+        set_bit(entry_set.data(), bit);
+    }
+
+    // the assigned sets at the starts and ends of the blocks, set by set; a block not visited yet has the top
+    // element (every local assigned) as its end set, which is not stored
+    std::vector<Word> in_sets(block_count * words);
+    std::vector<Word> out_sets(block_count * words);
+    std::vector<char> visited(block_count, 0);
+    // the assigned set at the step event of the flow request that enters each block that one enters
+    std::unordered_map<size_t, std::vector<Word>> flow_in;
 
     // the blocks are visited in reverse postorder of the normal edges from the entry block, then from each block
     // that they do not reach (a landing pad, for example), so that a block comes after its predecessors except
     // across a loop's back edge; the result does not depend on the order, but the number of passes and of the
     // assigned sets computed from the top element of a predecessor not visited yet does
     std::vector<size_t> order;
-    order.reserve(ir_func.blocks.size());
+    order.reserve(block_count);
     {
-        std::vector<char> seen(ir_func.blocks.size(), 0);
+        std::vector<char> seen(block_count, 0);
         std::vector<std::pair<size_t, size_t>> stack;
         size_t steps = 0;
-        for (size_t root = 0; root < ir_func.blocks.size(); ++root) {
+        for (size_t root = 0; root < block_count; ++root) {
             if (seen[root]) {
                 continue;
             }
@@ -583,9 +618,42 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
         }
     }
 
-    auto transfer_block = [&](size_t block_id,
-            std::unordered_set<const void*>& assigned,
-            std::unordered_set<const void*>* unsafe) -> bool {
+    // sets \a assigned to the locals assigned on entry to a block: the intersection of the assigned sets of its
+    // predecessors; a predecessor not visited yet has the top element (every local assigned), the identity of the
+    // intersection, so it is left out; with no predecessor visited, the result is the top element.  A block without
+    // predecessors has none.
+    auto intersect_assigned = [&](Word* assigned, const std::vector<size_t>& block_preds) -> bool {
+        size_t first = 0;
+        while (first < block_preds.size() && !visited[block_preds[first]]) {
+            ++first;
+        }
+        if (block_preds.empty()) {
+            std::fill(assigned, assigned + words, Word(0));
+            rv.work_units += words;
+            return true;
+        }
+        if (first == block_preds.size()) {
+            copy_set(assigned, universe_set.data());
+            return true;
+        }
+        copy_set(assigned, out_sets.data() + block_preds[first] * words);
+        for (size_t i = first + 1; i < block_preds.size(); ++i) {
+            if (!(i % 100) && qore_check_cancel(nullptr, "IR native local predecessor intersection")) {
+                return false;
+            }
+            if (!visited[block_preds[i]]) {
+                continue;
+            }
+            const Word* pred_out = out_sets.data() + block_preds[i] * words;
+            for (size_t w = 0; w < words; ++w) {
+                assigned[w] &= pred_out[w];
+            }
+            rv.work_units += words;
+        }
+        return true;
+    };
+
+    auto transfer_block = [&](size_t block_id, Word* assigned, Word* unsafe) -> bool {
         size_t inst_count = 0;
         // the paths of the debugger's flow requests leave the block before an instruction
         QoreIRDebugFlowCursor flow_cursor;
@@ -594,6 +662,7 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
             if (!inst) {
                 continue;
             }
+            ++rv.work_units;
             if (++inst_count % 100 == 0
                     && qore_check_cancel(nullptr, "IR native local assigned-state transfer")) {
                 return false;
@@ -602,75 +671,105 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
                 flow_cursor.visit(inst, [&](QoreIRBasicBlock* target) {
                         auto it = target ? block_index.find(target) : block_index.end();
                         if (it != block_index.end()) {
-                            flow_in[it->second] = assigned;
+                            flow_in[it->second].assign(assigned, assigned + words);
+                            rv.work_units += words;
                         }
                     });
             }
 
+            size_t bit = 0;
             if (inst->opcode == QoreIROpcode::LoadLocal) {
                 if (unsafe) {
                     const auto* linst = static_cast<const QoreIRLocalInstruction*>(inst);
                     const void* key = qore_ir_get_local_instruction_key(*linst, slot_to_key);
-                    // a load of a local that the analysis does not identify is not known to observe an assignment
-                    if (!key || !assigned.count(key)) {
-                        rv.unassigned_loads.insert(inst);
+                    if (key && !find_bit(key, bit)) {
+                        return false;
                     }
-                    if (key && !assigned.count(key)) {
-                        unsafe->insert(key);
+                    // a load of a local that the analysis does not identify is not known to observe an assignment
+                    if (!key || !test_bit(assigned, bit)) {
+                        rv.unassigned_loads.insert(inst);
+                        if (key) {
+                            set_bit(unsafe, bit);
+                        }
                     }
                 }
             } else if (inst->opcode == QoreIROpcode::StoreLocal) {
                 const auto* linst = static_cast<const QoreIRLocalInstruction*>(inst);
                 if (const void* key = qore_ir_get_local_instruction_key(*linst, slot_to_key)) {
-                    assigned.insert(key);
+                    if (!find_bit(key, bit)) {
+                        return false;
+                    }
+                    set_bit(assigned, bit);
                 }
             } else if (inst->opcode == QoreIROpcode::UninstantiateLocal) {
                 const auto* linst = static_cast<const QoreIRLocalInstruction*>(inst);
                 if (const void* key = qore_ir_get_local_instruction_key(*linst, slot_to_key)) {
-                    assigned.erase(key);
+                    if (!find_bit(key, bit)) {
+                        return false;
+                    }
+                    clear_bit(assigned, bit);
                 }
             } else if (inst->opcode == QoreIROpcode::AddAssignLocalInt) {
                 const auto* fused = static_cast<const QoreIRAddAssignLocalIntInstruction*>(inst);
-                const void* source_key = reinterpret_cast<const void*>(fused->source);
-                if (unsafe && source_key && !assigned.count(source_key)) {
-                    unsafe->insert(source_key);
+                if (unsafe && fused->source) {
+                    if (!find_bit(reinterpret_cast<const void*>(fused->source), bit)) {
+                        return false;
+                    }
+                    if (!test_bit(assigned, bit)) {
+                        set_bit(unsafe, bit);
+                    }
                 }
                 if (fused->target) {
-                    assigned.insert(reinterpret_cast<const void*>(fused->target));
+                    if (!find_bit(reinterpret_cast<const void*>(fused->target), bit)) {
+                        return false;
+                    }
+                    set_bit(assigned, bit);
                 }
             } else if (inst->opcode == QoreIROpcode::IncrementLocalInt) {
                 const auto* fused = static_cast<const QoreIRIncrementLocalIntInstruction*>(inst);
                 if (fused->local) {
-                    assigned.insert(reinterpret_cast<const void*>(fused->local));
+                    if (!find_bit(reinterpret_cast<const void*>(fused->local), bit)) {
+                        return false;
+                    }
+                    set_bit(assigned, bit);
                 }
             } else if (inst->opcode == QoreIROpcode::BranchIfLtLocalInt) {
                 if (unsafe) {
                     const auto* fused = static_cast<const QoreIRBranchIfLtLocalIntInstruction*>(inst);
-                    const void* lhs_key = reinterpret_cast<const void*>(fused->lhs);
-                    const void* rhs_key = reinterpret_cast<const void*>(fused->rhs);
-                    if (lhs_key && !assigned.count(lhs_key)) {
-                        unsafe->insert(lhs_key);
-                    }
-                    if (rhs_key && !assigned.count(rhs_key)) {
-                        unsafe->insert(rhs_key);
+                    for (const LocalVar* operand : {fused->lhs, fused->rhs}) {
+                        if (!operand) {
+                            continue;
+                        }
+                        if (!find_bit(reinterpret_cast<const void*>(operand), bit)) {
+                            return false;
+                        }
+                        if (!test_bit(assigned, bit)) {
+                            set_bit(unsafe, bit);
+                        }
                     }
                 }
             } else if (qore_ir_opcode_uses_expr_lvalue_mutation(inst->opcode)) {
                 if (unsafe) {
-                    unsafe->insert(all_keys.begin(), all_keys.end());
+                    for (size_t w = 0; w < words; ++w) {
+                        unsafe[w] |= all_keys_set[w];
+                    }
+                    rv.work_units += words;
                 }
-                assigned.clear();
+                std::fill(assigned, assigned + words, Word(0));
+                rv.work_units += words;
             } else if (inst->opcode == QoreIROpcode::CallAOTHelper) {
                 // an outlined function-body helper can assign, remove or delete the locals that it shares with the
                 // coordinator and can write: a value of the local's type is no longer known after the call, as the
                 // function's own removal would show (qore#6653)
                 const auto* cah = static_cast<const QoreIRCallAOTHelperInstruction*>(inst);
                 for (const LocalVar* lv : cah->written_shared_locals) {
-                    const void* key = reinterpret_cast<const void*>(lv);
-                    if (unsafe) {
-                        unsafe->insert(key);
+                    if (!find_bit(reinterpret_cast<const void*>(lv), bit)) {
+                        return false;
                     }
-                    assigned.erase(key);
+                    if (unsafe) {
+                        set_bit(unsafe, bit);
+                    }
+                    clear_bit(assigned, bit);
                 }
             } else if (inst->opcode == QoreIROpcode::LValuePathAssign
                     || inst->opcode == QoreIROpcode::LValuePathCompound
@@ -679,10 +778,13 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
                     || inst->opcode == QoreIROpcode::LValuePathTernary) {
                 const auto* lvalue = static_cast<const QoreIRLValuePathInstruction*>(inst);
                 if (const void* key = qore_ir_get_lvalue_path_root_key(*lvalue, slot_to_key)) {
-                    if (unsafe) {
-                        unsafe->insert(key);
+                    if (!find_bit(key, bit)) {
+                        return false;
                     }
-                    assigned.erase(key);
+                    if (unsafe) {
+                        set_bit(unsafe, bit);
+                    }
+                    clear_bit(assigned, bit);
                 }
             } else if (inst->opcode == QoreIROpcode::StoreLValue
                     || inst->opcode == QoreIROpcode::PreIncLValue
@@ -704,10 +806,13 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
                     || inst->opcode == QoreIROpcode::SpliceLValue) {
                 const auto* lvalue = static_cast<const QoreIRLValueInstruction*>(inst);
                 if (const void* key = qore_ir_get_lvalue_instruction_key(*lvalue, slot_to_key)) {
-                    if (unsafe) {
-                        unsafe->insert(key);
+                    if (!find_bit(key, bit)) {
+                        return false;
                     }
-                    assigned.erase(key);
+                    if (unsafe) {
+                        set_bit(unsafe, bit);
+                    }
+                    clear_bit(assigned, bit);
                 }
             }
         }
@@ -718,6 +823,7 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
     // the top element and converge before inspecting reads; recording unsafe
     // reads during convergence would permanently reject locals on loop
     // backedges based on incomplete predecessor facts.
+    std::vector<Word> assigned(words);
     bool changed = true;
     size_t iterations = 0;
     while (changed) {
@@ -731,25 +837,33 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
                 return incomplete();
             }
             size_t i = order[oi];
-            bool intersect_cancelled = false;
-            auto flow_it = flow_source.find(i);
-            std::unordered_set<const void*> assigned = i == 0
-                ? initially_assigned
-                // the block that a debugger's flow request enters has the set at the request's step event
-                : flow_it != flow_source.end()
-                    ? (visited[flow_it->second] ? flow_in[i] : assigned_universe)
-                    : qore_ir_intersect_assigned(out_sets, visited, assigned_universe,
-                        preds[i], &intersect_cancelled);
-            if (intersect_cancelled) {
-                return incomplete();
+            if (!i) {
+                copy_set(assigned.data(), entry_set.data());
+            } else {
+                auto flow_it = flow_source.find(i);
+                if (flow_it != flow_source.end()) {
+                    // the block that a debugger's flow request enters has the set at the request's step event
+                    if (!visited[flow_it->second]) {
+                        copy_set(assigned.data(), universe_set.data());
+                    } else {
+                        auto in_it = flow_in.find(i);
+                        if (in_it == flow_in.end()) {
+                            std::fill(assigned.begin(), assigned.end(), Word(0));
+                            rv.work_units += words;
+                        } else {
+                            copy_set(assigned.data(), in_it->second.data());
+                        }
+                    }
+                } else if (!intersect_assigned(assigned.data(), preds[i])) {
+                    return incomplete();
+                }
             }
-            if (in_sets[i] != assigned) {
-                in_sets[i] = assigned;
-            }
-            if (!transfer_block(i, assigned, nullptr)) {
+            copy_set(in_sets.data() + i * words, assigned.data());
+            if (!transfer_block(i, assigned.data(), nullptr)) {
                 return incomplete();
             }
 
+            Word* out = out_sets.data() + i * words;
             if (!visited[i]) {
                 // a successor visited before this block (across a back edge) took the top element for it
                 visited[i] = 1;
@@ -759,26 +873,30 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
                         break;
                     }
                 }
-                out_sets[i] = std::move(assigned);
-            } else if (out_sets[i] != assigned) {
-                out_sets[i] = std::move(assigned);
+                copy_set(out, assigned.data());
+            } else if (!equal_sets(out, assigned.data())) {
+                copy_set(out, assigned.data());
                 changed = true;
             }
         }
     }
 
-    std::unordered_set<const void*> unsafe;
-    for (size_t i = 0; i < ir_func.blocks.size(); ++i) {
+    std::vector<Word> unsafe(words);
+    for (size_t i = 0; i < block_count; ++i) {
         if (i && !(i % 100)
                 && qore_check_cancel(nullptr, "IR native local unsafe-use classification")) {
             return incomplete();
         }
-        std::unordered_set<const void*> assigned = in_sets[i];
-        if (!transfer_block(i, assigned, &unsafe)) {
+        copy_set(assigned.data(), in_sets.data() + i * words);
+        if (!transfer_block(i, assigned.data(), unsafe.data())) {
             return incomplete();
         }
     }
-    rv.unsafe_locals = std::move(unsafe);
+    for (size_t w = 0; w < words; ++w) {
+        for (Word bits = unsafe[w]; bits; bits &= bits - 1) {
+            rv.unsafe_locals.insert(index_key[w * word_bits + std::countr_zero(bits)]);
+        }
+    }
     rv.complete = true;
     return rv;
 }

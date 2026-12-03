@@ -34848,6 +34848,82 @@ static QoreValue f_dbg_ir_returns_pass_through_without_thread_data(const QoreLis
     return rv;
 }
 
+//! analyzes the definite assignment of the locals of a user function's IR (qore_ir_analyze_local_assignment()),
+//! for the tests of the analysis and of its scaling (qore#8329)
+/** @param code a call reference to a user function, method or closure with one variant, which is lowered to IR if it
+    has not been (as a batch compilation lowers its callees)
+
+    @return a hash with the keys:
+    - \c unsafe: the sorted names of the native-unsafe locals (\c "?" for a local without a known name)
+    - \c unassigned_loads: the number of loads that may observe a local that is not assigned
+    - \c complete: False if the analysis was cancelled
+    - \c work_units: the steps of the analysis (QoreIRLocalAssignment::work_units)
+    - \c blocks: the number of blocks of the IR
+    - \c instructions: the number of instructions of the IR
+    - \c locals: the number of locals with slots in the IR
+
+    @throw DBG-ARGUMENT-ERROR the call reference does not refer to a user function, method or closure with one variant
+    that can be lowered to IR
+*/
+static QoreValue f_dbg_ir_local_assignment(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* code = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    const QoreFunction* qf = code->getFunction();
+    const AbstractQoreFunctionVariant* variant = qf && qf->numVariants() == 1 ? qf->first() : nullptr;
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    const QoreIRFunction* ir = uvb ? uvb->getCachedIR() : nullptr;
+    if (!ir && uvb) {
+        // lowered here as a batch compilation lowers its callees, without promoting it to the IR tier
+        uvb->forceIRLowering(qf->getName(), false, false);
+        ir = uvb->getCachedIR();
+    }
+    if (!ir) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_ir_local_assignment() requires a call reference to a user "
+            "function, method or closure with one variant that can be lowered to IR");
+        return QoreValue();
+    }
+    // the parameters are assigned when the function is entered, as for the IR's own analysis
+    std::unordered_set<const void*> initially_assigned;
+    std::unordered_map<const void*, const char*> names;
+    for (const auto& param : ir->param_local_vars) {
+        if (param.second) {
+            initially_assigned.insert(reinterpret_cast<const void*>(param.second));
+            names.emplace(reinterpret_cast<const void*>(param.second), param.second->getName());
+        }
+    }
+    for (const auto& entry : ir->local_var_slots) {
+        if (entry.first) {
+            names.emplace(reinterpret_cast<const void*>(entry.first), entry.first->getName());
+        }
+    }
+    QoreIRLocalAssignment la = qore_ir_analyze_local_assignment(*ir, initially_assigned);
+
+    std::vector<std::string> unsafe;
+    unsafe.reserve(la.unsafe_locals.size());
+    for (const void* key : la.unsafe_locals) {
+        auto it = names.find(key);
+        unsafe.emplace_back(it == names.end() || !it->second ? "?" : it->second);
+    }
+    std::sort(unsafe.begin(), unsafe.end());
+    size_t instructions = 0;
+    for (const auto& block : ir->blocks) {
+        instructions += block->instructions.size();
+    }
+
+    ReferenceHolder<QoreListNode> unsafe_list(new QoreListNode(stringTypeInfo), xsink);
+    for (const std::string& name : unsafe) {
+        unsafe_list->push(new QoreStringNode(name), xsink);
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("unsafe", unsafe_list.release(), xsink);
+    rv->setKeyValue("unassigned_loads", static_cast<int64>(la.unassigned_loads.size()), xsink);
+    rv->setKeyValue("complete", la.complete, xsink);
+    rv->setKeyValue("work_units", static_cast<int64>(la.work_units), xsink);
+    rv->setKeyValue("blocks", static_cast<int64>(ir->blocks.size()), xsink);
+    rv->setKeyValue("instructions", static_cast<int64>(instructions), xsink);
+    rv->setKeyValue("locals", static_cast<int64>(ir->local_var_slots.size()), xsink);
+    return rv.release();
+}
+
 //! removes the installed native code of a user function without recompiling it, as a recompilation does while it
 //! runs, so that a test can call the function while it has none (qore#6317)
 /** @param code a call reference to a user function with one variant
@@ -42893,6 +42969,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_ir_returns_pass_through_without_thread_data",
         f_dbg_ir_returns_pass_through_without_thread_data, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
         codeTypeInfo, QORE_PARAM_NO_ARG, "code");
+    qns.addBuiltinVariant("dbg_ir_local_assignment", f_dbg_ir_local_assignment, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_jit_drop_native_code", f_dbg_jit_drop_native_code, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_jit_recompile_native_code", f_dbg_jit_recompile_native_code, QCF_NO_FLAGS,

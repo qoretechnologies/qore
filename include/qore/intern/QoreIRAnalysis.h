@@ -541,6 +541,9 @@ struct QoreIRLocalAssignment {
     std::unordered_set<const QoreIRInstruction*> unassigned_loads;
     //! false if the analysis was cancelled: every local is unsafe, and no load is known to observe an assignment
     bool complete = false;
+    //! the steps of the analysis: the instructions that it visited and the words of the sets of locals that it
+    //! processed, for the tests of its scaling (qore#8329)
+    size_t work_units = 0;
 };
 
 //! Analyzes the definite assignment of the local variables of a function, as qore_ir_get_native_unsafe_locals()
