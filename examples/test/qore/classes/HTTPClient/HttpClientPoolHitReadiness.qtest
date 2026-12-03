@@ -20,8 +20,9 @@
     failure, and asynchronous acquisitions, which do not wait.  They also check the wait of an acquisition for another
     thread's creation of the connection to its origin (qore#8307): a cancellation ends it at once, with a connect
     timeout and without one, for synchronous and asynchronous acquisitions, leaving the creation with its creator and
-    reserving nothing; the end of the creation wakes it; and the connect timeout (0 and positive) makes the waiter
-    take the creation over.
+    reserving nothing; the end of the creation wakes it; and the connect-wait bound (0 for immediate takeover, or
+    connect_timeout_ms + ConnectWaitGraceMs when positive, covering the creator's own ready wait; qore#8335) keeps
+    the waiter from taking over during the creator's grace period and lets it take over once the bound expires.
 */
 class HttpClientPoolHitReadinessTest inherits QUnit::Test {
     constructor() : QUnit::Test("HttpClientPoolHitReadiness", "1.0", \ARGV) {

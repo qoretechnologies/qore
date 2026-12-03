@@ -65,9 +65,20 @@ DLLLOCAL extern std::atomic<void (*)(HttpClientConnectionBase* conn, bool rechec
 //! Called by a connection acquisition of HttpClientConnectionManagerBase that found that another thread is creating
 //! the connection for its origin, once before it waits for the creation to end, with the manager's create_lock_ held
 //! (debug builds only)
-/** Lets a unit test cancel the acquisition while it waits (qore#8307); the hook must not take the manager's locks.
+/** Lets a unit test observe the wait bound and cancel the acquisition while it waits (qore#8307, qore#8335); the hook
+    must not take the manager's locks.
+
+    @param mgr the connection manager
+    @param wait_ms the wait bound in milliseconds (negative = no limit, 0 = immediate takeover)
 */
-DLLLOCAL extern std::atomic<void (*)(HttpClientConnectionManagerBase* mgr)> qore_http_manager_create_wait_hook;
+DLLLOCAL extern std::atomic<void (*)(HttpClientConnectionManagerBase* mgr, int64_t wait_ms)>
+    qore_http_manager_create_wait_hook;
+
+//! Optional debug override for ConnectWaitGraceMs in the create_cond_ waiter (debug builds only; qore#8335)
+/** Negative (default) uses ConnectWaitGraceMs; >= 0 replaces ConnectWaitGraceMs for positive connect_timeout_ms so
+    unit tests can exercise positive-timeout takeover without waiting 30 seconds.
+*/
+DLLLOCAL extern std::atomic<int> qore_http_manager_create_wait_grace_ms;
 #endif
 
 #endif
