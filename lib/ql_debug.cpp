@@ -35,6 +35,7 @@
 #include <qore/AsyncCompletionAction.h>
 #include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/RuntimeConfig.h"
 #include "qore/intern/QC_CallContext.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreSandboxLimits.h"
@@ -33998,6 +33999,184 @@ static void ut_variant_takes_call_arity(UnitTestCounters& c) {
     UT_ASSERT(c, qore_variant_takes_call_arity(255, 0, true), "many arguments for a variant with extra args");
 }
 
+#ifdef DEBUG
+//! disarms the debug hook of the allocation of the state of a copy of a RuntimeConfig when it leaves its scope
+class UtRuntimeConfigCopyFailure {
+public:
+    DLLLOCAL UtRuntimeConfigCopyFailure(int64 n) {
+        qore_dbg_fail_runtime_config_copy(n);
+    }
+
+    DLLLOCAL ~UtRuntimeConfigCopyFailure() {
+        qore_dbg_fail_runtime_config_copy(0);
+    }
+};
+
+//! true if \a rc is a view of the thread's RuntimeConfig storage: it sees an element set in that storage
+static bool ut_rc_is_thread_view(const RuntimeConfig& rc) {
+    const int old = rc_tls_swap_element(0x5a5a);
+    const bool view = rc.getElement() == 0x5a5a;
+    rc_tls_swap_element(old);
+    return view;
+}
+
+//! Assigns \a src to \a dst with the allocation of a copy's state failing; returns true if std::bad_alloc was raised
+static bool ut_rc_assign_failing(RuntimeConfig& dst, const RuntimeConfig& src) {
+    UtRuntimeConfigCopyFailure fail(1);
+    try {
+        dst = src;
+    } catch (const std::bad_alloc&) {
+        return true;
+    }
+    return false;
+}
+
+//! A RuntimeConfig keeps its state when a copy assignment cannot allocate (PR #5578 capture, 7905ca987c), and the
+//! thread's canonical RuntimeConfig (rc_get_tls_ref()) stays a view of its thread-local storage, which the thread's
+//! data (rc_get_tls_impl()) and rc_tls_swap_element() use, when it is assigned or moved from
+static void ut_runtime_config_assignment(UnitTestCounters& c) {
+    static const QoreProgramLocation loc_a("ut_runtime_config_assignment", 1, 1);
+    static const QoreProgramLocation loc_b("ut_runtime_config_assignment", 2, 2);
+
+    // an owned target keeps its state, or has the source's, if the allocation of a copy fails
+    {
+        RuntimeConfig target;
+        target.setElement(5);
+        target.setLocation(&loc_a);
+        RuntimeConfig src;
+        src.setElement(9);
+        src.setLocation(&loc_b);
+        // an owner's state is assigned in place: the assignment allocates nothing and cannot fail
+        bool threw = ut_rc_assign_failing(target, src);
+        UT_ASSERT(c, !threw && target.getElement() == 9 && target.getLocation() == &loc_b,
+            "RuntimeConfig: a copy assignment to an owner allocates nothing");
+        target.setElement(5);
+        target = src;
+        UT_ASSERT(c, target.getElement() == 9 && target.getLocation() == &loc_b && src.getElement() == 9,
+            "RuntimeConfig: a copy assignment copies the state");
+        target.setElement(6);
+        UT_ASSERT(c, src.getElement() == 9, "RuntimeConfig: a copy has a state of its own");
+    }
+
+    // a target without state stays without state if the allocation of its copy fails, and can then be assigned
+    {
+        RuntimeConfig src;
+        src.setElement(9);
+        // a moved-from owner has no state
+        RuntimeConfig empty;
+        RuntimeConfig taker(std::move(empty));
+        bool threw = ut_rc_assign_failing(empty, src);
+        UT_ASSERT(c, threw && !empty.getElement() && !empty.getLocation(),
+            "RuntimeConfig: a failed copy assignment to a RuntimeConfig without state raises bad_alloc and leaves it "
+            "without state");
+        empty = src;
+        UT_ASSERT(c, empty.getElement() == 9, "RuntimeConfig: a RuntimeConfig without state can be assigned after a "
+            "failed assignment");
+        // assigning a RuntimeConfig without state releases the state of an owner
+        RuntimeConfig none;
+        RuntimeConfig taken(std::move(none));
+        empty = none;
+        UT_ASSERT(c, !empty.getElement(), "RuntimeConfig: assigning a RuntimeConfig without state resets it");
+    }
+
+    // a failed copy construction raises bad_alloc and leaks nothing
+    {
+        RuntimeConfig src;
+        src.setElement(9);
+        bool threw = false;
+        {
+            UtRuntimeConfigCopyFailure fail(1);
+            try {
+                RuntimeConfig copy(src);
+            } catch (const std::bad_alloc&) {
+                threw = true;
+            }
+        }
+        UT_ASSERT(c, threw && src.getElement() == 9, "RuntimeConfig: a failed copy construction raises bad_alloc");
+    }
+
+    // the thread's canonical RuntimeConfig
+    RuntimeConfig& canonical = rc_get_tls_ref();
+    UT_ASSERT(c, ut_rc_is_thread_view(canonical), "RuntimeConfig: the canonical RuntimeConfig is a thread view");
+    const QoreProgramLocation** call_site_ptr = RuntimeConfigCallRefAccess::impl(canonical).call_site_ptr;
+    RuntimeConfig saved(canonical);
+    // restores the canonical RuntimeConfig, also if a check below raises an exception
+    class UtCanonicalRestore {
+    public:
+        UtCanonicalRestore(RuntimeConfig& canonical, const RuntimeConfig& saved)
+                : canonical(canonical), saved(saved) {
+        }
+
+        ~UtCanonicalRestore() {
+            canonical = saved;
+        }
+
+    private:
+        RuntimeConfig& canonical;
+        const RuntimeConfig& saved;
+    };
+    {
+        UtCanonicalRestore restore(canonical, saved);
+        RuntimeConfig src;
+        src.setElement(11);
+        src.setLocation(&loc_b);
+        // a view's state is assigned in place: the assignment allocates nothing and cannot fail
+        bool threw = ut_rc_assign_failing(canonical, src);
+        bool view = ut_rc_is_thread_view(canonical);
+        UT_ASSERT(c, !threw && view, "RuntimeConfig: a copy assignment to the canonical RuntimeConfig allocates "
+            "nothing and keeps its thread storage");
+        canonical = saved;
+        canonical = src;
+        view = ut_rc_is_thread_view(canonical);
+        UT_ASSERT(c, view && canonical.getElement() == 11 && canonical.getLocation() == &loc_b,
+            "RuntimeConfig: a copy assignment to the canonical RuntimeConfig assigns its thread storage");
+        UT_ASSERT(c, view && RuntimeConfigCallRefAccess::impl(canonical).call_site_ptr == call_site_ptr,
+            "RuntimeConfig: the canonical RuntimeConfig keeps the thread's call site slot when assigned");
+
+        // moving from the canonical RuntimeConfig leaves it in place
+        {
+            RuntimeConfig moved(std::move(canonical));
+            UT_ASSERT(c, ut_rc_is_thread_view(canonical) && canonical.getElement() == 11,
+                "RuntimeConfig: moving from the canonical RuntimeConfig leaves its state in place");
+            UT_ASSERT(c, moved.getElement() == 11, "RuntimeConfig: a move from the canonical RuntimeConfig has its "
+                "state");
+            RuntimeConfig assigned;
+            assigned = std::move(canonical);
+            UT_ASSERT(c, ut_rc_is_thread_view(canonical) && assigned.getElement() == 11,
+                "RuntimeConfig: move-assigning from the canonical RuntimeConfig leaves its state in place");
+        }
+        UT_ASSERT(c, ut_rc_is_thread_view(canonical) && canonical.getElement() == 11,
+            "RuntimeConfig: destroying moves from the canonical RuntimeConfig leaves its state in place");
+
+        // moving an owner to the canonical RuntimeConfig assigns its thread storage and releases the owner's state
+        RuntimeConfig owner;
+        owner.setElement(12);
+        canonical = std::move(owner);
+        view = ut_rc_is_thread_view(canonical);
+        UT_ASSERT(c, view && canonical.getElement() == 12 && !owner.getElement(),
+            "RuntimeConfig: move-assigning to the canonical RuntimeConfig assigns its thread storage");
+        UT_ASSERT(c, view && RuntimeConfigCallRefAccess::impl(canonical).call_site_ptr == call_site_ptr,
+            "RuntimeConfig: the canonical RuntimeConfig keeps the thread's call site slot when moved to");
+    }
+    UT_ASSERT(c, ut_rc_is_thread_view(canonical) && canonical.getLocation() == saved.getLocation()
+        && canonical.getElement() == saved.getElement(), "RuntimeConfig: the canonical RuntimeConfig is restored");
+
+    // an owner still transfers its state on a move
+    {
+        RuntimeConfig owner;
+        owner.setElement(7);
+        RuntimeConfig target(std::move(owner));
+        UT_ASSERT(c, target.getElement() == 7 && !owner.getElement(),
+            "RuntimeConfig: moving an owner transfers its state");
+        RuntimeConfig assigned;
+        assigned.setElement(3);
+        assigned = std::move(target);
+        UT_ASSERT(c, assigned.getElement() == 7 && !target.getElement(),
+            "RuntimeConfig: move-assigning an owner transfers its state");
+    }
+}
+#endif
+
 static void ut_old_background_self_call_helper(UnitTestCounters& c) {
     auto is_rebuild_error = [] (ExceptionSink& xsink) -> bool {
         if (!xsink.isException()) {
@@ -34299,6 +34478,7 @@ static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfi
     ut_sandbox_creator_context(c, rc.getProgram());
     ut_sandbox_isolation_joined_twice(c);
     ut_datasource_option_commit_window(c);
+    ut_runtime_config_assignment(c);
 #endif
     return make_unit_test_result(c, xsink);
 }

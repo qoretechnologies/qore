@@ -6190,4 +6190,15 @@ void qore_dbg_fail_aot_parse_ref_alloc(int64 n) {
 bool qore_dbg_aot_parse_ref_alloc_fails() {
     return qore_dbg_aot_parse_ref_alloc_fail_countdown && !--qore_dbg_aot_parse_ref_alloc_fail_countdown;
 }
+
+//! the allocations of the state of a copy of a RuntimeConfig left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_runtime_config_copy_fail_countdown = 0;
+
+void qore_dbg_fail_runtime_config_copy(int64 n) {
+    qore_dbg_runtime_config_copy_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_runtime_config_copy_fails() {
+    return qore_dbg_runtime_config_copy_fail_countdown && !--qore_dbg_runtime_config_copy_fail_countdown;
+}
 #endif
