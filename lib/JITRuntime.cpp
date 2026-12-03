@@ -8521,7 +8521,7 @@ static inline __attribute__((always_inline)) QoreStringNode* qore_rt_value_to_st
             str = new QoreStringNodeMaker(QLLD, val.getAsBigInt());
             break;
         case NT_FLOAT:
-            str = q_fix_decimal(new QoreStringNodeMaker("%.9g", val.getAsFloat()), 0);
+            str = q_float_to_string_node(val.getAsFloat());
             break;
         case NT_BOOLEAN:
             str = new QoreStringNodeMaker(QLLD, val.getAsBigInt());

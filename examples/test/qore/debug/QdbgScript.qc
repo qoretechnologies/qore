@@ -1,4 +1,3 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #
 # Copyright (C) 2026 Qore Technologies, s.r.o.
@@ -7,23 +6,11 @@
 # thread returns when the thread stops again or stops being debugged, and the first command is processed when the
 # program has attached to the debugger, so each command of the script is processed at the stop that it is written
 # for, without waiting for any time
+#
+# The cases are split into parts, each run by a QdbgScript-<part>.qtest, so that no test takes long: every debugger
+# tool that a case starts parses its modules, which takes a long time under ThreadSanitizer (see addPartCase())
 
-%modern
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
-%requires ../../TestInterpreter.qm
-%requires FsUtil
-%requires Util
-%requires json
-
-%try-module process >= 2.2
-%define NoProcess
-%endtry
-
-%exec-class QdbgScriptTest
-
-public class QdbgScriptTest inherits QUnit::Test {
+public class QdbgScriptBase inherits QUnit::Test {
     private {
         #! the program that is debugged; the comments are the line numbers
         const Program = "%modern\n"                                         # 1
@@ -102,12 +89,19 @@ public class QdbgScriptTest inherits QUnit::Test {
         #! pauses at its next statement, however long that takes on a machine under load
         const PauseBound = "--pause-timeout=60000";
 
-        string qore_exe = QdbgScriptTest::getQoreExecutable();
+        #! the time after which readStdoutUntil() would stop reading the output of a child: longer than the time limit
+        #! of the test's run (600 s), so the output or its end is what it waits for
+        const ReadOutputLimit = 1h;
+
+        string qore_exe = QdbgScriptBase::getQoreExecutable();
         string qdbg = normalize_dir(get_script_dir() + "/../../../../bin/qdbg");
         string qdbg_remote = normalize_dir(get_script_dir() + "/../../../../bin/qdbg-remote");
         string qdbg_server = normalize_dir(get_script_dir() + "/../../../../bin/qdbg-server");
         string qdbg_vsc_adapter = normalize_dir(get_script_dir() + "/../../../../bin/qdbg-vsc-adapter");
         string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+
+        #! the part of the cases that this test runs (see addPartCase())
+        int part;
     }
 
     #! returns the qore executable to run qdbg with; a relative path is made absolute, as qdbg runs in a temporary
@@ -120,39 +114,50 @@ public class QdbgScriptTest inherits QUnit::Test {
         return exe;
     }
 
-    constructor() : Test("QdbgScript", "1.0", \ARGV) {
-        addTestCase("a script of commands", \scriptTest());
-        addTestCase("a program without statements", \emptyProgramTest());
-        addTestCase("conditions, hit conditions and log messages of breakpoints", \breakpointConditionTest());
-        addTestCase("exception filters, columns, step-in targets and variables", \featureTest());
-        addTestCase("all threads stop together", \stopAllTest());
-        addTestCase("exceptions by code", \exceptionCodeTest());
-        addTestCase("display expressions, pages of values and columns of the call stack", \displayTest());
-        addTestCase("qdbg-remote with a debug server that requires a token", \remoteTest());
-        addTestCase("JSON output of qdbg-remote", \remoteJsonTest());
-        addTestCase("SIGTERM ends qdbg and qdbg-remote", \signalTest());
-        addTestCase("commands of threads, frames and steps", \threadCommandTest());
-        addTestCase("quitting while a thread is stopped", \quitTest());
-        addTestCase("help and errors", \helpTest());
-        addTestCase("shortcuts as in other debuggers", \shortcutTest());
-        addTestCase("threads that start, pause and end", \threadStartTest());
-        addTestCase("frames, breakpoints and ending the program as in other debuggers", \frameKillTest());
-        addTestCase("files of commands: the init file, -x and script", \commandFileTest());
-        addTestCase("session files with breakpoints and settings", \sessionFileTest());
-        addTestCase("expressions and texts with quotes and spaces; NOTHING and NULL", \expressionTextTest());
-        addTestCase("time zones", \timeZoneTest());
-        addTestCase("hints for exceptions that match a common pitfall", \trapHintTest());
-        addTestCase("JSON output", \jsonOutputTest());
-        addTestCase("JSON output: hints and the end of the program", \jsonExceptionTest());
-        addTestCase("the time that a command waits for a thread to pause", \waitTimeoutTest());
-        addTestCase("quitting while the program runs", \quitRunningTest());
-        addTestCase("pausing threads that log, and the ends of the threads of a program", \threadEndTest());
-        addTestCase("a pause in blocks, and the threads of logpoints in JSON output", \pauseBlockTest());
-        addTestCase("conditions are checked when they are set", \conditionCheckTest());
-        addTestCase("top-level local variables in functions", \topLevelVarTest());
-        addTestCase("the usage of the debugger tools", \usageTest());
-        addTestCase("errors at the start of qdbg and qdbg-server", \startupErrorTest());
+    #! adds the cases of the part given; part 1 has the remote debugger with a token, part 2 the other cases of
+    #! qdbg-remote, part 3 the commands of a stopped program, part 4 threads, pauses and quitting and part 5 the usage
+    #! and the errors at the start of the tools: each part takes less than 150 s under ThreadSanitizer
+    constructor(string name, int part) : Test(name, "1.0", \ARGV) {
+        self.part = part;
+        addPartCase(3, "a script of commands", \scriptTest());
+        addPartCase(3, "a program without statements", \emptyProgramTest());
+        addPartCase(3, "conditions, hit conditions and log messages of breakpoints", \breakpointConditionTest());
+        addPartCase(3, "exception filters, columns, step-in targets and variables", \featureTest());
+        addPartCase(3, "all threads stop together", \stopAllTest());
+        addPartCase(3, "exceptions by code", \exceptionCodeTest());
+        addPartCase(3, "display expressions, pages of values and columns of the call stack", \displayTest());
+        addPartCase(1, "qdbg-remote with a debug server that requires a token", \remoteTest());
+        addPartCase(2, "JSON output of qdbg-remote", \remoteJsonTest());
+        addPartCase(2, "SIGTERM ends qdbg and qdbg-remote", \signalTest());
+        addPartCase(4, "commands of threads, frames and steps", \threadCommandTest());
+        addPartCase(4, "quitting while a thread is stopped", \quitTest());
+        addPartCase(4, "help and errors", \helpTest());
+        addPartCase(4, "shortcuts as in other debuggers", \shortcutTest());
+        addPartCase(4, "threads that start, pause and end", \threadStartTest());
+        addPartCase(4, "frames, breakpoints and ending the program as in other debuggers", \frameKillTest());
+        addPartCase(3, "files of commands: the init file, -x and script", \commandFileTest());
+        addPartCase(3, "session files with breakpoints and settings", \sessionFileTest());
+        addPartCase(3, "expressions and texts with quotes and spaces; NOTHING and NULL", \expressionTextTest());
+        addPartCase(3, "time zones", \timeZoneTest());
+        addPartCase(3, "hints for exceptions that match a common pitfall", \trapHintTest());
+        addPartCase(3, "JSON output", \jsonOutputTest());
+        addPartCase(3, "JSON output: hints and the end of the program", \jsonExceptionTest());
+        addPartCase(4, "the time that a command waits for a thread to pause", \waitTimeoutTest());
+        addPartCase(4, "quitting while the program runs", \quitRunningTest());
+        addPartCase(4, "pausing threads that log, and the ends of the threads of a program", \threadEndTest());
+        addPartCase(4, "a pause in blocks, and the threads of logpoints in JSON output", \pauseBlockTest());
+        addPartCase(3, "conditions are checked when they are set", \conditionCheckTest());
+        addPartCase(3, "top-level local variables in functions", \topLevelVarTest());
+        addPartCase(5, "the usage of the debugger tools", \usageTest());
+        addPartCase(5, "errors at the start of qdbg and qdbg-server", \startupErrorTest());
         set_return_value(main());
+    }
+
+    #! adds a case if it is in the part that this test runs
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     #! runs qdbg for the program with the commands on its input and returns its output and exit code
@@ -497,9 +502,10 @@ public class QdbgScriptTest inherits QUnit::Test {
         f.write(commands.join("\n") + "\n");
         f.close();
         *string module_dir = ENV.QORE_MODULE_DIR;
-        # no init file of the user
-        string cmd = sprintf("cd '%s' && QORE_MODULE_DIR='%s' '%s' '%s' -y . -n --no-color %s %s localhost:%d < commands "
-            "2>&1", tmp.path, qlib_dir + (module_dir ? ":" + module_dir : ""), qore_exe, qdbg_remote,
+        # no init file of the user; the answers of the server are waited for until they arrive or the connection ends,
+        # with no time limit, as the server answers late under load
+        string cmd = sprintf("cd '%s' && QORE_MODULE_DIR='%s' '%s' '%s' -y . -n --no-color -w -1 %s %s localhost:%d "
+            "< commands 2>&1", tmp.path, qlib_dir + (module_dir ? ":" + module_dir : ""), qore_exe, qdbg_remote,
             token ? sprintf("-H 'Authorization=Bearer %s'", token) : "", (map sprintf("'%s'", $1), args ?? ()).join(" "),
             port);
         int rc;
@@ -511,6 +517,52 @@ public class QdbgScriptTest inherits QUnit::Test {
         return {"out": out, "rc": rc};
     }
 
+    #! reads the standard output of a child until it has the text given, and returns what was read
+    /** It waits as long as the child runs: a debugger tool writes its output after it has parsed its modules, which
+        takes long under ThreadSanitizer or on a machine under load, so no time limit is a failure here; the time limit
+        of the test's run ends a child that never writes the text (see the \c kill_on_parent_exit option of
+        childOptions()).  A child that exits without the text fails the case at once, with its exit code and its
+        standard error.
+    */
+    private string readStdoutUntil(Process p, string what, string text) {
+        string out = "";
+        while (out.find(text) < 0) {
+            # returns when the child writes, or when its standard output ends; readStdout() needs a time to return
+            # without output, which is longer than the time limit of the test's run
+            *string s = p.readStdout(65536, ReadOutputLimit);
+            if (exists s) {
+                out += s;
+                continue;
+            }
+            # the standard output ended: the child exits (and the time limit of the run ends one that does not)
+            p.wait();
+            # the output that the child wrote before it exited
+            while (True) {
+                *string rest = p.readStdout(65536, 0);
+                if (!exists rest) {
+                    break;
+                }
+                out += rest;
+            }
+            if (out.find(text) >= 0) {
+                break;
+            }
+            throw "TEST-ERROR", sprintf("%s exited with code %d without %y on its standard output; stdout: %y; "
+                "stderr: %y", what, p.exitCode(), text, out, p.readStderr(65536, 0) ?? "");
+        }
+        return out;
+    }
+
+    #! returns the options of a child process of a test: its folder and environment; on Linux the kernel ends the
+    #! child when the test ends, also when the time limit of its run ends it
+    private hash<auto> childOptions(string dir, hash<auto> env) {
+        hash<auto> opts = {"cwd": dir, "env": env};
+        if (HAVE_PROCESS_KILL_ON_PARENT_EXIT) {
+            opts.kill_on_parent_exit = True;
+        }
+        return opts;
+    }
+
     #! starts qdbg-server with a program in a folder and returns the process and its port
     private hash<auto> startServer(string dir, string program) {
         File f();
@@ -518,24 +570,14 @@ public class QdbgScriptTest inherits QUnit::Test {
         f.write(program);
         f.close();
         *string module_dir = ENV.QORE_MODULE_DIR;
-        Process server(qore_exe, (qdbg_server, "target.q"), {
-            "cwd": dir,
-            "env": Process::getEnvironment() + {
-                "QORE_MODULE_DIR": qlib_dir + (module_dir ? ":" + module_dir : ""),
-                "QDBG_SERVER_TOKEN": "s3cret",
-            },
-        });
+        Process server(qore_exe, (qdbg_server, "target.q"), childOptions(dir, Process::getEnvironment() + {
+            "QORE_MODULE_DIR": qlib_dir + (module_dir ? ":" + module_dir : ""),
+            "QDBG_SERVER_TOKEN": "s3cret",
+        }));
         on_error if (server.running()) {
             server.terminate();
         }
-        string line = "";
-        while (line !~ /\n/) {
-            *string s = server.readStdout(1024, 30s);
-            if (!exists s) {
-                throw "TEST-ERROR", "the debug server did not start";
-            }
-            line += s;
-        }
+        string line = readStdoutUntil(server, "the debug server", "\n");
         return {"server": server, "port": (line =~ x/listening on port ([0-9]+)/)[0].toInt()};
     }
 
@@ -563,7 +605,10 @@ public class QdbgScriptTest inherits QUnit::Test {
         # the output of the program of the server
         assertEq("start\n", (map $1.text, objs, $1.type == "output" && $1.category == "stdout").join(""));
         assertTrue((select objs, $1.type == "event" && $1.text =~ /^Paused at target.q:/).size() > 0);
-        assertTrue(server.wait(30s), "the debug server ends with its program");
+        # the debug server ends with its program; the run's time limit ends one that does not
+        server.wait();
+        assertEq(0, server.exitCode(), "the debug server ends with its program: "
+            + (server.readStderr(65536, 0) ?? ""));
     }
 
     #! sends SIGTERM to a process
@@ -583,23 +628,16 @@ public class QdbgScriptTest inherits QUnit::Test {
         f.close();
         *string module_dir = ENV.QORE_MODULE_DIR;
         hash<auto> env = Process::getEnvironment() + {"QORE_MODULE_DIR": qlib_dir + (module_dir ? ":" + module_dir : "")};
-        Process p(qore_exe, (qdbg, "-n", "-y", ".", "--no-color", "target.q"), {"cwd": tmp.path, "env": env});
+        Process p(qore_exe, (qdbg, "-n", "-y", ".", "--no-color", "target.q"), childOptions(tmp.path, env));
         on_exit if (p.running()) {
             p.terminate();
         }
         # the command waits for a thread to pause, which it does not
         p.write("go\n");
-        string out = "";
-        while (out !~ /Thread 2 continues/) {
-            *string s = p.readStdout(1024, 30s);
-            if (!exists s) {
-                break;
-            }
-            out += s;
-        }
-        assertRegex("Thread 2 continues", out);
+        readStdoutUntil(p, "qdbg", "Thread 2 continues");
         sendTerm(p);
-        assertTrue(p.wait(30s), "qdbg ends with SIGTERM");
+        # qdbg ends; the run's time limit ends it if it does not
+        p.wait();
         assertEq(128 + SIGTERM, p.exitCode(), p.readStderr(65536, 0) ?? "");
 
         # qdbg-remote ends, and the program of the debug server continues; it does not end by itself, so the server is
@@ -609,22 +647,16 @@ public class QdbgScriptTest inherits QUnit::Test {
         on_exit if (server.running()) {
             server.terminate();
         }
-        Process r(qore_exe, (qdbg_remote, "-n", "-y", ".", "--no-color", "-H", "Authorization=Bearer s3cret",
-            sprintf("localhost:%d", sh.port)), {"cwd": tmp.path, "env": env});
+        Process r(qore_exe, (qdbg_remote, "-n", "-y", ".", "--no-color", "-w", "-1", "-H",
+            "Authorization=Bearer s3cret",
+            sprintf("localhost:%d", sh.port)), childOptions(tmp.path, env));
         on_exit if (r.running()) {
             r.terminate();
         }
-        out = "";
-        while (out !~ /connected to debug server/) {
-            *string s = r.readStdout(1024, 30s);
-            if (!exists s) {
-                break;
-            }
-            out += s;
-        }
-        assertRegex("connected to debug server", out);
+        readStdoutUntil(r, "qdbg-remote", "connected to debug server");
         sendTerm(r);
-        assertTrue(r.wait(30s), "qdbg-remote ends with SIGTERM");
+        # qdbg-remote ends; the run's time limit ends it if it does not
+        r.wait();
         assertEq(128 + SIGTERM, r.exitCode(), r.readStderr(65536, 0) ?? "");
         assertTrue(server.running(), "the debug server continues");
     }
@@ -679,7 +711,9 @@ public class QdbgScriptTest inherits QUnit::Test {
         assertFalse(res.out =~ /"ok"/, "no acknowledgement is shown");
 
         server.write("end\n");
-        assertTrue(server.wait(30s), "the debug server ends");
+        # the run's time limit ends a debug server that does not end
+        server.wait();
+        assertEq(0, server.exitCode(), "the debug server ends: " + (server.readStderr(65536, 0) ?? ""));
     }
 %endif
 
