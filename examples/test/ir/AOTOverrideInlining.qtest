@@ -74,6 +74,56 @@ for (int i = 0; i < 40; ++i) {
 printf(\"%d %d %d %d\\n\", t, fb - b, ft, call_function(\"dbg_get_aot_native_method_entry_count\") - fb);
 ";
 
+        #! a script that dispatches the calls of an int method with 4 overrides before, while and after a debugger is
+        #! attached, which prints the sum of the results and the number of calls that took the native entries of the
+        #! overrides' bodies for each (debug builds; #8379)
+        const DebugCountScript = "%modern
+%allow-debugger
+class CB { int m(int v) { return v + 1; } }
+class C1 inherits CB { int m(int v) { return v + 2; } }
+class C2 inherits CB { int m(int v) { return v + 3; } }
+class C3 inherits CB { int m(int v) { return v + 4; } }
+class C4 inherits CB { int m(int v) { return v + 5; } }
+class Dbg inherits DebugProgram {
+    onAttach(ProgramControl pgm, reference rs, reference rts) { rs = DebugStep; }
+    onDetach(ProgramControl pgm, reference rs, reference rts) { rs = DebugDetach; }
+    onStep(ProgramControl pgm, int blk, *int sid, *int bid, reference flow, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) { rs = DebugStep; }
+    onFunctionExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {}
+    onExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+}
+int sub call(CB o, int v) { return o.m(v); }
+our list<CB> objs = (new C1(), new C2(), new C3(), new C4());
+int sub run() {
+    int t = 0;
+    for (int i = 0; i < 40; ++i) {
+        t += call(objs[i % 4], i);
+    }
+    return t;
+}
+int c0 = call_function(\"dbg_get_aot_native_method_entry_count\");
+int before = run();
+int c1 = call_function(\"dbg_get_aot_native_method_entry_count\");
+Dbg dbg();
+ProgramControl pc = ProgramControl::getProgram();
+int attached;
+Counter done(1);
+background sub () {
+    on_exit done.dec();
+    dbg.addProgram(pc);
+    on_exit dbg.removeProgram(pc);
+    attached = run();
+}();
+done.waitForZero();
+int c2 = call_function(\"dbg_get_aot_native_method_entry_count\");
+int after = run();
+int c3 = call_function(\"dbg_get_aot_native_method_entry_count\");
+printf(\"%d %d %d %d %d %d\\n\", before, c1 - c0, attached, c2 - c1, after, c3 - c2);
+";
+
         #! the functions whose calls have the guard of the overrides
         const Guarded = ("oiParam", "oiLocal", "oiTernary", "oiFloat", "oiLoop", "oiDeleted", "oiThrowing",
             "oiRebind", "oiDeleteInLoop");
@@ -247,6 +297,24 @@ printf(\"%d %d %d %d\\n\", t, fb - b, ft, call_function(\"dbg_get_aot_native_met
                 assertTrue(m[3].toInt() >= 36, "the native float entries ran: " + m[3]);
             }
         }
+
+        # code compiled with debugging, to which a debugger is attached and detached (#8379): the calls give the
+        # results of the AST interpreter before, while and after it is attached; the native entries are taken before
+        # it, not while it is attached (the call is not made on the fast path), and not after it either: the overrides'
+        # bodies have the debug IR that the debugger materialized, and the native-entry test is made for a body
+        # without IR only, so that a call of a JIT body, which always has its IR, does not make it
+        script = dir.path + "/debug-count.qr";
+        writeFile(script, DebugCountScript);
+        exe = dir.path + "/debug-count";
+        compile("-g -O3 --strip-source", exe, script);
+        hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", env(), quote(exe)), NOTHING,
+            "QORE_JIT_TIMING=1");
+        *list<*string> m = (r.stdout =~ x/^(\d+) (\d+) (\d+) (\d+) (\d+) (\d+)$/m);
+        assertEq(6, m ? m.size() : 0, "the debug count script's output: " + r.out);
+        assertEq(("920", "920", "920"), (m[0], m[2], m[4]), "the results before, while and after the debugger");
+        assertTrue(m[1].toInt() >= 36, "the native entries ran before the debugger: " + m[1]);
+        assertEq("0", m[3], "no native entry while the debugger is attached");
+        assertEq("0", m[5], "no native entry for a body with debug IR");
     }
 
     #! a separated module compiled from per-file objects: the objects' code has no guard of the overrides, and the
