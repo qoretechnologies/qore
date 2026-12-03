@@ -2936,6 +2936,8 @@
       - see @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
+      - REST routes using the default validator accept @ref resthandler_multipart_forms "multipart form requests",
+        including one-click unsubscribe fields and file uploads
       - JSON and YAML bodies in another encoding are converted to UTF-8 before they are parsed
       - the Swagger module can be loaded first by code without terminal I/O
         (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
