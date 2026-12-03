@@ -3866,9 +3866,9 @@
       worker's task is released no longer reaches the worker's next task, also in a Program family released before
       (see @ref Qore::save_thread_data() "save_thread_data()";
       <a href="https://github.com/qoretechnologies/qore/issues/7398">issue 7398</a>)
-    - a cycle of references between local variables (\c reference r = \a; a = \r;) is freed when the function that made
-      it returns, and no longer leaks; a cycle that a closure that captured one of its variables can still reach is
-      freed with the closure
+    - a cycle of references between local variables (<tt>reference r = \\a; a = \\r;</tt>) is freed when the function
+      that made it returns, and no longer leaks; a cycle that a closure that captured one of its variables can still
+      reach is freed with the closure
       (<a href="https://github.com/qoretechnologies/qore/issues/7329">issue 7329</a>)
     - @ref Qore::HTTPClient::getURL() "HTTPClient::getURL()", @ref Qore::HTTPClient::getProxyURL() "getProxyURL()"
       and @ref Qore::HTTPClient::getSafeProxyURL() "getSafeProxyURL()" give unambiguous URLs for IPv6 hosts and UNIX
@@ -4254,9 +4254,9 @@
       (issues #6667 and #6873)
     - a member of a class inherited with @ref private_inheritance "private:internal" is assigned with the type of its
       own declaration in a class that also has a member of the same name from another base class (issue #6670)
-    - \c self.<member> and \c $.<member> for a member that a class reaches only through a base class that one of
-      its base classes inherits with @ref private_inheritance "private:internal" are refused when parsing, as the
-      name alone is, instead of raising \c INVALID-MEMBER at run time (issue #6669)
+    - <tt>self.&lt;member&gt;</tt> and <tt>$.&lt;member&gt;</tt> for a member that a class reaches only through a
+      base class that one of its base classes inherits with @ref private_inheritance "private:internal" are refused
+      when parsing, as the name alone is, instead of raising \c INVALID-MEMBER at run time (issue #6669)
     - a private member is accessible only in the class that declares it and its subclasses, as a private method is,
       not in another base class of a subclass (issue #6760)
     - a member that a class imported into another Program inherits keeps the class that declares it, so that an
