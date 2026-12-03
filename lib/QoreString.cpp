@@ -1820,10 +1820,14 @@ void qore_string_private::splice_simple(size_t offset, size_t num, const char* s
         }
     } else if (num > str_len) { // make list smaller
         // move the trailing entries down: only the len - end bytes after the removed range exist
-        memmove(ownedBuffer() + offset + str_len, ownedBuffer() + end, sizeof(char) * (len - end));
+        if (end != len) {
+            memmove(ownedBuffer() + offset + str_len, ownedBuffer() + end, sizeof(char) * (len - end));
+        }
     }
 
-    memcpy(ownedBuffer() + offset, str, str_len);
+    if (str_len) {
+        memcpy(ownedBuffer() + offset, str, str_len);
+    }
 
     // calculate new length
     len = len - num + str_len;
@@ -2107,10 +2111,14 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
             memmove(ownedBuffer() + (end - num + src_len), ownedBuffer() + end, ol - end);
     } else if ((size_t)num > src_len) { // make string smaller
         // move the trailing bytes down: only the len - end bytes after the removed range exist
-        memmove(ownedBuffer() + offset + src_len, ownedBuffer() + end, sizeof(char) * (len - end));
+        if (end != len) {
+            memmove(ownedBuffer() + offset + src_len, ownedBuffer() + end, sizeof(char) * (len - end));
+        }
     }
 
-    memmove(ownedBuffer() + offset, src, src_len);
+    if (src_len) {
+        memmove(ownedBuffer() + offset, src, src_len);
+    }
 
     // calculate new length
     len = len - num + src_len;
