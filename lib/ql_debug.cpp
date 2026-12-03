@@ -29258,6 +29258,27 @@ static QoreValue f_dbg_sandbox_deny_all_fail_set_manager(const QoreListNode* par
     return rv.release();
 }
 
+//! Calls \a call while the policy managers of \a pgm cannot be referenced on the thread (issue #8133)
+/** A Program that a policy governs always has its managers; this simulates managers that are set but cannot be
+    referenced, which every policy lookup that visits the Program (also as a caller of the code that runs) must treat
+    as a policy that denies every access
+*/
+static QoreValue f_dbg_sandbox_unresolve_program(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM,
+        xsink)), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    const ResolvedCallReferenceNode* call = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
+    const QoreProgram* old = qore_sandbox_dbg_set_unresolved_program(*pgm);
+    ON_BLOCK_EXIT([old] () {
+        qore_sandbox_dbg_set_unresolved_program(old);
+    });
+    return call->invoke(nullptr, xsink);
+}
+
 //! Captures the sandbox of the calling code (QoreSandboxCapture) and describes the policy manager of the capture
 /** Returns a hash with \c has_policy (the capture has a policy manager) and \c fs_restricts (it restricts the file
     system), so that a capture of code whose policy cannot be resolved is shown to fail closed (issue #6942)
@@ -46942,6 +46963,9 @@ void init_debug_functions(QoreNamespace& qns) {
     // refused (its policy cannot be resolved) can still describe a capture of its sandbox
     qns.addBuiltinVariant("dbg_sandbox_capture_policy", f_dbg_sandbox_capture_policy, QCF_NO_FLAGS,
         QDOM_DEFAULT, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_sandbox_unresolve_program", f_dbg_sandbox_unresolve_program, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", codeTypeInfo,
+        QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_socket_start_send_to", f_dbg_socket_start_send_to, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG, "ip",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "port");
