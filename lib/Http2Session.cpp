@@ -1969,28 +1969,42 @@ int Http2Session::receiveData(int timeout_ms, ExceptionSink* xsink, int* poll_ev
     if (len > 0 && sock) {
         sock->markDataReceived();
     }
-    std::lock_guard<std::recursive_mutex> lg(m);
-    ssize_t rv = nghttp2_session_mem_recv(session,
-        reinterpret_cast<uint8_t*>(const_cast<void*>(data->getPtr())), len);
-    printd(5, "receiveData() nghttp2_session_mem_recv rv=%zd (input len=%zd)\n", rv, len);
-    if (rv < 0) {
-        printd(1, "receiveData() nghttp2_session_mem_recv error: %s (rv=%zd)\n",
-            nghttp2_strerror(static_cast<int>(rv)), rv);
-        xsink->raiseException("HTTP2-ERROR", "nghttp2_session_mem_recv failed: %s",
-            nghttp2_strerror(static_cast<int>(rv)));
+#ifdef DEBUG
+    bool notify_stream_closed = false;
+#endif
+    {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        ssize_t rv = nghttp2_session_mem_recv(session,
+            reinterpret_cast<uint8_t*>(const_cast<void*>(data->getPtr())), len);
+        printd(5, "receiveData() nghttp2_session_mem_recv rv=%zd (input len=%zd)\n", rv, len);
+        if (rv < 0) {
+            printd(1, "receiveData() nghttp2_session_mem_recv error: %s (rv=%zd)\n",
+                nghttp2_strerror(static_cast<int>(rv)), rv);
+            xsink->raiseException("HTTP2-ERROR", "nghttp2_session_mem_recv failed: %s",
+                nghttp2_strerror(static_cast<int>(rv)));
+            if (http2DebugEnabled()) {
+                fprintf(stderr, "HTTP2 DEBUG: receiveData() session=%p tid=%d releasing lock (error)\n",
+                    this, q_gettid());
+                fflush(stderr);
+            }
+            return -1;
+        }
+#ifdef DEBUG
+        notify_stream_closed = dbg_stream_closed_in_recv;
+        dbg_stream_closed_in_recv = false;
+#endif
+
         if (http2DebugEnabled()) {
-            fprintf(stderr, "HTTP2 DEBUG: receiveData() session=%p tid=%d releasing lock (error)\n",
+            fprintf(stderr, "HTTP2 DEBUG: receiveData() session=%p tid=%d releasing lock (success)\n",
                 this, q_gettid());
             fflush(stderr);
         }
-        return -1;
     }
-
-    if (http2DebugEnabled()) {
-        fprintf(stderr, "HTTP2 DEBUG: receiveData() session=%p tid=%d releasing lock (success)\n",
-            this, q_gettid());
-        fflush(stderr);
+#ifdef DEBUG
+    if (notify_stream_closed) {
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::ClientStreamClosed);
     }
+#endif
     return 0;
 }
 
@@ -3460,6 +3474,9 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
     h2->app_reset_unsent_streams.erase(stream_id);
 #ifdef DEBUG
     h2->dbg_rst_unsent_streams.erase(stream_id);
+    if (!h2->is_server) {
+        h2->dbg_stream_closed_in_recv = true;
+    }
 #endif
     // Wake controller-backed waitForStreamDrain() poll operations for this stream.
     h2->notifyStreamDrain();

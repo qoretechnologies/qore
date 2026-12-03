@@ -597,6 +597,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an HTTP client poll connection was marked closed in AbstractHttpPollConnectionPriv::setClosed() (armed with a
     //! release Counter of 0, the point only reports it; qore#8418)
     ConnectionClosed,
+    //! an HTTP/2 or HTTP/3 client session closed a stream and erased its progress record (armed with a release Counter
+    //! of 0, the point only reports it; qore#8418)
+    ClientStreamClosed,
     //! HttpClientConnectionManagerBase::acquireConnectionImpl() was called to acquire a connection for a request, before
     //! it checks whether the manager is shut down or retired (qore#7741)
     AcquireStart,

@@ -43592,6 +43592,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     connection's streamed send timed out waiting for the stream's send buffer to drain and is about to read the
     post-wait progress counter (qore#8418); \c "connection-closed": an HTTP client poll connection was marked closed
     in AbstractHttpPollConnectionPriv::setClosed() (with a release Counter of 0, it only reports it; qore#8418);
+    \c "client-stream-closed": an HTTP/2 or HTTP/3 client session closed a stream and erased its progress record (with
+    a release Counter of 0, it only reports it; qore#8418);
     \c "acquire-start": a request is about to acquire a connection
     from its client's connection manager, before the manager's state is checked (qore#7741); \c "stream-end-close": an
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
@@ -43658,6 +43660,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::SendDrainAfterTimeout);
     } else if (!strcmp(name->c_str(), "connection-closed")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::ConnectionClosed);
+    } else if (!strcmp(name->c_str(), "client-stream-closed")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ClientStreamClosed);
     } else if (!strcmp(name->c_str(), "acquire-start")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::AcquireStart);
     } else if (!strcmp(name->c_str(), "stream-end-close")) {

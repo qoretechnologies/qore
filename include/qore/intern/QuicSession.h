@@ -2820,6 +2820,8 @@ private:
     bool test_settings_held_ = false;
     //! DEBUG: whether the held SETTINGS advertised SETTINGS_ENABLE_CONNECT_PROTOCOL
     bool test_held_enable_connect_ = false;
+    //! DEBUG: set by onStreamClose on a client session so readPacket/readPacketBatch notifies ClientStreamClosed
+    bool dbg_stream_closed_ = false;
     friend void qore_quic_test_hold_client_settings(bool hold);
     friend int64_t qore_quic_test_idle_close_held_client_sessions();
 #endif

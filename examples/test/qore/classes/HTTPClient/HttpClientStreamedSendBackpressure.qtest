@@ -31,6 +31,11 @@
     (the "send-drain-wait" point of dbg_http_hold_at(), debug builds), and the server grants flow-control credit only
     for the data that the handler takes, so the client's buffer fills whatever the speed of the machine; the order of
     the events is set by waiting for them, with no clock involved.
+
+    qore#8418: after a drain wait times out, a post-wait progress count of -1 means the stream's data record or
+    session is gone, not that the peer stalled; the native HTTP/2 and HTTP/3 request-body writers now require a
+    nonnegative post-wait count before raising a flow-control stall error and otherwise let the next send report the
+    stream or connection state.
 */
 
 %modern
@@ -117,7 +122,9 @@ class HttpClientStreamedSendBackpressureTest inherits QUnit::Test {
                 proto), \answerTest(), (proto,));
             addTestCase(sprintf("%s: a drain timeout with no peer progress raises flow-control stall error", proto),
                 \drainTimeoutStallTest(), (proto,));
-            addTestCase(sprintf("%s: a drain timeout followed by unavailable progress (-1) does not raise a stall error",
+            addTestCase(sprintf("%s: a drain timeout followed by stream close (-1) reports the closed stream", proto),
+                \drainTimeoutStreamClosedTest(), (proto,));
+            addTestCase(sprintf("%s: a drain timeout followed by connection close (-1) does not raise a stall error",
                 proto), \drainTimeoutUnavailableProgressTest(), (proto,));
         }
         set_return_value(main());
@@ -302,7 +309,51 @@ class HttpClientStreamedSendBackpressureTest inherits QUnit::Test {
         }
     }
 
-    #! qore#8418: a drain timeout followed by an unavailable progress sample (-1) must not be treated as a stall
+    #! qore#8418: a drain timeout followed by stream close (-1 while session stays attached) reports STREAM-CLOSED
+    drainTimeoutStreamClosedTest(string proto) {
+        checkDebug();
+        SlowReader handler();
+        HttpServer server;
+        int port;
+        (server, port) = startServer(handler, proto);
+        on_exit server.stop();
+        on_exit handler.release.push("answer");
+        HTTPClient hc = client(proto, port, 300ms);
+        on_exit hc.disconnect();
+
+        Counter reached(1);
+        Counter release(1);
+        call_function("dbg_http_hold_at", "send-drain-after-timeout", reached, release);
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            if (release.getCount() > 0) {
+                release.dec();
+            }
+        }
+        Queue result;
+        int tid;
+        (result, tid) = sendInBackground(hc, SendBuffer, 64 * SendBuffer);
+        assertTrue(handler.reached.get(HangGuard), "the server received the request");
+        # wait until the drain wait has timed out (rc == 1) and the sender is paused before reading the second sample
+        assertEq(0, reached.waitForZero(HangGuard), "the send timed out waiting for drain");
+
+        # close ONLY the stream while the session stays attached: the handler answers 413 without reading the body
+        Counter stream_closed(1);
+        call_function("dbg_http_hold_at", "client-stream-closed", stream_closed, new Counter(0));
+        handler.release.push("answer");
+        assertEq(0, stream_closed.waitForZero(HangGuard), "the client session closed the stream");
+
+        # resume the sender: the second progress sample is -1 (stream gone, session attached), which must NOT trigger
+        # a flow-control stall error; the next send iteration reports the closed stream
+        release.dec();
+        hash<auto> ex = result.get(HangGuard);
+        assertTrue(ex.typeCode() == NT_HASH && exists ex.err,
+            sprintf("closed stream during drain timeout raised an exception: %y", ex));
+        assertRegex("STREAM-CLOSED", ex.err,
+            sprintf("%s: stream close (-1) reports STREAM-CLOSED (got %s: %s)", proto, ex.err, ex.desc));
+    }
+
+    #! qore#8418: a drain timeout followed by connection close (-1) must not be treated as a stall
     drainTimeoutUnavailableProgressTest(string proto) {
         checkDebug();
         SlowReader handler();
@@ -344,8 +395,11 @@ class HttpClientStreamedSendBackpressureTest inherits QUnit::Test {
         hash<auto> ex = result.get(HangGuard);
         assertTrue(ex.typeCode() == NT_HASH && exists ex.err,
             sprintf("closed connection during drain timeout raised an exception: %y", ex));
-        string stall_err = proto == "h3" ? "HTTP3-FLOW-CONTROL" : "HTTP2-FLOW-CONTROL";
-        assertNeq(stall_err, ex.err,
-            sprintf("%s: unavailable progress (-1) must not raise %s (got %s: %s)", proto, stall_err, ex.err, ex.desc));
+        string expected_err = proto == "h3"
+            ? "STREAM-CLOSED|CONNECTION-CLOSED|SOCKET-CLOSED|QUIC-ERROR|HTTP3-ERROR"
+            : "STREAM-CLOSED|CONNECTION-CLOSED|SOCKET-CLOSED|HTTP2-ERROR";
+        assertRegex(expected_err, ex.err,
+            sprintf("%s: connection close (-1) reports closed stream/connection error (got %s: %s)",
+                proto, ex.err, ex.desc));
     }
 }

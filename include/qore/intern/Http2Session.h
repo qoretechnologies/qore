@@ -1509,6 +1509,8 @@ private:
     /** For dbg_http2_hold_stream_reset(), which holds the RST_STREAM of such a stream (qore#7532)
     */
     std::unordered_set<int32_t> dbg_rst_unsent_streams;
+    //! set by onStreamCloseCallback() on a client session so receiveData() notifies ClientStreamClosed after releasing m
+    bool dbg_stream_closed_in_recv = false;
 #endif
 
     //! Returns true if the stream ID was used on this connection and the stream is no longer open
