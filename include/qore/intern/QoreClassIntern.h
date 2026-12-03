@@ -6903,6 +6903,16 @@ public:
     DLLLOCAL int checkMethodForEval(const QoreObject* self, const char* nme, const qore_class_private* class_ctx,
             ExceptionSink* xsink, bool* found_method = nullptr) const;
 
+    //! The part of checkMethodForEval() after a lookup by name (getMethodForEval()) that found no method
+    /** A member holding a call reference, a pseudo-method of the "<object>" class or a methodGate lets the call be
+        made; otherwise the error of a missing method is raised.  For a caller that made the lookup itself
+        (RunTimeObjectMethodReferenceNode::checkCallBeforeArgs(), qore#8371)
+
+        @return -1 if the error was raised, 0 if the call can be made
+    */
+    DLLLOCAL int checkMissingMethodForEval(const QoreObject* self, const char* nme,
+            const qore_class_private* class_ctx, ExceptionSink* xsink) const;
+
     //! Returns true if the lookup of a method of the class by name depends only on the class and the class context
     /** The class's source Program is the thread's current Program, which cannot be deleted while the thread runs in
         it, or a module Program within the module lifetime: getMethodForEval() then raises no error for the lifecycle

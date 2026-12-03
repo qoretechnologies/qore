@@ -11068,6 +11068,11 @@ int qore_class_private::checkMethodForEval(const QoreObject* self, const char* n
         }
         return 0;
     }
+    return checkMissingMethodForEval(self, nme, class_ctx, xsink);
+}
+
+int qore_class_private::checkMissingMethodForEval(const QoreObject* self, const char* nme,
+        const qore_class_private* class_ctx, ExceptionSink* xsink) const {
     if (const QoreMemberInfo* mi = runtimeGetCallableMemberInfo(nme, class_ctx)) {
         const qore_class_private* member_class_ctx = mi->getClassContext(class_ctx);
         qore_object_private* obj_priv = qore_object_private::get(*const_cast<QoreObject*>(self));

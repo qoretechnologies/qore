@@ -879,7 +879,11 @@ private:
     mutable std::atomic<uint64_t> lookup_found_epoch{0};
 
     //! the lookup of checkCallBeforeArgs() that the epoch of a lookup that found a method does not spare
-    DLLLOCAL int checkCallLookup(ExceptionSink* xsink, bool named, const QoreCallRefLookupCache* call_cache) const;
+    /** @param cacheable the lookup is stable (qore_class_private::runtimeMethodLookupIsStable())
+        @param epoch the method dispatch epoch read before the lookup
+    */
+    DLLLOCAL int checkCallLookup(ExceptionSink* xsink, bool named, const QoreCallRefLookupCache* call_cache,
+            bool cacheable, uint64_t epoch) const;
 
     //! the lookup of a call with named arguments (dispatchNamed()): the method, or nullptr with an exception raised
     //! or with the pseudo-method of objects that the call runs in @a pseudo

@@ -309,3 +309,34 @@ for (int round = 0; round < 2; ++round) {
         }
     }
 }
+
+# references to what an object's class has no method for, called through one call site with an argument whose side
+# effect is counted: a member holding code and a pseudo-method of objects (the lookup that finds no method)
+class MrMembers {
+    public {
+        code mc = string sub (int v) { return sprintf("MrMembers::mc %d", v); };
+    }
+}
+auto sub any_site(code c, auto arg) {
+    return c(side_effect_value(arg));
+}
+auto sub side_effect_value(auto v) {
+    ++side_effects;
+    return v;
+}
+for (int round = 0; round < 2; ++round) {
+    object o = new MrMembers();
+    code member_ref = \o.mc();
+    code pseudo_ref = \o.hasCallableMethod();
+    foreach hash<auto> i in ({"member": member_ref, "pseudo": pseudo_ref}.pairIterator()) {
+        foreach string pass in (("a", "b")) {
+            side_effects = 0;
+            string label = sprintf("missing method %d %s %s", round, i.key, pass);
+            show(label, auto sub () { return any_site(i.value, i.key == "member" ? 1 : "mc"); });
+            show(label + " side effects", auto sub () { return side_effects; });
+        }
+    }
+    side_effects = 0;
+    show(sprintf("missing method %d new member ref", round), auto sub () { return any_site(\o.mc(), 2); });
+    show(sprintf("missing method %d new member ref side effects", round), auto sub () { return side_effects; });
+}

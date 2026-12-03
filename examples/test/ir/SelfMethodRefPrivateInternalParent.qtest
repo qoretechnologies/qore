@@ -165,6 +165,20 @@ class SelfMethodRefPrivateInternalParentTest inherits QUnit::Test {
                 assertLine(out, label + " side effects: 0");
             }
         }
+        # references to a member holding code and to a pseudo-method of objects: the lookup finds no method, and the
+        # call is made
+        for (int round = 0; round < 2; ++round) {
+            foreach string pass in (("a", "b")) {
+                string label = sprintf("missing method %d member %s", round, pass);
+                assertLine(out, label + ": \"MrMembers::mc 1\"");
+                assertLine(out, label + " side effects: 1");
+                label = sprintf("missing method %d pseudo %s", round, pass);
+                assertLine(out, label + ": False");
+                assertLine(out, label + " side effects: 1");
+            }
+            assertLine(out, sprintf("missing method %d new member ref: \"MrMembers::mc 2\"", round));
+            assertLine(out, sprintf("missing method %d new member ref side effects: 1", round));
+        }
         # negative: a private method of the name of a class that the code of the base class cannot access is found
         # by name, and its error is raised before the arguments, which would delete the object or raise an error
         foreach string name in (("pin", "pin args", "repeated", "pin named", "pin named args", "pin named boom",
