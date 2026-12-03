@@ -1,0 +1,146 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/options-change-during-parse"
+%requires QUnit
+%requires OptionsDuringParseHook
+# the C++ API test module, whose cpp_api_parse_change_options() changes the scoped options of a parse in progress as
+# native code that the parse runs can
+%requires cppapiuser
+
+%exec-class OptionsChangeDuringParseTest
+
+#! a Program's own options that the parsing thread changes during the Program's parse with scoped options (qore#8080)
+/** Program::setParseOptions() and Program::disableParseOptions() change the Program's own options.  Called in the
+    thread that parses code of the Program with scoped options (a file with %push-parse-options), here by the
+    initialization of a module that the file requires, the change is made for the whole Program (debug builds
+    asserted): the rest of the file sees it, except for the options that the file sets or disables itself, and it
+    outlives the file, as a change made by another thread
+*/
+class OptionsChangeDuringParseTest inherits QUnit::Test {
+    constructor() : QUnit::Test("OptionsChangeDuringParseTest", "1.0", \ARGV) {
+        addTestCase("a change during the parse of a file with scoped options", \change());
+        addTestCase("an option that the file sets itself", \frameOption());
+        addTestCase("the import of the system API during the parse", \importSystem());
+        addTestCase("importSystemApi() during the parse", \importSystemApi());
+        addTestCase("a repeated import refused while the file's options say otherwise", \repeatedImport());
+        addTestCase("an eligible import made while the file's options say otherwise", \eligibleImport());
+        set_return_value(main());
+    }
+
+    private static string trigger(string name) {
+        return get_script_dir() + "/options-change-during-parse/" + name + ".qm";
+    }
+
+    #! the module disables weak references in the Program while the file is parsed: the rest of the file has none
+    change() {
+        # an unlocked Program: the file's restatement of an option is an ordinary change (see qore#8070 for a locked one)
+        Program p(PO_NEW_STYLE | PO_ALLOW_WEAK_REFERENCES | PO_NO_CHILD_PO_RESTRICTIONS);
+        OptionsDuringParseHook::set(sub () { p.disableParseOptions(PO_ALLOW_WEAK_REFERENCES); });
+        on_exit OptionsDuringParseHook::set();
+        string code = sprintf("%%push-parse-options\n%%requires %s\n"
+            "auto sub weak() { hash<auto> h = {}; auto w := h; return w; }", trigger("OptionsDuringParseTriggerA"));
+        assertThrows("PARSE-EXCEPTION", "PO_ALLOW_WEAK_REFERENCES", \p.parse(), (code, "change"));
+        assertEq(0, p.getParseOptions() & PO_ALLOW_WEAK_REFERENCES, "the change outlives the file");
+    }
+
+    #! the file allows weak references itself: the change of the Program does not take them from its code
+    frameOption() {
+        # an unlocked Program: the file's restatement of an option is an ordinary change (see qore#8070 for a locked one)
+        Program p(PO_NEW_STYLE | PO_ALLOW_WEAK_REFERENCES | PO_NO_CHILD_PO_RESTRICTIONS);
+        OptionsDuringParseHook::set(sub () { p.disableParseOptions(PO_ALLOW_WEAK_REFERENCES); });
+        on_exit OptionsDuringParseHook::set();
+        string code = sprintf("%%push-parse-options\n%%allow-weak-references\n%%requires %s\n"
+            "auto sub weak() { hash<auto> h = {}; auto w := h; return w; }", trigger("OptionsDuringParseTriggerB"));
+        p.parse(code, "frame option");
+        assertEq({}, p.callFunction("weak"), "the file's code has weak references");
+        assertEq(0, p.getParseOptions() & PO_ALLOW_WEAK_REFERENCES, "the Program has none");
+    }
+
+    #! returns an unlocked Program that does not inherit the system API
+    private static Program noSystemApi() {
+        return new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_INHERIT_SYSTEM_CLASSES
+            | PO_NO_INHERIT_SYSTEM_HASHDECLS | PO_NO_INHERIT_SYSTEM_CONSTANTS | PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS);
+    }
+
+    #! the module imports each part of the system API to the Program while the file is parsed: the import clears the
+    #! Program's option that kept it from inheriting it, for the whole Program (debug builds asserted)
+    importSystem() {
+        Program p = noSystemApi();
+        OptionsDuringParseHook::set(sub () {
+            p.importSystemClasses();
+            p.importSystemHashDecls();
+            p.importSystemConstants();
+            p.importSystemFunctions();
+        });
+        on_exit OptionsDuringParseHook::set();
+        p.parse(sprintf("%%push-parse-options\n%%requires %s\nint sub f() { return 1; }",
+            trigger("OptionsDuringParseTriggerC")), "import");
+        assertEq(1, p.callFunction("f"));
+        int po = p.getParseOptions();
+        assertEq(0, po & (PO_NO_INHERIT_SYSTEM_CLASSES | PO_NO_INHERIT_SYSTEM_HASHDECLS
+            | PO_NO_INHERIT_SYSTEM_CONSTANTS | PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS), "the Program inherits it now");
+    }
+
+    #! Program::importSystemApi() during the parse, as importSystem()
+    importSystemApi() {
+        Program p = noSystemApi();
+        OptionsDuringParseHook::set(sub () { p.importSystemApi(); });
+        on_exit OptionsDuringParseHook::set();
+        p.parse(sprintf("%%push-parse-options\n%%requires %s\nint sub f() { return 2; }",
+            trigger("OptionsDuringParseTriggerD")), "import api");
+        assertEq(2, p.callFunction("f"));
+        assertEq(0, p.getParseOptions() & (PO_NO_INHERIT_SYSTEM_CLASSES | PO_NO_INHERIT_SYSTEM_HASHDECLS
+            | PO_NO_INHERIT_SYSTEM_CONSTANTS | PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS), "the Program inherits it now");
+    }
+
+    #! the Program has the system classes; native code that the parse runs sets the option of not inheriting them in
+    #! the file's scoped options: an import of the system classes is refused as the Program has them (the guard read
+    #! the file's options and imported them again)
+    repeatedImport() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        string result;
+        OptionsDuringParseHook::set(sub () {
+            cpp_api_parse_change_options(p, PO_NO_INHERIT_SYSTEM_CLASSES, True);
+            try {
+                p.importSystemClasses();
+                result = "imported";
+            } catch (hash<ExceptionInfo> ex) {
+                result = ex.err;
+            }
+        });
+        on_exit OptionsDuringParseHook::set();
+        p.parse(sprintf("%%push-parse-options\n%%requires %s\nint sub f() { return 3; }",
+            trigger("OptionsDuringParseTriggerE")), "repeated import");
+        assertEq("IMPORT-SYSTEM-CLASSES-ERROR", result, "the import is refused");
+        assertEq(3, p.callFunction("f"));
+    }
+
+    #! the Program does not have the system classes; native code that the parse runs disables the option of not
+    #! inheriting them in the file's scoped options: the import of the system classes is made (the guard read the
+    #! file's options and refused it)
+    eligibleImport() {
+        Program p = noSystemApi();
+        string result;
+        OptionsDuringParseHook::set(sub () {
+            cpp_api_parse_change_options(p, PO_NO_INHERIT_SYSTEM_CLASSES, False);
+            try {
+                p.importSystemClasses();
+                result = "imported";
+            } catch (hash<ExceptionInfo> ex) {
+                result = ex.err;
+            }
+        });
+        on_exit OptionsDuringParseHook::set();
+        p.parse(sprintf("%%push-parse-options\n%%requires %s\nint sub f() { return 4; }",
+            trigger("OptionsDuringParseTriggerF")), "eligible import");
+        assertEq("imported", result, "the import is made");
+        assertEq(0, p.getParseOptions() & PO_NO_INHERIT_SYSTEM_CLASSES, "the Program has the system classes");
+        assertEq(4, p.callFunction("f"));
+    }
+}
