@@ -4014,6 +4014,18 @@
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.cGFyYW1ldGVycw.desc": {
           "source": "Other parameters of the converter, as a hash of ConvertAPI parameter names to values.\n\nThe parameters of each converter are listed in the [ConvertAPI documentation](https://docs.convertapi.com) and returned by the `get-converter-info` action.\n\n- Scalar values are sent as they are\n- A file hash (`name` and `content`) is sent as a file\n- A list of file hashes is sent as a list of files\n\n**Example**: `{\"PageRange\": \"1-3\", \"Pdfa\": true}`",
           "message": "轉換器的其他參數，以 ConvertAPI 參數名稱對應值的雜湊表示。\n\n每個轉換器的參數列在 [ConvertAPI 文件](https://docs.convertapi.com)中，也可由 `get-converter-info` 動作傳回。\n\n- 純量值會原樣傳送\n- 檔案雜湊（`name` 和 `content`）會作為檔案傳送\n- 檔案雜湊的清單會作為檔案清單傳送\n\n**範例**：`{\"PageRange\": \"1-3\", \"Pdfa\": true}`"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.display_name": {
+          "source": "Convert form fields",
+          "message": "轉換表單欄位"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.short_desc": {
+          "source": "Create fillable PDF fields from HTML form controls",
+          "message": "將 HTML 表單控制項轉為可填寫的 PDF 欄位"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.desc": {
+          "source": "Set to `True` to turn HTML form controls into fillable PDF fields. The default is `False`.",
+          "message": "設為 `True` 即可將 HTML 表單控制項轉換為可填寫的 PDF 欄位。預設值為 `False`。"
         }
       }
     }

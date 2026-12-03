@@ -4014,6 +4014,18 @@
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.cGFyYW1ldGVycw.desc": {
           "source": "Other parameters of the converter, as a hash of ConvertAPI parameter names to values.\n\nThe parameters of each converter are listed in the [ConvertAPI documentation](https://docs.convertapi.com) and returned by the `get-converter-info` action.\n\n- Scalar values are sent as they are\n- A file hash (`name` and `content`) is sent as a file\n- A list of file hashes is sent as a list of files\n\n**Example**: `{\"PageRange\": \"1-3\", \"Pdfa\": true}`",
           "message": "ConvertAPI 매개변수 이름과 값으로 이루어진 해시 형태의 기타 변환기 매개변수입니다.\n\n각 변환기의 매개변수는 [ConvertAPI 문서](https://docs.convertapi.com)에 나와 있으며 `get-converter-info` 작업으로도 확인할 수 있습니다.\n\n- 스칼라 값은 그대로 전송됩니다\n- 파일 해시(`name` 및 `content`)는 파일로 전송됩니다\n- 파일 해시 목록은 파일 목록으로 전송됩니다\n\n**예**: `{\"PageRange\": \"1-3\", \"Pdfa\": true}`"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.display_name": {
+          "source": "Convert form fields",
+          "message": "양식 필드 변환"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.short_desc": {
+          "source": "Create fillable PDF fields from HTML form controls",
+          "message": "HTML 양식 컨트롤에서 입력 가능한 PDF 필드 생성"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.desc": {
+          "source": "Set to `True` to turn HTML form controls into fillable PDF fields. The default is `False`.",
+          "message": "`True`로 설정하면 HTML 양식 컨트롤이 입력 가능한 PDF 필드로 변환됩니다. 기본값은 `False`입니다."
         }
       }
     }

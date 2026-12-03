@@ -4014,6 +4014,18 @@
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.cGFyYW1ldGVycw.desc": {
           "source": "Other parameters of the converter, as a hash of ConvertAPI parameter names to values.\n\nThe parameters of each converter are listed in the [ConvertAPI documentation](https://docs.convertapi.com) and returned by the `get-converter-info` action.\n\n- Scalar values are sent as they are\n- A file hash (`name` and `content`) is sent as a file\n- A list of file hashes is sent as a list of files\n\n**Example**: `{\"PageRange\": \"1-3\", \"Pdfa\": true}`",
           "message": "Ďalšie parametre konvertora ako hash názvov parametrov ConvertAPI a ich hodnôt.\n\nParametre každého konvertora sú uvedené v [dokumentácii ConvertAPI](https://docs.convertapi.com) a vracia ich akcia `get-converter-info`.\n\n- Skalárne hodnoty sa odosielajú tak, ako sú\n- Hash súboru (`name` a `content`) sa odošle ako súbor\n- Zoznam hashov súborov sa odošle ako zoznam súborov\n\n**Príklad**: `{\"PageRange\": \"1-3\", \"Pdfa\": true}`"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.display_name": {
+          "source": "Convert form fields",
+          "message": "Konvertovať polia formulára"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.short_desc": {
+          "source": "Create fillable PDF fields from HTML form controls",
+          "message": "Vytvoriť vyplniteľné polia PDF z prvkov formulára HTML"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.desc": {
+          "source": "Set to `True` to turn HTML form controls into fillable PDF fields. The default is `False`.",
+          "message": "Nastavením na `True` skonvertujete prvky formulára HTML na vyplniteľné polia PDF. Predvolená hodnota je `False`."
         }
       }
     }
