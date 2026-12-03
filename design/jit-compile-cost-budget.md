@@ -62,7 +62,8 @@ of CPU on a release build:
 The caps were kept after the slot simplification (qore#8317, see below). The calibration series was run again with
 the simplification on and off in the same release build (6 kinds of 100 to 1600 statements, levels 0 to 3, the
 minimum of 2 runs, `I` the size that the budget checks). The size of one function that compiles in 3 s by the fit over all
-kinds, and by the fit of the slowest kind:
+kinds, and by the fit of the slowest kind (measured before qore#8350, which changed the lowering of the chain, locals
+and budget kinds; which kind is the slowest was not measured again after it):
 
 |!level|!all kinds, on|!all kinds, off|!slowest kind, on|!slowest kind, off
 |0|109208|122312|61232 (intlocals)|64827 (intlocals)
