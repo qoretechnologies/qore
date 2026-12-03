@@ -2666,7 +2666,11 @@ void qore_program_private_base::newProgram() {
     QoreProgramContextHelper pch(pgm);
 
     // setup namespaces
-    RootNS = qore_root_ns_private::copy(*staticSystemNamespace, pwo.parse_options, pgm);
+    {
+        // the copies are made before the Program's private data are complete (issue #6419)
+        QoreTypeOwnerProgramCopyScope copy_scope;
+        RootNS = qore_root_ns_private::copy(*staticSystemNamespace, pwo.parse_options, pgm);
+    }
 
     QoreNS = RootNS->rootGetQoreNamespace();
     assert(QoreNS);
@@ -2823,7 +2827,8 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
         ExceptionSink rah_xsink;
         ProgramRuntimeParseAccessHelper rah(&rah_xsink, p_pgm);
         rah_xsink.clear();
-        // setup derived namespaces
+        // setup derived namespaces; the copies are made before the Program's private data are complete (issue #6419)
+        QoreTypeOwnerProgramCopyScope copy_scope;
         RootNS = qore_root_ns_private::copy(*p_pgm->priv->RootNS, n_parse_options, pgm);
     }
     QoreNS = RootNS->rootGetQoreNamespace();

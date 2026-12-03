@@ -85,6 +85,49 @@ struct QoreTypeOwnerGroup;
     count is zero (by the reflection API, through a type that names it) is safe: only a declaration that nothing can
     reach is freed.
 */
+//! Returns true if the current Program can be deleted before library cleanup and is not a module's (issue #6419)
+DLLLOCAL bool qore_type_owner_in_deletable_program();
+
+//! Bumped once for each group of mortal derived types before they can be freed, after they are retired (issue #6419)
+/** A cache that holds types without references and that is not validated by the method dispatch epoch records it
+    before it resolves a type, refuses to cache a retired one, and treats an entry of an earlier epoch as a miss
+*/
+DLLLOCAL extern std::atomic<uint64_t> qore_derived_type_free_epoch;
+
+class QoreTypeOwner;
+//! Returns true if mortal derived types are built on the declaration (issue #6419); takes the type lock
+DLLLOCAL bool qore_type_owner_has_derived_types(const QoreTypeOwner* o);
+
+class QoreTypeInfo;
+class QoreTypeOwner;
+
+//! Marks the copies of declarations made while a Program is constructed (issue #6419)
+/** The root namespace copies of a Program's constructor run before its private data are complete, so the Program is
+    not read for them: a declaration copied then is not a mortal base (a Program created with Program::constructor()
+    gets its deletable flag only after its construction), and the derived types built on it are kept and orphaned as
+    before (stage 1)
+*/
+class QoreTypeOwnerProgramCopyScope {
+public:
+    DLLLOCAL QoreTypeOwnerProgramCopyScope();
+    DLLLOCAL ~QoreTypeOwnerProgramCopyScope();
+    QoreTypeOwnerProgramCopyScope(const QoreTypeOwnerProgramCopyScope&) = delete;
+    QoreTypeOwnerProgramCopyScope& operator=(const QoreTypeOwnerProgramCopyScope&) = delete;
+};
+
+//! The link of a mortal derived type into the derived list of one of its bases (issue #6419)
+/** A mortal derived type has one link for each declaration of its base set (QoreTypeInfo::getBaseOwners()); the
+    links are allocated with the type, before it is published, and changed only under the type lock
+*/
+struct QoreDerivedTypeLink {
+    //! the base declaration whose list this link is in
+    QoreTypeOwner* base = nullptr;
+    //! the derived type
+    const QoreTypeInfo* type = nullptr;
+    QoreDerivedTypeLink* prev = nullptr;
+    QoreDerivedTypeLink* next = nullptr;
+};
+
 class QoreTypeOwner {
 public:
 #ifdef DEBUG
@@ -259,6 +302,18 @@ public:
         read what can have been freed since
     */
     const void* type_owner_tombstone = nullptr;
+    //! true if the declaration was made in a Program that can be deleted before library cleanup (not a module's), so
+    //! that the types derived from it are freed with it (issue #6419); set when it is made
+    const bool type_owner_deletable_pgm = qore_type_owner_in_deletable_program();
+    //! the mortal derived types built on the declaration, which keep it until they are freed (issue #6419); guarded
+    //! by the type lock
+    QoreDerivedTypeLink* type_owner_derived_head = nullptr;
+    //! incremented under the type lock by every link into type_owner_derived_head, so that the free of a group of
+    //! derived types sees whether one joined between its two scans (issue #6419)
+    uint64_t type_owner_derived_link_gen = 0;
+    //! true once the method dispatch epoch was bumped for the group of the derived types built on the declaration,
+    //! which happens once in the group's lifetime (issue #6419); guarded by the type lock
+    bool type_owner_derived_bumped = false;
 };
 
 //! The QoreTypeOwner of a class, hashdecl or enum declaration's private data \a T
@@ -557,6 +612,10 @@ struct QoreTypeRetirementInfo {
     uint64_t min_active_epoch = 0;
     //! the number of retired declarations freed before library cleanup
     int64_t freed_declarations = 0;
+    //! the number of mortal derived types freed with their bases (issue #6419)
+    int64_t freed_derived_types = 0;
+    //! the number of mortal derived types made and not freed (issue #6419)
+    int64_t live_mortal_derived_types = 0;
     //! the numbers of tombstones made (see qore_class_tombstone())
     size_t tombstone_classes = 0;
     size_t tombstone_hashdecls = 0;
@@ -576,6 +635,13 @@ DLLLOCAL void qore_type_retirement_info(QoreTypeRetirementInfo& info);
     @return the number of declarations freed
 */
 DLLLOCAL size_t qore_type_retirement_free();
+
+//! Makes a mortal derived type immortal, with the mortal derived types that it is built on, as a reference count
+//! that saturates does; returns true if \a ti was mortal (issue #6419)
+/** For the debug hook that tests the stage 1 orphaning of immortal derived types with the types of values; the next
+    scan hands the type to the stage 1 orphaning if a base is retired
+*/
+DLLLOCAL bool qore_make_derived_type_immortal_now(const QoreTypeInfo* ti);
 
 //! Called when library cleanup starts (every thread has ended): from then on, the declarations retired are kept until
 //! library cleanup frees them, with their derived types, without tombstones (see qore_type_retirement_free())

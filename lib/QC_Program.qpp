@@ -1869,6 +1869,9 @@ Program::constructor(softint parse_options = PO_DEFAULT, *bool independent)
         return;
     }
     program_set_independent_creator(*pgm, independent, restricted, restrictions);
+    // the declarations that the Program's code makes can be freed before library cleanup: types derived from them are
+    // freed with them (issue #6419)
+    qore_program_private::get(*pgm)->deletable_decls.store(true, std::memory_order_release);
     // the code of a Program that sandboxed code creates is sandboxed, although the Program has no manager of its own;
     // the QoreProgram constructor decides it (see qore_caller_is_sandboxed())
 
@@ -1940,6 +1943,9 @@ Program::constructor(ParseOptions[QoreParseOptionsData] parse_options, *bool ind
         return;
     }
     program_set_independent_creator(*pgm, independent, restricted, restrictions);
+    // the declarations that the Program's code makes can be freed before library cleanup: types derived from them are
+    // freed with them (issue #6419)
+    qore_program_private::get(*pgm)->deletable_decls.store(true, std::memory_order_release);
     // the code of a Program that sandboxed code creates is sandboxed, although the Program has no manager of its own;
     // the QoreProgram constructor decides it (see qore_caller_is_sandboxed())
 

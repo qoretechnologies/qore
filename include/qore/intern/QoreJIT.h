@@ -1337,6 +1337,9 @@ private:
         std::vector<CodeUnit*> deps;
         //! the owners and the units that reference this unit; protected by cache_mutex
         unsigned refs = 0;
+        //! the mortal derived types that the unit's code embeds, kept while the code is (issue #6419): a unit can
+        //! outlive the Program of its code
+        std::unique_ptr<QoreTypeRefSet> type_refs;
     };
     //! The unit that defines each recorded symbol; protected by cache_mutex
     std::unordered_map<std::string, CodeUnit*> symbol_units;

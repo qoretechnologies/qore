@@ -1,0 +1,304 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class MortalDerivedTypesTest
+
+#! The derived types of a deleted Program are freed with the declarations they are built from (issue #6419)
+/** A derived type built on the declarations of a Program created with Program::constructor() (list<Foo>,
+    list<list<Foo>>, hash<string, Box<Foo>>, code types) is mortal: it lives exactly as long as every declaration that
+    it is built from.  A value, typedef, variable, constant, signature, closure or code that holds such a type keeps it,
+    and so its declarations; once the last holder is gone, the declarations and the derived types are freed together
+    after the grace period.  The debug hooks report the counts and free what can be freed with this thread quiescent.
+*/
+class MortalDerivedTypesTest inherits QUnit::Test {
+    public {
+        const Opts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS;
+
+        const Src = "class Foo { public { int x = 1; } }
+class Box<T> { public { T v; } constructor(T v) { self.v = v; } }
+hashdecl HD { int a = 1; }
+enum E { A = 1 }
+list<auto> sub mk() {
+    list<Foo> a = (new Foo(),);
+    list<list<Foo>> b = ((new Foo(),),);
+    hash<string, Box<Foo>> c = {\"k\": new Box<Foo>(new Foo())};
+    list<hash<HD>> d = (hash<HD>{},);
+    list<E> e = (E::A,);
+    return (a, b, c, d, e);
+}
+code sub mkc() { return int sub (list<Foo> l) { return l.size(); }; }
+list<Foo> sub mkfoos(int n) { list<Foo> l = (); for (int i = 0; i < n; ++i) { l += new Foo(); } return l; }";
+
+        #! generic declarations, whose type parameter types are made with them
+        const GenericSrc = "class Box<T> { public { T v; } constructor(T v) { self.v = v; } T get() { return v; } }
+hashdecl Pair<T> { T a; }
+class Foo {}
+list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"a\": 1})); }";
+
+        #! the number of Program generations of the growth checks
+        const Generations = 50;
+    }
+
+    constructor() : QUnit::Test("MortalDerivedTypesTest", "1.0", \ARGV) {
+        addTestCase("values keep the derived types and their declarations", \valuesKeep());
+        addTestCase("the derived types are freed with their declarations", \freedTogether());
+        addTestCase("a surviving closure keeps its signature's types", \closureKeeps());
+        addTestCase("Program generations do not accumulate derived types", \noGrowth());
+        addTestCase("type parameter types are freed with their declarations", \typeParametersFreed());
+        addTestCase("a thread type-checking values does not see a freed type", \concurrentChecks());
+        addTestCase("a thread in Qore code holds back the free until it leaves", \runningThreadBlocks());
+        set_return_value(main());
+    }
+
+    valuesKeep() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        list<auto> kept = make();
+        free();
+        hash<auto> held = info();
+        # the values hold their types: the declarations are not freed
+        assertEq(before."freed declarations", held."freed declarations", "nothing freed while values hold the types");
+        assertGt(before."live mortal derived types", held."live mortal derived types", "the derived types are alive");
+        # the values still work with their types
+        assertEq(("list<object<Foo>>", "list<list<object<Foo>>>", "hash<string, object<Box<object<Foo>>>>",
+            "list<hash<HD>>", "list<enum<E>>"), (map $1.fullType(), kept));
+        list<auto> foos = kept[0];
+        # a value of another type is refused by the type of a surviving typed list
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { foos += 1; });
+        foos += foos[0];
+        assertEq(2, foos.size());
+        remove foos;
+        remove kept;
+        free();
+        hash<auto> after = info();
+        assertGt(held."freed declarations", after."freed declarations", "the declarations are freed");
+        assertEq(before."live mortal derived types", after."live mortal derived types", "the derived types are freed");
+    }
+
+    freedTogether() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        {
+            list<auto> kept = make();
+            remove kept;
+        }
+        free();
+        hash<auto> after = info();
+        assertGt(before."freed derived types", after."freed derived types", "derived types were freed");
+        assertEq(before."live mortal derived types", after."live mortal derived types");
+        assertEq(0, after."pending declarations", "no retired declaration is left: " + sprintf("%y", after));
+    }
+
+    closureKeeps() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        code c;
+        {
+            Program p(Opts);
+            p.parse(Src, "closure");
+            c = p.callFunction("mkc");
+            delete p;
+        }
+        free();
+        # the closure's signature keeps list<Foo> and Foo
+        assertEq(before."freed declarations", info()."freed declarations");
+        # a code type with an incompatible parameter type refuses the closure, which reads its signature's types
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { code<int(list<int>)> x = c; remove x; });
+        remove c;
+        free();
+        hash<auto> after = info();
+        assertGt(before."freed declarations", after."freed declarations");
+        assertEq(before."live mortal derived types", after."live mortal derived types");
+    }
+
+    noGrowth() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        for (int i = 0; i < Generations; ++i) {
+            list<auto> kept = make();
+            remove kept;
+            free();
+        }
+        hash<auto> after = info();
+        assertEq(before."live mortal derived types", after."live mortal derived types", "no derived type is left");
+        assertEq(0, after."pending declarations");
+        assertGe(before."freed derived types" + Generations, after."freed derived types");
+    }
+
+    typeParametersFreed() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        int retired_before = retiredTypeParameterTypes();
+        for (int i = 0; i < Generations; ++i) {
+            Program p(Opts);
+            p.parse(GenericSrc, "generic");
+            list<auto> v = p.callFunction("mk");
+            # the type parameter types are used: the generic method returns the value of the type argument
+            assertEq("Foo", v[0].get().className());
+            assertEq(1, v[1].a);
+            delete p;
+            remove v;
+            free();
+        }
+        hash<auto> after = info();
+        # no type parameter type of a deleted Program is kept until library cleanup
+        assertEq(retired_before, retiredTypeParameterTypes(), "type parameter types kept: "
+            + sprintf("%y", call_function("dbg_type_retention_breakdown")));
+        assertEq(before."live mortal derived types", after."live mortal derived types", "no derived type is left");
+        assertEq(0, after."pending declarations");
+        # each generation frees its two type parameter types besides its other derived types
+        assertGe(before."freed derived types" + 3 * Generations, after."freed derived types");
+    }
+
+    #! returns the number of type parameter types kept until library cleanup
+    static int retiredTypeParameterTypes() {
+        int rv = 0;
+        foreach hash<auto> i in (call_function("dbg_type_retention_breakdown").pairIterator()) {
+            if (i.key =~ /^retired derived type: .*TypeParameterTypeInfo/) {
+                rv += i.value;
+            }
+        }
+        return rv;
+    }
+
+    concurrentChecks() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        Queue to_checker();
+        Queue from_checker();
+        list<auto> foos;
+        {
+            Program p(Opts);
+            p.parse(Src, "concurrent");
+            foos = p.callFunction("mkfoos", 3);
+            delete p;
+        }
+        int tid = background checker(foos, to_checker, from_checker);
+        # the thread has left Qore code once it is joined, so that it holds nothing back
+        bool joined;
+        on_exit {
+            if (!joined) {
+                to_checker.push("stop");
+                thread_join(tid);
+            }
+        }
+        # the checker type-checks the surviving values while this thread drops its own reference and frees
+        to_checker.push("go");
+        assertEq("checking", from_checker.get());
+        remove foos;
+        free();
+        to_checker.push("drop");
+        assertEq("dropped", from_checker.get());
+        to_checker.push("stop");
+        thread_join(tid);
+        joined = True;
+        free();
+        hash<auto> after = info();
+        assertEq(before."live mortal derived types", after."live mortal derived types");
+    }
+
+    runningThreadBlocks() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        # a thread that runs Qore code since before the retirement: it waits for a mutex that this thread holds, a
+        # wait that is not quiescent
+        Mutex release();
+        release.lock();
+        bool locked = True;
+        Queue started();
+        int tid = background holdThread(started, release);
+        # the thread has left Qore code once it is joined
+        bool joined;
+        on_exit {
+            if (locked) {
+                release.unlock();
+            }
+            if (!joined) {
+                thread_join(tid);
+            }
+        }
+        started.get();
+        {
+            list<auto> kept = make();
+            remove kept;
+        }
+        # nothing holds the types, but the thread can still read them
+        free();
+        hash<auto> held = info();
+        assertEq(before."freed derived types", held."freed derived types", "nothing is freed while the thread runs");
+        assertGt(before."live mortal derived types", held."live mortal derived types");
+        release.unlock();
+        locked = False;
+        thread_join(tid);
+        joined = True;
+        free();
+        hash<auto> after = info();
+        assertGt(held."freed derived types", after."freed derived types", "freed once the thread left");
+        assertEq(before."live mortal derived types", after."live mortal derived types");
+        assertEq(0, after."pending declarations");
+    }
+
+    static holdThread(Queue started, Mutex release) {
+        started.push(1);
+        release.lock();
+        release.unlock();
+    }
+
+    #! type-checks its own reference to the values until told to drop it, then drops it
+    static checker(list<auto> foos, Queue cmds, Queue replies) {
+        cmds.get();
+        replies.push("checking");
+        while (True) {
+            # each assignment checks the element type of the typed list
+            foos += foos[0];
+            foos = foos[0..2];
+            if (cmds.size()) {
+                break;
+            }
+        }
+        string cmd = cmds.get();
+        remove foos;
+        if (cmd == "drop") {
+            replies.push("dropped");
+            cmds.get();
+        }
+    }
+
+    #! creates a Program, takes the typed values that it makes, and deletes it
+    static list<auto> make() {
+        Program p(Opts);
+        p.parse(Src, "mortal");
+        list<auto> rv = p.callFunction("mk");
+        delete p;
+        return rv;
+    }
+
+    #! frees what can be freed; the queued background JIT compiles are done first
+    static int free() {
+        call_function("dbg_wait_bg_compile_idle");
+        return call_function("dbg_type_retirement_free");
+    }
+
+    static hash<auto> info() {
+        return call_function("dbg_type_retirement_info");
+    }
+
+    checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug functions require a debug build");
+        }
+    }
+}

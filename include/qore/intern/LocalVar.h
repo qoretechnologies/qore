@@ -355,8 +355,11 @@ struct ClosureVarValue : public VarValueBase, public RObject {
     }
 
 public:
-    const QoreTypeInfo* typeInfo = nullptr; // type restriction for lvalue
-    const QoreTypeInfo* refTypeInfo;
+    // the type restriction for the lvalue and its reference target; a closure outlives its frame and can outlive
+    // its Program, so they hold references to mortal derived types, which can be substituted at run time (issue
+    // #6419)
+    QoreTypeRefSlot typeInfo; // type restriction for lvalue
+    QoreTypeRefSlot refTypeInfo;
     // reference count; access serialized with rlck from RObject
     mutable std::atomic_int references;
     //! set while the frame that created the variable holds its reference; see frameExclusive()

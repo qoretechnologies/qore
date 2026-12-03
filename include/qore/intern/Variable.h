@@ -227,9 +227,11 @@ private:
     std::string from_module;              // module that defined this variable
     mutable QoreVarRWLock rwl;
     QoreParseTypeInfo* parseTypeInfo = nullptr;
-    const QoreTypeInfo* typeInfo = nullptr;
-    const QoreTypeInfo* refTypeInfo = nullptr;
-    const QoreTypeInfo* narrowedTypeInfo = nullptr;  // narrowed type from assignment
+    // the types hold references to mortal derived types: a variable imported into another Program by reference can
+    // outlive the Program that made them (issue #6419)
+    QoreTypeRefSlot typeInfo;
+    QoreTypeRefSlot refTypeInfo;
+    QoreTypeRefSlot narrowedTypeInfo;  // narrowed type from assignment
     const QoreProgramLocation* narrowedLoc = nullptr;  // location where narrowing occurred
     QoreValue aot_init_expr{};       // preserved declaration initializer for AOT lowering
     uint64_t aot_init_order = 0;     // process-unique parse order for initializer ordering

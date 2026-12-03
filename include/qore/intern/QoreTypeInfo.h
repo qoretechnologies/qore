@@ -42,6 +42,7 @@
 #include "qore/intern/QoreTypeOwner.h"
 #include <atomic>
 #include <memory>
+#include <unordered_set>
 
 #include "qore/intern/QoreTypeSpec.h"
 
@@ -1612,6 +1613,90 @@ public:
         return identity_serial;
     }
 
+    //! Returns the user declarations that a derived type is built from, or nullptr if it is built from none
+    /** The base set of a derived type: the declarations of Programs (not builtin ones) whose own types it is made of,
+        directly or through the derived types that it is built on (\c list<list<Foo>> has {Foo},
+        \c hash<string, Box<Bar>> has {Box, Bar}), and the class or hashdecl owning a type parameter type that it is
+        made of; sorted by address, without duplicates.  Set before the type is published and never changed, so it is
+        read without a lock; the orphaning of the type does not change it (issue #6419)
+    */
+    DLLLOCAL const std::vector<QoreTypeOwner*>* getBaseOwners() const {
+        return base_owners.get();
+    }
+
+    //! Sets the identity serial of a mortal derived type before it is published, so that a cache keyed by its address
+    //! and serial does not match a type made later at the same address (issue #6419)
+    DLLLOCAL void setDerivedIdentitySerial(uint64_t serial) {
+        assert(!identity_serial);
+        identity_serial = serial;
+    }
+
+    //! Sets the base set of a derived type and its links before it is published; see getBaseOwners()
+    DLLLOCAL void setBaseOwners(std::unique_ptr<const std::vector<QoreTypeOwner*>> owners,
+            std::unique_ptr<QoreDerivedTypeLink[]> links) {
+        assert(!base_owners);
+        base_owners = std::move(owners);
+        base_links = std::move(links);
+    }
+
+    //! Returns the links of a mortal derived type into the derived lists of its bases (one per base), or nullptr
+    DLLLOCAL QoreDerivedTypeLink* getBaseLinks() const {
+        return base_links.get();
+    }
+
+    //! the count of the references of a mortal derived type (issue #6419)
+    static constexpr uint64_t REFS_COUNT_MASK = (UINT64_C(1) << 23) - 1;
+    //! a count at which a reference makes the type immortal, with 2^22 references in flight before the flag bit
+    static constexpr uint64_t REFS_SATURATION = UINT64_C(1) << 22;
+    //! the immortal flag: set only with fetch_or and never cleared
+    static constexpr uint64_t REFS_IMMORTAL = UINT64_C(1) << 23;
+    //! one transition: the transition counter takes the top 40 bits, so that its carries fall off the word
+    static constexpr uint64_t REFS_TRANSITION = UINT64_C(1) << 24;
+
+    //! Returns true if the type is a mortal derived type: it has a base set and it is not immortal
+    /** A holder that stores the type takes a reference to it only if this is true, and records whether it did
+    */
+    DLLLOCAL static bool isMortal(const QoreTypeInfo* ti) {
+        return ti && ti->base_links && !(ti->type_refs.load(std::memory_order_relaxed) & REFS_IMMORTAL);
+    }
+
+    //! Takes a reference to a mortal derived type (isMortal() was true); see qore_type_ref_saturated()
+    DLLLOCAL void refDerived() const {
+        assert(base_links);
+        uint64_t old = type_refs.fetch_add(1 + REFS_TRANSITION, std::memory_order_relaxed);
+        if (__builtin_expect((old & REFS_COUNT_MASK) >= REFS_SATURATION, 0)) {
+            type_refs.fetch_or(REFS_IMMORTAL, std::memory_order_relaxed);
+        }
+    }
+
+    //! Releases a reference taken with refDerived(); returns true if it was the last one
+    DLLLOCAL bool derefDerived() const {
+        assert(base_links);
+        uint64_t old = type_refs.fetch_add(REFS_TRANSITION - 1, std::memory_order_release);
+        assert(old & REFS_COUNT_MASK);
+        return (old & REFS_COUNT_MASK) == 1;
+    }
+
+    //! Returns the reference word of a derived type (for the scans that free mortal derived types)
+    DLLLOCAL uint64_t getRefWord() const {
+        return type_refs.load(std::memory_order_acquire);
+    }
+
+    //! Makes the derived type immortal: it is then kept until library cleanup (issue #6419)
+    DLLLOCAL void setImmortal() const {
+        type_refs.fetch_or(REFS_IMMORTAL, std::memory_order_relaxed);
+    }
+
+    //! Returns true if the derived type was retired: one of its bases was retired (issue #6419)
+    DLLLOCAL bool isRetiredDerived() const {
+        return retired_derived.load(std::memory_order_acquire);
+    }
+
+    //! Marks the derived type retired; the caller holds the type lock
+    DLLLOCAL void setRetiredDerived() const {
+        retired_derived.store(true, std::memory_order_release);
+    }
+
 protected:
     QoreString tname;
     QoreString sname;
@@ -1624,6 +1709,14 @@ protected:
         qore_get_type_identity_serial()
     */
     uint64_t identity_serial = 0;
+    //! the base set of a derived type (getBaseOwners()), nullptr if it is empty
+    std::unique_ptr<const std::vector<QoreTypeOwner*>> base_owners;
+    //! the links of a mortal derived type into the derived lists of its bases, nullptr if it has no base
+    std::unique_ptr<QoreDerivedTypeLink[]> base_links;
+    //! the reference word of a mortal derived type: count (bits 0-22), immortal (bit 23), transitions (bits 24-63)
+    mutable std::atomic<uint64_t> type_refs{0};
+    //! true once a base of the derived type was retired (issue #6419)
+    mutable std::atomic<bool> retired_derived{false};
     //! for a union type, the base value types (bit n for type n < 64) that one of its members has exactly (qore#6407)
     uint64_t union_exact_mask = 0;
     //! for a union type, the base value types (as above) that a member of the plain scalar type has (ex: int)
@@ -2918,6 +3011,181 @@ protected:
     DLLLOCAL virtual const QoreTypeInfo* getHardReferenceImpl() const {
         return new QoreComplexHardReferenceOrNothingTypeInfo(getFirstAcceptSpec().spec.getComplexReference());
     }
+};
+
+//! Releases a reference to a mortal derived type taken by a holder (issue #6419); out of line, off the hot path
+DLLLOCAL void qore_deref_derived_type(const QoreTypeInfo* ti);
+
+//! A stored type that holds a reference to a mortal derived type (issue #6419): the type of a typed list or hash, of
+//! a typedef, a variable, a constant and other holders that outlive their Program
+/** Every write of the type goes through set() (or assignment), which takes a reference to a mortal derived type and
+    releases the one that it held; the low bit of the stored value records whether the slot counted, so that the
+    release of a type that was not mortal, or that became immortal, never touches the type.  Reads convert to the
+    pointer.  A slot is never copied: a copy of a container assigns the type.
+*/
+class QoreTypeRefSlot {
+public:
+    DLLLOCAL QoreTypeRefSlot() = default;
+    DLLLOCAL QoreTypeRefSlot(const QoreTypeInfo* ti) {
+        set(ti);
+    }
+    DLLLOCAL QoreTypeRefSlot(const QoreTypeRefSlot&) = delete;
+    DLLLOCAL QoreTypeRefSlot& operator=(const QoreTypeRefSlot& other) {
+        set(other.get());
+        return *this;
+    }
+
+    DLLLOCAL ~QoreTypeRefSlot() {
+        if (v & COUNTED) {
+            qore_deref_derived_type(get());
+        }
+    }
+
+    DLLLOCAL QoreTypeRefSlot& operator=(const QoreTypeInfo* ti) {
+        set(ti);
+        return *this;
+    }
+
+    DLLLOCAL operator const QoreTypeInfo*() const {
+        return get();
+    }
+
+    DLLLOCAL const QoreTypeInfo* operator->() const {
+        return get();
+    }
+
+    DLLLOCAL const QoreTypeInfo* get() const {
+        return reinterpret_cast<const QoreTypeInfo*>(v & ~COUNTED);
+    }
+
+    //! Sets the type; takes a reference to a mortal derived type and releases the reference held, if any
+    DLLLOCAL void set(const QoreTypeInfo* ti) {
+        uintptr_t old = v;
+        if (ti == reinterpret_cast<const QoreTypeInfo*>(old & ~COUNTED)) {
+            return;
+        }
+        if (__builtin_expect(QoreTypeInfo::isMortal(ti), 0)) {
+            ti->refDerived();
+            v = reinterpret_cast<uintptr_t>(ti) | COUNTED;
+        } else {
+            v = reinterpret_cast<uintptr_t>(ti);
+        }
+        if (old & COUNTED) {
+            qore_deref_derived_type(reinterpret_cast<const QoreTypeInfo*>(old & ~COUNTED));
+        }
+    }
+
+    //! Returns true if the slot holds a reference to its type
+    DLLLOCAL bool counted() const {
+        return v & COUNTED;
+    }
+
+private:
+    static constexpr uintptr_t COUNTED = 1;
+    uintptr_t v = 0;
+};
+
+//! A set of references to mortal derived types held by a structure that stores many types (a signature, an IR
+//! function, a JIT code unit, an AOT context, the parse tree of a Program) for its own lifetime (issue #6419)
+/** add() takes a reference to each mortal derived type once; the references are released when the set is destroyed
+    or cleared.  Not thread-safe: the owner serializes its additions (they are made where it stores the types).
+*/
+class QoreTypeRefSet {
+public:
+    DLLLOCAL QoreTypeRefSet() = default;
+    DLLLOCAL QoreTypeRefSet(const QoreTypeRefSet&) = delete;
+    DLLLOCAL QoreTypeRefSet& operator=(const QoreTypeRefSet&) = delete;
+
+    DLLLOCAL ~QoreTypeRefSet() {
+        clear();
+    }
+
+    //! Takes a reference to \a ti if it is a mortal derived type that the set does not hold yet
+    DLLLOCAL void add(const QoreTypeInfo* ti) {
+        if (!QoreTypeInfo::isMortal(ti)) {
+            return;
+        }
+        if (!refs) {
+            refs.reset(new std::unordered_set<const QoreTypeInfo*>);
+        }
+        // inserted first: if the insertion fails, no reference was taken
+        if (refs->insert(ti).second) {
+            ti->refDerived();
+        }
+    }
+
+    //! Adds each type of \a types
+    DLLLOCAL void add(const std::vector<const QoreTypeInfo*>& types) {
+        for (const QoreTypeInfo* ti : types) {
+            add(ti);
+        }
+    }
+
+    //! Releases the reference to \a ti if the set holds one; never throws
+    DLLLOCAL void remove(const QoreTypeInfo* ti) {
+        if (refs && refs->erase(ti)) {
+            qore_deref_derived_type(ti);
+        }
+    }
+
+    //! Releases every reference
+    DLLLOCAL void clear() {
+        if (refs) {
+            std::unique_ptr<std::unordered_set<const QoreTypeInfo*>> r = std::move(refs);
+            for (const QoreTypeInfo* ti : *r) {
+                qore_deref_derived_type(ti);
+            }
+        }
+    }
+
+    //! Returns the number of references held
+    DLLLOCAL size_t size() const {
+        return refs ? refs->size() : 0;
+    }
+
+    //! Calls \a f with each type held
+    template <typename F>
+    DLLLOCAL void forEach(F&& f) const {
+        if (refs) {
+            for (const QoreTypeInfo* ti : *refs) {
+                f(ti);
+            }
+        }
+    }
+
+private:
+    //! allocated on the first mortal type: most sets never hold one
+    std::unique_ptr<std::unordered_set<const QoreTypeInfo*>> refs;
+};
+
+//! Captures the mortal derived types that this thread looks up or makes while it lives (issue #6419)
+/** Used where a structure keeps the types of code that it is parsed with, as the member initializers of a
+    declaration: the base declarations of the captured types are then named by it.  Captures nest: only the innermost
+    one captures.
+*/
+class QoreDerivedTypeCapture {
+public:
+    DLLLOCAL QoreDerivedTypeCapture();
+    DLLLOCAL ~QoreDerivedTypeCapture();
+    DLLLOCAL QoreDerivedTypeCapture(const QoreDerivedTypeCapture&) = delete;
+    DLLLOCAL QoreDerivedTypeCapture& operator=(const QoreDerivedTypeCapture&) = delete;
+
+    //! Adds the base declarations of the captured types to \a owners
+    DLLLOCAL void getBaseOwners(std::vector<QoreTypeOwner*>& owners) const;
+
+    //! Captures \a ti, a mortal derived type
+    DLLLOCAL void add(const QoreTypeInfo* ti) {
+        set.add(ti);
+    }
+
+    //! Releases \a ti if it is captured; never throws
+    DLLLOCAL void remove(const QoreTypeInfo* ti) {
+        set.remove(ti);
+    }
+
+private:
+    QoreTypeRefSet set;
+    QoreDerivedTypeCapture* prev;
 };
 
 class QoreBaseTypeInfo : public QoreTypeInfo {

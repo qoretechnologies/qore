@@ -4471,6 +4471,9 @@
       (such as \c list<*Foo>), and a class imported from such a Program, used the freed types of the Program and could
       crash; the declarations are now kept while anything can read them (see @ref program_deletion_types) (issues
       #5790, #6419)
+    - creating and deleting @ref Qore::Program "Program" objects whose code uses types derived from their declarations
+      (such as \c list<Foo> or a generic class with a type argument) no longer accumulates these types until the
+      library is cleaned up: they are freed with the declarations (see @ref program_deletion_types) (issue #6419)
     - releasing the last @ref references_overview "reference" to a captured local now propagates exceptions from
       destruction of its value instead of reporting an unhandled exception or aborting the process (issue #6013)
     - values replaced by @ref plus_equals_operator "+=" or removed by @ref minus_equals_operator "-=" from a hash

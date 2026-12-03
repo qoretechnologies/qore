@@ -95,7 +95,8 @@ struct qore_list_private {
     //! only (not by the weak references of the collector and of serialization, see weakRefs); a share of a list that
     //! has them gives the new holder a copy (qore#7342); a container that only holds such a list is shared (David)
     std::atomic<unsigned> weak_holders{0};
-    const QoreTypeInfo* complexTypeInfo = nullptr;
+    //! the type of the container; holds a reference to a mortal derived type (issue #6419)
+    QoreTypeRefSlot complexTypeInfo;
     QoreContainerWeakRefs weakRefs;
 #ifndef NDEBUG
     //! the number of lvalue helpers changing the container through a weak reference that it is designated by, which
@@ -179,7 +180,7 @@ struct qore_list_private {
     }
 
     DLLLOCAL const QoreTypeInfo* getTypeInfo() const {
-        return complexTypeInfo ? complexTypeInfo : listTypeInfo;
+        return complexTypeInfo ? complexTypeInfo.get() : listTypeInfo;
     }
 
     DLLLOCAL void getTypeName(QoreString& str) const {

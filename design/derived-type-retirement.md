@@ -1,8 +1,8 @@
 # Freeing retired derived types and the declarations they name
 
 Issue: [#6419](https://github.com/qoretechnologies/qore/issues/6419).  Steps (a) (design), (b) (type parameter types),
-1a (epochs) and 1b/1c (freeing declarations, quiescent waits) are implemented; see "Stages 1b and 1c: what was built"
-for what differs from the proposal below.  Related: #5790 (declaration retirement), #5765 (generic caches), #6421
+1a (epochs), 1b/1c (freeing declarations, quiescent waits) and stage 2 (freeing mortal derived types) are implemented;
+see "Stages 1b and 1c: what was built" and "Stage 2: what was built" for what differs from the proposal below.  Related: #5790 (declaration retirement), #5765 (generic caches), #6421
 (guard profile type identity).
 
 File and line references are to develop 4706551f7c.
@@ -642,6 +642,75 @@ compiler's inlining in the unity chunks (see above).
   derived types that name user declarations).
 - The three stack-limit tests of `qore/threads` (`frame-check-stack`, `parse-stack-boundary`, `small-thread-stack`)
   overflow their deliberately small stacks under ThreadSanitizer's larger frames; there is no TSan report.
+
+## Stage 2: what was built
+
+### Mortal derived types
+
+A derived type is **mortal** when its base set is not empty: the user declarations (classes, hashdecls, enums) that
+it is built on, directly or through the derived types it is made of, of Programs that can be deleted before library
+cleanup (made with `Program::constructor()`, not module Programs).  The base set is computed when the type is made,
+as the union of the base sets of its components (`qore_set_derived_type_base_owners()`), so no type is walked.  Every
+other derived type (`list<int>`, a type built on a builtin or module declaration) is immortal as before, and costs only
+a predictable branch on its holders' paths.
+
+- A mortal type is linked into a derived list of each of its bases (one link per base, allocated with the type, so
+  linking never fails half way) and gets a nonzero identity serial from the never-reused counter, so the (address,
+  serial) keys of the caches never match a type made at a reused address.
+- A class's or hashdecl's own type parameter types are mortal with the declaration as their only base; the type
+  parameter types of a signature stay immortal.
+- A type built on a type whose base set is not known (an AOT placeholder whose resolved type is not known yet) or on
+  an immortal type is immortal, and so are the mortal types it is built on.
+- Declarations copied into a Program while it is constructed (the root namespace copy of a child Program) are not
+  read as deletable: the Program's state that says so is not set yet (`QoreTypeOwnerProgramCopyScope`).
+
+### References
+
+A mortal type has a reference word: a count of the holders that outlive their Program, an immortal flag and a
+transition counter that changes with every change of the count, so that a scan sees a count that went to zero and back.
+
+- Holders: the type of a typed list, hash, object or reference, typedefs, variables, constants and the other
+  `QoreTypeRefSlot` holders; `QoreTypeRefSet` holders: the types that a Program's parse made (released when the Program
+  is deleted), the types that a declaration's member initializers were parsed with, and the types that a JIT code unit
+  embeds (released when the unit is freed).
+- A count that would overflow makes the type immortal instead.
+- Signatures, members and other parts of a declaration hold their types without a count: they are freed with the
+  declarations of the same group, before the types.
+
+### Freeing a group
+
+A retired declaration with derived types and its derived list form a group.  The scan of retired declarations frees a
+group in two phases (`qore_free_derived_type_groups()`):
+
+1. Under the type lock, it takes a snapshot of each group that is ready (retired, released by everything but its
+   derived types) and whose types have no count, and advances the retire epoch.  An immortal type found in a group is
+   handed to the stage 1 orphaning: it is unlinked from its bases and recorded as a retired derived type (once), and
+   kept until library cleanup.
+2. After every thread has passed the epoch, under the lock again, it frees only the groups whose derived lists and
+   reference words are unchanged since the snapshot: their types are removed from every cache and unlinked, the
+   declarations are freed first, and then each type once (a type built on two declarations is in both groups).
+
+A lookup that returns a retired mortal type from a cache marks its group as touched, so a free decided before the
+lookup restarts.  A type made on a retired base is retired from its creation.
+
+### Debug hooks
+
+`dbg_type_retirement_info()` reports the freed and live mortal derived types besides the stage 1 counts;
+`dbg_type_retirement_free()` frees what can be freed with the calling thread quiescent;
+`dbg_type_retention_breakdown()` counts the kept items by kind; `dbg_make_type_immortal()` makes the type of a value
+immortal (and the mortal types it is built on), for the tests of the stage 1 paths that stage 2 bypasses for mortal
+types.
+
+### Measured
+
+Debug build RSS growth per Program generation of a Program with a generic class, a generic hashdecl, a class whose
+members and methods name itself and their values (`examples/test/qore/classes/mortal-derived-types.qtest` covers the
+same cases with the debug counters):
+
+|Head|growth per generation|kept derived types per generation|
+|---|---|---|
+|before mortal type parameter types|0.77 KiB|one type parameter type per generic declaration|
+|stage 2|0.02 KiB (noise)|none|
 
 ## Costs (estimates, to be measured)
 

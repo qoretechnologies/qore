@@ -6381,6 +6381,8 @@ static int8_t ensureInterpreterResolvedInlineIRCallState(DirectCallInst* inst, c
     // makes these three writes visible to a reader that acquire-loads an eligible state.
     inst->cached_callee_ir = callee_ir;
     inst->cached_uvb = uvb;
+    // the return type of the cached callee's own signature, read only on the path that runs that callee: the
+    // signature's references keep a mortal derived type as long as it lives (issue #6419)
     inst->cached_return_type = sig->getReturnTypeInfo();
     int8_t eligible_state = callee_ir->direct_params_eligible
         && nargs == static_cast<int>(sig->numParams())

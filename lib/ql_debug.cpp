@@ -1126,6 +1126,8 @@ static QoreValue f_dbg_type_retirement_info(const QoreListNode* params, RuntimeC
     h->setKeyValue("newest pending epoch", static_cast<int64>(info.newest_pending_epoch), xsink);
     h->setKeyValue("min active epoch", static_cast<int64>(info.min_active_epoch), xsink);
     h->setKeyValue("freed declarations", static_cast<int64>(info.freed_declarations), xsink);
+    h->setKeyValue("freed derived types", static_cast<int64>(info.freed_derived_types), xsink);
+    h->setKeyValue("live mortal derived types", static_cast<int64>(info.live_mortal_derived_types), xsink);
     h->setKeyValue("tombstone classes", static_cast<int64>(info.tombstone_classes), xsink);
     h->setKeyValue("tombstone hashdecls", static_cast<int64>(info.tombstone_hashdecls), xsink);
     h->setKeyValue("tombstone enums", static_cast<int64>(info.tombstone_enums), xsink);
@@ -1143,6 +1145,15 @@ static QoreValue f_dbg_type_retirement_free(const QoreListNode* params, RuntimeC
         freed = qore_type_retirement_free();
     }
     return static_cast<int64>(freed + qore_type_retirement_free());
+}
+
+//! Makes the derived type of a value immortal, with the derived types that it is built on (issue #6419)
+/** Tests the stage 1 orphaning of immortal derived types (as when a reference count saturates) with the types of
+    values of a deleted Program; returns True if the type of the value was a mortal derived type
+*/
+static QoreValue f_dbg_make_type_immortal(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreValue v = get_param_value(params, 0);
+    return qore_make_derived_type_immortal_now(v.getFullTypeInfo());
 }
 
 #ifdef DEBUG
@@ -45051,6 +45062,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_type_retirement_free", f_dbg_type_retirement_free, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_make_type_immortal", f_dbg_make_type_immortal, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
     qns.addBuiltinVariant("dbg_type_unsafe_frames", f_dbg_type_unsafe_frames, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_completion_reject_op", f_dbg_completion_reject_op, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

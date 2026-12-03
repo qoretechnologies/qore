@@ -646,7 +646,8 @@ public:
     qore_hash_member_map hm;
     // either hashdecl or complexTypeInfo can be set, but not both
     const TypedHashDecl* hashdecl = nullptr;
-    const QoreTypeInfo* complexTypeInfo = nullptr;
+    //! the type of the container; holds a reference to a mortal derived type (issue #6419)
+    QoreTypeRefSlot complexTypeInfo;
     unsigned obj_count = 0;
     //! set when a weak reference is made to the hash (or a copy-on-write copy of such a hash): it needs a scan
     //! whatever it holds (needsScan()), so that the counts of its holders do not change with the values stored in it
@@ -1262,7 +1263,7 @@ public:
             if ((!ctype || ctype == anyTypeInfo) && (!newElementType || newElementType == anyTypeInfo)) {
                 rv->priv->complexTypeInfo = nullptr;
             } else if (QoreTypeInfo::matchCommonType(ctype, newElementType)) {
-                rv->priv->complexTypeInfo = ctype == orig_ctype ? complexTypeInfo : qore_get_complex_hash_type(ctype);
+                rv->priv->complexTypeInfo = ctype == orig_ctype ? complexTypeInfo.get() : qore_get_complex_hash_type(ctype);
             } else {
                 rv->priv->complexTypeInfo = autoHashTypeInfo;
             }

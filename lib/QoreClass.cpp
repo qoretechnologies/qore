@@ -2667,6 +2667,8 @@ __attribute__((noinline)) void qore_class_private::derefLast(bool in_del) {
     if (!in_del && qore_type_owner_released(&type_owner)) {
         return;
     }
+    // no mortal derived type is built on a class deleted with its class object: they keep it (issue #6419)
+    assert(!in_del || !qore_type_owner_has_derived_types(&type_owner));
     // remove the private data pointer, delete the class object, then delete ourselves
     cls->priv = nullptr;
     if (!in_del) {
@@ -2745,6 +2747,24 @@ void qore_class_private::getTypeOwnerNames(std::vector<QoreTypeOwner*>& names) c
     forEachTypeOwnerType([this, &names] (const QoreTypeInfo* ti) {
         qore_type_owner_add_name(names, ti, &type_owner);
     });
+    // the declarations of the types of the initializers (issue #6419)
+    auto add_init = [this, &names] (const QoreMemberInfoBase* m) {
+        for (QoreTypeOwner* o : m->init_base_owners) {
+            if (o != &type_owner) {
+                names.push_back(o);
+            }
+        }
+    };
+    for (auto& i : members.getList()) {
+        if (i.second) {
+            add_init(i.second);
+        }
+    }
+    for (auto& i : vars.member_list) {
+        if (i.second) {
+            add_init(i.second);
+        }
+    }
 }
 
 void qore_class_private::getTypeOwnerModuleSignatureNames(std::vector<QoreTypeOwner*>& names) const {
@@ -3872,7 +3892,7 @@ int qore_class_private::initMember(QoreObject& o, bool& need_scan, const char* m
         // members are accessed (see qore_object_private::getMemberValueRefForAssignment())
         qore_object_private* opriv = qore_object_private::get(o);
         const QoreTypeInfo* member_type = qore_substitute_type_params_if_needed(info.getInitializerTypeInfo(),
-            opriv->instantiated_type ? opriv->instantiated_type : opriv->theclass->getTypeInfo());
+            opriv->instantiated_type ? opriv->instantiated_type.get() : opriv->theclass->getTypeInfo());
         printd(5, "qore_class_private::initMember() this: %p '%s::%s' type %s val: %s filter: %d\n", this, name.c_str(),
             member_name, QoreTypeInfo::getPath(member_type),
             val->getFullTypeName(true),
@@ -17480,9 +17500,12 @@ int QoreMemberInfo::parseInit(const char* name, LocalVar& selfid) {
             std::set<const qore_class_private*> visited;
             bool ancestor_initialized = mcls && qore_ancestor_member_initialized(mcls, name, visited, true);
             QoreParseInitializerTarget init_target(ancestor_initialized ? nullptr : parse_get_class(), name);
+            // the class names the declarations of the types of the initializer (issue #6419)
+            QoreDerivedTypeCapture capture;
             if (parse_init_value(exp, parse_context) && !err) {
                 err = -1;
             }
+            capture.getBaseOwners(init_base_owners);
             if (init_target.raiseUseError("member", name) && !err) {
                 err = -1;
             }
@@ -17554,9 +17577,12 @@ int QoreVarInfo::parseInit(const char* name) {
             // expression can be parsed on demand while another one is parsed
             QoreParseInitializerTargetBarrier init_barrier;
             QoreParseInitializerTarget init_target(this);
+            // the class names the declarations of the types of the initializer (issue #6419)
+            QoreDerivedTypeCapture capture;
             if (parse_init_value(exp, parse_context) && !err) {
                 err = -1;
             }
+            capture.getBaseOwners(init_base_owners);
             if (init_target.raiseUseError("class static variable", name) && !err) {
                 err = -1;
             }

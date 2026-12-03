@@ -2187,6 +2187,8 @@ void QoreJIT::addCodeUnitLocked(llvm::orc::ResourceTrackerSP rt, const std::vect
     try {
         unit.reset(new CodeUnit);
         unit->rt = rt;
+        // the mortal derived types that the module's code embeds (issue #6419)
+        unit->type_refs = std::move(qore_jit_unit_type_refs);
         std::sort(symbols.begin(), symbols.end());
         symbols.erase(std::unique(symbols.begin(), symbols.end()), symbols.end());
         unit->symbols = std::move(symbols);
@@ -2460,8 +2462,23 @@ size_t QoreJIT::dbgGetCompiledFunctionCount() const {
 }
 #endif
 
+namespace {
+//! Drops the mortal derived types collected for a JIT code unit (qore_jit_unit_type_refs) when a compile starts and
+//! when it ends: a unit made by the compile has taken them; a failed compile releases them (issue #6419)
+class QoreJITUnitTypeRefsScope {
+public:
+    QoreJITUnitTypeRefsScope() {
+        qore_jit_unit_type_refs.reset();
+    }
+    ~QoreJITUnitTypeRefsScope() {
+        qore_jit_unit_type_refs.reset();
+    }
+};
+}
+
 bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string& error,
         void* deopt_counter, const std::string* symbol_name, bool* over_llvm_budget) {
+    QoreJITUnitTypeRefsScope type_refs_scope;
     const QoreIRFunction& func = source.nativeBody();
     // Copy func.name before any LLVM operations.
     // On Linux, LLVM 21's addIRModule()/lookup() can corrupt adjacent heap memory
@@ -2734,6 +2751,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
         void* root_deopt_counter,
         const std::vector<BatchCallee>& callees,
         QoreIRFunction* rewrite_root, bool* over_llvm_budget) {
+    QoreJITUnitTypeRefsScope type_refs_scope;
     const QoreIRFunction& root_func = source_root.nativeBody();
     // Copy root_func.name before any LLVM operations (same heap-corruption workaround
     // as compileFunctionInternal — see comment there for details).

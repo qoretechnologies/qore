@@ -39,7 +39,8 @@ class RSetHelper;
 class lvalue_ref {
 public:
     QoreValue vexp{};
-    const QoreTypeInfo* typeInfo;
+    //! holds a reference to a mortal derived type: a reference can outlive its Program (issue #6419)
+    QoreTypeRefSlot typeInfo;
     QoreObject* self;
     //! the Program of the lvalue, with a dependency reference (QoreProgram::depRef())
     /** The dependency reference keeps the Program allocated after it has been deleted, and so its address from being
