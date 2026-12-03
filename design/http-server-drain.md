@@ -210,7 +210,7 @@ So the drain counts with deterministic objects instead:
   | keep-alive, inline handler | 1,801,403 | 1,813,596 | +12.2k (+0.68%) |
 
   The remainder is the choice of the listener's dispatch Counter on each request (the read of
-  `HttpListenerInterface::dispatch_counter` from the request's parameter, which takes the object's lock, and the
+  `HttpListenerInterface::getDispatchCounter()` from the request's parameter, which takes the object's lock, and the
   reference-cycle scan of the Counter's reference that a request holds), the tests of `draining` and
   `have_removed_listeners` and their frame slots in `handleHeaderComplete()`, `handleBodyComplete()` and
   `handleRequestResult()`, and, for a new connection, the registration guards and drain checks in
@@ -263,8 +263,10 @@ keep serving.
   or both. A drain that starts while a connection has a token from the other drain adds its Counter to the token,
   which every copy of the entry shares.
 - An HTTP/1.1 dispatch is counted by its listener's Counter, which the listener gives
-  (the member `HttpListenerInterface::dispatch_counter`, read without a method call; `HttpListener` has its own, its
-  handlers' view has none): `(cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING) ?? dispatch_count`, read
+  (the private member `HttpListenerInterface::dispatch_counter`, which only the listener's class sets, read with the
+  final `getDispatchCounter()`, so that the code of the handlers, which share the listener's object, cannot replace it
+  (qore#7011); `HttpListener` has its own, its handlers' view has none):
+  `(cinfo.listener ? cinfo.listener.getDispatchCounter() : NOTHING) ?? dispatch_count`, read
   from the parameter rather than from the locals that the request's closure captures, whose access costs more. The
   server's
   `waitDrain()` waits for its own Counter and for the `dispatch_count` of every listener, then for `drain_conns`.
