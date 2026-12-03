@@ -304,6 +304,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - LibraryMemberRefusal-<part> (#8205): its checks run in child processes of its own binary started without an
         #   execution mode, whose restricted Programs set their own execution modes, as a module is loaded once in a
         #   process
+        # - caller-ambient-repeated (#8154): its checks run in child interpreters whose script makes the calls in each
+        #   execution mode itself, as the answers of a lent object's method are compared over repeated calls
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
@@ -336,6 +338,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/misc/process-end-callbacks/process-end-callbacks.qtest",
                                  "examples/test/qore/classes/Serializable/DeserializationSizes.qtest",
                                  "examples/test/qore/security/method-call-program-context.qtest",
+                                 "examples/test/qore/security/caller-ambient-repeated.qtest",
                                  "examples/test/qore/security/stdio-sandbox-change.qtest",
                                  "examples/test/qore/security/stdio-redirect-sandbox.qtest",
                                  "examples/test/qore/security/stdio-std-descriptor-sandbox.qtest",
