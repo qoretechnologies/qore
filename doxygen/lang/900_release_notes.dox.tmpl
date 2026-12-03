@@ -3693,6 +3693,10 @@
     - <tt>cmake --install --prefix</tt> installs every file below the given prefix, and the installed
       \c QoreConfig.cmake and \c aot-link.conf name the paths of that prefix; most files went to the prefix given at
       configure time (<a href="https://github.com/qoretechnologies/qore/issues/7849">issue 7849</a>)
+    - in a relocated @ref qore_cmake "%Qore CMake installation" on macOS and ELF systems, \c qore and \c qcc find
+      their shared library relative to the executable when install RPATH is enabled and install directories are
+      relative, and the SDK warns if its metadata probe fails
+      (<a href="https://github.com/qoretechnologies/qore/issues/8426">issue 8426</a>)
     - the \c "discordws" data provider of a @ref DiscordRestClient::DiscordRestConnection "DiscordRestConnection",
       which previously could not be created, can be created and its target is fixed to the connection's gateway and
       token: a \c token, \c wsclient or \c wsclient_options option that would replace them raises

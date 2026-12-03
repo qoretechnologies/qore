@@ -3568,7 +3568,6 @@ file(RELATIVE_PATH _QORE_QCC_SOURCE_INCLUDE "${CMAKE_BINARY_DIR}" "${CMAKE_SOURC
 file(WRITE "${CMAKE_BINARY_DIR}/qcc-build-paths.conf" "qcc-build-paths-v1\n${_QORE_QCC_SOURCE_INCLUDE}\n")
 # see _QORE_AOT_SANITIZE_FLAGS
 target_compile_definitions(qcc PRIVATE QORE_QCC_SANITIZE_FLAGS="${_QORE_AOT_SANITIZE_FLAGS}")
-set_target_properties(qcc PROPERTIES INSTALL_RPATH ${CMAKE_INSTALL_FULL_LIBDIR})
 
 # qcc format-version fingerprint.  Purpose: decouple qmod rebuilds from
 # libqore.so / qcc binary mtime.  Without this, any libqore source
@@ -3904,8 +3903,22 @@ add_custom_target(qcc-format-source-qmod-clean DEPENDS ${QCC_FORMAT_SOURCE_QMOD_
 # byproduct named in DEPENDS by themselves, and the build requires 3.14
 add_dependencies(qcc-format-source-qmod-clean qcc-format-version)
 
-# Ensure the installed qore binary can resolve @rpath/libqore.20.dylib.
-set_target_properties(qore PROPERTIES INSTALL_RPATH ${CMAKE_INSTALL_FULL_LIBDIR})
+# qore and qcc must find the libqore installed beside them, also after cmake --install --prefix.
+# An explicitly absolute destination stays fixed when the prefix changes.
+set(_qore_executable_rpath "${CMAKE_INSTALL_FULL_LIBDIR}")
+if (NOT IS_ABSOLUTE "${CMAKE_INSTALL_BINDIR}" AND NOT IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}"
+        AND (APPLE OR CMAKE_EXECUTABLE_FORMAT STREQUAL "ELF"))
+    file(RELATIVE_PATH _qore_relative_libdir "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
+    if (APPLE)
+        set(_qore_executable_rpath "@loader_path")
+    else()
+        set(_qore_executable_rpath "$ORIGIN")
+    endif()
+    if (NOT _qore_relative_libdir STREQUAL "")
+        string(APPEND _qore_executable_rpath "/${_qore_relative_libdir}")
+    endif()
+endif()
+set_target_properties(qore qcc PROPERTIES INSTALL_RPATH "${_qore_executable_rpath}")
 
 # configuration files
 # Qore::CFLAGS names the flags libqore was compiled with.  CMake passes the macOS deployment target to every

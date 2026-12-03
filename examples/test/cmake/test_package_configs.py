@@ -131,6 +131,33 @@ file(WRITE "${CMAKE_BINARY_DIR}/result.txt"
         report = self.consume(installed, "empty-prefix-installed")
         self.assertInstalledReport(installed, self.prefix, report)
 
+    def test_metadata_probe_warns_and_disables_extraction(self):
+        _, build = self.generate("probe-warning", empty_prefix=True)
+        config = self.prefix / "lib/cmake/Qore"
+        shutil.copyfile(build / "cmake/install/QoreConfig.cmake", config / "QoreConfig.cmake")
+        (self.root / "CMakeLists.txt").write_text('''cmake_minimum_required(VERSION 3.20)
+project(ProbeWarning NONE)
+find_package(Qore CONFIG REQUIRED)
+if(DEFINED QORE_QM_METADATA_EXECUTABLE)
+    message(FATAL_ERROR "Failed probe left metadata extraction enabled")
+endif()
+''')
+        qore = self.prefix / "bin/qore"
+        qore.write_text("#!/bin/sh\necho 'test diagnostic' >&2\nexit 23\n")
+        for failure in ("exit", "launch"):
+            with self.subTest(failure=failure):
+                if failure == "launch":
+                    qore.unlink()
+                result = subprocess.run([CMAKE, "-S", self.root, "-B", self.root / failure, f"-DQore_DIR={config}"],
+                                        text=True, capture_output=True, timeout=60)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertIn("CMake Warning", result.stderr)
+                self.assertIn(str(qore), result.stderr)
+                self.assertIn("QM metadata extraction disabled", result.stderr)
+                if failure == "exit":
+                    self.assertIn("23", result.stderr)
+                    self.assertIn("test diagnostic", result.stderr)
+
     def test_installed_config_through_symlinked_directory(self):
         """The installed file derives its prefix from where it really is when it is loaded through a symbolic link
         (qore#8403: on Fedora, /lib64 is a link to usr/lib64, and a Qore_DIR of /lib64/cmake/Qore gave the prefix /)"""
