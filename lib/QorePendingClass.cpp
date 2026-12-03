@@ -44,6 +44,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -63,7 +64,11 @@ struct QorePendingClassRegistry {
     //! (qore_pending_class_track_copied_specs(), qore_pending_class_collect_named_locked(), QorePendingClass::bind());
     //! its holders take no other lock and call no module code
     std::mutex m;
-    //! the pending classes by their placeholder classes, until the placeholder class is freed
+    //! the pending classes by their placeholder classes, until the private data of the placeholder class is freed
+    /** The class object of a placeholder class is freed before its private data (qore_class_private::derefLast()),
+        whose destructor removes the entry (qore_pending_placeholder_destroyed()): a key is compared, never
+        dereferenced; the placeholder class is reached through qore_pending_class_private::placeholder_priv
+    */
     std::unordered_map<const QoreClass*, qore_pending_class_private*> by_placeholder;
     //! true once library cleanup has freed the global pending classes
     bool freed = false;
@@ -149,8 +154,12 @@ public:
     //! the Program that the pending class is scoped to, or nullptr; never dereferenced, and compared only while closed
     //! is false
     QoreProgram* const pgm;
-    //! the placeholder class, whose types are the types of the pending class; valid while it is in the registry
+    //! the placeholder class, whose types are the types of the pending class; valid while the pending class holds
+    //! a reference to it (placeholder_ref)
     QoreClass* placeholder = nullptr;
+    //! the private data of the placeholder class; valid while the pending class is in the registry, also when its
+    //! reference count has reached zero and its class object is freed (see QorePendingClassRegistry::by_placeholder)
+    qore_class_private* placeholder_priv = nullptr;
     //! true while the pending class holds a reference to its placeholder class; guarded by the registry's lock
     bool placeholder_ref = false;
     //! true while the private data is in the registry; guarded by the registry's lock
@@ -203,6 +212,7 @@ public:
         p->pending_placeholder = true;
         p->spgm = nullptr;
         placeholder = qc;
+        placeholder_priv = p;
         placeholder_ref = true;
         ++pending_class_registry().placeholders;
         if (pgm) {
@@ -690,21 +700,23 @@ void qore_pending_class_collect_named_locked(QoreTypeOwner* retiring, std::set<c
         if (p->bound_owner != retiring) {
             continue;
         }
-        // the placeholder class is kept while the types are orphaned without the locks: a retired placeholder is
-        // freed only when its retirement reference is its last one (qore_type_retirement_free()); the room is made
-        // first, so that a failure changes nothing
+        // the room is made first, so that a failure changes nothing
         held.reserve(held.size() + 1);
-        named.insert(i.first->getTypeInfo());
-        named.insert(i.first->getOrNothingTypeInfo());
-        for (auto& c : p->copies) {
-            named.insert(c.first);
+        // the placeholder class is kept while the types are orphaned without the locks: a retired placeholder is
+        // freed only when its retirement reference is its last one (qore_type_retirement_free()).  A placeholder
+        // whose last reference is released is being freed by another thread, which has freed its class object
+        // already (the key is not dereferenced) and removes the entry once this lock is released: its types and the
+        // compound types that copied their specs are freed with it, and no thread reads them any more
+        if (!p->placeholder_priv->refs.optRef()) {
+            p->bound_owner = nullptr;
+            continue;
         }
-        qore_class_private::get(*i.first)->ref();
-        held.push_back(i.first);
+        // the class object lives while the reference is held: released by the caller, also if this function throws
+        held.push_back(p->placeholder_priv->cls);
         // the types of the pending class and their copies name the class retiring: they are orphaned from it with the
         // derived types that name it
-        named.insert(i.first->getTypeInfo());
-        named.insert(i.first->getOrNothingTypeInfo());
+        named.insert(p->placeholder_priv->getTypeInfo());
+        named.insert(p->placeholder_priv->getOrNothingTypeInfo());
         for (auto& c : p->copies) {
             named.insert(c.first);
         }
@@ -723,7 +735,71 @@ const char* qore_type_unbound_pending_class_path(const QoreTypeInfo* ti) {
     return unbound_pending_class_path(ti, 0);
 }
 
+#ifdef DEBUG
+namespace {
+//! The hold of qore_dbg_pending_placeholder_free_arm(): a thread that destroys a placeholder class waits while its
+//! class object is freed and its entry is still in the registry
+struct QoreDbgPendingPlaceholderFreeHold {
+    std::mutex m;
+    std::condition_variable cond;
+    bool armed = false;
+    bool held = false;
+    bool released = false;
+};
+
+QoreDbgPendingPlaceholderFreeHold& qore_dbg_pending_placeholder_free_hold() {
+    static QoreDbgPendingPlaceholderFreeHold h;
+    return h;
+}
+
+//! holds the calling thread, if armed, until qore_dbg_pending_placeholder_free_release()
+void qore_dbg_pending_placeholder_free_hold_point() {
+    QoreDbgPendingPlaceholderFreeHold& h = qore_dbg_pending_placeholder_free_hold();
+    std::unique_lock<std::mutex> lock(h.m);
+    if (!h.armed) {
+        return;
+    }
+    // one hold per arming
+    h.armed = false;
+    h.held = true;
+    h.cond.notify_all();
+    h.cond.wait(lock, [&h] () { return h.released; });
+    h.held = false;
+    h.released = false;
+    h.cond.notify_all();
+}
+}
+
+void qore_dbg_pending_placeholder_free_arm() {
+    QoreDbgPendingPlaceholderFreeHold& h = qore_dbg_pending_placeholder_free_hold();
+    std::lock_guard<std::mutex> lock(h.m);
+    h.armed = true;
+    h.released = false;
+}
+
+bool qore_dbg_pending_placeholder_free_wait_held() {
+    QoreDbgPendingPlaceholderFreeHold& h = qore_dbg_pending_placeholder_free_hold();
+    std::unique_lock<std::mutex> lock(h.m);
+    h.cond.wait(lock, [&h] () { return h.held || !h.armed; });
+    return h.held;
+}
+
+void qore_dbg_pending_placeholder_free_release() {
+    QoreDbgPendingPlaceholderFreeHold& h = qore_dbg_pending_placeholder_free_hold();
+    std::lock_guard<std::mutex> lock(h.m);
+    h.armed = false;
+    if (h.held) {
+        h.released = true;
+    }
+    h.cond.notify_all();
+}
+#endif
+
 void qore_pending_placeholder_destroyed(const qore_class_private* p) {
+#ifdef DEBUG
+    // its class object is freed, and its entry is still in the registry (see QorePendingClassRegistry::by_placeholder)
+    qore_dbg_pending_placeholder_free_hold_point();
+#endif
     // the records that name the types, which are freed
     qore_type_unnote_named(p->getTypeInfo(), p->getOrNothingTypeInfo());
     qore_pending_class_private* del = nullptr;

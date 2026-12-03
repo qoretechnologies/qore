@@ -1205,6 +1205,43 @@ static QoreValue f_dbg_pending_class_wildcards(const QoreListNode* params, Runti
     return h.release();
 }
 
+//! Arms a hold of the next placeholder class of a pending class destroyed (qore#7703)
+/** The thread that destroys it waits after its class object is freed and before it is removed from the registry of
+    the pending classes, until dbg_pending_placeholder_free_release()
+*/
+static QoreValue f_dbg_pending_placeholder_free_arm(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    qore_dbg_pending_placeholder_free_arm();
+#endif
+    return QoreValue();
+}
+
+//! Waits until a thread is held by the hold of dbg_pending_placeholder_free_arm(), or the hold is released without
+//! one; returns true if a thread is held (qore#7703)
+/** The calling thread is quiescent while it waits, so that another thread's scan for the retired declarations that can
+    be freed is not held back by it
+*/
+static QoreValue f_dbg_pending_placeholder_free_wait_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    QoreTypeQuiescentWaitHelper qwh;
+    return qore_dbg_pending_placeholder_free_wait_held();
+#else
+    return false;
+#endif
+}
+
+//! Releases the thread held by the hold of dbg_pending_placeholder_free_arm(), if any, and disarms the hold
+//! (qore#7703)
+static QoreValue f_dbg_pending_placeholder_free_release(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    qore_dbg_pending_placeholder_free_release();
+#endif
+    return QoreValue();
+}
+
 //! Frees the retired declarations that can be freed now and returns their number (issue #6419)
 /** The calling thread runs Qore code: it is quiescent for the scan, as a builtin's quiescent wait makes it, so that
     the items that only it holds back are freed
@@ -45130,6 +45167,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_pending_class_wildcards", f_dbg_pending_class_wildcards, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, autoHashOrNothingTypeInfo);
+    qns.addBuiltinVariant("dbg_pending_placeholder_free_arm", f_dbg_pending_placeholder_free_arm, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_pending_placeholder_free_wait_held", f_dbg_pending_placeholder_free_wait_held,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_pending_placeholder_free_release", f_dbg_pending_placeholder_free_release,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_type_unsafe_frames", f_dbg_type_unsafe_frames, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_completion_reject_op", f_dbg_completion_reject_op, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
