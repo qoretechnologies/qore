@@ -4271,6 +4271,9 @@
       (see @ref http1_7, @ref swagger_2_6 and @ref restschemavalidator_2_5; issue #6603)
     - @ref HttpServer::http_get_url_from_bind() "http_get_url_from_bind()" preserves the user name and optional
       password when formatting a bind address (issue #7595)
+    - @ref HttpServer::http_get_url_from_bind() "http_get_url_from_bind()" no longer encloses a hostname of hex digits
+      only (such as a container ID) in brackets, encloses an IPv6 address with an IPv4 part or a zone ID, and encodes
+      every reserved character in the path of a UNIX domain socket, so that the URL gives the path back (issue #8429)
     - @ref httpserverutilintro "HttpServerUtil" and @ref httpserverintro "HttpServer" modules: a stream handler that
       wants an HTTP/1.x request body with a \c Content-Length as a stream gets it in bounded binary parts, each byte
       once, instead of the whole body twice, held in memory (see @ref http1_7 and @ref httputil1_6; issue #7308)
