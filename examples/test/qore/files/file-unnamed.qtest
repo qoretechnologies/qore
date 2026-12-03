@@ -891,6 +891,15 @@ string sub attr(File f, int mode) {
         return ex.err + ": " + ex.desc;
     }
 }
+string sub trunc(string path) {
+    try {
+        File f();
+        f.open2(path, O_RDONLY | O_TRUNC);
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ": " + ex.desc;
+    }
+}
 ', "linked-attr");
         list<int> modes = (0,);
         if (Option::HAVE_LIBRARY_DEBUGGING) {
@@ -912,6 +921,12 @@ string sub attr(File f, int mode) {
             assertEq(0640, hstat(moved).mode & 07777, "mode " + dbg_mode);
             f.close();
         }
+
+        # a file whose name ends like the name of a linked unnamed file in /proc/self/fd is reached by its name
+        string named = drop + DirSep + "y (deleted)";
+        writeFile(named, "data");
+        assertEq("ok", sandbox.callFunction("trunc", named));
+        assertEq("", readFile(named), "the file is truncated");
     }
 
     #! the policy check of an unnamed file raises a pending thread cancellation as it is, not as a denial: the check

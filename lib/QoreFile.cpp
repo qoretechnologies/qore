@@ -1309,11 +1309,14 @@ int q_get_open_file_path(int fd, const struct stat& sbuf, const char* opened_pat
             // the target of an object without a path (ex: "pipe:[1234]") is not absolute
             canon.assign(buf, static_cast<size_t>(len));
             // an unnamed file (O_TMPFILE) that was linked keeps the name of its creation, marked as deleted, while it
-            // has a name now: the name that it was linked to is resolved instead, and checked against the file below
+            // has a name now: unless the path reaches the file (a file whose name ends so), the name that it was
+            // linked to is resolved instead, and checked against the file below
             static const char deleted[] = " (deleted)";
             static constexpr size_t deleted_len = sizeof deleted - 1;
+            struct stat dbuf;
             if (sbuf.st_nlink && canon.size() > deleted_len
-                    && !canon.compare(canon.size() - deleted_len, deleted_len, deleted)) {
+                    && !canon.compare(canon.size() - deleted_len, deleted_len, deleted)
+                    && (stat(canon.c_str(), &dbuf) || dbuf.st_dev != sbuf.st_dev || dbuf.st_ino != sbuf.st_ino)) {
                 canon.clear();
                 by_name = true;
             }
