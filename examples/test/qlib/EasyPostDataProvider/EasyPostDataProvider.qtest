@@ -271,6 +271,8 @@ public class EasyPostDataProviderTest inherits QUnit::Test {
 
         EasyPostDataProvider::EasyPostShipmentOptionsType shipmentOptionsType();
         assertTrue(shipmentOptionsType.getFields().size() > 0, "EasyPostShipmentOptionsType must have fields");
+        assertEq("Certified Mail", shipmentOptionsType.getFields().certified_mail.getDisplayName());
+        assertEq("Registered Mail amount", shipmentOptionsType.getFields().registered_mail_amount.getDisplayName());
 
         EasyPostDataProvider::EasyPostTaxIdentifierType taxIdType();
         assertTrue(taxIdType.getFields().size() > 0, "EasyPostTaxIdentifierType must have fields");

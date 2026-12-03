@@ -2628,8 +2628,8 @@
           "message": "SMS number for carrier notifications"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2VydGlmaWVkX21haWw.display_name": {
-          "source": "Certified mail",
-          "message": "Certified mail"
+          "source": "Certified Mail",
+          "message": "Certified Mail"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2VydGlmaWVkX21haWw.short_desc": {
           "source": "Send as certified mail",
@@ -3460,8 +3460,8 @@
           "message": "Custom code 3"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmVnaXN0ZXJlZF9tYWls.display_name": {
-          "source": "Registered mail",
-          "message": "Registered mail"
+          "source": "Registered Mail",
+          "message": "Registered Mail"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmVnaXN0ZXJlZF9tYWls.short_desc": {
           "source": "Send as registered mail",
@@ -3472,8 +3472,8 @@
           "message": "Set to `True` for registered mail"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.display_name": {
-          "source": "Registered mail amount",
-          "message": "Registered mail amount"
+          "source": "Registered Mail amount",
+          "message": "Registered Mail amount"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.short_desc": {
           "source": "Registered mail declared value",
@@ -3484,8 +3484,8 @@
           "message": "Declared value for registered mail"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmV0dXJuX3JlY2VpcHQ.display_name": {
-          "source": "Return receipt",
-          "message": "Return receipt"
+          "source": "Return Receipt",
+          "message": "Return Receipt"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmV0dXJuX3JlY2VpcHQ.short_desc": {
           "source": "Request return receipt",
@@ -5944,8 +5944,8 @@
           "message": "SMS number for carrier notifications"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2VydGlmaWVkX21haWw.display_name": {
-          "source": "Certified mail",
-          "message": "Certified mail"
+          "source": "Certified Mail",
+          "message": "Certified Mail"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2VydGlmaWVkX21haWw.short_desc": {
           "source": "Send as certified mail",
@@ -6776,8 +6776,8 @@
           "message": "Custom code 3"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmVnaXN0ZXJlZF9tYWls.display_name": {
-          "source": "Registered mail",
-          "message": "Registered mail"
+          "source": "Registered Mail",
+          "message": "Registered Mail"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmVnaXN0ZXJlZF9tYWls.short_desc": {
           "source": "Send as registered mail",
@@ -6788,8 +6788,8 @@
           "message": "Set to `True` for registered mail"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.display_name": {
-          "source": "Registered mail amount",
-          "message": "Registered mail amount"
+          "source": "Registered Mail amount",
+          "message": "Registered Mail amount"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.short_desc": {
           "source": "Registered mail declared value",
@@ -6800,8 +6800,8 @@
           "message": "Declared value for registered mail"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmV0dXJuX3JlY2VpcHQ.display_name": {
-          "source": "Return receipt",
-          "message": "Return receipt"
+          "source": "Return Receipt",
+          "message": "Return Receipt"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmV0dXJuX3JlY2VpcHQ.short_desc": {
           "source": "Request return receipt",

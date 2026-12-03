@@ -2628,7 +2628,7 @@
           "message": "キャリア通知用SMS番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2VydGlmaWVkX21haWw.display_name": {
-          "source": "Certified mail",
+          "source": "Certified Mail",
           "message": "証明書付き郵便"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2VydGlmaWVkX21haWw.short_desc": {
@@ -3460,7 +3460,7 @@
           "message": "カスタムコード3"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmVnaXN0ZXJlZF9tYWls.display_name": {
-          "source": "Registered mail",
+          "source": "Registered Mail",
           "message": "登録郵便"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmVnaXN0ZXJlZF9tYWls.short_desc": {
@@ -3472,7 +3472,7 @@
           "message": " `True` に設定して登録郵便を指定する"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.display_name": {
-          "source": "Registered mail amount",
+          "source": "Registered Mail amount",
           "message": "登録郵便の金額"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.short_desc": {
@@ -3484,7 +3484,7 @@
           "message": "登録郵便用の申告価値"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmV0dXJuX3JlY2VpcHQ.display_name": {
-          "source": "Return receipt",
+          "source": "Return Receipt",
           "message": "返品領収書"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmV0dXJuX3JlY2VpcHQ.short_desc": {
@@ -5944,7 +5944,7 @@
           "message": "キャリア通知用SMS番号"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2VydGlmaWVkX21haWw.display_name": {
-          "source": "Certified mail",
+          "source": "Certified Mail",
           "message": "証明書付き郵便"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2VydGlmaWVkX21haWw.short_desc": {
@@ -6776,7 +6776,7 @@
           "message": "カスタムコード3"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmVnaXN0ZXJlZF9tYWls.display_name": {
-          "source": "Registered mail",
+          "source": "Registered Mail",
           "message": "登録郵便"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmVnaXN0ZXJlZF9tYWls.short_desc": {
@@ -6788,7 +6788,7 @@
           "message": " `True` に設定して登録郵便を指定する"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.display_name": {
-          "source": "Registered mail amount",
+          "source": "Registered Mail amount",
           "message": "登録郵便の金額"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.short_desc": {
@@ -6800,7 +6800,7 @@
           "message": "登録郵便用の申告価値"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmV0dXJuX3JlY2VpcHQ.display_name": {
-          "source": "Return receipt",
+          "source": "Return Receipt",
           "message": "返品領収書"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmV0dXJuX3JlY2VpcHQ.short_desc": {
