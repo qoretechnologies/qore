@@ -368,7 +368,7 @@
           "message": "Zákazník pre faktúru"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Referenčné číslo"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -380,7 +380,7 @@
           "message": "Externá referencia, ako napríklad číslo objednávky alebo zmluvy"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZGF0ZQ.display_name": {
-          "source": "Invoice Date",
+          "source": "Invoice date",
           "message": "Dátum faktúry"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZGF0ZQ.short_desc": {
@@ -392,7 +392,7 @@
           "message": "Dátum faktúry (ak nie je zadaný, predvolene dnešný)"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX2RhdGU.display_name": {
-          "source": "Due Date",
+          "source": "Due date",
           "message": "Termín dokončenia"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX2RhdGU.short_desc": {
@@ -404,7 +404,7 @@
           "message": "Dátum splatnosti platby"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Platobné podmienky"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -428,7 +428,7 @@
           "message": "Zľava uplatnená na faktúru (suma alebo percento)"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "Typ zľavy"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -524,7 +524,7 @@
           "message": "Faktúra na aktualizáciu"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Referenčné číslo"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -536,7 +536,7 @@
           "message": "Externá referencia, ako napríklad číslo objednávky alebo zmluvy"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.display_name": {
-          "source": "Invoice Date",
+          "source": "Invoice date",
           "message": "Dátum faktúry"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.short_desc": {
@@ -548,7 +548,7 @@
           "message": "Dátum faktúry"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.display_name": {
-          "source": "Due Date",
+          "source": "Due date",
           "message": "Termín dokončenia"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.short_desc": {
@@ -560,7 +560,7 @@
           "message": "Dátum splatnosti platby"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Platobné podmienky"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -584,7 +584,7 @@
           "message": "Zľava uplatnená na faktúru (suma alebo percento)"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "Typ zľavy"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Filtrovať podľa zákazníka"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1pbnZvaWNlcw.option.ZGF0ZV9zdGFydA.display_name": {
-          "source": "Date Start",
+          "source": "Date start",
           "message": "Dátum začiatku"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1pbnZvaWNlcw.option.ZGF0ZV9zdGFydA.short_desc": {
@@ -784,7 +784,7 @@
           "message": "Filtrovať faktúry vytvorené k tomuto dátumu alebo po ňom (`YYYY-MM-DD`)"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1pbnZvaWNlcw.option.ZGF0ZV9lbmQ.display_name": {
-          "source": "Date End",
+          "source": "Date end",
           "message": "Dátum konca"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1pbnZvaWNlcw.option.ZGF0ZV9lbmQ.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Filtrovať faktúry vytvorené k tomuto dátumu alebo pred ním (`YYYY-MM-DD`)"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1pbnZvaWNlcw.option.aW52b2ljZV9udW1iZXI.display_name": {
-          "source": "Invoice Number",
+          "source": "Invoice number",
           "message": "Číslo faktúry"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1pbnZvaWNlcw.option.aW52b2ljZV9udW1iZXI.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Zákazník pre opakovanú faktúru"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Platobné podmienky"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Suma zľavy alebo percento na uplatnenie na faktúru"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "Typ zľavy"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -996,7 +996,7 @@
           "message": "Poznámky, ktoré budú viditeľné pre zákazníka na každej faktúre"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
+          "source": "Terms & conditions",
           "message": "Zmluvné podmienky"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVybXM.short_desc": {
@@ -1040,7 +1040,7 @@
           "message": "Organizácia v Zoho Invoice"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyaW5nX2ludm9pY2VfaWQ.display_name": {
-          "source": "Recurring Invoice ID",
+          "source": "Recurring invoice ID",
           "message": "ID opakovanej faktúry"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyaW5nX2ludm9pY2VfaWQ.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "Opakovaná faktúra na aktualizáciu"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Platobné podmienky"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "Suma zľavy alebo percento na uplatnenie na faktúru"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "Typ zľavy"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -1104,7 +1104,7 @@
           "message": "Poznámky, ktoré budú viditeľné pre zákazníka na každej faktúre"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
+          "source": "Terms & conditions",
           "message": "Zmluvné podmienky"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVybXM.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "Organizácia v Zoho Invoice"
         },
         "app.Wm9ob0ludm9pY2U.action.Z2V0LXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyaW5nX2ludm9pY2VfaWQ.display_name": {
-          "source": "Recurring Invoice ID",
+          "source": "Recurring invoice ID",
           "message": "ID opakovanej faktúry"
         },
         "app.Wm9ob0ludm9pY2U.action.Z2V0LXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyaW5nX2ludm9pY2VfaWQ.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "Organizácia v Zoho Invoice"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFyay1yZWN1cnJpbmctaW52b2ljZQ.option.cmVjdXJyaW5nX2ludm9pY2VfaWQ.display_name": {
-          "source": "Recurring Invoice ID",
+          "source": "Recurring invoice ID",
           "message": "ID opakovanej faktúry"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFyay1yZWN1cnJpbmctaW52b2ljZQ.option.cmVjdXJyaW5nX2ludm9pY2VfaWQ.short_desc": {
@@ -1248,7 +1248,7 @@
           "message": "Organizácia v Zoho Invoice"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9uYW1l.display_name": {
-          "source": "Contact Name",
+          "source": "Contact name",
           "message": "Meno kontaktu"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9uYW1l.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "Meno kontaktu"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Názov spoločnosti"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -1316,7 +1316,7 @@
           "message": "URL webovej stránky kontaktu alebo spoločnosti"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0cmVldA.display_name": {
-          "source": "Billing Address",
+          "source": "Billing address",
           "message": "Fakturačná adresa"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0cmVldA.short_desc": {
@@ -1328,7 +1328,7 @@
           "message": "Ulica fakturačnej adresy"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NpdHk.display_name": {
-          "source": "Billing City",
+          "source": "Billing city",
           "message": "Fakturačné mesto"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NpdHk.short_desc": {
@@ -1340,7 +1340,7 @@
           "message": "Mesto fakturačnej adresy"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0YXRl.display_name": {
-          "source": "Billing State",
+          "source": "Billing state",
           "message": "Fakturačný štát/provincia"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0YXRl.short_desc": {
@@ -1364,7 +1364,7 @@
           "message": "PSČ fakturačnej adresy"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NvdW50cnk.display_name": {
-          "source": "Billing Country",
+          "source": "Billing country",
           "message": "Fakturačná krajina"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NvdW50cnk.short_desc": {
@@ -1376,7 +1376,7 @@
           "message": "Krajina fakturačnej adresy"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Platobné podmienky"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -1428,7 +1428,7 @@
           "message": "Kontakt na aktualizáciu"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Názov spoločnosti"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "URL webovej stránky kontaktu alebo spoločnosti"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0cmVldA.display_name": {
-          "source": "Billing Address",
+          "source": "Billing address",
           "message": "Fakturačná adresa"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0cmVldA.short_desc": {
@@ -1500,7 +1500,7 @@
           "message": "Ulica fakturačnej adresy"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NpdHk.display_name": {
-          "source": "Billing City",
+          "source": "Billing city",
           "message": "Fakturačné mesto"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NpdHk.short_desc": {
@@ -1512,7 +1512,7 @@
           "message": "Mesto fakturačnej adresy"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0YXRl.display_name": {
-          "source": "Billing State",
+          "source": "Billing state",
           "message": "Fakturačný štát/provincia"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0YXRl.short_desc": {
@@ -1536,7 +1536,7 @@
           "message": "PSČ fakturačnej adresy"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NvdW50cnk.display_name": {
-          "source": "Billing Country",
+          "source": "Billing country",
           "message": "Fakturačná krajina"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NvdW50cnk.short_desc": {
@@ -1548,7 +1548,7 @@
           "message": "Krajina fakturačnej adresy"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Platobné podmienky"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -1664,7 +1664,7 @@
           "message": "Iba neaktívne kontakty"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1jb250YWN0cw.option.Y29udGFjdF9uYW1l.display_name": {
-          "source": "Contact Name",
+          "source": "Contact name",
           "message": "Meno kontaktu"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1jb250YWN0cw.option.Y29udGFjdF9uYW1l.short_desc": {
@@ -1676,7 +1676,7 @@
           "message": "Vyhľadať kontakty podľa mena (čiastočná zhoda)"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1jb250YWN0cw.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Názov spoločnosti"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1jb250YWN0cw.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -1780,7 +1780,7 @@
           "message": "Suma výdavku"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.ZGF0ZQ.display_name": {
-          "source": "Expense Date",
+          "source": "Expense date",
           "message": "Dátum výdavku"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.ZGF0ZQ.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Popis výdavku"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.dmVuZG9yX25hbWU.display_name": {
-          "source": "Vendor Name",
+          "source": "Vendor name",
           "message": "Názov dodávateľa"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.dmVuZG9yX25hbWU.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "Určuje, či sa má tento výdavok vyúčtovať zákazníkovi"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Referenčné číslo"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -1904,7 +1904,7 @@
           "message": "Výdavok na aktualizáciu"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.ZGF0ZQ.display_name": {
-          "source": "Expense Date",
+          "source": "Expense date",
           "message": "Dátum výdavku"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.ZGF0ZQ.short_desc": {
@@ -1928,7 +1928,7 @@
           "message": "Popis výdavku"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.dmVuZG9yX25hbWU.display_name": {
-          "source": "Vendor Name",
+          "source": "Vendor name",
           "message": "Názov dodávateľa"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.dmVuZG9yX25hbWU.short_desc": {
@@ -1988,7 +1988,7 @@
           "message": "Určuje, či sa má tento výdavok vyúčtovať zákazníkovi"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Referenčné číslo"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "Filtrovať výdavky podľa zákazníka (pre zúčtovateľné výdavky)"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1leHBlbnNlcw.option.ZGF0ZV9zdGFydA.display_name": {
-          "source": "Date Start",
+          "source": "Date start",
           "message": "Dátum začiatku"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1leHBlbnNlcw.option.ZGF0ZV9zdGFydA.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "Filtrovať výdavky k tomuto dátumu alebo po ňom (`YYYY-MM-DD`)"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1leHBlbnNlcw.option.ZGF0ZV9lbmQ.display_name": {
-          "source": "Date End",
+          "source": "Date end",
           "message": "Dátum konca"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1leHBlbnNlcw.option.ZGF0ZV9lbmQ.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "Popis opakovaného výdavku"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.dmVuZG9yX25hbWU.display_name": {
-          "source": "Vendor Name",
+          "source": "Vendor name",
           "message": "Názov dodávateľa"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.dmVuZG9yX25hbWU.short_desc": {
@@ -2268,7 +2268,7 @@
           "message": "Organizácia v Zoho Invoice"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyaW5nX2V4cGVuc2VfaWQ.display_name": {
-          "source": "Recurring Expense ID",
+          "source": "Recurring expense ID",
           "message": "ID opakovaného výdavku"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyaW5nX2V4cGVuc2VfaWQ.short_desc": {
@@ -2288,7 +2288,7 @@
           "message": "Popis opakovaného výdavku"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.dmVuZG9yX25hbWU.display_name": {
-          "source": "Vendor Name",
+          "source": "Vendor name",
           "message": "Názov dodávateľa"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.dmVuZG9yX25hbWU.short_desc": {
@@ -2368,7 +2368,7 @@
           "message": "Organizácia v Zoho Invoice"
         },
         "app.Wm9ob0ludm9pY2U.action.ZGVsZXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyaW5nX2V4cGVuc2VfaWQ.display_name": {
-          "source": "Recurring Expense ID",
+          "source": "Recurring expense ID",
           "message": "ID opakovaného výdavku"
         },
         "app.Wm9ob0ludm9pY2U.action.ZGVsZXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyaW5nX2V4cGVuc2VfaWQ.short_desc": {
@@ -2396,7 +2396,7 @@
           "message": "Organizácia v Zoho Invoice"
         },
         "app.Wm9ob0ludm9pY2U.action.Z2V0LXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyaW5nX2V4cGVuc2VfaWQ.display_name": {
-          "source": "Recurring Expense ID",
+          "source": "Recurring expense ID",
           "message": "ID opakovaného výdavku"
         },
         "app.Wm9ob0ludm9pY2U.action.Z2V0LXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyaW5nX2V4cGVuc2VfaWQ.short_desc": {
@@ -2460,7 +2460,7 @@
           "message": "Suma platby"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZGF0ZQ.display_name": {
-          "source": "Payment Date",
+          "source": "Payment date",
           "message": "Dátum platby"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZGF0ZQ.short_desc": {
@@ -2472,7 +2472,7 @@
           "message": "Dátum prijatia platby (ak nie je zadaný, predvolene dnešný)"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.display_name": {
-          "source": "Payment Mode",
+          "source": "Payment mode",
           "message": "Spôsob platby"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.short_desc": {
@@ -2520,7 +2520,7 @@
           "message": "Popis alebo poznámky k tejto platbe"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Referenčné číslo"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -2532,7 +2532,7 @@
           "message": "Číslo šeku, ID transakcie alebo iná referencia"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.YmFua19jaGFyZ2Vz.display_name": {
-          "source": "Bank Charges",
+          "source": "Bank charges",
           "message": "Bankové poplatky"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.YmFua19jaGFyZ2Vz.short_desc": {
@@ -2544,7 +2544,7 @@
           "message": "Bankové poplatky odpočítané z platby"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZXhjaGFuZ2VfcmF0ZQ.display_name": {
-          "source": "Exchange Rate",
+          "source": "Exchange rate",
           "message": "Výmenný kurz"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZXhjaGFuZ2VfcmF0ZQ.short_desc": {
@@ -2584,7 +2584,7 @@
           "message": "Platba na aktualizáciu"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZGF0ZQ.display_name": {
-          "source": "Payment Date",
+          "source": "Payment date",
           "message": "Dátum platby"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZGF0ZQ.short_desc": {
@@ -2596,7 +2596,7 @@
           "message": "Dátum prijatia platby (ak nie je zadaný, predvolene dnešný)"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.display_name": {
-          "source": "Payment Mode",
+          "source": "Payment mode",
           "message": "Spôsob platby"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.short_desc": {
@@ -2644,7 +2644,7 @@
           "message": "Popis alebo poznámky k tejto platbe"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Referenčné číslo"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -2656,7 +2656,7 @@
           "message": "Číslo šeku, ID transakcie alebo iná referencia"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.YmFua19jaGFyZ2Vz.display_name": {
-          "source": "Bank Charges",
+          "source": "Bank charges",
           "message": "Bankové poplatky"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.YmFua19jaGFyZ2Vz.short_desc": {
@@ -2668,7 +2668,7 @@
           "message": "Bankové poplatky odpočítané z platby"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZXhjaGFuZ2VfcmF0ZQ.display_name": {
-          "source": "Exchange Rate",
+          "source": "Exchange rate",
           "message": "Výmenný kurz"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZXhjaGFuZ2VfcmF0ZQ.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "Filtrovať podľa zákazníka"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.ZGF0ZV9zdGFydA.display_name": {
-          "source": "Date Start",
+          "source": "Date start",
           "message": "Dátum začiatku"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.ZGF0ZV9zdGFydA.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "Filtrovať platby k tomuto dátumu alebo po ňom (`YYYY-MM-DD`)"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.ZGF0ZV9lbmQ.display_name": {
-          "source": "Date End",
+          "source": "Date end",
           "message": "Dátum konca"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.ZGF0ZV9lbmQ.short_desc": {
@@ -2788,7 +2788,7 @@
           "message": "Filtrovať platby k tomuto dátumu alebo pred ním (`YYYY-MM-DD`)"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.cGF5bWVudF9tb2Rl.display_name": {
-          "source": "Payment Mode",
+          "source": "Payment mode",
           "message": "Spôsob platby"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.cGF5bWVudF9tb2Rl.short_desc": {
@@ -2820,7 +2820,7 @@
           "message": "Iný spôsob platby"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Referenčné číslo"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -2896,7 +2896,7 @@
           "message": "Zákazník pre cenovú ponuku"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Referenčné číslo"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -2908,7 +2908,7 @@
           "message": "Externá referencia, ako napríklad číslo objednávky alebo zmluvy"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGF0ZQ.display_name": {
-          "source": "Estimate Date",
+          "source": "Estimate date",
           "message": "Dátum cenovej ponuky"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGF0ZQ.short_desc": {
@@ -2920,7 +2920,7 @@
           "message": "Dátum cenovej ponuky (ak nie je zadaný, predvolene dnešný)"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.display_name": {
-          "source": "Expiry Date",
+          "source": "Expiry date",
           "message": "Dátum platnosti"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.short_desc": {
@@ -2932,7 +2932,7 @@
           "message": "Dátum, kedy táto cenová ponuka vyprší a prestane platiť"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Platobné podmienky"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -2956,7 +2956,7 @@
           "message": "Suma alebo percento zľavy, ktoré sa majú uplatniť na cenovú ponuku"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "Typ zľavy"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -2988,7 +2988,7 @@
           "message": "Poznámky, ktoré sa zobrazia zákazníkovi v cenovej ponuke"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
+          "source": "Terms & conditions",
           "message": "Zmluvné podmienky"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.dGVybXM.short_desc": {
@@ -3052,7 +3052,7 @@
           "message": "Cenová ponuka na aktualizáciu"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Referenčné číslo"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -3064,7 +3064,7 @@
           "message": "Externá referencia, ako napríklad číslo objednávky alebo zmluvy"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGF0ZQ.display_name": {
-          "source": "Estimate Date",
+          "source": "Estimate date",
           "message": "Dátum cenovej ponuky"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGF0ZQ.short_desc": {
@@ -3076,7 +3076,7 @@
           "message": "Dátum cenovej ponuky (ak nie je zadaný, predvolene dnešný)"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.display_name": {
-          "source": "Expiry Date",
+          "source": "Expiry date",
           "message": "Dátum platnosti"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.short_desc": {
@@ -3088,7 +3088,7 @@
           "message": "Dátum, kedy táto cenová ponuka vyprší a prestane platiť"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Platobné podmienky"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -3112,7 +3112,7 @@
           "message": "Suma alebo percento zľavy, ktoré sa majú uplatniť na cenovú ponuku"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "Typ zľavy"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -3144,7 +3144,7 @@
           "message": "Poznámky, ktoré sa zobrazia zákazníkovi v cenovej ponuke"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
+          "source": "Terms & conditions",
           "message": "Zmluvné podmienky"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.dGVybXM.short_desc": {
@@ -3360,7 +3360,7 @@
           "message": "Organizácia v Zoho Invoice"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.cHJvamVjdF9uYW1l.display_name": {
-          "source": "Project Name",
+          "source": "Project name",
           "message": "Názov projektu"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.cHJvamVjdF9uYW1l.short_desc": {
@@ -3388,7 +3388,7 @@
           "message": "Podrobný popis projektu"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YmlsbGluZ190eXBl.display_name": {
-          "source": "Billing Type",
+          "source": "Billing type",
           "message": "Typ fakturácie"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YmlsbGluZ190eXBl.short_desc": {
@@ -3428,7 +3428,7 @@
           "message": "Hodinová sadzba fakturácie alebo pevná cena projektu (v závislosti od typu fakturácie)"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X3R5cGU.display_name": {
-          "source": "Budget Type",
+          "source": "Budget type",
           "message": "Typ rozpočtu"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X3R5cGU.short_desc": {
@@ -3456,7 +3456,7 @@
           "message": "Rozpočet hodín na zamestnanca"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X3ZhbHVl.display_name": {
-          "source": "Budget Value",
+          "source": "Budget value",
           "message": "Hodnota rozpočtu"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X3ZhbHVl.short_desc": {
@@ -3508,7 +3508,7 @@
           "message": "Podrobný popis projektu"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YmlsbGluZ190eXBl.display_name": {
-          "source": "Billing Type",
+          "source": "Billing type",
           "message": "Typ fakturácie"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YmlsbGluZ190eXBl.short_desc": {
@@ -3548,7 +3548,7 @@
           "message": "Hodinová sadzba fakturácie alebo pevná cena projektu (v závislosti od typu fakturácie)"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X3R5cGU.display_name": {
-          "source": "Budget Type",
+          "source": "Budget type",
           "message": "Typ rozpočtu"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X3R5cGU.short_desc": {
@@ -3576,7 +3576,7 @@
           "message": "Rozpočet hodín na zamestnanca"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X3ZhbHVl.display_name": {
-          "source": "Budget Value",
+          "source": "Budget value",
           "message": "Hodnota rozpočtu"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X3ZhbHVl.short_desc": {
@@ -3660,7 +3660,7 @@
           "message": "Neaktívne projekty"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wcm9qZWN0cw.option.cHJvamVjdF9uYW1l.display_name": {
-          "source": "Project Name",
+          "source": "Project name",
           "message": "Názov projektu"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wcm9qZWN0cw.option.cHJvamVjdF9uYW1l.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "Organizácia v Zoho Invoice"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.bmFtZQ.display_name": {
-          "source": "Item Name",
+          "source": "Item name",
           "message": "Názov položky"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.bmFtZQ.short_desc": {
@@ -3800,7 +3800,7 @@
           "message": "Predvolená sadzba dane, ktorá sa má uplatniť na túto položku"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.aXRlbV90eXBl.display_name": {
-          "source": "Item Type",
+          "source": "Item type",
           "message": "Typ položky"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.aXRlbV90eXBl.short_desc": {
@@ -3896,7 +3896,7 @@
           "message": "Predvolená sadzba dane, ktorá sa má uplatniť na túto položku"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.aXRlbV90eXBl.display_name": {
-          "source": "Item Type",
+          "source": "Item type",
           "message": "Typ položky"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.aXRlbV90eXBl.short_desc": {
@@ -4012,7 +4012,7 @@
           "message": "Organizácia v Zoho Invoice"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledovania"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -4040,7 +4040,7 @@
           "message": "Organizácia v Zoho Invoice"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledovania"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -4068,7 +4068,7 @@
           "message": "Organizácia v Zoho Invoice"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWVzdGltYXRl.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledovania"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWVzdGltYXRl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -4096,7 +4096,7 @@
           "message": "Organizácia v Zoho Invoice"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWV4cGVuc2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledovania"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWV4cGVuc2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -4124,7 +4124,7 @@
           "message": "Organizácia v Zoho Invoice"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWl0ZW0.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledovania"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWl0ZW0.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -4152,7 +4152,7 @@
           "message": "Organizácia v Zoho Invoice"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LXByb2plY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledovania"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LXByb2plY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {

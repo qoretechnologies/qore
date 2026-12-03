@@ -42,7 +42,7 @@ public class QoreLOFProcessor inherits AbstractDataProviderMLProcessor {
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Field Names",
+                "display_name": "Field names",
                 "short_desc": "Numeric fields to analyze for anomalies",
                 "desc": "A comma-separated list of numeric field names from the input records "
                     "to analyze; the algorithm compares each point's local neighborhood "
@@ -53,7 +53,7 @@ public class QoreLOFProcessor inherits AbstractDataProviderMLProcessor {
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Window Size",
+                "display_name": "Window size",
                 "short_desc": "Number of records to analyze together",
                 "desc": "The number of records to collect before analyzing them for local "
                     "anomalies; all records in a window are compared against each other; "
@@ -65,7 +65,7 @@ public class QoreLOFProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": 100,
             },
             "k": <DataProviderOptionInfo>{
-                "display_name": "Neighborhood Size",
+                "display_name": "Neighborhood size",
                 "short_desc": "How many nearby points to compare against",
                 "desc": "The number of closest data points used to define each point's local "
                     "neighborhood; larger values consider wider neighborhoods, making the "
@@ -77,7 +77,7 @@ public class QoreLOFProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": 20,
             },
             "threshold": <DataProviderOptionInfo>{
-                "display_name": "Anomaly Threshold",
+                "display_name": "Anomaly threshold",
                 "short_desc": "Score cutoff for flagging anomalies",
                 "desc": "The outlier score cutoff; a score of `1.0` means a point has the "
                     "same density as its neighbors (normal); scores significantly above "

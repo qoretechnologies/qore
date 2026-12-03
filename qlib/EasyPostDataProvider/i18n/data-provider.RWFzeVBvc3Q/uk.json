@@ -412,7 +412,7 @@
           "message": "Код штату або провінції (наприклад, `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.emlw.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Ім'я одержувача"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.dmVyaWZ5X2NhcnJpZXI.display_name": {
-          "source": "Verify Carrier",
+          "source": "Verify carrier",
           "message": "Перевірити перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.dmVyaWZ5X2NhcnJpZXI.short_desc": {
@@ -516,7 +516,7 @@
           "message": "Установіть значення `True`, якщо адреса є житловою"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Об'єкт перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -528,7 +528,7 @@
           "message": "Необов'язковий ідентифікатор об'єкта перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "Федеральний податковий номер"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -540,7 +540,7 @@
           "message": "Федеральний податковий номер"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "Податковий номер штату"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.c3RhdGVfdGF4X2lk.short_desc": {
@@ -572,7 +572,7 @@
           "message": "Перевірка ZIP+4 (USPS)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.dmVyaWZ5X3N0cmljdA.display_name": {
-          "source": "Verify Strict",
+          "source": "Verify strict",
           "message": "Сувора перевірка"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.dmVyaWZ5X3N0cmljdA.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Код штату або провінції (наприклад, `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.emlw.short_desc": {
@@ -736,7 +736,7 @@
           "message": "Ім'я одержувача"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.dmVyaWZ5X2NhcnJpZXI.display_name": {
-          "source": "Verify Carrier",
+          "source": "Verify carrier",
           "message": "Перевірити перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.dmVyaWZ5X2NhcnJpZXI.short_desc": {
@@ -804,7 +804,7 @@
           "message": "Установіть значення `True`, якщо адреса є житловою"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Об'єкт перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -816,7 +816,7 @@
           "message": "Необов'язковий ідентифікатор об'єкта перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "Федеральний податковий номер"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -828,7 +828,7 @@
           "message": "Федеральний податковий номер"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "Податковий номер штату"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.c3RhdGVfdGF4X2lk.short_desc": {
@@ -860,7 +860,7 @@
           "message": "Перевірка ZIP+4 (USPS)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.dmVyaWZ5X3N0cmljdA.display_name": {
-          "source": "Verify Strict",
+          "source": "Verify strict",
           "message": "Сувора перевірка"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.dmVyaWZ5X3N0cmljdA.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Вага посилки в унціях"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBhcmNlbA.option.cHJlZGVmaW5lZF9wYWNrYWdl.display_name": {
-          "source": "Predefined Package",
+          "source": "Predefined package",
           "message": "Попередньо визначене паковання"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBhcmNlbA.option.cHJlZGVmaW5lZF9wYWNrYWdl.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Створити нове відправлення. Відповідь містить список доступних тарифів, які можна використати для придбання етикетки через `buy-shipment`."
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.display_name": {
-          "source": "To Address",
+          "source": "To address",
           "message": "Адреса отримувача"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Адреса призначення — повний об'єкт адреси або посилання через `id`"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Об'єкт перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "Адреса електронної пошти"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "Федеральний податковий номер"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Код штату або провінції (наприклад, `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "Податковий номер штату"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -1336,7 +1336,7 @@
           "message": "Друга лінія адреси (квартира, кімната тощо)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.emlw.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.display_name": {
-          "source": "From Address",
+          "source": "From address",
           "message": "Адреса відправника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "Адреса відправника — повний об'єкт адреси або посилання через `id`"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Об'єкт перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "Адреса електронної пошти"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "Федеральний податковий номер"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "Код штату або провінції (наприклад, `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "Податковий номер штату"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -1528,7 +1528,7 @@
           "message": "Друга лінія адреси (квартира, кімната тощо)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.emlw.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "Довжина посилки в дюймах"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cGFyY2Vs.field.cHJlZGVmaW5lZF9wYWNrYWdl.display_name": {
-          "source": "Predefined Package",
+          "source": "Predefined package",
           "message": "Попередньо визначене паковання"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cGFyY2Vs.field.cHJlZGVmaW5lZF9wYWNrYWdl.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "Сума страхування у вигляді рядка (наприклад, `\"100.00\"`). Використовується в процесі купівлі за один виклик."
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.display_name": {
-          "source": "Return Address",
+          "source": "Return address",
           "message": "Зворотна адреса"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Зворотна адреса (використовується для зворотних відправлень)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Об'єкт перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "Адреса електронної пошти"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "Федеральний податковий номер"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -1936,7 +1936,7 @@
           "message": "Код штату або провінції (наприклад, `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "Податковий номер штату"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "Друга лінія адреси (квартира, кімната тощо)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.emlw.short_desc": {
@@ -1984,7 +1984,7 @@
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.display_name": {
-          "source": "Buyer Address",
+          "source": "Buyer address",
           "message": "Адреса покупця"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.short_desc": {
@@ -1996,7 +1996,7 @@
           "message": "Адреса покупця (якщо відрізняється від `to_address`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Об'єкт перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "Адреса електронної пошти"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "Федеральний податковий номер"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "Код штату або провінції (наприклад, `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "Податковий номер штату"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -2164,7 +2164,7 @@
           "message": "Друга лінія адреси (квартира, кімната тощо)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.emlw.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.display_name": {
-          "source": "Customs Info",
+          "source": "Customs info",
           "message": "Митна інформація"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "Митна інформація для міжнародних відправлень"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y29udGVudHNfZXhwbGFuYXRpb24.display_name": {
-          "source": "Contents Explanation",
+          "source": "Contents explanation",
           "message": "Пояснення вмісту"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y29udGVudHNfZXhwbGFuYXRpb24.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "Текстовий опис вмісту (обов'язково, якщо `contents_type` має значення `other`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y29udGVudHNfdHlwZQ.display_name": {
-          "source": "Contents Type",
+          "source": "Contents type",
           "message": "Тип вмісту"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y29udGVudHNfdHlwZQ.short_desc": {
@@ -2244,7 +2244,7 @@
           "message": "Інше (потрібно `contents_explanation`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y3VzdG9tc19jZXJ0aWZ5.display_name": {
-          "source": "Customs Certify",
+          "source": "Customs certify",
           "message": "Засвідчення митної декларації"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y3VzdG9tc19jZXJ0aWZ5.short_desc": {
@@ -2256,7 +2256,7 @@
           "message": "Установіть значення `True`, щоб засвідчити митні декларації"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y3VzdG9tc19pdGVtcw.display_name": {
-          "source": "Customs Items",
+          "source": "Customs items",
           "message": "Митні товари"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y3VzdG9tc19pdGVtcw.short_desc": {
@@ -2316,7 +2316,7 @@
           "message": "Класифікаційний номер експортного контролю (ECCN)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.aHNfdGFyaWZmX251bWJlcg.display_name": {
-          "source": "HS Tariff Number",
+          "source": "HS tariff number",
           "message": "Тарифний номер HS"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.aHNfdGFyaWZmX251bWJlcg.short_desc": {
@@ -2328,7 +2328,7 @@
           "message": "Тарифний номер гармонізованої системи (шестизначний код)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.aWQ.display_name": {
-          "source": "Customs Item ID",
+          "source": "Customs item ID",
           "message": "ID митного товару"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.aWQ.short_desc": {
@@ -2352,7 +2352,7 @@
           "message": "Виробник товару"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.b3JpZ2luX2NvdW50cnk.display_name": {
-          "source": "Origin Country",
+          "source": "Origin country",
           "message": "Країна відправлення"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.b3JpZ2luX2NvdW50cnk.short_desc": {
@@ -2364,7 +2364,7 @@
           "message": "Код країни з двома літерами за ISO для країни походження товару"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.display_name": {
-          "source": "Printed Commodity Identifier",
+          "source": "Printed commodity identifier",
           "message": "Друкований ідентифікатор товару"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.short_desc": {
@@ -2412,7 +2412,7 @@
           "message": "Загальна вага товарів у унціях"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y3VzdG9tc19zaWduZXI.display_name": {
-          "source": "Customs Signer",
+          "source": "Customs signer",
           "message": "Підписант митної декларації"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y3VzdG9tc19zaWduZXI.short_desc": {
@@ -2448,7 +2448,7 @@
           "message": "Або цитата податкового звіту (EEI), або код легенди звільнення (EEL), або номер підтвердження подання (PFC). Використовуйте `NOEEI 30.37(a)` для вантажів на суму менше 2500 USD."
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.aWQ.display_name": {
-          "source": "Customs Info ID",
+          "source": "Customs info ID",
           "message": "ID митної інформації"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.aWQ.short_desc": {
@@ -2460,7 +2460,7 @@
           "message": "Якщо надано, посилається на існуючий об’єкт інформації про митність."
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.bm9uX2RlbGl2ZXJ5X29wdGlvbg.display_name": {
-          "source": "Non-Delivery Option",
+          "source": "Non-delivery option",
           "message": "Варіант у разі недоставки"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.bm9uX2RlbGl2ZXJ5X29wdGlvbg.short_desc": {
@@ -2480,7 +2480,7 @@
           "message": "Відмовитися"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.cmVzdHJpY3Rpb25fY29tbWVudHM.display_name": {
-          "source": "Restriction Comments",
+          "source": "Restriction comments",
           "message": "Коментарі щодо обмеження"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.cmVzdHJpY3Rpb25fY29tbWVudHM.short_desc": {
@@ -2492,7 +2492,7 @@
           "message": "Вільний текстовий коментар до обмеження (якщо застосовно)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.cmVzdHJpY3Rpb25fdHlwZQ.display_name": {
-          "source": "Restriction Type",
+          "source": "Restriction type",
           "message": "Тип обмеження"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.cmVzdHJpY3Rpb25fdHlwZQ.short_desc": {
@@ -2532,7 +2532,7 @@
           "message": "Параметри відправлення (наприклад, `delivery_confirmation`, `label_format`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YWRkaXRpb25hbF9oYW5kbGluZw.display_name": {
-          "source": "Additional Handling",
+          "source": "Additional handling",
           "message": "Додаткове оброблення"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YWRkaXRpb25hbF9oYW5kbGluZw.short_desc": {
@@ -2544,7 +2544,7 @@
           "message": "Встановіть `True` для додаткових витрат на обробку"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YWRkcmVzc192YWxpZGF0aW9uX2xldmVs.display_name": {
-          "source": "Address Validation Level",
+          "source": "Address validation level",
           "message": "Рівень перевірки адреси"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YWRkcmVzc192YWxpZGF0aW9uX2xldmVs.short_desc": {
@@ -2568,7 +2568,7 @@
           "message": "Встановіть `True` у разі, якщо відправка містить алкоголь"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YmlsbGluZ19yZWY.display_name": {
-          "source": "Billing Reference",
+          "source": "Billing reference",
           "message": "Посилання на рахунок"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YmlsbGluZ19yZWY.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "Посилання на рахунок для вантажу"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YnlfZHJvbmU.display_name": {
-          "source": "By Drone",
+          "source": "By drone",
           "message": "За дроном"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YnlfZHJvbmU.short_desc": {
@@ -2592,7 +2592,7 @@
           "message": "Встановіть `True` у разі доставки дроном"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2FyYm9uX25ldXRyYWw.display_name": {
-          "source": "Carbon Neutral",
+          "source": "Carbon neutral",
           "message": "Вуглецево-нейтральний"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2FyYm9uX25ldXRyYWw.short_desc": {
@@ -2604,7 +2604,7 @@
           "message": "Встановіть `True` для вуглецево-нейтральної доставки"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2Fycmllcl9ub3RpZmljYXRpb25fZW1haWw.display_name": {
-          "source": "Carrier Notification Email",
+          "source": "Carrier notification email",
           "message": "Email-повідомлення про сповіщення від перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2Fycmllcl9ub3RpZmljYXRpb25fZW1haWw.short_desc": {
@@ -2616,7 +2616,7 @@
           "message": "Електронна адреса для повідомлень від перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2Fycmllcl9ub3RpZmljYXRpb25fc21z.display_name": {
-          "source": "Carrier Notification SMS",
+          "source": "Carrier notification SMS",
           "message": "SMS-повідомлення про сповіщення від перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2Fycmllcl9ub3RpZmljYXRpb25fc21z.short_desc": {
@@ -2628,7 +2628,7 @@
           "message": "Номер SMS для повідомлень перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2VydGlmaWVkX21haWw.display_name": {
-          "source": "Certified Mail",
+          "source": "Certified mail",
           "message": "Пошта з підтвердженням"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2VydGlmaWVkX21haWw.short_desc": {
@@ -2640,7 +2640,7 @@
           "message": "Встановіть `True` для сертифікованої пошти"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29kX2FkZHJlc3NfaWQ.display_name": {
-          "source": "COD Address ID",
+          "source": "COD address ID",
           "message": "ID адреси COD"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29kX2FkZHJlc3NfaWQ.short_desc": {
@@ -2652,7 +2652,7 @@
           "message": "ID адреси для повернення з оплатою при отриманні"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29kX2Ftb3VudA.display_name": {
-          "source": "COD Amount",
+          "source": "COD amount",
           "message": "Сума COD"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29kX2Ftb3VudA.short_desc": {
@@ -2664,7 +2664,7 @@
           "message": "Сума оплати при отриманні (рядок, наприклад, `\"100.00\"`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29kX21ldGhvZA.display_name": {
-          "source": "COD Method",
+          "source": "COD method",
           "message": "Метод COD"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29kX21ldGhvZA.short_desc": {
@@ -2688,7 +2688,7 @@
           "message": "Чек"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29udGVudF9kZXNjcmlwdGlvbg.display_name": {
-          "source": "Content Description",
+          "source": "Content description",
           "message": "Опис вмісту"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29udGVudF9kZXNjcmlwdGlvbg.short_desc": {
@@ -2712,7 +2712,7 @@
           "message": "Код валюти ISO 4217"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZGVsaXZlcnlfY29uZmlybWF0aW9u.display_name": {
-          "source": "Delivery Confirmation",
+          "source": "Delivery confirmation",
           "message": "Підтвердження доставки"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZGVsaXZlcnlfY29uZmlybWF0aW9u.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "Не безпечно відкидати"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZGVsaXZlcnlfbWF4X2RhdGV0aW1l.display_name": {
-          "source": "Delivery Max Datetime",
+          "source": "Delivery max datetime",
           "message": "Максимальна дата доставки"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZGVsaXZlcnlfbWF4X2RhdGV0aW1l.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "Останній прийнятний термін доставки (дата та час)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZGVsaXZlcnlfbWluX2RhdGV0aW1l.display_name": {
-          "source": "Delivery Min Datetime",
+          "source": "Delivery min datetime",
           "message": "Мінімальна дата доставки"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZGVsaXZlcnlfbWluX2RhdGV0aW1l.short_desc": {
@@ -2788,7 +2788,7 @@
           "message": "Найраніша прийнятна дата доставки (дата та час)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJvcG9mZl90eXBl.display_name": {
-          "source": "Dropoff Type",
+          "source": "Dropoff type",
           "message": "Тип прийому"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJvcG9mZl90eXBl.short_desc": {
@@ -2820,7 +2820,7 @@
           "message": "Передати у ящик"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJ5X2ljZQ.display_name": {
-          "source": "Dry Ice",
+          "source": "Dry ice",
           "message": "Сухий лід"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJ5X2ljZQ.short_desc": {
@@ -2832,7 +2832,7 @@
           "message": "Встановіть `True` у разі, якщо відправка містить сухий лід"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJ5X2ljZV9tZWRpY2Fs.display_name": {
-          "source": "Dry Ice Medical",
+          "source": "Dry ice medical",
           "message": "Медичний сухий лід"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJ5X2ljZV9tZWRpY2Fs.short_desc": {
@@ -2844,7 +2844,7 @@
           "message": "Встановіть `True` у разі, якщо сухий лід медичний"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJ5X2ljZV93ZWlnaHQ.display_name": {
-          "source": "Dry Ice Weight",
+          "source": "Dry ice weight",
           "message": "Вага сухого льоду"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJ5X2ljZV93ZWlnaHQ.short_desc": {
@@ -2856,7 +2856,7 @@
           "message": "Вага сухого льоду в унціях (рядок)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHV0eV9wYXltZW50.display_name": {
-          "source": "Duty Payment",
+          "source": "Duty payment",
           "message": "Оплата митних платежів"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHV0eV9wYXltZW50.short_desc": {
@@ -2892,7 +2892,7 @@
           "message": "Код країни з двома літерами за ISO (обов’язково, якщо `type` — `THIRD_PARTY`)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0UGF5bWVudFR5cGU6Kmhhc2g8YXV0bz4jMTBjNjFlMzk4MzI4YTJhY2ZlZTM2NThlMzMzMGM1MTJjOWQ1ODI4NDIxZWQ1NWMyNzM0ZjZmZjU3MDhlNDM0OQ.field.cG9zdGFsX2NvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Поштовий індекс"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0UGF5bWVudFR5cGU6Kmhhc2g8YXV0bz4jMTBjNjFlMzk4MzI4YTJhY2ZlZTM2NThlMzMzMGM1MTJjOWQ1ODI4NDIxZWQ1NWMyNzM0ZjZmZjU3MDhlNDM0OQ.field.cG9zdGFsX2NvZGU.short_desc": {
@@ -2932,7 +2932,7 @@
           "message": "Оплата при отриманні (тільки FedEx)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZW5kX3NoaXBwZXJfaWQ.display_name": {
-          "source": "End Shipper ID",
+          "source": "End shipper ID",
           "message": "ID кінцевого відправника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZW5kX3NoaXBwZXJfaWQ.short_desc": {
@@ -2976,7 +2976,7 @@
           "message": "Залиште порожнім, якщо немає відповіді"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZnJlaWdodF9jaGFyZ2U.display_name": {
-          "source": "Freight Charge",
+          "source": "Freight charge",
           "message": "Вартість перевезення"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZnJlaWdodF9jaGFyZ2U.short_desc": {
@@ -2988,7 +2988,7 @@
           "message": "Вартість перевезення"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.aGFuZGxpbmdfaW5zdHJ1Y3Rpb25z.display_name": {
-          "source": "Handling Instructions",
+          "source": "Handling instructions",
           "message": "Інструкції щодо обробки"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.aGFuZGxpbmdfaW5zdHJ1Y3Rpb25z.short_desc": {
@@ -3124,7 +3124,7 @@
           "message": "Запалювачі"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.aG9sZF9mb3JfcGlja3Vw.display_name": {
-          "source": "Hold For Pickup",
+          "source": "Hold for pickup",
           "message": "Зберегти для самовивозу"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.aG9sZF9mb3JfcGlja3Vw.short_desc": {
@@ -3192,7 +3192,7 @@
           "message": "Вільно з борту"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.aW52b2ljZV9udW1iZXI.display_name": {
-          "source": "Invoice Number",
+          "source": "Invoice number",
           "message": "Номер рахунка-фактури"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.aW52b2ljZV9udW1iZXI.short_desc": {
@@ -3204,7 +3204,7 @@
           "message": "Номер рахунку, надрукований на таможенних формах"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGFiZWxfZGF0ZQ.display_name": {
-          "source": "Label Date",
+          "source": "Label date",
           "message": "Дата ярлика"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGFiZWxfZGF0ZQ.short_desc": {
@@ -3216,7 +3216,7 @@
           "message": "Дата для друку на мітці"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGFiZWxfZm9ybWF0.display_name": {
-          "source": "Label Format",
+          "source": "Label format",
           "message": "Формат ярлика"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGFiZWxfZm9ybWF0.short_desc": {
@@ -3244,7 +3244,7 @@
           "message": "Eltron EPL2"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGFiZWxfc2l6ZQ.display_name": {
-          "source": "Label Size",
+          "source": "Label size",
           "message": "Розмір ярлика"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGFiZWxfc2l6ZQ.short_desc": {
@@ -3268,7 +3268,7 @@
           "message": "4 на 5 дюймів"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGl2ZV9hbmltYWw.display_name": {
-          "source": "Live Animal",
+          "source": "Live animal",
           "message": "Живі тварини"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGl2ZV9hbmltYWw.short_desc": {
@@ -3328,7 +3328,7 @@
           "message": "Встановіть `True` для продуктів, що швидко псуються"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cGlja3VwX21heF9kYXRldGltZQ.display_name": {
-          "source": "Pickup Max Datetime",
+          "source": "Pickup max datetime",
           "message": "Максимальна дата та час збору"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cGlja3VwX21heF9kYXRldGltZQ.short_desc": {
@@ -3340,7 +3340,7 @@
           "message": "Найпізніші дата й час забору"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cGlja3VwX21pbl9kYXRldGltZQ.display_name": {
-          "source": "Pickup Min Datetime",
+          "source": "Pickup min datetime",
           "message": "Мінімальна дата та час збору"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cGlja3VwX21pbl9kYXRldGltZQ.short_desc": {
@@ -3352,7 +3352,7 @@
           "message": "Найраніші дата й час забору"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzE.display_name": {
-          "source": "Print Custom 1",
+          "source": "Print custom 1",
           "message": "Друкована особиста 1"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzE.short_desc": {
@@ -3364,7 +3364,7 @@
           "message": "Спеціальне поле 1, що друкується на мітці"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzFfYmFyY29kZQ.display_name": {
-          "source": "Print Custom 1 Barcode",
+          "source": "Print custom 1 barcode",
           "message": "Штрих-код друкованої особистої 1"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzFfYmFyY29kZQ.short_desc": {
@@ -3376,7 +3376,7 @@
           "message": "Друк поля особистого 1 як штрих-коду"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzFfY29kZQ.display_name": {
-          "source": "Print Custom 1 Code",
+          "source": "Print custom 1 code",
           "message": "Друк спеціального коду 1"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzFfY29kZQ.short_desc": {
@@ -3388,7 +3388,7 @@
           "message": "Спеціальний код 1"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzI.display_name": {
-          "source": "Print Custom 2",
+          "source": "Print custom 2",
           "message": "Друк спеціального 2"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzI.short_desc": {
@@ -3400,7 +3400,7 @@
           "message": "Спеціальне поле 2, що друкується на мітці"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzJfYmFyY29kZQ.display_name": {
-          "source": "Print Custom 2 Barcode",
+          "source": "Print custom 2 barcode",
           "message": "Друк штрих-коду спеціального 2"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzJfYmFyY29kZQ.short_desc": {
@@ -3412,7 +3412,7 @@
           "message": "Друк поля особистого 2 як штрих-коду"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzJfY29kZQ.display_name": {
-          "source": "Print Custom 2 Code",
+          "source": "Print custom 2 code",
           "message": "Друк коду спеціального 2"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzJfY29kZQ.short_desc": {
@@ -3424,7 +3424,7 @@
           "message": "Спеціальний код 2"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzM.display_name": {
-          "source": "Print Custom 3",
+          "source": "Print custom 3",
           "message": "Друк спеціального 3"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzM.short_desc": {
@@ -3436,7 +3436,7 @@
           "message": "Спеціальне поле 3, що друкується на мітці"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzNfYmFyY29kZQ.display_name": {
-          "source": "Print Custom 3 Barcode",
+          "source": "Print custom 3 barcode",
           "message": "Друк штрих-коду спеціального 3"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzNfYmFyY29kZQ.short_desc": {
@@ -3448,7 +3448,7 @@
           "message": "Друк поля особистого 3 як штрих-коду"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzNfY29kZQ.display_name": {
-          "source": "Print Custom 3 Code",
+          "source": "Print custom 3 code",
           "message": "Друк коду спеціального 3"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzNfY29kZQ.short_desc": {
@@ -3460,7 +3460,7 @@
           "message": "Спеціальний код 3"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmVnaXN0ZXJlZF9tYWls.display_name": {
-          "source": "Registered Mail",
+          "source": "Registered mail",
           "message": "Зареєстрована пошта"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmVnaXN0ZXJlZF9tYWls.short_desc": {
@@ -3472,7 +3472,7 @@
           "message": "Встановіть `True` для реєстрованої пошти"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.display_name": {
-          "source": "Registered Mail Amount",
+          "source": "Registered mail amount",
           "message": "Сума зареєстрованої пошти"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.short_desc": {
@@ -3484,7 +3484,7 @@
           "message": "Оголошена вартість для зареєстрованої пошти"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmV0dXJuX3JlY2VpcHQ.display_name": {
-          "source": "Return Receipt",
+          "source": "Return receipt",
           "message": "Квитанція про повернення"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmV0dXJuX3JlY2VpcHQ.short_desc": {
@@ -3496,7 +3496,7 @@
           "message": "Встановіть `True` для запиту квитанції про отримання"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c2F0dXJkYXlfZGVsaXZlcnk.display_name": {
-          "source": "Saturday Delivery",
+          "source": "Saturday delivery",
           "message": "Доставка в суботу"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c2F0dXJkYXlfZGVsaXZlcnk.short_desc": {
@@ -3508,7 +3508,7 @@
           "message": "Встановіть `True` для доставки в суботу"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c21hcnRwb3N0X2h1Yg.display_name": {
-          "source": "Smartpost Hub",
+          "source": "SmartPost hub",
           "message": "Хаб Smartpost"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c21hcnRwb3N0X2h1Yg.short_desc": {
@@ -3520,7 +3520,7 @@
           "message": "Ідентифікатор вузла FedEx SmartPost"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c21hcnRwb3N0X21hbmlmZXN0.display_name": {
-          "source": "Smartpost Manifest",
+          "source": "SmartPost manifest",
           "message": "Маніфест Smartpost"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c21hcnRwb3N0X21hbmlmZXN0.short_desc": {
@@ -3532,7 +3532,7 @@
           "message": "Ідентифікатор маніфесту FedEx SmartPost"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c3BlY2lhbF9yYXRlc19lbGlnaWJpbGl0eQ.display_name": {
-          "source": "Special Rates Eligibility",
+          "source": "Special rates eligibility",
           "message": "Елігібільність спеціальних тарифів"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c3BlY2lhbF9yYXRlc19lbGlnaWJpbGl0eQ.short_desc": {
@@ -3556,7 +3556,7 @@
           "message": "Встановіть `True` для пригнічення електронних торгівельних документів"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.aXNfcmV0dXJu.display_name": {
-          "source": "Is Return",
+          "source": "Is return",
           "message": "Зворотне відправлення"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.aXNfcmV0dXJu.short_desc": {
@@ -3580,7 +3580,7 @@
           "message": "Посилання, надане джерелом виклику"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dGF4X2lkZW50aWZpZXJz.display_name": {
-          "source": "Tax Identifiers",
+          "source": "Tax identifiers",
           "message": "Податкові ідентифікатори"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dGF4X2lkZW50aWZpZXJz.short_desc": {
@@ -3612,7 +3612,7 @@
           "message": "Одержувач"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dGF4X2lkZW50aWZpZXJz.field.aXNzdWluZ19jb3VudHJ5.display_name": {
-          "source": "Issuing Country",
+          "source": "Issuing country",
           "message": "Країна видачі"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dGF4X2lkZW50aWZpZXJz.field.aXNzdWluZ19jb3VudHJ5.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "Значення ідентифікатора податку"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dGF4X2lkZW50aWZpZXJz.field.dGF4X2lkX3R5cGU.display_name": {
-          "source": "Tax ID Type",
+          "source": "Tax ID type",
           "message": "Тип податкового номера"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dGF4X2lkZW50aWZpZXJz.field.dGF4X2lkX3R5cGU.short_desc": {
@@ -3664,7 +3664,7 @@
           "message": "ПДВ на електронну комерцію (Норвегія)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y2Fycmllcl9hY2NvdW50cw.display_name": {
-          "source": "Carrier Accounts",
+          "source": "Carrier accounts",
           "message": "Облікові записи перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y2Fycmllcl9hY2NvdW50cw.short_desc": {
@@ -3784,7 +3784,7 @@
           "message": "Застрахувати відправлення на цю суму (рядок, наприклад, `\"100.00\"`)"
         },
         "app.RWFzeVBvc3Q.action.YnV5LXNoaXBtZW50.option.Y2FyYm9uX29mZnNldA.display_name": {
-          "source": "Carbon Offset",
+          "source": "Carbon offset",
           "message": "Компенсація викидів вуглецю"
         },
         "app.RWFzeVBvc3Q.action.YnV5LXNoaXBtZW50.option.Y2FyYm9uX29mZnNldA.short_desc": {
@@ -3796,7 +3796,7 @@
           "message": "Встановіть значення `True`, щоб застосувати надбавку за компенсацію викидів вуглецю від EasyPost"
         },
         "app.RWFzeVBvc3Q.action.YnV5LXNoaXBtZW50.option.ZW5kX3NoaXBwZXJfaWQ.display_name": {
-          "source": "End Shipper ID",
+          "source": "End shipper ID",
           "message": "ID кінцевого відправника"
         },
         "app.RWFzeVBvc3Q.action.YnV5LXNoaXBtZW50.option.ZW5kX3NoaXBwZXJfaWQ.short_desc": {
@@ -3856,7 +3856,7 @@
           "message": "Відправлення, для якого потрібно отримати етикетку"
         },
         "app.RWFzeVBvc3Q.action.Z2V0LXNoaXBtZW50LWxhYmVs.option.ZmlsZV9mb3JtYXQ.display_name": {
-          "source": "File Format",
+          "source": "File format",
           "message": "Формат файлу"
         },
         "app.RWFzeVBvc3Q.action.Z2V0LXNoaXBtZW50LWxhYmVs.option.ZmlsZV9mb3JtYXQ.short_desc": {
@@ -3992,7 +3992,7 @@
           "message": "Створити новий трекер для трек-номера перевізника."
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXRyYWNrZXI.option.dHJhY2tpbmdfY29kZQ.display_name": {
-          "source": "Tracking Code",
+          "source": "Tracking code",
           "message": "Номер відстеження"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXRyYWNrZXI.option.dHJhY2tpbmdfY29kZQ.short_desc": {
@@ -4100,7 +4100,7 @@
           "message": "Назва перевізника (наприклад, `USPS`, `UPS`)"
         },
         "app.RWFzeVBvc3Q.action.YnVsay1jcmVhdGUtdHJhY2tlcnM.option.dHJhY2tlcnM.field.dHJhY2tpbmdfY29kZQ.display_name": {
-          "source": "Tracking Code",
+          "source": "Tracking code",
           "message": "Номер відстеження"
         },
         "app.RWFzeVBvc3Q.action.YnVsay1jcmVhdGUtdHJhY2tlcnM.option.dHJhY2tlcnM.field.dHJhY2tpbmdfY29kZQ.short_desc": {
@@ -4136,7 +4136,7 @@
           "message": "Створити окремий запис страхування для трек-номера."
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.display_name": {
-          "source": "To Address",
+          "source": "To address",
           "message": "Адреса отримувача"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.short_desc": {
@@ -4148,7 +4148,7 @@
           "message": "Адреса призначення (або `{id: adr_xxx}`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Об'єкт перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -4208,7 +4208,7 @@
           "message": "Адреса електронної пошти"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "Федеральний податковий номер"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -4280,7 +4280,7 @@
           "message": "Код штату або провінції (наприклад, `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "Податковий номер штату"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -4316,7 +4316,7 @@
           "message": "Друга лінія адреси (квартира, кімната тощо)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.emlw.short_desc": {
@@ -4328,7 +4328,7 @@
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.display_name": {
-          "source": "From Address",
+          "source": "From address",
           "message": "Адреса відправника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.short_desc": {
@@ -4340,7 +4340,7 @@
           "message": "Адреса відправлення (або `{id: adr_xxx}`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Об'єкт перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -4400,7 +4400,7 @@
           "message": "Адреса електронної пошти"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "Федеральний податковий номер"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -4472,7 +4472,7 @@
           "message": "Код штату або провінції (наприклад, `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "Податковий номер штату"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -4508,7 +4508,7 @@
           "message": "Друга лінія адреси (квартира, кімната тощо)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.emlw.short_desc": {
@@ -4520,7 +4520,7 @@
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dHJhY2tpbmdfY29kZQ.display_name": {
-          "source": "Tracking Code",
+          "source": "Tracking code",
           "message": "Номер відстеження"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dHJhY2tpbmdfY29kZQ.short_desc": {
@@ -4640,7 +4640,7 @@
           "message": "Запланувати новий забір для відправлення."
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.display_name": {
-          "source": "Pickup Address",
+          "source": "Pickup address",
           "message": "Адреса забору"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.short_desc": {
@@ -4652,7 +4652,7 @@
           "message": "Адреса забору — повна адреса або посилання на адресу"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Об'єкт перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -4712,7 +4712,7 @@
           "message": "Адреса електронної пошти"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "Федеральний податковий номер"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -4784,7 +4784,7 @@
           "message": "Код штату або провінції (наприклад, `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "Податковий номер штату"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -4820,7 +4820,7 @@
           "message": "Друга лінія адреси (квартира, кімната тощо)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.emlw.short_desc": {
@@ -4880,7 +4880,7 @@
           "message": "Ідентифікатор посиланого об’єкта"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.bWluX2RhdGV0aW1l.display_name": {
-          "source": "Min Datetime",
+          "source": "Min datetime",
           "message": "Мінімальні дата й час"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.bWluX2RhdGV0aW1l.short_desc": {
@@ -4892,7 +4892,7 @@
           "message": "Найраніші прийнятні дата й час забору (ISO 8601)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.bWF4X2RhdGV0aW1l.display_name": {
-          "source": "Max Datetime",
+          "source": "Max datetime",
           "message": "Максимальні дата й час"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.bWF4X2RhdGV0aW1l.short_desc": {
@@ -4904,7 +4904,7 @@
           "message": "Найпізніші прийнятні дата й час забору (ISO 8601)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.aXNfYWNjb3VudF9hZGRyZXNz.display_name": {
-          "source": "Is Account Address",
+          "source": "Is account address",
           "message": "Є адресою облікового запису"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.aXNfYWNjb3VudF9hZGRyZXNz.short_desc": {
@@ -4940,7 +4940,7 @@
           "message": "Посилання, надане джерелом виклику"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.Y2Fycmllcl9hY2NvdW50cw.display_name": {
-          "source": "Carrier Accounts",
+          "source": "Carrier accounts",
           "message": "Облікові записи перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.Y2Fycmllcl9hY2NvdW50cw.short_desc": {
@@ -5084,7 +5084,7 @@
           "message": "Створити нове замовлення з кількома відправленнями."
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.display_name": {
-          "source": "To Address",
+          "source": "To address",
           "message": "Адреса отримувача"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.short_desc": {
@@ -5096,7 +5096,7 @@
           "message": "Адреса призначення (або `{id: adr_xxx}`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Об'єкт перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -5156,7 +5156,7 @@
           "message": "Адреса електронної пошти"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "Федеральний податковий номер"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -5228,7 +5228,7 @@
           "message": "Код штату або провінції (наприклад, `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "Податковий номер штату"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -5264,7 +5264,7 @@
           "message": "Друга лінія адреси (квартира, кімната тощо)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.emlw.short_desc": {
@@ -5276,7 +5276,7 @@
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.display_name": {
-          "source": "From Address",
+          "source": "From address",
           "message": "Адреса відправника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.short_desc": {
@@ -5288,7 +5288,7 @@
           "message": "Адреса відправлення (або `{id: adr_xxx}`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Об'єкт перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -5348,7 +5348,7 @@
           "message": "Адреса електронної пошти"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "Федеральний податковий номер"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -5420,7 +5420,7 @@
           "message": "Код штату або провінції (наприклад, `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "Податковий номер штату"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -5456,7 +5456,7 @@
           "message": "Друга лінія адреси (квартира, кімната тощо)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.emlw.short_desc": {
@@ -5492,7 +5492,7 @@
           "message": "Назва перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.c2hpcG1lbnRz.field.Y3VzdG9tc19pbmZv.display_name": {
-          "source": "Customs Info",
+          "source": "Customs info",
           "message": "Митна інформація"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.c2hpcG1lbnRz.field.Y3VzdG9tc19pbmZv.short_desc": {
@@ -5504,7 +5504,7 @@
           "message": "Інформація про митницю для цього вантажу"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y29udGVudHNfZXhwbGFuYXRpb24.display_name": {
-          "source": "Contents Explanation",
+          "source": "Contents explanation",
           "message": "Пояснення вмісту"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y29udGVudHNfZXhwbGFuYXRpb24.short_desc": {
@@ -5516,7 +5516,7 @@
           "message": "Текстовий опис вмісту (обов'язково, якщо `contents_type` має значення `other`)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y29udGVudHNfdHlwZQ.display_name": {
-          "source": "Contents Type",
+          "source": "Contents type",
           "message": "Тип вмісту"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y29udGVudHNfdHlwZQ.short_desc": {
@@ -5560,7 +5560,7 @@
           "message": "Інше (потрібно `contents_explanation`)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y3VzdG9tc19jZXJ0aWZ5.display_name": {
-          "source": "Customs Certify",
+          "source": "Customs certify",
           "message": "Засвідчення митної декларації"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y3VzdG9tc19jZXJ0aWZ5.short_desc": {
@@ -5572,7 +5572,7 @@
           "message": "Установіть значення `True`, щоб засвідчити митні декларації"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y3VzdG9tc19pdGVtcw.display_name": {
-          "source": "Customs Items",
+          "source": "Customs items",
           "message": "Митні товари"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y3VzdG9tc19pdGVtcw.short_desc": {
@@ -5632,7 +5632,7 @@
           "message": "Класифікаційний номер експортного контролю (ECCN)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.aHNfdGFyaWZmX251bWJlcg.display_name": {
-          "source": "HS Tariff Number",
+          "source": "HS tariff number",
           "message": "Тарифний номер HS"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.aHNfdGFyaWZmX251bWJlcg.short_desc": {
@@ -5644,7 +5644,7 @@
           "message": "Тарифний номер гармонізованої системи (шестизначний код)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.aWQ.display_name": {
-          "source": "Customs Item ID",
+          "source": "Customs item ID",
           "message": "ID митного товару"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.aWQ.short_desc": {
@@ -5668,7 +5668,7 @@
           "message": "Виробник товару"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.b3JpZ2luX2NvdW50cnk.display_name": {
-          "source": "Origin Country",
+          "source": "Origin country",
           "message": "Країна відправлення"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.b3JpZ2luX2NvdW50cnk.short_desc": {
@@ -5680,7 +5680,7 @@
           "message": "Код країни з двома літерами за ISO для країни походження товару"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.display_name": {
-          "source": "Printed Commodity Identifier",
+          "source": "Printed commodity identifier",
           "message": "Друкований ідентифікатор товару"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.short_desc": {
@@ -5728,7 +5728,7 @@
           "message": "Загальна вага товарів у унціях"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y3VzdG9tc19zaWduZXI.display_name": {
-          "source": "Customs Signer",
+          "source": "Customs signer",
           "message": "Підписант митної декларації"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y3VzdG9tc19zaWduZXI.short_desc": {
@@ -5764,7 +5764,7 @@
           "message": "Або цитата податкового звіту (EEI), або код легенди звільнення (EEL), або номер підтвердження подання (PFC). Використовуйте `NOEEI 30.37(a)` для вантажів на суму менше 2500 USD."
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.aWQ.display_name": {
-          "source": "Customs Info ID",
+          "source": "Customs info ID",
           "message": "ID митної інформації"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.aWQ.short_desc": {
@@ -5776,7 +5776,7 @@
           "message": "Якщо надано, посилається на існуючий об’єкт інформації про митність."
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.bm9uX2RlbGl2ZXJ5X29wdGlvbg.display_name": {
-          "source": "Non-Delivery Option",
+          "source": "Non-delivery option",
           "message": "Варіант у разі недоставки"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.bm9uX2RlbGl2ZXJ5X29wdGlvbg.short_desc": {
@@ -5796,7 +5796,7 @@
           "message": "Відмовитися"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.cmVzdHJpY3Rpb25fY29tbWVudHM.display_name": {
-          "source": "Restriction Comments",
+          "source": "Restriction comments",
           "message": "Коментарі щодо обмеження"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.cmVzdHJpY3Rpb25fY29tbWVudHM.short_desc": {
@@ -5808,7 +5808,7 @@
           "message": "Вільний текстовий коментар до обмеження (якщо застосовно)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.cmVzdHJpY3Rpb25fdHlwZQ.display_name": {
-          "source": "Restriction Type",
+          "source": "Restriction type",
           "message": "Тип обмеження"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.cmVzdHJpY3Rpb25fdHlwZQ.short_desc": {
@@ -5848,7 +5848,7 @@
           "message": "Опції на відправлення"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YWRkaXRpb25hbF9oYW5kbGluZw.display_name": {
-          "source": "Additional Handling",
+          "source": "Additional handling",
           "message": "Додаткове оброблення"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YWRkaXRpb25hbF9oYW5kbGluZw.short_desc": {
@@ -5860,7 +5860,7 @@
           "message": "Встановіть `True` для додаткових витрат на обробку"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YWRkcmVzc192YWxpZGF0aW9uX2xldmVs.display_name": {
-          "source": "Address Validation Level",
+          "source": "Address validation level",
           "message": "Рівень перевірки адреси"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YWRkcmVzc192YWxpZGF0aW9uX2xldmVs.short_desc": {
@@ -5884,7 +5884,7 @@
           "message": "Встановіть `True` у разі, якщо відправка містить алкоголь"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YmlsbGluZ19yZWY.display_name": {
-          "source": "Billing Reference",
+          "source": "Billing reference",
           "message": "Посилання на рахунок"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YmlsbGluZ19yZWY.short_desc": {
@@ -5896,7 +5896,7 @@
           "message": "Посилання на рахунок для вантажу"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YnlfZHJvbmU.display_name": {
-          "source": "By Drone",
+          "source": "By drone",
           "message": "За дроном"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YnlfZHJvbmU.short_desc": {
@@ -5908,7 +5908,7 @@
           "message": "Встановіть `True` у разі доставки дроном"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2FyYm9uX25ldXRyYWw.display_name": {
-          "source": "Carbon Neutral",
+          "source": "Carbon neutral",
           "message": "Вуглецево-нейтральний"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2FyYm9uX25ldXRyYWw.short_desc": {
@@ -5920,7 +5920,7 @@
           "message": "Встановіть `True` для вуглецево-нейтральної доставки"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2Fycmllcl9ub3RpZmljYXRpb25fZW1haWw.display_name": {
-          "source": "Carrier Notification Email",
+          "source": "Carrier notification email",
           "message": "Email-повідомлення про сповіщення від перевізника"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2Fycmllcl9ub3RpZmljYXRpb25fZW1haWw.short_desc": {
@@ -5932,7 +5932,7 @@
           "message": "Електронна адреса для повідомлень від перевізника"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2Fycmllcl9ub3RpZmljYXRpb25fc21z.display_name": {
-          "source": "Carrier Notification SMS",
+          "source": "Carrier notification SMS",
           "message": "SMS-повідомлення про сповіщення від перевізника"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2Fycmllcl9ub3RpZmljYXRpb25fc21z.short_desc": {
@@ -5944,7 +5944,7 @@
           "message": "Номер SMS для повідомлень перевізника"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2VydGlmaWVkX21haWw.display_name": {
-          "source": "Certified Mail",
+          "source": "Certified mail",
           "message": "Пошта з підтвердженням"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2VydGlmaWVkX21haWw.short_desc": {
@@ -5956,7 +5956,7 @@
           "message": "Встановіть `True` для сертифікованої пошти"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29kX2FkZHJlc3NfaWQ.display_name": {
-          "source": "COD Address ID",
+          "source": "COD address ID",
           "message": "ID адреси COD"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29kX2FkZHJlc3NfaWQ.short_desc": {
@@ -5968,7 +5968,7 @@
           "message": "ID адреси для повернення з оплатою при отриманні"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29kX2Ftb3VudA.display_name": {
-          "source": "COD Amount",
+          "source": "COD amount",
           "message": "Сума COD"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29kX2Ftb3VudA.short_desc": {
@@ -5980,7 +5980,7 @@
           "message": "Сума оплати при отриманні (рядок, наприклад, `\"100.00\"`)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29kX21ldGhvZA.display_name": {
-          "source": "COD Method",
+          "source": "COD method",
           "message": "Метод COD"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29kX21ldGhvZA.short_desc": {
@@ -6004,7 +6004,7 @@
           "message": "Чек"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29udGVudF9kZXNjcmlwdGlvbg.display_name": {
-          "source": "Content Description",
+          "source": "Content description",
           "message": "Опис вмісту"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29udGVudF9kZXNjcmlwdGlvbg.short_desc": {
@@ -6028,7 +6028,7 @@
           "message": "Код валюти ISO 4217"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZGVsaXZlcnlfY29uZmlybWF0aW9u.display_name": {
-          "source": "Delivery Confirmation",
+          "source": "Delivery confirmation",
           "message": "Підтвердження доставки"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZGVsaXZlcnlfY29uZmlybWF0aW9u.short_desc": {
@@ -6080,7 +6080,7 @@
           "message": "Не безпечно відкидати"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZGVsaXZlcnlfbWF4X2RhdGV0aW1l.display_name": {
-          "source": "Delivery Max Datetime",
+          "source": "Delivery max datetime",
           "message": "Максимальна дата доставки"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZGVsaXZlcnlfbWF4X2RhdGV0aW1l.short_desc": {
@@ -6092,7 +6092,7 @@
           "message": "Останній прийнятний термін доставки (дата та час)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZGVsaXZlcnlfbWluX2RhdGV0aW1l.display_name": {
-          "source": "Delivery Min Datetime",
+          "source": "Delivery min datetime",
           "message": "Мінімальна дата доставки"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZGVsaXZlcnlfbWluX2RhdGV0aW1l.short_desc": {
@@ -6104,7 +6104,7 @@
           "message": "Найраніша прийнятна дата доставки (дата та час)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJvcG9mZl90eXBl.display_name": {
-          "source": "Dropoff Type",
+          "source": "Dropoff type",
           "message": "Тип прийому"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJvcG9mZl90eXBl.short_desc": {
@@ -6136,7 +6136,7 @@
           "message": "Передати у ящик"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJ5X2ljZQ.display_name": {
-          "source": "Dry Ice",
+          "source": "Dry ice",
           "message": "Сухий лід"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJ5X2ljZQ.short_desc": {
@@ -6148,7 +6148,7 @@
           "message": "Встановіть `True` у разі, якщо відправка містить сухий лід"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJ5X2ljZV9tZWRpY2Fs.display_name": {
-          "source": "Dry Ice Medical",
+          "source": "Dry ice medical",
           "message": "Медичний сухий лід"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJ5X2ljZV9tZWRpY2Fs.short_desc": {
@@ -6160,7 +6160,7 @@
           "message": "Встановіть `True` у разі, якщо сухий лід медичний"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJ5X2ljZV93ZWlnaHQ.display_name": {
-          "source": "Dry Ice Weight",
+          "source": "Dry ice weight",
           "message": "Вага сухого льоду"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJ5X2ljZV93ZWlnaHQ.short_desc": {
@@ -6172,7 +6172,7 @@
           "message": "Вага сухого льоду в унціях (рядок)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHV0eV9wYXltZW50.display_name": {
-          "source": "Duty Payment",
+          "source": "Duty payment",
           "message": "Оплата митних платежів"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHV0eV9wYXltZW50.short_desc": {
@@ -6208,7 +6208,7 @@
           "message": "Код країни з двома літерами за ISO (обов’язково, якщо `type` — `THIRD_PARTY`)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RQYXltZW50VHlwZToqaGFzaDxhdXRvPiMxMGM2MWUzOTgzMjhhMmFjZmVlMzY1OGUzMzMwYzUxMmM5ZDU4Mjg0MjFlZDU1YzI3MzRmNmZmNTcwOGU0MzQ5.field.cG9zdGFsX2NvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Поштовий індекс"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RQYXltZW50VHlwZToqaGFzaDxhdXRvPiMxMGM2MWUzOTgzMjhhMmFjZmVlMzY1OGUzMzMwYzUxMmM5ZDU4Mjg0MjFlZDU1YzI3MzRmNmZmNTcwOGU0MzQ5.field.cG9zdGFsX2NvZGU.short_desc": {
@@ -6248,7 +6248,7 @@
           "message": "Оплата при отриманні (тільки FedEx)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZW5kX3NoaXBwZXJfaWQ.display_name": {
-          "source": "End Shipper ID",
+          "source": "End shipper ID",
           "message": "ID кінцевого відправника"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZW5kX3NoaXBwZXJfaWQ.short_desc": {
@@ -6292,7 +6292,7 @@
           "message": "Залиште порожнім, якщо немає відповіді"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZnJlaWdodF9jaGFyZ2U.display_name": {
-          "source": "Freight Charge",
+          "source": "Freight charge",
           "message": "Вартість перевезення"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZnJlaWdodF9jaGFyZ2U.short_desc": {
@@ -6304,7 +6304,7 @@
           "message": "Вартість перевезення"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.aGFuZGxpbmdfaW5zdHJ1Y3Rpb25z.display_name": {
-          "source": "Handling Instructions",
+          "source": "Handling instructions",
           "message": "Інструкції щодо обробки"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.aGFuZGxpbmdfaW5zdHJ1Y3Rpb25z.short_desc": {
@@ -6440,7 +6440,7 @@
           "message": "Запалювачі"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.aG9sZF9mb3JfcGlja3Vw.display_name": {
-          "source": "Hold For Pickup",
+          "source": "Hold for pickup",
           "message": "Зберегти для самовивозу"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.aG9sZF9mb3JfcGlja3Vw.short_desc": {
@@ -6508,7 +6508,7 @@
           "message": "Вільно з борту"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.aW52b2ljZV9udW1iZXI.display_name": {
-          "source": "Invoice Number",
+          "source": "Invoice number",
           "message": "Номер рахунка-фактури"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.aW52b2ljZV9udW1iZXI.short_desc": {
@@ -6520,7 +6520,7 @@
           "message": "Номер рахунку, надрукований на таможенних формах"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGFiZWxfZGF0ZQ.display_name": {
-          "source": "Label Date",
+          "source": "Label date",
           "message": "Дата ярлика"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGFiZWxfZGF0ZQ.short_desc": {
@@ -6532,7 +6532,7 @@
           "message": "Дата для друку на мітці"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGFiZWxfZm9ybWF0.display_name": {
-          "source": "Label Format",
+          "source": "Label format",
           "message": "Формат ярлика"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGFiZWxfZm9ybWF0.short_desc": {
@@ -6560,7 +6560,7 @@
           "message": "Eltron EPL2"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGFiZWxfc2l6ZQ.display_name": {
-          "source": "Label Size",
+          "source": "Label size",
           "message": "Розмір ярлика"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGFiZWxfc2l6ZQ.short_desc": {
@@ -6584,7 +6584,7 @@
           "message": "4 на 5 дюймів"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGl2ZV9hbmltYWw.display_name": {
-          "source": "Live Animal",
+          "source": "Live animal",
           "message": "Живі тварини"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGl2ZV9hbmltYWw.short_desc": {
@@ -6644,7 +6644,7 @@
           "message": "Встановіть `True` для продуктів, що швидко псуються"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cGlja3VwX21heF9kYXRldGltZQ.display_name": {
-          "source": "Pickup Max Datetime",
+          "source": "Pickup max datetime",
           "message": "Максимальна дата та час збору"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cGlja3VwX21heF9kYXRldGltZQ.short_desc": {
@@ -6656,7 +6656,7 @@
           "message": "Найпізніші дата й час забору"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cGlja3VwX21pbl9kYXRldGltZQ.display_name": {
-          "source": "Pickup Min Datetime",
+          "source": "Pickup min datetime",
           "message": "Мінімальна дата та час збору"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cGlja3VwX21pbl9kYXRldGltZQ.short_desc": {
@@ -6668,7 +6668,7 @@
           "message": "Найраніші дата й час забору"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzE.display_name": {
-          "source": "Print Custom 1",
+          "source": "Print custom 1",
           "message": "Друкована особиста 1"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzE.short_desc": {
@@ -6680,7 +6680,7 @@
           "message": "Спеціальне поле 1, що друкується на мітці"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzFfYmFyY29kZQ.display_name": {
-          "source": "Print Custom 1 Barcode",
+          "source": "Print custom 1 barcode",
           "message": "Штрих-код друкованої особистої 1"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzFfYmFyY29kZQ.short_desc": {
@@ -6692,7 +6692,7 @@
           "message": "Друк поля особистого 1 як штрих-коду"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzFfY29kZQ.display_name": {
-          "source": "Print Custom 1 Code",
+          "source": "Print custom 1 code",
           "message": "Друк спеціального коду 1"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzFfY29kZQ.short_desc": {
@@ -6704,7 +6704,7 @@
           "message": "Спеціальний код 1"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzI.display_name": {
-          "source": "Print Custom 2",
+          "source": "Print custom 2",
           "message": "Друк спеціального 2"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzI.short_desc": {
@@ -6716,7 +6716,7 @@
           "message": "Спеціальне поле 2, що друкується на мітці"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzJfYmFyY29kZQ.display_name": {
-          "source": "Print Custom 2 Barcode",
+          "source": "Print custom 2 barcode",
           "message": "Друк штрих-коду спеціального 2"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzJfYmFyY29kZQ.short_desc": {
@@ -6728,7 +6728,7 @@
           "message": "Друк поля особистого 2 як штрих-коду"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzJfY29kZQ.display_name": {
-          "source": "Print Custom 2 Code",
+          "source": "Print custom 2 code",
           "message": "Друк коду спеціального 2"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzJfY29kZQ.short_desc": {
@@ -6740,7 +6740,7 @@
           "message": "Спеціальний код 2"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzM.display_name": {
-          "source": "Print Custom 3",
+          "source": "Print custom 3",
           "message": "Друк спеціального 3"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzM.short_desc": {
@@ -6752,7 +6752,7 @@
           "message": "Спеціальне поле 3, що друкується на мітці"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzNfYmFyY29kZQ.display_name": {
-          "source": "Print Custom 3 Barcode",
+          "source": "Print custom 3 barcode",
           "message": "Друк штрих-коду спеціального 3"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzNfYmFyY29kZQ.short_desc": {
@@ -6764,7 +6764,7 @@
           "message": "Друк поля особистого 3 як штрих-коду"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzNfY29kZQ.display_name": {
-          "source": "Print Custom 3 Code",
+          "source": "Print custom 3 code",
           "message": "Друк коду спеціального 3"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzNfY29kZQ.short_desc": {
@@ -6776,7 +6776,7 @@
           "message": "Спеціальний код 3"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmVnaXN0ZXJlZF9tYWls.display_name": {
-          "source": "Registered Mail",
+          "source": "Registered mail",
           "message": "Зареєстрована пошта"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmVnaXN0ZXJlZF9tYWls.short_desc": {
@@ -6788,7 +6788,7 @@
           "message": "Встановіть `True` для реєстрованої пошти"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.display_name": {
-          "source": "Registered Mail Amount",
+          "source": "Registered mail amount",
           "message": "Сума зареєстрованої пошти"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.short_desc": {
@@ -6800,7 +6800,7 @@
           "message": "Оголошена вартість для зареєстрованої пошти"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmV0dXJuX3JlY2VpcHQ.display_name": {
-          "source": "Return Receipt",
+          "source": "Return receipt",
           "message": "Квитанція про повернення"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmV0dXJuX3JlY2VpcHQ.short_desc": {
@@ -6812,7 +6812,7 @@
           "message": "Встановіть `True` для запиту квитанції про отримання"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c2F0dXJkYXlfZGVsaXZlcnk.display_name": {
-          "source": "Saturday Delivery",
+          "source": "Saturday delivery",
           "message": "Доставка в суботу"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c2F0dXJkYXlfZGVsaXZlcnk.short_desc": {
@@ -6824,7 +6824,7 @@
           "message": "Встановіть `True` для доставки в суботу"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c21hcnRwb3N0X2h1Yg.display_name": {
-          "source": "Smartpost Hub",
+          "source": "SmartPost hub",
           "message": "Хаб Smartpost"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c21hcnRwb3N0X2h1Yg.short_desc": {
@@ -6836,7 +6836,7 @@
           "message": "Ідентифікатор вузла FedEx SmartPost"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c21hcnRwb3N0X21hbmlmZXN0.display_name": {
-          "source": "Smartpost Manifest",
+          "source": "SmartPost manifest",
           "message": "Маніфест Smartpost"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c21hcnRwb3N0X21hbmlmZXN0.short_desc": {
@@ -6848,7 +6848,7 @@
           "message": "Ідентифікатор маніфесту FedEx SmartPost"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c3BlY2lhbF9yYXRlc19lbGlnaWJpbGl0eQ.display_name": {
-          "source": "Special Rates Eligibility",
+          "source": "Special rates eligibility",
           "message": "Елігібільність спеціальних тарифів"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c3BlY2lhbF9yYXRlc19lbGlnaWJpbGl0eQ.short_desc": {
@@ -6920,7 +6920,7 @@
           "message": "Довжина посилки в дюймах"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RQYXJjZWxJbnB1dFR5cGU6aGFzaDxhdXRvPiMwMTZmOWYwZTgwMmFlNTkyYTQ2NjE4MjhlM2UzMDNmN2EyZjE3YTA1NmI4ZmJhM2UzYTg4YzE5MzNiZTJhNzJl.field.cHJlZGVmaW5lZF9wYWNrYWdl.display_name": {
-          "source": "Predefined Package",
+          "source": "Predefined package",
           "message": "Попередньо визначене паковання"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RQYXJjZWxJbnB1dFR5cGU6aGFzaDxhdXRvPiMwMTZmOWYwZTgwMmFlNTkyYTQ2NjE4MjhlM2UzMDNmN2EyZjE3YTA1NmI4ZmJhM2UzYTg4YzE5MzNiZTJhNzJl.field.cHJlZGVmaW5lZF9wYWNrYWdl.short_desc": {
@@ -7124,7 +7124,7 @@
           "message": "Код послуги перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.display_name": {
-          "source": "Buyer Address",
+          "source": "Buyer address",
           "message": "Адреса покупця"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.short_desc": {
@@ -7136,7 +7136,7 @@
           "message": "Адреса покупця (якщо відрізняється від `to_address`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Об'єкт перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -7196,7 +7196,7 @@
           "message": "Адреса електронної пошти"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "Федеральний податковий номер"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -7268,7 +7268,7 @@
           "message": "Код штату або провінції (наприклад, `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "Податковий номер штату"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -7304,7 +7304,7 @@
           "message": "Друга лінія адреси (квартира, кімната тощо)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.emlw.short_desc": {
@@ -7316,7 +7316,7 @@
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.display_name": {
-          "source": "Return Address",
+          "source": "Return address",
           "message": "Зворотна адреса"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.short_desc": {
@@ -7328,7 +7328,7 @@
           "message": "Зворотна адреса"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "Об'єкт перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -7388,7 +7388,7 @@
           "message": "Адреса електронної пошти"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "Федеральний податковий номер"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -7460,7 +7460,7 @@
           "message": "Код штату або провінції (наприклад, `CA`, `NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "Податковий номер штату"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -7496,7 +7496,7 @@
           "message": "Друга лінія адреси (квартира, кімната тощо)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "ZIP / поштовий індекс"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.emlw.short_desc": {
@@ -7520,7 +7520,7 @@
           "message": "Посилання, надане джерелом виклику"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.aXNfcmV0dXJu.display_name": {
-          "source": "Is Return",
+          "source": "Is return",
           "message": "Зворотне відправлення"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.aXNfcmV0dXJu.short_desc": {
@@ -7532,7 +7532,7 @@
           "message": "Встановіть `True`, якщо це зворотне замовлення"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.Y2Fycmllcl9hY2NvdW50cw.display_name": {
-          "source": "Carrier Accounts",
+          "source": "Carrier accounts",
           "message": "Облікові записи перевізника"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.Y2Fycmllcl9hY2NvdW50cw.short_desc": {
@@ -7628,7 +7628,7 @@
           "message": "Отримати об'єкт митної інформації за ID."
         },
         "app.RWFzeVBvc3Q.action.Z2V0LWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pbmZvX2lk.display_name": {
-          "source": "Customs Info ID",
+          "source": "Customs info ID",
           "message": "ID митної інформації"
         },
         "app.RWFzeVBvc3Q.action.Z2V0LWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pbmZvX2lk.short_desc": {
@@ -7664,7 +7664,7 @@
           "message": "Код EEL або номер цитування подання (PFC). Використовуйте `NOEEI 30.37(a)` для відправлень на суму до 2500 доларів США."
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y29udGVudHNfdHlwZQ.display_name": {
-          "source": "Contents Type",
+          "source": "Contents type",
           "message": "Тип вмісту"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y29udGVudHNfdHlwZQ.short_desc": {
@@ -7708,7 +7708,7 @@
           "message": "Інше (потрібно `contents_explanation`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19jZXJ0aWZ5.display_name": {
-          "source": "Customs Certify",
+          "source": "Customs certify",
           "message": "Засвідчення митної декларації"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19jZXJ0aWZ5.short_desc": {
@@ -7720,7 +7720,7 @@
           "message": "Установіть значення `True`, щоб засвідчити митні декларації"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19zaWduZXI.display_name": {
-          "source": "Customs Signer",
+          "source": "Customs signer",
           "message": "Підписант митної декларації"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19zaWduZXI.short_desc": {
@@ -7732,7 +7732,7 @@
           "message": "Ім'я особи, яка засвідчує митні декларації"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.bm9uX2RlbGl2ZXJ5X29wdGlvbg.display_name": {
-          "source": "Non-Delivery Option",
+          "source": "Non-delivery option",
           "message": "Варіант у разі недоставки"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.bm9uX2RlbGl2ZXJ5X29wdGlvbg.short_desc": {
@@ -7752,7 +7752,7 @@
           "message": "Відмовитися"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.cmVzdHJpY3Rpb25fdHlwZQ.display_name": {
-          "source": "Restriction Type",
+          "source": "Restriction type",
           "message": "Тип обмеження"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.cmVzdHJpY3Rpb25fdHlwZQ.short_desc": {
@@ -7780,7 +7780,7 @@
           "message": "Санітарний / фітосанітарний контроль"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.display_name": {
-          "source": "Customs Items",
+          "source": "Customs items",
           "message": "Митні товари"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.short_desc": {
@@ -7840,7 +7840,7 @@
           "message": "Класифікаційний номер експортного контролю (ECCN)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.aHNfdGFyaWZmX251bWJlcg.display_name": {
-          "source": "HS Tariff Number",
+          "source": "HS tariff number",
           "message": "Тарифний номер HS"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.aHNfdGFyaWZmX251bWJlcg.short_desc": {
@@ -7852,7 +7852,7 @@
           "message": "Тарифний номер гармонізованої системи (шестизначний код)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.aWQ.display_name": {
-          "source": "Customs Item ID",
+          "source": "Customs item ID",
           "message": "ID митного товару"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.aWQ.short_desc": {
@@ -7876,7 +7876,7 @@
           "message": "Виробник товару"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.b3JpZ2luX2NvdW50cnk.display_name": {
-          "source": "Origin Country",
+          "source": "Origin country",
           "message": "Країна відправлення"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.b3JpZ2luX2NvdW50cnk.short_desc": {
@@ -7888,7 +7888,7 @@
           "message": "Код країни з двома літерами за ISO для країни походження товару"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.display_name": {
-          "source": "Printed Commodity Identifier",
+          "source": "Printed commodity identifier",
           "message": "Друкований ідентифікатор товару"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.short_desc": {
@@ -7936,7 +7936,7 @@
           "message": "Загальна вага товарів у унціях"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y29udGVudHNfZXhwbGFuYXRpb24.display_name": {
-          "source": "Contents Explanation",
+          "source": "Contents explanation",
           "message": "Пояснення вмісту"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y29udGVudHNfZXhwbGFuYXRpb24.short_desc": {
@@ -7948,7 +7948,7 @@
           "message": "Текстовий опис вмісту (обов'язково, якщо `contents_type` має значення `other`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.cmVzdHJpY3Rpb25fY29tbWVudHM.display_name": {
-          "source": "Restriction Comments",
+          "source": "Restriction comments",
           "message": "Коментарі щодо обмеження"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.cmVzdHJpY3Rpb25fY29tbWVudHM.short_desc": {
@@ -7984,7 +7984,7 @@
           "message": "Отримати митний товар за ID."
         },
         "app.RWFzeVBvc3Q.action.Z2V0LWN1c3RvbXMtaXRlbQ.option.Y3VzdG9tc19pdGVtX2lk.display_name": {
-          "source": "Customs Item ID",
+          "source": "Customs item ID",
           "message": "ID митного товару"
         },
         "app.RWFzeVBvc3Q.action.Z2V0LWN1c3RvbXMtaXRlbQ.option.Y3VzdG9tc19pdGVtX2lk.short_desc": {
@@ -8056,7 +8056,7 @@
           "message": "Загальна вага в унціях"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaXRlbQ.option.aHNfdGFyaWZmX251bWJlcg.display_name": {
-          "source": "HS Tariff Number",
+          "source": "HS tariff number",
           "message": "Тарифний номер HS"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaXRlbQ.option.aHNfdGFyaWZmX251bWJlcg.short_desc": {
@@ -8068,7 +8068,7 @@
           "message": "Шестизначний тарифний номер Гармонізованої системи"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaXRlbQ.option.b3JpZ2luX2NvdW50cnk.display_name": {
-          "source": "Origin Country",
+          "source": "Origin country",
           "message": "Країна відправлення"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaXRlbQ.option.b3JpZ2luX2NvdW50cnk.short_desc": {
@@ -8128,7 +8128,7 @@
           "message": "Класифікаційний номер експортного контролю (ECCN)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaXRlbQ.option.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.display_name": {
-          "source": "Printed Commodity Identifier",
+          "source": "Printed commodity identifier",
           "message": "Друкований ідентифікатор товару"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaXRlbQ.option.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.short_desc": {
@@ -8176,7 +8176,7 @@
           "message": "Назва перевізника (наприклад, `USPS`, `UPS`, `FedEx`) для етикеток, за які повертаються кошти"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXJlZnVuZA.option.dHJhY2tpbmdfY29kZXM.display_name": {
-          "source": "Tracking Codes",
+          "source": "Tracking codes",
           "message": "Трек-номери"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXJlZnVuZA.option.dHJhY2tpbmdfY29kZXM.short_desc": {
@@ -8440,7 +8440,7 @@
           "message": "Партія, для якої потрібно згенерувати об'єднані етикетки"
         },
         "app.RWFzeVBvc3Q.action.YmF0Y2gtbGFiZWw.option.ZmlsZV9mb3JtYXQ.display_name": {
-          "source": "File Format",
+          "source": "File format",
           "message": "Формат файлу"
         },
         "app.RWFzeVBvc3Q.action.YmF0Y2gtbGFiZWw.option.ZmlsZV9mb3JtYXQ.short_desc": {
@@ -8548,7 +8548,7 @@
           "message": "URL-адреса для отримання зворотних викликів вебхука"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXdlYmhvb2s.option.d2ViaG9va19zZWNyZXQ.display_name": {
-          "source": "Webhook Secret",
+          "source": "Webhook secret",
           "message": "Секрет вебхука"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXdlYmhvb2s.option.d2ViaG9va19zZWNyZXQ.short_desc": {
@@ -8560,7 +8560,7 @@
           "message": "Необов'язковий спільний секрет для підпису корисного навантаження вебхука (HMAC-SHA-256)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXdlYmhvb2s.option.Y3VzdG9tX2hlYWRlcnM.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "Користувацькі заголовки"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXdlYmhvb2s.option.Y3VzdG9tX2hlYWRlcnM.short_desc": {
@@ -8620,7 +8620,7 @@
           "message": "Вебхук для оновлення"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLXdlYmhvb2s.option.d2ViaG9va19zZWNyZXQ.display_name": {
-          "source": "Webhook Secret",
+          "source": "Webhook secret",
           "message": "Секрет вебхука"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLXdlYmhvb2s.option.d2ViaG9va19zZWNyZXQ.short_desc": {
@@ -8632,7 +8632,7 @@
           "message": "Необов’язковий спільний секрет, який використовується для підпису корисних навантажень вебхуку"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLXdlYmhvb2s.option.Y3VzdG9tX2hlYWRlcnM.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "Користувацькі заголовки"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLXdlYmhvb2s.option.Y3VzdG9tX2hlYWRlcnM.short_desc": {
@@ -8812,7 +8812,7 @@
           "message": "Отримати обліковий запис перевізника за ID."
         },
         "app.RWFzeVBvc3Q.action.Z2V0LWNhcnJpZXItYWNjb3VudA.option.Y2Fycmllcl9hY2NvdW50X2lk.display_name": {
-          "source": "Carrier Account ID",
+          "source": "Carrier account ID",
           "message": "ID облікового запису перевізника"
         },
         "app.RWFzeVBvc3Q.action.Z2V0LWNhcnJpZXItYWNjb3VudA.option.Y2Fycmllcl9hY2NvdW50X2lk.short_desc": {
@@ -8884,7 +8884,7 @@
           "message": "Хеш облікових даних для робочого середовища (production), специфічний для перевізника. Потрібен для більшості типів перевізників (крім `custom_workflow`). Структура різниться залежно від перевізника: виберіть `type`, щоб заповнити це поле відповідною схемою для цього перевізника.\n\n**Приклад (UPS)**: `{\"account_number\": \"...\", \"user_id\": \"...\", \"password\": \"...\"}`"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWNhcnJpZXItYWNjb3VudA.option.dGVzdF9jcmVkZW50aWFscw.display_name": {
-          "source": "Test Credentials",
+          "source": "Test credentials",
           "message": "Тестові облікові дані"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWNhcnJpZXItYWNjb3VudA.option.dGVzdF9jcmVkZW50aWFscw.short_desc": {
@@ -8908,7 +8908,7 @@
           "message": "Оновіть наявний обліковий запис перевізника. Вибір облікового запису перевізника заповнює поля `credentials` та `test_credentials` специфічною схемою цього перевізника."
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLWNhcnJpZXItYWNjb3VudA.option.Y2Fycmllcl9hY2NvdW50X2lk.display_name": {
-          "source": "Carrier Account ID",
+          "source": "Carrier account ID",
           "message": "ID облікового запису перевізника"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLWNhcnJpZXItYWNjb3VudA.option.Y2Fycmllcl9hY2NvdW50X2lk.short_desc": {
@@ -8956,7 +8956,7 @@
           "message": "Нові робочі облікові дані. Специфічна для перевізника схема; див. [carrier types](https://docs.easypost.com/docs/carrier-types).\n\n**Приклад (UPS)**: `{\"account_number\": \"...\", \"user_id\": \"...\"}`"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLWNhcnJpZXItYWNjb3VudA.option.dGVzdF9jcmVkZW50aWFscw.display_name": {
-          "source": "Test Credentials",
+          "source": "Test credentials",
           "message": "Тестові облікові дані"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLWNhcnJpZXItYWNjb3VudA.option.dGVzdF9jcmVkZW50aWFscw.short_desc": {
@@ -8980,7 +8980,7 @@
           "message": "Видалити обліковий запис перевізника."
         },
         "app.RWFzeVBvc3Q.action.ZGVsZXRlLWNhcnJpZXItYWNjb3VudA.option.Y2Fycmllcl9hY2NvdW50X2lk.display_name": {
-          "source": "Carrier Account ID",
+          "source": "Carrier account ID",
           "message": "ID облікового запису перевізника"
         },
         "app.RWFzeVBvc3Q.action.ZGVsZXRlLWNhcnJpZXItYWNjb3VudA.option.Y2Fycmllcl9hY2NvdW50X2lk.short_desc": {

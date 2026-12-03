@@ -44,7 +44,7 @@ public class QoreSeasonalDecompositionProcessor inherits DataProvider::AbstractA
         #! Constructor options
         const ConstructorOptions = AbstractAnalyticsProcessor::BaseConstructorOptions + {
             "period": <DataProviderOptionInfo>{
-                "display_name": "Seasonal Period",
+                "display_name": "Seasonal period",
                 "short_desc": "Records per seasonal cycle",
                 "desc": "The number of records that make up one complete repeating cycle; "
                     "for example, `7` for daily data with weekly patterns, `12` for monthly "
@@ -55,7 +55,7 @@ public class QoreSeasonalDecompositionProcessor inherits DataProvider::AbstractA
                 "example_value": 12,
             },
             "type": <DataProviderOptionInfo>{
-                "display_name": "Decomposition Type",
+                "display_name": "Decomposition type",
                 "short_desc": "How seasonal patterns combine with the trend",
                 "desc": "Controls how the seasonal component relates to the trend; "
                     "default: `additive`",
