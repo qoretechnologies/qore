@@ -1086,11 +1086,12 @@ sub ff_no_handler() {
         log += "body " + h.n;
     }
 }
-# predicate-Phi release marked exception-only in a fused foreach with a normal iteration before the raise (Refs #8096)
+# owning predicate-Phi chain (($2 ?? $1.me()) ?? $1) over a map stage's value in a fused foreach with a normal
+# iteration before the raise: exercises exception-only cleanup releases in IR/JIT/tiered/AOT (Refs #8096)
 sub ff_phi_sel_takeover() {
     try {
         foreach H h in (map hs($1.raise("none"), "ffq2x"),
-                (map m($1, "none"), (select new LIt("ffq"), ($2 ?? $1).n != ""))) {
+                (select (map m($1, "none"), new LIt("ffq")), (($2 ?? $1.me()) ?? $1).n != "")) {
             log += "body " + h.n;
         }
     } catch (hash<ExceptionInfo> ex) {

@@ -95,8 +95,10 @@
     it.  The ff_* cases run such loops over two and three map stages, iterators and typed lists, a select and a
     map-select (its predicate and its map expression) after a map stage, a take, the Phis of a select, map-select or
     takewhile before a map stage (qore#8095), map stages whose value is a Phi, a stage that calls the raising function
-    with its input and a raise in the loop's body; ff_direct and ff_body gave the order of the AST interpreter
-    already.
+    with its input, a raise in the loop's body, a handler-less fused foreach (ff_no_handler), a chained predicate Phi
+    over a map stage with a normal iteration before the raise (ff_phi_sel_takeover), and an element-derived stage Phi
+    read by a later select when next() raises (ff_stage_phi_sel_next); ff_direct and ff_body gave the order of the AST
+    interpreter already.
 
     fold-release-order.q runs folds, maps, selects, a hash map, a streaming operator and a foreach statement whose
     body raises, with and without a handler in the function, nested folds (three deep), folds in a loop, in a
