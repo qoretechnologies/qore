@@ -62,7 +62,7 @@ public class ZohoInventoryItemsDataProvider inherits ZohoInventoryDataProviderBa
                 "desc": "Filter items by SKU",
             },
             "item_type": <DataProviderOptionInfo>{
-                "display_name": "Item Type",
+                "display_name": "Item type",
                 "short_desc": "Filter by item type",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter items by type",

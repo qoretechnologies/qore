@@ -39,7 +39,7 @@ public class ShipStationUpdateWarehouseRequestDataType inherits HashDataType {
             },
             "warehouseName": {
                 "type": StringType,
-                "display_name": "Warehouse Name",
+                "display_name": "Warehouse name",
                 "short_desc": "Name for the warehouse",
                 "desc": "A descriptive name for the warehouse",
                 "required": True,
@@ -47,7 +47,7 @@ public class ShipStationUpdateWarehouseRequestDataType inherits HashDataType {
             },
             "originAddress": {
                 "type": new ShipStationAddressDataType(),
-                "display_name": "Origin Address",
+                "display_name": "Origin address",
                 "short_desc": "Warehouse address",
                 "desc": "The ship-from address for this warehouse",
                 "required": True,
@@ -55,13 +55,13 @@ public class ShipStationUpdateWarehouseRequestDataType inherits HashDataType {
             },
             "returnAddress": {
                 "type": new ShipStationAddressDataType(),
-                "display_name": "Return Address",
+                "display_name": "Return address",
                 "short_desc": "Return address",
                 "desc": "The return address for shipments from this warehouse",
             },
             "isDefault": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Default",
+                "display_name": "Is default",
                 "short_desc": "Set as default warehouse",
                 "desc": "Whether this warehouse should be the default for new orders",
             },

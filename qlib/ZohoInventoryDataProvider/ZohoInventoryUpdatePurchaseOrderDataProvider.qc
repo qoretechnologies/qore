@@ -40,7 +40,7 @@ public class ZohoInventoryUpdatePurchaseOrderDataProvider inherits ZohoInventory
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "purchaseorder_id": <DataProviderOptionInfo>{
-                "display_name": "Purchase Order ID",
+                "display_name": "Purchase order ID",
                 "short_desc": "The purchase order to update",
                 "type": AbstractDataProviderType::get(SoftStringType),
                 "desc": "The ID of the purchase order to update",

@@ -56,7 +56,7 @@ public class ZohoInventoryContactsDataProvider inherits ZohoInventoryDataProvide
                 "desc": "The contact ID for retrieving a single contact",
             },
             "contact_name": <DataProviderOptionInfo>{
-                "display_name": "Contact Name",
+                "display_name": "Contact name",
                 "short_desc": "Filter by contact name",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter contacts by name",
@@ -90,7 +90,7 @@ public class ZohoInventoryContactsDataProvider inherits ZohoInventoryDataProvide
                 ),
             },
             "contact_type": <DataProviderOptionInfo>{
-                "display_name": "Contact Type",
+                "display_name": "Contact type",
                 "short_desc": "Filter by contact type",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter contacts by type",

@@ -49,19 +49,19 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
         #! Base constructor options for Zoho Inventory data providers
         const BaseConstructorOptions = {
             "zohoinventoryrestclient": <DataProviderOptionInfo>{
-                "display_name": "Zoho Inventory REST Client",
+                "display_name": "Zoho Inventory REST client",
                 "short_desc": "The ZohoInventoryRestClientIo object",
                 "type": AbstractDataProviderType::get(new Type("ZohoInventoryRestClient::ZohoInventoryRestClientIo")),
                 "desc": "The `ZohoInventoryRestClientIo` object to use for API calls",
             },
             "zohoinventoryrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Zoho Inventory REST Client Options",
+                "display_name": "Zoho Inventory REST client options",
                 "short_desc": "Options for creating a ZohoInventoryRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `ZohoInventoryRestClientIo` object if one is not provided directly",
             },
             "subdomain": <DataProviderOptionInfo>{
-                "display_name": "Sub Domain",
+                "display_name": "Sub domain",
                 "short_desc": "Zoho subdomain",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The Zoho subdomain for your account (zoho or zohocloud)",
@@ -556,7 +556,7 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
             hash<auto> response = doGet("/itemgroups", params);
             if (response.itemgroups) {
                 foreach hash<auto> group in (response.itemgroups) {
-                    string display_name = group.group_name ?? sprintf("Item Group %s", group.group_id);
+                    string display_name = group.group_name ?? sprintf("Item group %s", group.group_id);
                     rv += <AllowedValueInfo>{
                         "display_name": display_name,
                         "short_desc": group.group_id,
@@ -585,7 +585,7 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
             if (response.salesorders) {
                 foreach hash<auto> order in (response.salesorders) {
                     string display_name = order.salesorder_number
-                        ?? sprintf("Sales Order %s", order.salesorder_id);
+                        ?? sprintf("Sales order %s", order.salesorder_id);
                     string customer = order.customer_name ?? "";
                     rv += <AllowedValueInfo>{
                         "display_name": display_name,
@@ -615,7 +615,7 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
             if (response.purchaseorders) {
                 foreach hash<auto> order in (response.purchaseorders) {
                     string display_name = order.purchaseorder_number
-                        ?? sprintf("Purchase Order %s", order.purchaseorder_id);
+                        ?? sprintf("Purchase order %s", order.purchaseorder_id);
                     string vendor = order.vendor_name ?? "";
                     rv += <AllowedValueInfo>{
                         "display_name": display_name,
@@ -774,7 +774,7 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
                                     cp_name += (cp_name.val() ? " " : "") + cp.last_name;
                                 }
                                 if (!cp_name.val()) {
-                                    cp_name = cp.email ?? sprintf("Contact Person %s",
+                                    cp_name = cp.email ?? sprintf("Contact person %s",
                                         cp.contact_person_id);
                                 }
                                 string contact_name = contact.contact_name ?? "Unknown Contact";

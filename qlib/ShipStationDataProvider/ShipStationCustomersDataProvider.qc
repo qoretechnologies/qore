@@ -53,13 +53,13 @@ public class ShipStationCustomersDataProvider inherits ShipStationDataProviderBa
                 "ref_data": "stores",
             },
             "stateCode": <DataProviderOptionInfo>{
-                "display_name": "State Code",
+                "display_name": "State code",
                 "short_desc": "Filter by state",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter customers by state/province code",
             },
             "countryCode": <DataProviderOptionInfo>{
-                "display_name": "Country Code",
+                "display_name": "Country code",
                 "short_desc": "Filter by country",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter customers by two-letter country code",
@@ -78,7 +78,7 @@ public class ShipStationCustomersDataProvider inherits ShipStationDataProviderBa
                 "ref_data": "tags",
             },
             "sortBy": <DataProviderOptionInfo>{
-                "display_name": "Sort By",
+                "display_name": "Sort by",
                 "short_desc": "Field to sort by",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Sort results by this field",
@@ -89,7 +89,7 @@ public class ShipStationCustomersDataProvider inherits ShipStationDataProviderBa
                 ),
             },
             "sortDir": <DataProviderOptionInfo>{
-                "display_name": "Sort Direction",
+                "display_name": "Sort direction",
                 "short_desc": "Sort direction",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Sort direction (ASC or DESC)",
@@ -105,7 +105,7 @@ public class ShipStationCustomersDataProvider inherits ShipStationDataProviderBa
                 "desc": "Page number for pagination (starting at 1)",
             },
             "pageSize": <DataProviderOptionInfo>{
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Number of results per page (max 500)",
