@@ -1,0 +1,355 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#8244: a thread inside HttpServer, HttpListener, or DynamicHttpHandlerList (a handler, async callback, or
+    listener thread) can hold one of the object's member locks (HttpServer::lm Gate, HttpListener::m Mutex,
+    DynamicHttpHandlerList::dhl RWLock, etc.) while another thread deletes the object. Qore frees an object's members
+    only after its destructor returns, and lock guards reference only the lock's private data, so member cleanup
+    deleted the lock while the other thread held it ("LOCK-ERROR: TID N deleted <Lock> object while TID M was holding
+    the lock"). Every method that locks a member lock now pins the lock object in a local first and releases through
+    the guard or pin.
+
+    This test holds that window open deterministically with Counters only (no sleeps for synchronization): a last base
+    class's destructor runs after HttpServer's / HttpListener's own destructor has returned and before members are
+    freed. Timeouts bound a failing run only.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class HttpServerLockLifetimeTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! Last base class: its destructor runs after the derived class's destructor has returned and before members are freed
+class AfterDestructor {
+    public {
+        #! the waiting thread proceeds into the lock-taking method when this reaches zero
+        Counter go(1);
+        #! reaches zero when the thread holds the member lock
+        Counter locked(1);
+    }
+
+    destructor() {
+        go.dec();
+        # members are freed when this returns, with the lock held by the other thread
+        locked.waitForZero(HangTimeout);
+    }
+}
+
+#! HttpListener subclass whose getID() pauses while HttpServer::listenerStopped() holds HttpServer::lm
+class GateHoldingListener inherits HttpListener {
+    private {
+        Counter locked;
+        Counter release;
+        bool hold = True;
+    }
+
+    constructor(HttpServer srv, Counter locked, Counter release) : HttpListener(srv, sub () {}, 1, new Sequence(),
+            <HttpListenerOptionInfo>{
+                "name": "gate-holding-listener",
+                "node": "127.0.0.1",
+                "service": 0,
+            }) {
+        self.locked = locked;
+        self.release = release;
+    }
+
+    int getID() {
+        if (hold) {
+            hold = False;
+            locked.dec();
+            release.waitForZero(HangTimeout);
+        }
+        return HttpListener::getID();
+    }
+}
+
+#! HttpServer subclass whose Gate (lm) is held by another thread while delete srv frees members
+class LockHoldingHttpServer inherits AfterDestructor, HttpServer {
+    public {
+        Counter entered(1);
+        Counter release(1);
+    }
+
+    constructor() : HttpServer(<HttpServerOptionInfo>{
+        "logger": new Logger("test", LoggerLevel::getLevelInfo()),
+        "name": "lock-lifetime-test",
+    }) {
+    }
+
+    #! Waits until AfterDestructor::destructor() opens the window, then calls listenerStopped()
+    *string callListenerStoppedAfterDestructor(HttpListener l) {
+        Counter g = go;
+        entered.dec();
+        g.waitForZero(HangTimeout);
+        try {
+            listenerStopped(l);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! Waits until AfterDestructor::destructor() opens the window, then calls removeDynamicHandler()
+    *string removeDynamicAfterDestructor(string name) {
+        Counter g = go;
+        entered.dec();
+        g.waitForZero(HangTimeout);
+        try {
+            removeDynamicHandler(name, True);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+#! Dynamic dedicated-socket handler whose stopImpl() runs while DynamicHttpHandlerList::dhl is write-locked
+class LockHoldingDynamicHandler inherits AbstractHttpSocketHandler {
+    private {
+        Counter locked;
+        Counter release;
+        bool hold = True;
+    }
+
+    constructor(Counter locked, Counter release) {
+        self.locked = locked;
+        self.release = release;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data b) {
+        return AbstractHttpRequestHandler::makeResponse(200, "ok");
+    }
+
+    bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket sock) {
+        return False;
+    }
+
+    stopImpl(*softstring lid) {
+        if (hold) {
+            hold = False;
+            locked.dec();
+            release.waitForZero(HangTimeout);
+        }
+    }
+}
+
+#! HttpListener subclass whose Mutex (m) is held by another thread while delete listener frees members
+class LockHoldingListener inherits AfterDestructor, HttpListener {
+    public {
+        Counter entered(1);
+        Counter release(1);
+    }
+
+    private {
+        bool hold;
+    }
+
+    constructor(HttpServer srv) : HttpListener(srv, sub () {}, 1, new Sequence(), <HttpListenerOptionInfo>{
+        "name": "lock-lifetime-listener",
+        "node": "127.0.0.1",
+        "service": 0,
+    }) {
+    }
+
+    #! Called by addHandlers() while holding HttpListener::m
+    setDefaultHandler(string name) {
+        if (hold) {
+            hold = False;
+            Counter rel = release;
+            locked.dec();
+            rel.waitForZero(HangTimeout);
+        }
+        HttpListener::setDefaultHandler(name);
+    }
+
+    #! Waits until AfterDestructor::destructor() opens the window, then calls addHandlers()
+    *string addHandlersAfterDestructor(AbstractHttpRequestHandler h) {
+        Counter g = go;
+        hold = True;
+        entered.dec();
+        g.waitForZero(HangTimeout);
+        try {
+            addHandlers({
+                "h": <HttpHandlerConfigInfo>{
+                    "path": "/h",
+                    "isregex": False,
+                    "handler": h,
+                },
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+class SimpleRequestHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        return makeResponse(200, "ok");
+    }
+}
+
+class HttpServerLockLifetimeTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpServer: member locks of deleted server/listener/handler list", "1.0", \ARGV) {
+        addTestCase("HttpServer deleted while another thread holds Gate lm", \serverGateDeletedWhileHeldTest());
+        addTestCase("HttpListener deleted while another thread holds Mutex m", \listenerMutexDeletedWhileHeldTest());
+        addTestCase("HttpServer deleted while another thread holds DynamicHttpHandlerList RWLock dhl",
+            \dynamicHandlerListRwLockDeletedWhileHeldTest());
+        set_return_value(main());
+    }
+
+    serverGateDeletedWhileHeldTest() {
+        HttpServer owner(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelInfo()),
+            "name": "gate-listener-owner",
+        });
+        on_exit delete owner;
+        LockHoldingHttpServer srv();
+        Counter release = srv.release;
+        Counter entered = srv.entered;
+        Counter locked = srv.locked;
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+        }
+        GateHoldingListener l(owner, locked, release);
+        on_exit delete l;
+
+        Queue result();
+        background sub () {
+            try {
+                result.push(srv.callListenerStoppedAfterDestructor(l) ?? "returned");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push("ERROR: " + ex.err);
+            }
+        }();
+        assertEq(0, entered.waitForZero(HangTimeout), "worker thread waits inside HttpServer");
+
+        *hash<ExceptionInfo> err;
+        try {
+            delete srv;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq(0, locked.getCount(), "worker thread held HttpServer::lm when HttpServer was deleted");
+        assertEq(NOTHING, err ? sprintf("%s: %s", err.err, err.desc) : NOTHING,
+            "deleting HttpServer while Gate lm is held raises no LOCK-ERROR");
+
+        release.dec();
+        assertEq("OBJECT-ALREADY-DELETED", result.get(HangTimeout),
+            "worker thread exits Gate lm cleanly and fails on next member access with OBJECT-ALREADY-DELETED");
+    }
+
+    listenerMutexDeletedWhileHeldTest() {
+        HttpServer srv(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelInfo()),
+            "name": "listener-owner",
+        });
+        on_exit delete srv;
+        LockHoldingListener l(srv);
+        Counter release = l.release;
+        Counter entered = l.entered;
+        Counter locked = l.locked;
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+        }
+
+        SimpleRequestHandler h();
+        Queue result();
+        background sub () {
+            try {
+                result.push(l.addHandlersAfterDestructor(h) ?? "returned");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push("ERROR: " + ex.err);
+            }
+        }();
+        assertEq(0, entered.waitForZero(HangTimeout), "worker thread waits inside HttpListener");
+
+        *hash<ExceptionInfo> err;
+        try {
+            delete l;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq(0, locked.getCount(), "worker thread held HttpListener::m when HttpListener was deleted");
+        assertEq(NOTHING, err ? sprintf("%s: %s", err.err, err.desc) : NOTHING,
+            "deleting HttpListener while Mutex m is held raises no LOCK-ERROR");
+
+        release.dec();
+        assertEq("OBJECT-ALREADY-DELETED", result.get(HangTimeout),
+            "worker thread unlocks Mutex m cleanly and fails on next member access with OBJECT-ALREADY-DELETED");
+    }
+
+    dynamicHandlerListRwLockDeletedWhileHeldTest() {
+        LockHoldingHttpServer srv();
+        Counter release = srv.release;
+        Counter entered = srv.entered;
+        Counter locked = srv.locked;
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+        }
+
+        LockHoldingDynamicHandler dh(locked, release);
+        srv.setDynamicHandler("h", "/h", NOTHING, dh, NOTHING, False);
+
+        Queue result();
+        background sub () {
+            try {
+                result.push(srv.removeDynamicAfterDestructor("h") ?? "returned");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push("ERROR: " + ex.err);
+            }
+        }();
+        assertEq(0, entered.waitForZero(HangTimeout), "worker thread waits inside HttpServer for dynamic removal");
+
+        *hash<ExceptionInfo> err;
+        try {
+            delete srv;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq(0, locked.getCount(),
+            "worker thread held DynamicHttpHandlerList::dhl when HttpServer was deleted");
+        assertEq(NOTHING, err ? sprintf("%s: %s", err.err, err.desc) : NOTHING,
+            "deleting HttpServer while DynamicHttpHandlerList::dhl is held raises no LOCK-ERROR");
+
+        release.dec();
+        # removeDynamicHandler() accesses disable_map after dhi.stop(), which fails with OBJECT-ALREADY-DELETED
+        # once dhandlers' members are freed (or returns cleanly if dhandlers itself was still pinned on the stack)
+        string res = result.get(HangTimeout);
+        assertTrue(res == "returned" || res == "OBJECT-ALREADY-DELETED",
+            sprintf("worker thread releases RWLock dhl cleanly (got %y)", res));
+    }
+}
