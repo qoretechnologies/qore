@@ -17,7 +17,7 @@
       key and the byte offset of the NUL character: the key was cut at the NUL character and could replace the value
       of another key
     - @ref Qore::YAML::make_yaml() "make_yaml()" and @ref Qore::YAML::YamlStreamWriter "YamlStreamWriter"
-      quote mapping keys that the YAML 1.2 core schema would read as numbers, booleans, or null
+      quote mapping keys that YAML 1.1 or 1.2 readers can interpret as non-string scalars or special keys
     - bundled the native YAML module and all twelve user modules with Qore
     - fixed parsing timestamps with more than nine fractional-second digits, which could overflow
     - fixed serializing a hash or list member that holds a weak (\c ":=") reference: such a member was refused with

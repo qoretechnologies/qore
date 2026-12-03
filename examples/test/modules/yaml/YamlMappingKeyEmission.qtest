@@ -9,12 +9,15 @@
 class YamlMappingKeyEmissionTest inherits QUnit::Test {
     private {
         const Keys = ("", "200", "-3", "+5", "1.5", ".5", "1e2", ".inf", "-.Inf", ".NaN", "0o17", "0x1F",
-            "0xFFFFFFFFFFFFFFFFFFFFFFFF", "true", "FALSE", "null", "~");
+            "0xFFFFFFFFFFFFFFFFFFFFFFFF", "true", "FALSE", "null", "~", "yes", "No", "ON", "off", "y", "N", "0b101", "-0xA_F", "0123",
+            "1_000", "1_0.5", "1:20", "1:20.5", "2026-12-03", "2026-12-03T10:00:00Z",
+            "2001-1-2 3:04:05.6 -05:30", "=", "<<");
     }
 
     constructor() : Test("YAML string mapping keys", "1.0") {
         addTestCase("document emitter", \documentTest());
         addTestCase("stream emitter", \streamTest());
+        addTestCase("merge keys and literal keys", \mergeKeys());
         set_return_value(main());
     }
 
@@ -29,12 +32,28 @@ class YamlMappingKeyEmissionTest inherits QUnit::Test {
     private checkOutput(string text) {
         assertEq(input(), parse_yaml(text));
         assertEq(input(), parse_yaml(text, YAML::ParseCoreSchema));
+        YamlDocumentIterator iter(text);
+        assertTrue(iter.next());
+        assertEq(input(), iter.getValue());
         foreach string key in (Keys) {
             assertTrue(text.find("\"" + key + "\":") >= 0, sprintf("quoted mapping key %y", key));
         }
         foreach string key in (("ordinary", "3rd", "0xG")) {
             assertTrue(text.find(key + ":") >= 0, sprintf("plain mapping key %y", key));
         }
+    }
+
+    private mergeKeys() {
+        string document = "!!merge '<<': {a: 1}\n!!str <<: 2\n";
+        hash<auto> expected = {"a": 1, "<<": 2};
+        assertEq(expected, parse_yaml(document));
+        YamlDocumentIterator iter(document);
+        assertTrue(iter.next());
+        assertEq(expected, iter.getValue());
+
+        string alias_mapping = "\nsecond:\n  *key : {b: 2}\n";
+        assertEq({"b": 2}, parse_yaml("first: {&key <<: {a: 1}}" + alias_mapping).second);
+        assertEq({"<<": {"b": 2}}, parse_yaml("first: {&key '<<': {a: 1}}" + alias_mapping).second);
     }
 
     private documentTest() {
