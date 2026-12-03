@@ -88,6 +88,8 @@
     - <tt>AncestryProbe::copyInGap(Program target, code cb, bool abstract)</tt>: \c B is imported into \a target by
       \a cb in the gap; the copy gets the members and abstract methods of the later ancestors of \c A once \c A is
       complete (qore#7701, qore#7702)
+    - <tt>AncestryProbe::memberMapFaults()</tt>: the changes of member maps whose members were built again, with the
+      build of their new index failing (qore#7701)
 
     Qore Programming Language
 
@@ -1776,6 +1778,27 @@ void check_members(QoreClass& qc, const std::string& prefix, const std::vector<c
 }
 
 
+//! adds the state of the member map and of the accessor check of \a qc to \a rv with the prefix \a prefix (debug
+//! builds: qore_dbg_class_member_index_error(), qore_dbg_class_member_map_state(); qore#7701): \c <prefix>_index_error,
+//! \c <prefix>_generations, \c <prefix>_indexed, \c <prefix>_accessor_error, \c <prefix>_has_member_accessors,
+//! \c <prefix>_data_final and \c <prefix>_may_have_accessors; nothing in a release build
+void add_map_state(QoreHashNode& rv, const std::string& prefix, const QoreClass* qc, ExceptionSink* xsink) {
+    typedef QoreStringNode* (*index_error_t)(const QoreClass*);
+    typedef QoreHashNode* (*map_state_t)(const QoreClass*);
+    index_error_t index_error = reinterpret_cast<index_error_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_class_member_index_error"));
+    map_state_t map_state = reinterpret_cast<map_state_t>(dlsym(RTLD_DEFAULT, "qore_dbg_class_member_map_state"));
+    if (!index_error || !map_state) {
+        return;
+    }
+    rv.setKeyValue(prefix + "_index_error", index_error(qc), xsink);
+    ReferenceHolder<QoreHashNode> st(map_state(qc), xsink);
+    ConstHashIterator i(*st);
+    while (i.next()) {
+        rv.setKeyValue(prefix + "_" + i.getKey(), i.get().refSelf(), xsink);
+    }
+}
+
 //! AncestryProbe::lateMembers(bool virt): the members of the later ancestors of a class that a subclass inherited
 //! while the class got base classes (qore#7701)
 /** A gets a later ancestor with a member with an initial value, and a member of its own after it is closed and before
@@ -1826,21 +1849,10 @@ QoreValue f_late_members(const QoreListNode* args, RuntimeConfig&, ExceptionSink
         rv->setKeyValue("c_data_final", is_final(c), xsink);
     }
     // the members of B and C were built again: their maps, smaller than the size from which a map is indexed, have an
-    // index of the new members, which their lookups use (debug builds: qore_dbg_class_member_index_error())
-    typedef QoreStringNode* (*index_error_t)(const QoreClass*);
-    typedef QoreHashNode* (*map_state_t)(const QoreClass*);
-    index_error_t index_error = reinterpret_cast<index_error_t>(dlsym(RTLD_DEFAULT,
-        "qore_dbg_class_member_index_error"));
-    map_state_t map_state = reinterpret_cast<map_state_t>(dlsym(RTLD_DEFAULT, "qore_dbg_class_member_map_state"));
-    if (index_error && map_state) {
-        for (std::pair<const char*, QoreClass*> i : {std::make_pair("a", a), std::make_pair("b", b),
-                std::make_pair("c", c)}) {
-            rv->setKeyValue(std::string(i.first) + "_index_error", index_error(i.second), xsink);
-            ReferenceHolder<QoreHashNode> st(map_state(i.second), xsink);
-            rv->setKeyValue(std::string(i.first) + "_generations", st->getKeyValue("generations").refSelf(), xsink);
-            rv->setKeyValue(std::string(i.first) + "_indexed", st->getKeyValue("indexed").refSelf(), xsink);
-        }
-    }
+    // index of the new members, which their lookups use; the accessor checks agree with the classes' flags
+    add_map_state(**rv, "a", a, xsink);
+    add_map_state(**rv, "b", b, xsink);
+    add_map_state(**rv, "c", c, xsink);
     return rv.release();
 }
 
@@ -2068,7 +2080,21 @@ QoreValue f_copy_in_gap(const QoreListNode* args, RuntimeConfig&, ExceptionSink*
     }
     rv->setKeyValue("copy_instantiate_error", instantiate_error(*copy), xsink);
     check_members(*const_cast<QoreClass*>(copy), "copy", {"bMember", "lateMember"}, **rv, xsink);
+    // the maps and the accessor checks of B and of its import copy, both built again (debug builds)
+    add_map_state(**rv, "b", b, xsink);
+    add_map_state(**rv, "copy", copy, xsink);
     return rv.release();
+}
+
+//! AncestryProbe::memberMapFaults(): the changes of member maps whose members were built again, with the build of
+//! their new index failing (debug builds: qore_dbg_member_map_faults(); qore#7701); returns nothing in a release build
+QoreValue f_member_map_faults(const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
+    typedef QoreHashNode* (*faults_t)();
+    faults_t faults = reinterpret_cast<faults_t>(dlsym(RTLD_DEFAULT, "qore_dbg_member_map_faults"));
+    if (!faults) {
+        return QoreValue();
+    }
+    return faults();
 }
 //! AncestryProbe::openIntermediate(bool a_first): C inherits B, which is open and inherits A, which is open too; A
 //! and B get later ancestors with members, and B gets a member of its own after it is closed, then they are
@@ -2371,6 +2397,10 @@ QoreValue f_late_accessor(const QoreListNode*, RuntimeConfig&, ExceptionSink* xs
     check_members(*a, "a", {"acc"}, **rv, xsink);
     check_members(*b, "b", {"acc"}, **rv, xsink);
     check_members(*c, "c", {"acc"}, **rv, xsink);
+    // the accessor checks of the classes, whose members have accessors (debug builds)
+    add_map_state(**rv, "a", a, xsink);
+    add_map_state(**rv, "b", b, xsink);
+    add_map_state(**rv, "c", c, xsink);
     return rv.release();
 }
 
@@ -2757,6 +2787,8 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
     module_ns->addBuiltinVariant("copyInGap", f_copy_in_gap, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashTypeInfo, 3,
         objectTypeInfo, QORE_PARAM_NO_ARG, "target", codeTypeInfo, QORE_PARAM_NO_ARG, "cb", boolTypeInfo,
         QORE_PARAM_NO_ARG, "abstract");
+    module_ns->addBuiltinVariant("memberMapFaults", f_member_map_faults, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashOrNothingTypeInfo);
 }
 
 static void ancestryprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {
