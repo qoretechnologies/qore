@@ -140,6 +140,8 @@ class ListenerTarget inherits HttpAsyncTarget {
         Queue abort_cancels();
         #! called in each cancel of the preparation of the request on /abortreq
         *code abort_cancel_hook;
+        #! receives the result given to the after_send callback of the response of the request on /delayed
+        Queue delayed_sent();
     }
 
     private {
@@ -180,10 +182,21 @@ class ListenerTarget inherits HttpAsyncTarget {
 
     #! Returns the result; the response of the request on /delayed is delayed, so that the controller handles its
     #! result again when the delay has passed, with the holder of its after_send callback (qore#7989)
-    private static *hash<HttpRequestResultInfo> delayResult(hash<HttpConnectionInfo> info,
+    /** The response has an after_send callback, so that the holder that the base class passes to the handling after
+        the delay is an object: a call with an argument that is not \c NOTHING in the place of a parameter that a
+        subclass's variant does not have reaches the base class's variant, not the subclass's (a trailing \c NOTHING
+        argument does not select it)
+    */
+    private *hash<HttpRequestResultInfo> delayResult(hash<HttpConnectionInfo> info,
             *hash<HttpRequestResultInfo> result) {
         if (result && info.hdr.path == "/delayed") {
             result.response_delay = 1ms;
+            if (!result.after_send) {
+                Queue q = delayed_sent;
+                result.after_send = sub (bool sent) {
+                    q.push(sent);
+                };
+            }
         }
         return result;
     }
@@ -977,6 +990,7 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         hash<auto> resp = sock.readHTTPHeader(HangTimeout);
         assertEq(200, resp.status_code, "the delayed request is answered");
         assertEq("ok", sock.recv(resp."content-length".toInt(), HangTimeout), "the delayed response is complete");
+        assertEq(True, srv.lt.delayed_sent.get(HangTimeout), "the after_send callback reports the response as sent");
         assertRegex("^[0-9a-f]+$", uh, "the hold received the connection of the delayed request");
     }
 }
