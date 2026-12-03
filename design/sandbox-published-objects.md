@@ -73,7 +73,14 @@ Publication mode of `QoreDetachedValueCheck`:
 - governed selection: code that a sandbox governs (and the commit of a lazy value that such code created,
   `governed_creator`) freezes only the objects created detached (`qore_object_private::createdDetached()`, created in
   `SandboxManager::callDetached()` or the detached build); an object of the host that the value reaches is registered
-  but not frozen, so that governed code cannot permanently take the changes of every other user of a host object away
+  but not frozen, so that governed code cannot permanently take the changes of every other user of a host object away.
+  The selection of a lazy value is governed whenever its builder is governed code's (`deep_publish` in
+  `QoreLazyShared`: a closure or call reference with the provenance of a sandbox, or a function of a sandboxed
+  Program), not only when governed code created the value: the builder decides what the value holds. A value that
+  the host creates with such a builder is not built in a detached call: an object that the builder creates keeps the
+  sandbox's provenance, so the depth check of the value refuses it (`SHARED-INIT-ERROR`), and an object of the host
+  that the builder returns is registered but not frozen (`lazy: the host's value with a governed builder` in
+  `sandbox-published-objects.qtest`)
 
 The walk keeps everything that it read referenced until it ends, so no destructor runs inside it; it calls no Qore
 code, method, gate or iterator of the value, and holds no lock while Qore code runs. The locks of objects and closure

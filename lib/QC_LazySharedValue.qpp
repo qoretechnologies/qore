@@ -189,7 +189,11 @@ auto LazySharedValue::get(timeout timeout_ms = 0) [flags=NAMED_ARGS] {
     exception; for a value that code which no sandbox governs created, code that a sandbox governs cannot set them,
     and for a value that code which a sandbox governs created, only the code of the same %Program can.  When the value
     of code that a sandbox governs is published, only the objects that its build created are frozen (an object of the
-    host that the value holds is registered, but not frozen).
+    host that the value holds is registered, but not frozen).  The selection is governed also when the value's builder
+    is the code of a sandbox (a closure or call reference that code which a sandbox governs created, or a function of
+    a sandboxed %Program), whoever creates the value: its build is then not a detached call, so an object that the
+    builder creates keeps the sandbox's provenance and the value is refused (\c SHARED-INIT-ERROR), and an object of
+    the host that it returns is registered, but not frozen.
 
     @param class_paths the classes whose objects are frozen, as class names or namespace paths resolved in the
     calling code's %Program; an empty list turns the publication off (the value is stored as without this call);

@@ -299,6 +299,26 @@ code sub make_builder() {
     return sub () { return new Model(); };
 }
 
+# a builder of the tenant that returns a new model object of the host
+code sub make_host_builder() {
+    return auto sub () { return host_model(); };
+}
+
+# a call reference that the tenant creates to the host's function that returns a new model object
+code sub host_builder_ref() {
+    return \\host_model();
+}
+
+# a builder of the tenant that returns the value that the host gives
+code sub make_given_builder() {
+    return auto sub () { return get_given(); };
+}
+
+# a call reference that the tenant creates to the function that returns the value that the host gives
+code sub given_builder_ref() {
+    return \\get_given();
+}
+
 string sub write(object m) {
     return run(sub () { m.v = 'tenant'; return 'written'; });
 }
@@ -354,6 +374,7 @@ string sub get_lazy(LazySharedValue v) {
         addTestCase("governed: host objects are not frozen", \governedHostObjectTest());
         addTestCase("governed: a class that the tenant declared", \governedOwnClassTest());
         addTestCase("lazy: the classes of a governed creator's value", \lazyCreatorTest());
+        addTestCase("lazy: the host's value with a governed builder", \lazyGovernedBuilderTest());
         addTestCase("class paths", \classPathTest());
         set_return_value(main());
     }
@@ -994,6 +1015,38 @@ string sub get_lazy(LazySharedValue v) {
         assertTrue(SandboxManager::isRegisteredObject(l[0]), "host object: registered");
         assertFalse(SandboxManager::isSharedObject(l[0]), "host object: not frozen");
         assertTrue(SandboxManager::isSharedObject(l[1]), "built object: frozen");
+    }
+
+    #! a value that the host creates with a builder of governed code (a closure of its Program or a call reference
+    #! that it created): the builder decides what the value holds, so the host's classes select by the governed
+    #! rule; the build is not a detached call, so an object that the builder creates keeps the sandbox's provenance
+    #! and is refused by the check of the value, and a selected object of the host that it returns is only
+    #! registered, not frozen
+    lazyGovernedBuilderTest() {
+        Program gp = tenant(manager("trusted"));
+        foreach string f in (("make_host_builder", "host_builder_ref", "make_builder")) {
+            LazySharedValue v(gp.callFunction(f));
+            assertTrue(v.isProcessShared(), f + ": process-shared");
+            v.setPublicationClasses(Classes);
+            assertEq("SHARED-INIT-ERROR", err(sub () { v.get(); }), f + ": created object refused");
+            assertFalse(v.isBuilt(), f + ": not built");
+        }
+        foreach string f in (("make_given_builder", "given_builder_ref")) {
+            given = new Model();
+            LazySharedValue v(gp.callFunction(f));
+            assertTrue(v.isProcessShared(), f + ": process-shared");
+            v.setPublicationClasses(Classes);
+            object o = v.get();
+            assertEq(given, o, f + ": the host's object");
+            assertTrue(SandboxManager::isRegisteredObject(o), f + ": host object registered");
+            assertFalse(SandboxManager::isSharedObject(o), f + ": host object not frozen");
+        }
+
+        # the same value with a builder of the host freezes the object (the control)
+        given = new Model();
+        LazySharedValue hv(auto sub () { return get_given(); });
+        hv.setPublicationClasses(Classes);
+        assertTrue(SandboxManager::isSharedObject(hv.get()), "host builder: frozen");
     }
 
     classPathTest() {
