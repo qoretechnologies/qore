@@ -368,7 +368,7 @@
           "message": "依產品名稱篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aXNfc2VsbGFibGU.display_name": {
-          "source": "Is Sellable",
+          "source": "Is sellable",
           "message": "是否可銷售"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aXNfc2VsbGFibGU.short_desc": {
@@ -376,7 +376,7 @@
           "message": "依可銷售標記篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aXNfcHJvZHVjaWJsZQ.display_name": {
-          "source": "Is Producible",
+          "source": "Is producible",
           "message": "是否可生產"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aXNfcHJvZHVjaWJsZQ.short_desc": {
@@ -384,7 +384,7 @@
           "message": "依可生產標記篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aXNfcHVyY2hhc2FibGU.display_name": {
-          "source": "Is Purchasable",
+          "source": "Is purchasable",
           "message": "是否可採購"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aXNfcHVyY2hhc2FibGU.short_desc": {
@@ -392,7 +392,7 @@
           "message": "依可採購標記篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y2F0ZWdvcnlfbmFtZQ.display_name": {
-          "source": "Category Name",
+          "source": "Category name",
           "message": "類別名稱"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y2F0ZWdvcnlfbmFtZQ.short_desc": {
@@ -400,7 +400,7 @@
           "message": "依類別篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.display_name": {
-          "source": "Default Supplier ID",
+          "source": "Default supplier ID",
           "message": "預設供應商 ID"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.short_desc": {
@@ -408,7 +408,7 @@
           "message": "依預設供應商篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.YmF0Y2hfdHJhY2tlZA.display_name": {
-          "source": "Batch Tracked",
+          "source": "Batch tracked",
           "message": "批次追蹤"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.YmF0Y2hfdHJhY2tlZA.short_desc": {
@@ -416,7 +416,7 @@
           "message": "依批次追蹤標記篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.c2VyaWFsX3RyYWNrZWQ.display_name": {
-          "source": "Serial Tracked",
+          "source": "Serial tracked",
           "message": "序號追蹤"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.c2VyaWFsX3RyYWNrZWQ.short_desc": {
@@ -432,7 +432,7 @@
           "message": "依計量單位篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aXNfYXV0b19hc3NlbWJseQ.display_name": {
-          "source": "Is Auto Assembly",
+          "source": "Is auto assembly",
           "message": "是否自動組裝"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aXNfYXV0b19hc3NlbWJseQ.short_desc": {
@@ -440,7 +440,7 @@
           "message": "依自動組裝標記篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aW5jbHVkZV9hcmNoaXZlZA.display_name": {
-          "source": "Include Archived",
+          "source": "Include archived",
           "message": "包含已封存項目"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aW5jbHVkZV9hcmNoaXZlZA.short_desc": {
@@ -488,7 +488,7 @@
           "message": "僅篩選出具有指定整數 ID 的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "建立時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -500,7 +500,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後建立的記錄 (ISO 8601，例如 `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "建立時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -512,7 +512,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前建立的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "更新時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -524,7 +524,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "更新時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -536,7 +536,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -592,7 +592,7 @@
           "message": "產品名稱（必填）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dW9t.display_name": {
-          "source": "Unit of Measure",
+          "source": "Unit of measure",
           "message": "計量單位"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dW9t.short_desc": {
@@ -652,7 +652,7 @@
           "message": "若為 `True`，產品可供採購"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.display_name": {
-          "source": "Default Supplier",
+          "source": "Default supplier",
           "message": "預設供應商"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.short_desc": {
@@ -664,7 +664,7 @@
           "message": "預設供應商 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "附加資訊"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -676,7 +676,7 @@
           "message": "自由格式的附加資訊"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.YmF0Y2hfdHJhY2tlZA.display_name": {
-          "source": "Batch Tracked",
+          "source": "Batch tracked",
           "message": "批次追蹤"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.YmF0Y2hfdHJhY2tlZA.short_desc": {
@@ -688,7 +688,7 @@
           "message": "若為 `True`，則庫存按批次追蹤"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.c2VyaWFsX3RyYWNrZWQ.display_name": {
-          "source": "Serial Tracked",
+          "source": "Serial tracked",
           "message": "序號追蹤"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.c2VyaWFsX3RyYWNrZWQ.short_desc": {
@@ -700,7 +700,7 @@
           "message": "若為 `True`，則庫存按序號追蹤"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.b3BlcmF0aW9uc19pbl9zZXF1ZW5jZQ.display_name": {
-          "source": "Operations In Sequence",
+          "source": "Operations in sequence",
           "message": "循序工序"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.b3BlcmF0aW9uc19pbl9zZXF1ZW5jZQ.short_desc": {
@@ -724,7 +724,7 @@
           "message": "採購計量單位"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.display_name": {
-          "source": "Purchase UoM Conversion",
+          "source": "Purchase UoM conversion",
           "message": "採購計量單位換算"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.short_desc": {
@@ -748,7 +748,7 @@
           "message": "產品變體清單（至少需要一個）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.Y29uZmlnX2F0dHJpYnV0ZXM.display_name": {
-          "source": "Config Attributes",
+          "source": "Config attributes",
           "message": "組態屬性"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.Y29uZmlnX2F0dHJpYnV0ZXM.short_desc": {
@@ -760,7 +760,7 @@
           "message": "指派給此變體的設定屬性清單"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6S2F0YW5hQ29uZmlnQXR0cmlidXRlRGF0YVR5cGU6aGFzaDxhdXRvPiNiNGFhZGQ5YjFkYjYxZDg3OWUzNjgxMjUzOTIwODkzNzUwMWYxZGFjN2FjYjI5MDE5M2E0MTMxYjg0OWM4NTE3.field.Y29uZmlnX25hbWU.display_name": {
-          "source": "Config Name",
+          "source": "Config name",
           "message": "設定名稱"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6S2F0YW5hQ29uZmlnQXR0cmlidXRlRGF0YVR5cGU6aGFzaDxhdXRvPiNiNGFhZGQ5YjFkYjYxZDg3OWUzNjgxMjUzOTIwODkzNzUwMWYxZGFjN2FjYjI5MDE5M2E0MTMxYjg0OWM4NTE3.field.Y29uZmlnX25hbWU.short_desc": {
@@ -772,7 +772,7 @@
           "message": "設定屬性名稱（例如 `Color`）"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6S2F0YW5hQ29uZmlnQXR0cmlidXRlRGF0YVR5cGU6aGFzaDxhdXRvPiNiNGFhZGQ5YjFkYjYxZDg3OWUzNjgxMjUzOTIwODkzNzUwMWYxZGFjN2FjYjI5MDE5M2E0MTMxYjg0OWM4NTE3.field.Y29uZmlnX3ZhbHVl.display_name": {
-          "source": "Config Value",
+          "source": "Config value",
           "message": "設定值"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6S2F0YW5hQ29uZmlnQXR0cmlidXRlRGF0YVR5cGU6aGFzaDxhdXRvPiNiNGFhZGQ5YjFkYjYxZDg3OWUzNjgxMjUzOTIwODkzNzUwMWYxZGFjN2FjYjI5MDE5M2E0MTMxYjg0OWM4NTE3.field.Y29uZmlnX3ZhbHVl.short_desc": {
@@ -784,7 +784,7 @@
           "message": "設定屬性的值（例如 `Red`）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -796,7 +796,7 @@
           "message": "變體的自訂欄位值清單"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6S2F0YW5hQ3VzdG9tRmllbGRFbnRyeURhdGFUeXBlOmhhc2g8YXV0bz4jNjdhYjcxMTYxOTg5NzQ0NmNjOWJlZjNmMDA4MzdlMGUzYTc0NWU2YjhhZWRkOTE2NTFiNzllNmNkNTFhODg3Mw.field.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6S2F0YW5hQ3VzdG9tRmllbGRFbnRyeURhdGFUeXBlOmhhc2g8YXV0bz4jNjdhYjcxMTYxOTg5NzQ0NmNjOWJlZjNmMDA4MzdlMGUzYTc0NWU2YjhhZWRkOTE2NTFiNzllNmNkNTFhODg3Mw.field.ZmllbGRfbmFtZQ.short_desc": {
@@ -808,7 +808,7 @@
           "message": "自訂欄位名稱"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6S2F0YW5hQ3VzdG9tRmllbGRFbnRyeURhdGFUeXBlOmhhc2g8YXV0bz4jNjdhYjcxMTYxOTg5NzQ0NmNjOWJlZjNmMDA4MzdlMGUzYTc0NWU2YjhhZWRkOTE2NTFiNzllNmNkNTFhODg3Mw.field.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6S2F0YW5hQ3VzdG9tRmllbGRFbnRyeURhdGFUeXBlOmhhc2g8YXV0bz4jNjdhYjcxMTYxOTg5NzQ0NmNjOWJlZjNmMDA4MzdlMGUzYTc0NWU2YjhhZWRkOTE2NTFiNzllNmNkNTFhODg3Mw.field.ZmllbGRfdmFsdWU.short_desc": {
@@ -832,7 +832,7 @@
           "message": "變體的唯一識別碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.aW50ZXJuYWxfYmFyY29kZQ.display_name": {
-          "source": "Internal Barcode",
+          "source": "Internal barcode",
           "message": "內部條碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.aW50ZXJuYWxfYmFyY29kZQ.short_desc": {
@@ -868,7 +868,7 @@
           "message": "若此變體屬於產品，則為父產品 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.cHVyY2hhc2VfcHJpY2U.display_name": {
-          "source": "Purchase Price",
+          "source": "Purchase price",
           "message": "採購價格"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.cHVyY2hhc2VfcHJpY2U.short_desc": {
@@ -880,7 +880,7 @@
           "message": "變體的採購（成本）價格"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.cmVnaXN0ZXJlZF9iYXJjb2Rl.display_name": {
-          "source": "Registered Barcode",
+          "source": "Registered barcode",
           "message": "註冊條碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.cmVnaXN0ZXJlZF9iYXJjb2Rl.short_desc": {
@@ -892,7 +892,7 @@
           "message": "註冊條碼，例如 UPC 或 EAN"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.c2FsZXNfcHJpY2U.display_name": {
-          "source": "Sales Price",
+          "source": "Sales price",
           "message": "銷售價格"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.c2FsZXNfcHJpY2U.short_desc": {
@@ -916,7 +916,7 @@
           "message": "唯一庫存單位識別碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.c3VwcGxpZXJfaXRlbV9jb2Rlcw.display_name": {
-          "source": "Supplier Item Codes",
+          "source": "Supplier item codes",
           "message": "供應商項目代碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.c3VwcGxpZXJfaXRlbV9jb2Rlcw.short_desc": {
@@ -964,7 +964,7 @@
           "message": "此設定屬性的允許值清單"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.Y3VzdG9tX2ZpZWxkX2NvbGxlY3Rpb25faWQ.display_name": {
-          "source": "Custom Field Collection",
+          "source": "Custom field collection",
           "message": "自訂欄位集合"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.Y3VzdG9tX2ZpZWxkX2NvbGxlY3Rpb25faWQ.short_desc": {
@@ -976,7 +976,7 @@
           "message": "自訂欄位集合 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.aXNfYXV0b19hc3NlbWJseQ.display_name": {
-          "source": "Auto Assembly",
+          "source": "Auto assembly",
           "message": "自動組裝"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.aXNfYXV0b19hc3NlbWJseQ.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "產品名稱（必填）"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.dW9t.display_name": {
-          "source": "Unit of Measure",
+          "source": "Unit of measure",
           "message": "計量單位"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.dW9t.short_desc": {
@@ -1084,7 +1084,7 @@
           "message": "若為 `True`，產品可供採購"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.display_name": {
-          "source": "Default Supplier",
+          "source": "Default supplier",
           "message": "預設供應商"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "預設供應商 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "附加資訊"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "自由格式的附加資訊"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.YmF0Y2hfdHJhY2tlZA.display_name": {
-          "source": "Batch Tracked",
+          "source": "Batch tracked",
           "message": "批次追蹤"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.YmF0Y2hfdHJhY2tlZA.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "若為 `True`，則庫存按批次追蹤"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.c2VyaWFsX3RyYWNrZWQ.display_name": {
-          "source": "Serial Tracked",
+          "source": "Serial tracked",
           "message": "序號追蹤"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.c2VyaWFsX3RyYWNrZWQ.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "若為 `True`，則庫存按序號追蹤"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.b3BlcmF0aW9uc19pbl9zZXF1ZW5jZQ.display_name": {
-          "source": "Operations In Sequence",
+          "source": "Operations in sequence",
           "message": "循序工序"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.b3BlcmF0aW9uc19pbl9zZXF1ZW5jZQ.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "採購計量單位"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.display_name": {
-          "source": "Purchase UoM Conversion",
+          "source": "Purchase UoM conversion",
           "message": "採購計量單位換算"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "此設定屬性的允許值清單"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.Y3VzdG9tX2ZpZWxkX2NvbGxlY3Rpb25faWQ.display_name": {
-          "source": "Custom Field Collection",
+          "source": "Custom field collection",
           "message": "自訂欄位集合"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.Y3VzdG9tX2ZpZWxkX2NvbGxlY3Rpb25faWQ.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "自訂欄位集合 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.aXNfYXV0b19hc3NlbWJseQ.display_name": {
-          "source": "Auto Assembly",
+          "source": "Auto assembly",
           "message": "自動組裝"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.aXNfYXV0b19hc3NlbWJseQ.short_desc": {
@@ -1292,7 +1292,7 @@
           "message": "依材料名稱篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y2F0ZWdvcnlfbmFtZQ.display_name": {
-          "source": "Category Name",
+          "source": "Category name",
           "message": "類別名稱"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y2F0ZWdvcnlfbmFtZQ.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "依類別篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.display_name": {
-          "source": "Default Supplier ID",
+          "source": "Default supplier ID",
           "message": "預設供應商 ID"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.short_desc": {
@@ -1308,7 +1308,7 @@
           "message": "依預設供應商篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.YmF0Y2hfdHJhY2tlZA.display_name": {
-          "source": "Batch Tracked",
+          "source": "Batch tracked",
           "message": "批次追蹤"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.YmF0Y2hfdHJhY2tlZA.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "僅篩選出具有指定整數 ID 的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "建立時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -1364,7 +1364,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後建立的記錄 (ISO 8601，例如 `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "建立時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -1376,7 +1376,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前建立的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "更新時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -1388,7 +1388,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "更新時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -1400,7 +1400,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "物料名稱（必填）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dW9t.display_name": {
-          "source": "Unit of Measure",
+          "source": "Unit of measure",
           "message": "計量單位"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dW9t.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "若為 `True`，則可銷售"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.display_name": {
-          "source": "Default Supplier",
+          "source": "Default supplier",
           "message": "預設供應商"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.short_desc": {
@@ -1504,7 +1504,7 @@
           "message": "預設供應商 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "附加資訊"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "自由格式的附加資訊"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.YmF0Y2hfdHJhY2tlZA.display_name": {
-          "source": "Batch Tracked",
+          "source": "Batch tracked",
           "message": "批次追蹤"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.YmF0Y2hfdHJhY2tlZA.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "採購計量單位"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.display_name": {
-          "source": "Purchase UoM Conversion",
+          "source": "Purchase UoM conversion",
           "message": "採購計量單位換算"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "物料的變體清單（至少需要一項）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.Y29uZmlnX2F0dHJpYnV0ZXM.display_name": {
-          "source": "Config Attributes",
+          "source": "Config attributes",
           "message": "組態屬性"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.Y29uZmlnX2F0dHJpYnV0ZXM.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "指派給此變體的設定屬性清單"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFcxaGRHVnlhV0ZzOkthdGFuYUNvbmZpZ0F0dHJpYnV0ZURhdGFUeXBlOmhhc2g8YXV0bz4jYjRhYWRkOWIxZGI2MWQ4NzllMzY4MTI1MzkyMDg5Mzc1MDFmMWRhYzdhY2IyOTAxOTNhNDEzMWI4NDljODUxNw.field.Y29uZmlnX25hbWU.display_name": {
-          "source": "Config Name",
+          "source": "Config name",
           "message": "設定名稱"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFcxaGRHVnlhV0ZzOkthdGFuYUNvbmZpZ0F0dHJpYnV0ZURhdGFUeXBlOmhhc2g8YXV0bz4jYjRhYWRkOWIxZGI2MWQ4NzllMzY4MTI1MzkyMDg5Mzc1MDFmMWRhYzdhY2IyOTAxOTNhNDEzMWI4NDljODUxNw.field.Y29uZmlnX25hbWU.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "設定屬性名稱（例如 `Color`）"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFcxaGRHVnlhV0ZzOkthdGFuYUNvbmZpZ0F0dHJpYnV0ZURhdGFUeXBlOmhhc2g8YXV0bz4jYjRhYWRkOWIxZGI2MWQ4NzllMzY4MTI1MzkyMDg5Mzc1MDFmMWRhYzdhY2IyOTAxOTNhNDEzMWI4NDljODUxNw.field.Y29uZmlnX3ZhbHVl.display_name": {
-          "source": "Config Value",
+          "source": "Config value",
           "message": "設定值"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFcxaGRHVnlhV0ZzOkthdGFuYUNvbmZpZ0F0dHJpYnV0ZURhdGFUeXBlOmhhc2g8YXV0bz4jYjRhYWRkOWIxZGI2MWQ4NzllMzY4MTI1MzkyMDg5Mzc1MDFmMWRhYzdhY2IyOTAxOTNhNDEzMWI4NDljODUxNw.field.Y29uZmlnX3ZhbHVl.short_desc": {
@@ -1600,7 +1600,7 @@
           "message": "設定屬性的值（例如 `Red`）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -1612,7 +1612,7 @@
           "message": "變體的自訂欄位值清單"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFcxaGRHVnlhV0ZzOkthdGFuYUN1c3RvbUZpZWxkRW50cnlEYXRhVHlwZTpoYXNoPGF1dG8-IzY3YWI3MTE2MTk4OTc0NDZjYzliZWYzZjAwODM3ZTBlM2E3NDVlNmI4YWVkZDkxNjUxYjc5ZTZjZDUxYTg4NzM.field.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFcxaGRHVnlhV0ZzOkthdGFuYUN1c3RvbUZpZWxkRW50cnlEYXRhVHlwZTpoYXNoPGF1dG8-IzY3YWI3MTE2MTk4OTc0NDZjYzliZWYzZjAwODM3ZTBlM2E3NDVlNmI4YWVkZDkxNjUxYjc5ZTZjZDUxYTg4NzM.field.ZmllbGRfbmFtZQ.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "自訂欄位名稱"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFcxaGRHVnlhV0ZzOkthdGFuYUN1c3RvbUZpZWxkRW50cnlEYXRhVHlwZTpoYXNoPGF1dG8-IzY3YWI3MTE2MTk4OTc0NDZjYzliZWYzZjAwODM3ZTBlM2E3NDVlNmI4YWVkZDkxNjUxYjc5ZTZjZDUxYTg4NzM.field.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFcxaGRHVnlhV0ZzOkthdGFuYUN1c3RvbUZpZWxkRW50cnlEYXRhVHlwZTpoYXNoPGF1dG8-IzY3YWI3MTE2MTk4OTc0NDZjYzliZWYzZjAwODM3ZTBlM2E3NDVlNmI4YWVkZDkxNjUxYjc5ZTZjZDUxYTg4NzM.field.ZmllbGRfdmFsdWU.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "變體的唯一識別碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.aW50ZXJuYWxfYmFyY29kZQ.display_name": {
-          "source": "Internal Barcode",
+          "source": "Internal barcode",
           "message": "內部條碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.aW50ZXJuYWxfYmFyY29kZQ.short_desc": {
@@ -1684,7 +1684,7 @@
           "message": "若此變體屬於產品，則為父產品 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.cHVyY2hhc2VfcHJpY2U.display_name": {
-          "source": "Purchase Price",
+          "source": "Purchase price",
           "message": "採購價格"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.cHVyY2hhc2VfcHJpY2U.short_desc": {
@@ -1696,7 +1696,7 @@
           "message": "變體的採購（成本）價格"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.cmVnaXN0ZXJlZF9iYXJjb2Rl.display_name": {
-          "source": "Registered Barcode",
+          "source": "Registered barcode",
           "message": "註冊條碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.cmVnaXN0ZXJlZF9iYXJjb2Rl.short_desc": {
@@ -1708,7 +1708,7 @@
           "message": "註冊條碼，例如 UPC 或 EAN"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.c2FsZXNfcHJpY2U.display_name": {
-          "source": "Sales Price",
+          "source": "Sales price",
           "message": "銷售價格"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.c2FsZXNfcHJpY2U.short_desc": {
@@ -1732,7 +1732,7 @@
           "message": "唯一庫存單位識別碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.c3VwcGxpZXJfaXRlbV9jb2Rlcw.display_name": {
-          "source": "Supplier Item Codes",
+          "source": "Supplier item codes",
           "message": "供應商項目代碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.c3VwcGxpZXJfaXRlbV9jb2Rlcw.short_desc": {
@@ -1780,7 +1780,7 @@
           "message": "此設定屬性的允許值清單"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.Y3VzdG9tX2ZpZWxkX2NvbGxlY3Rpb25faWQ.display_name": {
-          "source": "Custom Field Collection",
+          "source": "Custom field collection",
           "message": "自訂欄位集合"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.Y3VzdG9tX2ZpZWxkX2NvbGxlY3Rpb25faWQ.short_desc": {
@@ -1828,7 +1828,7 @@
           "message": "物料名稱（必填）"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.dW9t.display_name": {
-          "source": "Unit of Measure",
+          "source": "Unit of measure",
           "message": "計量單位"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.dW9t.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "若為 `True`，則可銷售"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.display_name": {
-          "source": "Default Supplier",
+          "source": "Default supplier",
           "message": "預設供應商"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.short_desc": {
@@ -1876,7 +1876,7 @@
           "message": "預設供應商 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "附加資訊"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "自由格式的附加資訊"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.YmF0Y2hfdHJhY2tlZA.display_name": {
-          "source": "Batch Tracked",
+          "source": "Batch tracked",
           "message": "批次追蹤"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.YmF0Y2hfdHJhY2tlZA.short_desc": {
@@ -1912,7 +1912,7 @@
           "message": "採購計量單位"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.display_name": {
-          "source": "Purchase UoM Conversion",
+          "source": "Purchase UoM conversion",
           "message": "採購計量單位換算"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.short_desc": {
@@ -1960,7 +1960,7 @@
           "message": "此設定屬性的允許值清單"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.Y3VzdG9tX2ZpZWxkX2NvbGxlY3Rpb25faWQ.display_name": {
-          "source": "Custom Field Collection",
+          "source": "Custom field collection",
           "message": "自訂欄位集合"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.Y3VzdG9tX2ZpZWxkX2NvbGxlY3Rpb25faWQ.short_desc": {
@@ -2088,7 +2088,7 @@
           "message": "僅篩選出具有指定整數 ID 的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "建立時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -2100,7 +2100,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後建立的記錄 (ISO 8601，例如 `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "建立時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -2112,7 +2112,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前建立的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "更新時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -2124,7 +2124,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "更新時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -2136,7 +2136,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -2216,7 +2216,7 @@
           "message": "父物料的 ID（與 `product_id` 互斥）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.c2FsZXNfcHJpY2U.display_name": {
-          "source": "Sales Price",
+          "source": "Sales price",
           "message": "銷售價格"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.c2FsZXNfcHJpY2U.short_desc": {
@@ -2228,7 +2228,7 @@
           "message": "變體的銷售價格"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.cHVyY2hhc2VfcHJpY2U.display_name": {
-          "source": "Purchase Price",
+          "source": "Purchase price",
           "message": "採購價格"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.cHVyY2hhc2VfcHJpY2U.short_desc": {
@@ -2240,7 +2240,7 @@
           "message": "變體的採購成本價"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.aW50ZXJuYWxfYmFyY29kZQ.display_name": {
-          "source": "Internal Barcode",
+          "source": "Internal barcode",
           "message": "內部條碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.aW50ZXJuYWxfYmFyY29kZQ.short_desc": {
@@ -2252,7 +2252,7 @@
           "message": "內部條碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.cmVnaXN0ZXJlZF9iYXJjb2Rl.display_name": {
-          "source": "Registered Barcode",
+          "source": "Registered barcode",
           "message": "註冊條碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.cmVnaXN0ZXJlZF9iYXJjb2Rl.short_desc": {
@@ -2264,7 +2264,7 @@
           "message": "註冊條碼（例如 UPC/EAN）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.c3VwcGxpZXJfaXRlbV9jb2Rlcw.display_name": {
-          "source": "Supplier Item Codes",
+          "source": "Supplier item codes",
           "message": "供應商項目代碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.c3VwcGxpZXJfaXRlbV9jb2Rlcw.short_desc": {
@@ -2276,7 +2276,7 @@
           "message": "供應商專用項目代碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.display_name": {
-          "source": "Config Attributes",
+          "source": "Config attributes",
           "message": "組態屬性"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.short_desc": {
@@ -2288,7 +2288,7 @@
           "message": "組態屬性指派清單"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.field.Y29uZmlnX25hbWU.display_name": {
-          "source": "Config Name",
+          "source": "Config name",
           "message": "設定名稱"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.field.Y29uZmlnX25hbWU.short_desc": {
@@ -2300,7 +2300,7 @@
           "message": "設定屬性名稱（例如 `Color`）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.field.Y29uZmlnX3ZhbHVl.display_name": {
-          "source": "Config Value",
+          "source": "Config value",
           "message": "設定值"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.field.Y29uZmlnX3ZhbHVl.short_desc": {
@@ -2312,7 +2312,7 @@
           "message": "設定屬性的值（例如 `Red`）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -2324,7 +2324,7 @@
           "message": "自訂欄位值清單"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.ZmllbGRfbmFtZQ.short_desc": {
@@ -2336,7 +2336,7 @@
           "message": "自訂欄位名稱"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.ZmllbGRfdmFsdWU.short_desc": {
@@ -2408,7 +2408,7 @@
           "message": "父物料的 ID（與 `product_id` 互斥）"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.c2FsZXNfcHJpY2U.display_name": {
-          "source": "Sales Price",
+          "source": "Sales price",
           "message": "銷售價格"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.c2FsZXNfcHJpY2U.short_desc": {
@@ -2420,7 +2420,7 @@
           "message": "變體的銷售價格"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.cHVyY2hhc2VfcHJpY2U.display_name": {
-          "source": "Purchase Price",
+          "source": "Purchase price",
           "message": "採購價格"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.cHVyY2hhc2VfcHJpY2U.short_desc": {
@@ -2432,7 +2432,7 @@
           "message": "變體的採購成本價"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.aW50ZXJuYWxfYmFyY29kZQ.display_name": {
-          "source": "Internal Barcode",
+          "source": "Internal barcode",
           "message": "內部條碼"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.aW50ZXJuYWxfYmFyY29kZQ.short_desc": {
@@ -2444,7 +2444,7 @@
           "message": "內部條碼"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.cmVnaXN0ZXJlZF9iYXJjb2Rl.display_name": {
-          "source": "Registered Barcode",
+          "source": "Registered barcode",
           "message": "註冊條碼"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.cmVnaXN0ZXJlZF9iYXJjb2Rl.short_desc": {
@@ -2456,7 +2456,7 @@
           "message": "註冊條碼（例如 UPC/EAN）"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.c3VwcGxpZXJfaXRlbV9jb2Rlcw.display_name": {
-          "source": "Supplier Item Codes",
+          "source": "Supplier item codes",
           "message": "供應商項目代碼"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.c3VwcGxpZXJfaXRlbV9jb2Rlcw.short_desc": {
@@ -2468,7 +2468,7 @@
           "message": "供應商專用項目代碼"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.display_name": {
-          "source": "Config Attributes",
+          "source": "Config attributes",
           "message": "組態屬性"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.short_desc": {
@@ -2480,7 +2480,7 @@
           "message": "組態屬性指派清單"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.field.Y29uZmlnX25hbWU.display_name": {
-          "source": "Config Name",
+          "source": "Config name",
           "message": "設定名稱"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.field.Y29uZmlnX25hbWU.short_desc": {
@@ -2492,7 +2492,7 @@
           "message": "設定屬性名稱（例如 `Color`）"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.field.Y29uZmlnX3ZhbHVl.display_name": {
-          "source": "Config Value",
+          "source": "Config value",
           "message": "設定值"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.field.Y29uZmlnX3ZhbHVl.short_desc": {
@@ -2504,7 +2504,7 @@
           "message": "設定屬性的值（例如 `Red`）"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -2516,7 +2516,7 @@
           "message": "自訂欄位值清單"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.ZmllbGRfbmFtZQ.short_desc": {
@@ -2528,7 +2528,7 @@
           "message": "自訂欄位名稱"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "欄位值"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.ZmllbGRfdmFsdWU.short_desc": {
@@ -2592,11 +2592,11 @@
           "message": "依狀態篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.c3RhdHVz.allowed-value.c3RyaW5nOk5PVF9TVEFSVEVE.display_name": {
-          "source": "Not Started",
+          "source": "Not started",
           "message": "未開始"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.c3RhdHVz.allowed-value.c3RyaW5nOklOX1BST0dSRVNT.display_name": {
-          "source": "In Progress",
+          "source": "In progress",
           "message": "進行中"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.c3RhdHVz.allowed-value.c3RyaW5nOkJMT0NLRUQ.display_name": {
@@ -2616,7 +2616,7 @@
           "message": "依地點篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.b3JkZXJfbm8.display_name": {
-          "source": "Order Number",
+          "source": "Order number",
           "message": "訂單編號"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.b3JkZXJfbm8.short_desc": {
@@ -2624,7 +2624,7 @@
           "message": "依訂單號碼篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.aXNfbGlua2VkX3RvX3NhbGVzX29yZGVy.display_name": {
-          "source": "Linked To Sales Order",
+          "source": "Linked to sales order",
           "message": "連結至銷售訂單"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.aXNfbGlua2VkX3RvX3NhbGVzX29yZGVy.short_desc": {
@@ -2672,7 +2672,7 @@
           "message": "僅篩選出具有指定整數 ID 的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "建立時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -2684,7 +2684,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後建立的記錄 (ISO 8601，例如 `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "建立時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -2696,7 +2696,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前建立的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "更新時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -2708,7 +2708,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "更新時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -2720,7 +2720,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "在 Katana MRP 中建立新的製造訂單"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.b3JkZXJfbm8.display_name": {
-          "source": "Order No.",
+          "source": "Order no.",
           "message": "訂單編號"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.b3JkZXJfbm8.short_desc": {
@@ -2800,7 +2800,7 @@
           "message": "製造地點的 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.cGxhbm5lZF9xdWFudGl0eQ.display_name": {
-          "source": "Planned Quantity",
+          "source": "Planned quantity",
           "message": "計劃數量"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.cGxhbm5lZF9xdWFudGl0eQ.short_desc": {
@@ -2812,7 +2812,7 @@
           "message": "計劃製造數量"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YWN0dWFsX3F1YW50aXR5.display_name": {
-          "source": "Actual Quantity",
+          "source": "Actual quantity",
           "message": "實際數量"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YWN0dWFsX3F1YW50aXR5.short_desc": {
@@ -2836,11 +2836,11 @@
           "message": "初始狀態（建立時僅允許 `NOT_STARTED`）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.c3RhdHVz.allowed-value.c3RyaW5nOk5PVF9TVEFSVEVE.display_name": {
-          "source": "Not Started",
+          "source": "Not started",
           "message": "未開始"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.cHJvZHVjdGlvbl9kZWFkbGluZV9kYXRl.display_name": {
-          "source": "Production Deadline",
+          "source": "Production deadline",
           "message": "生產截止日期"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.cHJvZHVjdGlvbl9kZWFkbGluZV9kYXRl.short_desc": {
@@ -2852,7 +2852,7 @@
           "message": "生產截止日期"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.b3JkZXJfY3JlYXRlZF9kYXRl.display_name": {
-          "source": "Order Created Date",
+          "source": "Order created date",
           "message": "訂單建立日期"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.b3JkZXJfY3JlYXRlZF9kYXRl.short_desc": {
@@ -2864,7 +2864,7 @@
           "message": "訂單建立日期"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "附加資訊"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -2876,7 +2876,7 @@
           "message": "自由格式的附加資訊"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YmF0Y2hfdHJhbnNhY3Rpb25z.display_name": {
-          "source": "Batch Transactions",
+          "source": "Batch transactions",
           "message": "批次交易"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YmF0Y2hfdHJhbnNhY3Rpb25z.short_desc": {
@@ -2924,7 +2924,7 @@
           "message": "更新 Katana MRP 中的現有製造訂單"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.aWQ.display_name": {
-          "source": "Manufacturing Order ID",
+          "source": "Manufacturing order ID",
           "message": "製造訂單 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.aWQ.short_desc": {
@@ -2936,7 +2936,7 @@
           "message": "要更新的製造訂單 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.b3JkZXJfbm8.display_name": {
-          "source": "Order No.",
+          "source": "Order no.",
           "message": "訂單編號"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.b3JkZXJfbm8.short_desc": {
@@ -2972,7 +2972,7 @@
           "message": "製造地點的 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.cGxhbm5lZF9xdWFudGl0eQ.display_name": {
-          "source": "Planned Quantity",
+          "source": "Planned quantity",
           "message": "計劃數量"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.cGxhbm5lZF9xdWFudGl0eQ.short_desc": {
@@ -2984,7 +2984,7 @@
           "message": "計劃製造數量"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YWN0dWFsX3F1YW50aXR5.display_name": {
-          "source": "Actual Quantity",
+          "source": "Actual quantity",
           "message": "實際數量"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YWN0dWFsX3F1YW50aXR5.short_desc": {
@@ -3008,11 +3008,11 @@
           "message": "製造訂單狀態"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.c3RhdHVz.allowed-value.c3RyaW5nOk5PVF9TVEFSVEVE.display_name": {
-          "source": "Not Started",
+          "source": "Not started",
           "message": "未開始"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.c3RhdHVz.allowed-value.c3RyaW5nOklOX1BST0dSRVNT.display_name": {
-          "source": "In Progress",
+          "source": "In progress",
           "message": "進行中"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.c3RhdHVz.allowed-value.c3RyaW5nOkJMT0NLRUQ.display_name": {
@@ -3024,7 +3024,7 @@
           "message": "完成"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.cHJvZHVjdGlvbl9kZWFkbGluZV9kYXRl.display_name": {
-          "source": "Production Deadline",
+          "source": "Production deadline",
           "message": "生產截止日期"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.cHJvZHVjdGlvbl9kZWFkbGluZV9kYXRl.short_desc": {
@@ -3036,7 +3036,7 @@
           "message": "生產截止日期"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.b3JkZXJfY3JlYXRlZF9kYXRl.display_name": {
-          "source": "Order Created Date",
+          "source": "Order created date",
           "message": "訂單建立日期"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.b3JkZXJfY3JlYXRlZF9kYXRl.short_desc": {
@@ -3048,7 +3048,7 @@
           "message": "訂單建立日期"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "附加資訊"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -3060,7 +3060,7 @@
           "message": "自由格式的附加資訊"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YmF0Y2hfdHJhbnNhY3Rpb25z.display_name": {
-          "source": "Batch Transactions",
+          "source": "Batch transactions",
           "message": "批次交易"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YmF0Y2hfdHJhbnNhY3Rpb25z.short_desc": {
@@ -3096,7 +3096,7 @@
           "message": "批次內進出數量"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.ZG9uZV9kYXRl.display_name": {
-          "source": "Done Date",
+          "source": "Done date",
           "message": "完成日期"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.ZG9uZV9kYXRl.short_desc": {
@@ -3120,7 +3120,7 @@
           "message": "從 Katana MRP 刪除製造訂單"
         },
         "app.S2F0YW5h.action.ZGVsZXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.aWQ.display_name": {
-          "source": "Manufacturing Order ID",
+          "source": "Manufacturing order ID",
           "message": "製造訂單 ID"
         },
         "app.S2F0YW5h.action.ZGVsZXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.aWQ.short_desc": {
@@ -3160,7 +3160,7 @@
           "message": "依狀態篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.c3RhdHVz.allowed-value.c3RyaW5nOk5PVF9TSElQUEVE.display_name": {
-          "source": "Not Shipped",
+          "source": "Not shipped",
           "message": "未出貨"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.c3RhdHVz.allowed-value.c3RyaW5nOlBBQ0tFRA.display_name": {
@@ -3192,7 +3192,7 @@
           "message": "依地點篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.b3JkZXJfbm8.display_name": {
-          "source": "Order Number",
+          "source": "Order number",
           "message": "訂單編號"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.b3JkZXJfbm8.short_desc": {
@@ -3208,7 +3208,7 @@
           "message": "依來源篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW52b2ljaW5nX3N0YXR1cw.display_name": {
-          "source": "Invoicing Status",
+          "source": "Invoicing status",
           "message": "開票狀態"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW52b2ljaW5nX3N0YXR1cw.short_desc": {
@@ -3216,7 +3216,7 @@
           "message": "依開票狀態篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdF9hdmFpbGFiaWxpdHk.display_name": {
-          "source": "Product Availability",
+          "source": "Product availability",
           "message": "產品可用性"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdF9hdmFpbGFiaWxpdHk.short_desc": {
@@ -3224,7 +3224,7 @@
           "message": "依產品可用性篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdF9hdmFpbGFiaWxpdHk.allowed-value.c3RyaW5nOklOX1NUT0NL.display_name": {
-          "source": "In Stock",
+          "source": "In stock",
           "message": "有庫存"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdF9hdmFpbGFiaWxpdHk.allowed-value.c3RyaW5nOkVYUEVDVEVE.display_name": {
@@ -3236,15 +3236,15 @@
           "message": "已揀貨"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdF9hdmFpbGFiaWxpdHk.allowed-value.c3RyaW5nOk5PVF9BVkFJTEFCTEU.display_name": {
-          "source": "Not Available",
+          "source": "Not available",
           "message": "不可用"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdF9hdmFpbGFiaWxpdHk.allowed-value.c3RyaW5nOk5PVF9BUFBMSUNBQkxF.display_name": {
-          "source": "Not Applicable",
+          "source": "Not applicable",
           "message": "不適用"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5ncmVkaWVudF9hdmFpbGFiaWxpdHk.display_name": {
-          "source": "Ingredient Availability",
+          "source": "Ingredient availability",
           "message": "原料可用性"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5ncmVkaWVudF9hdmFpbGFiaWxpdHk.short_desc": {
@@ -3256,11 +3256,11 @@
           "message": "已處理"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5ncmVkaWVudF9hdmFpbGFiaWxpdHk.allowed-value.c3RyaW5nOklOX1NUT0NL.display_name": {
-          "source": "In Stock",
+          "source": "In stock",
           "message": "有庫存"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5ncmVkaWVudF9hdmFpbGFiaWxpdHk.allowed-value.c3RyaW5nOk5PVF9BVkFJTEFCTEU.display_name": {
-          "source": "Not Available",
+          "source": "Not available",
           "message": "不可用"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5ncmVkaWVudF9hdmFpbGFiaWxpdHk.allowed-value.c3RyaW5nOkVYUEVDVEVE.display_name": {
@@ -3268,15 +3268,15 @@
           "message": "預期中"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5ncmVkaWVudF9hdmFpbGFiaWxpdHk.allowed-value.c3RyaW5nOk5PX1JFQ0lQRQ.display_name": {
-          "source": "No Recipe",
+          "source": "No recipe",
           "message": "無配方"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5ncmVkaWVudF9hdmFpbGFiaWxpdHk.allowed-value.c3RyaW5nOk5PVF9BUFBMSUNBQkxF.display_name": {
-          "source": "Not Applicable",
+          "source": "Not applicable",
           "message": "不適用"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdGlvbl9zdGF0dXM.display_name": {
-          "source": "Production Status",
+          "source": "Production status",
           "message": "生產狀態"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdGlvbl9zdGF0dXM.short_desc": {
@@ -3284,7 +3284,7 @@
           "message": "依生產狀態篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdGlvbl9zdGF0dXM.allowed-value.c3RyaW5nOk5PVF9TVEFSVEVE.display_name": {
-          "source": "Not Started",
+          "source": "Not started",
           "message": "未開始"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdGlvbl9zdGF0dXM.allowed-value.c3RyaW5nOk5PTkU.display_name": {
@@ -3292,11 +3292,11 @@
           "message": "無"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdGlvbl9zdGF0dXM.allowed-value.c3RyaW5nOk5PVF9BUFBMSUNBQkxF.display_name": {
-          "source": "Not Applicable",
+          "source": "Not applicable",
           "message": "不適用"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdGlvbl9zdGF0dXM.allowed-value.c3RyaW5nOklOX1BST0dSRVNT.display_name": {
-          "source": "In Progress",
+          "source": "In progress",
           "message": "進行中"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdGlvbl9zdGF0dXM.allowed-value.c3RyaW5nOkJMT0NLRUQ.display_name": {
@@ -3308,7 +3308,7 @@
           "message": "完成"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.ZWNvbW1lcmNlX3N0b3JlX25hbWU.display_name": {
-          "source": "Ecommerce Store Name",
+          "source": "Ecommerce store name",
           "message": "電商商店名稱"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.ZWNvbW1lcmNlX3N0b3JlX25hbWU.short_desc": {
@@ -3316,7 +3316,7 @@
           "message": "依電商商店篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.ZWNvbW1lcmNlX29yZGVyX2lk.display_name": {
-          "source": "Ecommerce Order ID",
+          "source": "Ecommerce order ID",
           "message": "電商訂單 ID"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.ZWNvbW1lcmNlX29yZGVyX2lk.short_desc": {
@@ -3324,7 +3324,7 @@
           "message": "依電商訂單 ID 篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.ZWNvbW1lcmNlX29yZGVyX3R5cGU.display_name": {
-          "source": "Ecommerce Order Type",
+          "source": "Ecommerce order type",
           "message": "電商訂單類型"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.ZWNvbW1lcmNlX29yZGVyX3R5cGU.short_desc": {
@@ -3380,7 +3380,7 @@
           "message": "僅篩選出具有指定整數 ID 的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "建立時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -3392,7 +3392,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後建立的記錄 (ISO 8601，例如 `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "建立時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -3404,7 +3404,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前建立的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "更新時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -3416,7 +3416,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "更新時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -3428,7 +3428,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -3472,7 +3472,7 @@
           "message": "在 Katana MRP 中建立新銷售訂單"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.b3JkZXJfbm8.display_name": {
-          "source": "Order No.",
+          "source": "Order no.",
           "message": "訂單編號"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.b3JkZXJfbm8.short_desc": {
@@ -3508,7 +3508,7 @@
           "message": "出貨地點的 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.b3JkZXJfY3JlYXRlZF9kYXRl.display_name": {
-          "source": "Order Created Date",
+          "source": "Order created date",
           "message": "訂單建立日期"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.b3JkZXJfY3JlYXRlZF9kYXRl.short_desc": {
@@ -3520,7 +3520,7 @@
           "message": "訂單建立日期"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZGVsaXZlcnlfZGF0ZQ.display_name": {
-          "source": "Delivery Date",
+          "source": "Delivery date",
           "message": "交貨日期"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZGVsaXZlcnlfZGF0ZQ.short_desc": {
@@ -3560,11 +3560,11 @@
           "message": "擱置中"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c3RhdHVz.allowed-value.c3RyaW5nOk5PVF9TSElQUEVE.display_name": {
-          "source": "Not Shipped",
+          "source": "Not shipped",
           "message": "未出貨"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "附加資訊"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -3576,7 +3576,7 @@
           "message": "自由格式的附加資訊"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.Y3VzdG9tZXJfcmVm.display_name": {
-          "source": "Customer Reference",
+          "source": "Customer reference",
           "message": "客戶參考編號"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.Y3VzdG9tZXJfcmVm.short_desc": {
@@ -3588,7 +3588,7 @@
           "message": "客戶參考編號"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZWNvbW1lcmNlX29yZGVyX3R5cGU.display_name": {
-          "source": "E-commerce Order Type",
+          "source": "E-commerce order type",
           "message": "電子商務訂單類型"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZWNvbW1lcmNlX29yZGVyX3R5cGU.short_desc": {
@@ -3600,7 +3600,7 @@
           "message": "電子商務訂單類型"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZWNvbW1lcmNlX3N0b3JlX25hbWU.display_name": {
-          "source": "E-commerce Store Name",
+          "source": "E-commerce store name",
           "message": "電子商務商店名稱"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZWNvbW1lcmNlX3N0b3JlX25hbWU.short_desc": {
@@ -3612,7 +3612,7 @@
           "message": "電子商務商店名稱"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZWNvbW1lcmNlX29yZGVyX2lk.display_name": {
-          "source": "E-commerce Order ID",
+          "source": "E-commerce order ID",
           "message": "電子商務訂單 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZWNvbW1lcmNlX29yZGVyX2lk.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "訂單來源"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.dHJhY2tpbmdfbnVtYmVy.display_name": {
-          "source": "Tracking Number",
+          "source": "Tracking number",
           "message": "追蹤號碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.dHJhY2tpbmdfbnVtYmVy.short_desc": {
@@ -3660,7 +3660,7 @@
           "message": "物流追蹤 URL"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.display_name": {
-          "source": "Sales Order Rows",
+          "source": "Sales order rows",
           "message": "銷售訂單行"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.short_desc": {
@@ -3732,7 +3732,7 @@
           "message": "此列的位置 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.field.cHJpY2VfcGVyX3VuaXQ.display_name": {
-          "source": "Price Per Unit",
+          "source": "Price per unit",
           "message": "單價"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.field.cHJpY2VfcGVyX3VuaXQ.short_desc": {
@@ -3756,7 +3756,7 @@
           "message": "變體數量"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.field.c2FsZXNfb3JkZXJfaWQ.display_name": {
-          "source": "Sales Order ID",
+          "source": "Sales order ID",
           "message": "銷售訂單 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.field.c2FsZXNfb3JkZXJfaWQ.short_desc": {
@@ -3768,7 +3768,7 @@
           "message": "此列所屬的銷售訂單 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.field.dGF4X3JhdGVfaWQ.display_name": {
-          "source": "Tax Rate ID",
+          "source": "Tax rate ID",
           "message": "稅率 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.field.dGF4X3JhdGVfaWQ.short_desc": {
@@ -3780,7 +3780,7 @@
           "message": "套用至此列的稅率 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.field.dG90YWxfZGlzY291bnQ.display_name": {
-          "source": "Total Discount",
+          "source": "Total discount",
           "message": "總折扣"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.field.dG90YWxfZGlzY291bnQ.short_desc": {
@@ -3852,7 +3852,7 @@
           "message": "國家名稱或 ISO 代碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.ZW50aXR5X3R5cGU.display_name": {
-          "source": "Entity Type",
+          "source": "Entity type",
           "message": "實體類型"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.ZW50aXR5X3R5cGU.short_desc": {
@@ -3872,7 +3872,7 @@
           "message": "運送"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.Zmlyc3RfbmFtZQ.short_desc": {
@@ -3896,7 +3896,7 @@
           "message": "地址的唯一識別碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.bGFzdF9uYW1l.short_desc": {
@@ -3944,7 +3944,7 @@
           "message": "聯絡人電話號碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.c2FsZXNfb3JkZXJfaWQ.display_name": {
-          "source": "Sales Order ID",
+          "source": "Sales order ID",
           "message": "銷售訂單 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.c2FsZXNfb3JkZXJfaWQ.short_desc": {
@@ -3968,7 +3968,7 @@
           "message": "州、省或地區"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.emlw.short_desc": {
@@ -3980,7 +3980,7 @@
           "message": "郵遞區號"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -4004,7 +4004,7 @@
           "message": "更新 Katana MRP 中的現有銷售訂單"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.aWQ.display_name": {
-          "source": "Sales Order ID",
+          "source": "Sales order ID",
           "message": "銷售訂單 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.aWQ.short_desc": {
@@ -4016,7 +4016,7 @@
           "message": "要更新的銷售訂單 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.b3JkZXJfbm8.display_name": {
-          "source": "Order No.",
+          "source": "Order no.",
           "message": "訂單編號"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.b3JkZXJfbm8.short_desc": {
@@ -4052,7 +4052,7 @@
           "message": "出貨地點的 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.b3JkZXJfY3JlYXRlZF9kYXRl.display_name": {
-          "source": "Order Created Date",
+          "source": "Order created date",
           "message": "訂單建立日期"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.b3JkZXJfY3JlYXRlZF9kYXRl.short_desc": {
@@ -4064,7 +4064,7 @@
           "message": "訂單建立日期"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.ZGVsaXZlcnlfZGF0ZQ.display_name": {
-          "source": "Delivery Date",
+          "source": "Delivery date",
           "message": "交貨日期"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.ZGVsaXZlcnlfZGF0ZQ.short_desc": {
@@ -4100,7 +4100,7 @@
           "message": "銷售訂單狀態"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.c3RhdHVz.allowed-value.c3RyaW5nOk5PVF9TSElQUEVE.display_name": {
-          "source": "Not Shipped",
+          "source": "Not shipped",
           "message": "未出貨"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.c3RhdHVz.allowed-value.c3RyaW5nOlBBQ0tFRA.display_name": {
@@ -4116,7 +4116,7 @@
           "message": "已取消"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "附加資訊"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -4128,7 +4128,7 @@
           "message": "自由格式的附加資訊"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.Y3VzdG9tZXJfcmVm.display_name": {
-          "source": "Customer Reference",
+          "source": "Customer reference",
           "message": "客戶參考編號"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.Y3VzdG9tZXJfcmVm.short_desc": {
@@ -4140,7 +4140,7 @@
           "message": "客戶參考編號"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.dHJhY2tpbmdfbnVtYmVy.display_name": {
-          "source": "Tracking Number",
+          "source": "Tracking number",
           "message": "追蹤號碼"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.dHJhY2tpbmdfbnVtYmVy.short_desc": {
@@ -4164,7 +4164,7 @@
           "message": "物流追蹤 URL"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -4176,7 +4176,7 @@
           "message": "自訂欄位值的自由格式雜湊（鍵取決於 Katana 中為銷售訂單設定的自訂欄位集合）"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.cGlja2VkX2RhdGU.display_name": {
-          "source": "Picked Date",
+          "source": "Picked date",
           "message": "揀貨日期"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.cGlja2VkX2RhdGU.short_desc": {
@@ -4188,7 +4188,7 @@
           "message": "訂單揀貨日期"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.Y29udmVyc2lvbl9yYXRl.display_name": {
-          "source": "Conversion Rate",
+          "source": "Conversion rate",
           "message": "匯率"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.Y29udmVyc2lvbl9yYXRl.short_desc": {
@@ -4200,7 +4200,7 @@
           "message": "貨幣匯率"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.Y29udmVyc2lvbl9kYXRl.display_name": {
-          "source": "Conversion Date",
+          "source": "Conversion date",
           "message": "換算日期"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.Y29udmVyc2lvbl9kYXRl.short_desc": {
@@ -4224,7 +4224,7 @@
           "message": "從 Katana MRP 刪除銷售訂單"
         },
         "app.S2F0YW5h.action.ZGVsZXRlLXNhbGVzLW9yZGVy.option.aWQ.display_name": {
-          "source": "Sales Order ID",
+          "source": "Sales order ID",
           "message": "銷售訂單 ID"
         },
         "app.S2F0YW5h.action.ZGVsZXRlLXNhbGVzLW9yZGVy.option.aWQ.short_desc": {
@@ -4256,7 +4256,7 @@
           "message": "取得特定明細行"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.c2FsZXNfb3JkZXJfaWQ.display_name": {
-          "source": "Sales Order ID",
+          "source": "Sales order ID",
           "message": "銷售訂單 ID"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.c2FsZXNfb3JkZXJfaWQ.short_desc": {
@@ -4308,7 +4308,7 @@
           "message": "僅篩選出具有指定整數 ID 的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "建立時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -4320,7 +4320,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後建立的記錄 (ISO 8601，例如 `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "建立時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -4332,7 +4332,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前建立的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "更新時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -4344,7 +4344,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "更新時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -4356,7 +4356,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -4400,7 +4400,7 @@
           "message": "在 Katana MRP 中新增資料行至現有銷售訂單"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.c2FsZXNfb3JkZXJfaWQ.display_name": {
-          "source": "Sales Order ID",
+          "source": "Sales order ID",
           "message": "銷售訂單 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.c2FsZXNfb3JkZXJfaWQ.short_desc": {
@@ -4436,7 +4436,7 @@
           "message": "銷售數量"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.cHJpY2VfcGVyX3VuaXQ.display_name": {
-          "source": "Price Per Unit",
+          "source": "Price per unit",
           "message": "單價"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.cHJpY2VfcGVyX3VuaXQ.short_desc": {
@@ -4448,7 +4448,7 @@
           "message": "單價；若省略則預設為變體的銷售價格"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.dGF4X3JhdGVfaWQ.display_name": {
-          "source": "Tax Rate ID",
+          "source": "Tax rate ID",
           "message": "稅率 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.dGF4X3JhdGVfaWQ.short_desc": {
@@ -4472,7 +4472,7 @@
           "message": "地點 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.dG90YWxfZGlzY291bnQ.display_name": {
-          "source": "Total Discount",
+          "source": "Total discount",
           "message": "總折扣"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.dG90YWxfZGlzY291bnQ.short_desc": {
@@ -4520,7 +4520,7 @@
           "message": "屬性值（例如 `Red`）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -4580,7 +4580,7 @@
           "message": "銷售數量"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLXJvdw.option.cHJpY2VfcGVyX3VuaXQ.display_name": {
-          "source": "Price Per Unit",
+          "source": "Price per unit",
           "message": "單價"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLXJvdw.option.cHJpY2VfcGVyX3VuaXQ.short_desc": {
@@ -4592,7 +4592,7 @@
           "message": "單價；若省略則預設為變體的銷售價格"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLXJvdw.option.dGF4X3JhdGVfaWQ.display_name": {
-          "source": "Tax Rate ID",
+          "source": "Tax rate ID",
           "message": "稅率 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLXJvdw.option.dGF4X3JhdGVfaWQ.short_desc": {
@@ -4616,7 +4616,7 @@
           "message": "地點 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLXJvdw.option.dG90YWxfZGlzY291bnQ.display_name": {
-          "source": "Total Discount",
+          "source": "Total discount",
           "message": "總折扣"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLXJvdw.option.dG90YWxfZGlzY291bnQ.short_desc": {
@@ -4664,7 +4664,7 @@
           "message": "屬性值（例如 `Red`）"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLXJvdw.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLXJvdw.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -4720,7 +4720,7 @@
           "message": "取得特定地址"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.c2FsZXNfb3JkZXJfaWQ.display_name": {
-          "source": "Sales Order ID",
+          "source": "Sales order ID",
           "message": "銷售訂單 ID"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.c2FsZXNfb3JkZXJfaWQ.short_desc": {
@@ -4728,7 +4728,7 @@
           "message": "依銷售訂單篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.ZW50aXR5X3R5cGU.display_name": {
-          "source": "Entity Type",
+          "source": "Entity type",
           "message": "實體類型"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.ZW50aXR5X3R5cGU.short_desc": {
@@ -4780,7 +4780,7 @@
           "message": "僅篩選出具有指定整數 ID 的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "建立時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -4792,7 +4792,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後建立的記錄 (ISO 8601，例如 `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "建立時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -4804,7 +4804,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前建立的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "更新時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -4816,7 +4816,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "更新時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -4828,7 +4828,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -4872,7 +4872,7 @@
           "message": "將 `billing` 或 `shipping` 地址附加至銷售訂單"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.c2FsZXNfb3JkZXJfaWQ.display_name": {
-          "source": "Sales Order ID",
+          "source": "Sales order ID",
           "message": "銷售訂單 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.c2FsZXNfb3JkZXJfaWQ.short_desc": {
@@ -4884,7 +4884,7 @@
           "message": "父銷售訂單的 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.ZW50aXR5X3R5cGU.display_name": {
-          "source": "Entity Type",
+          "source": "Entity type",
           "message": "實體類型"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.ZW50aXR5X3R5cGU.short_desc": {
@@ -4904,7 +4904,7 @@
           "message": "運送"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -4916,7 +4916,7 @@
           "message": "收件人名字"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.bGFzdF9uYW1l.short_desc": {
@@ -5000,7 +5000,7 @@
           "message": "州或省/地區"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.emlw.short_desc": {
@@ -5048,7 +5048,7 @@
           "message": "要更新的地址 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -5060,7 +5060,7 @@
           "message": "收件人名字"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.bGFzdF9uYW1l.short_desc": {
@@ -5144,7 +5144,7 @@
           "message": "州或省/地區"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.emlw.short_desc": {
@@ -5220,11 +5220,11 @@
           "message": "依狀態篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.c3RhdHVz.allowed-value.c3RyaW5nOk5PVF9SRUNFSVZFRA.display_name": {
-          "source": "Not Received",
+          "source": "Not received",
           "message": "未收到"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.c3RhdHVz.allowed-value.c3RyaW5nOlBBUlRJQUxMWV9SRUNFSVZFRA.display_name": {
-          "source": "Partially Received",
+          "source": "Partially received",
           "message": "部分已收貨"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.c3RhdHVz.allowed-value.c3RyaW5nOlJFQ0VJVkVE.display_name": {
@@ -5248,7 +5248,7 @@
           "message": "依地點篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.b3JkZXJfbm8.display_name": {
-          "source": "Order Number",
+          "source": "Order number",
           "message": "訂單編號"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.b3JkZXJfbm8.short_desc": {
@@ -5256,7 +5256,7 @@
           "message": "依訂單號碼篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.ZW50aXR5X3R5cGU.display_name": {
-          "source": "Entity Type",
+          "source": "Entity type",
           "message": "實體類型"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.ZW50aXR5X3R5cGU.short_desc": {
@@ -5308,7 +5308,7 @@
           "message": "僅篩選出具有指定整數 ID 的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "建立時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -5320,7 +5320,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後建立的記錄 (ISO 8601，例如 `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "建立時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -5332,7 +5332,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前建立的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "更新時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -5344,7 +5344,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "更新時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -5356,7 +5356,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -5424,7 +5424,7 @@
           "message": "接收地點 ID（必填）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.b3JkZXJfbm8.display_name": {
-          "source": "Order No.",
+          "source": "Order no.",
           "message": "訂單編號"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.b3JkZXJfbm8.short_desc": {
@@ -5436,7 +5436,7 @@
           "message": "訂單編號（若省略則自動產生）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.ZW50aXR5X3R5cGU.display_name": {
-          "source": "Entity Type",
+          "source": "Entity type",
           "message": "實體類型"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.ZW50aXR5X3R5cGU.short_desc": {
@@ -5468,7 +5468,7 @@
           "message": "ISO 4217 貨幣代碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.ZXhwZWN0ZWRfYXJyaXZhbF9kYXRl.display_name": {
-          "source": "Expected Arrival",
+          "source": "Expected arrival",
           "message": "預計送達"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.ZXhwZWN0ZWRfYXJyaXZhbF9kYXRl.short_desc": {
@@ -5480,7 +5480,7 @@
           "message": "預計送達日期"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.b3JkZXJfY3JlYXRlZF9kYXRl.display_name": {
-          "source": "Order Created Date",
+          "source": "Order created date",
           "message": "訂單建立日期"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.b3JkZXJfY3JlYXRlZF9kYXRl.short_desc": {
@@ -5504,11 +5504,11 @@
           "message": "初始狀態（建立時僅允許 `NOT_RECEIVED`）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.c3RhdHVz.allowed-value.c3RyaW5nOk5PVF9SRUNFSVZFRA.display_name": {
-          "source": "Not Received",
+          "source": "Not received",
           "message": "未收到"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "附加資訊"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -5520,7 +5520,7 @@
           "message": "自由格式的附加資訊"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.dHJhY2tpbmdfbG9jYXRpb25faWQ.display_name": {
-          "source": "Tracking Location ID",
+          "source": "Tracking location ID",
           "message": "追蹤地點 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.dHJhY2tpbmdfbG9jYXRpb25faWQ.short_desc": {
@@ -5532,7 +5532,7 @@
           "message": "追蹤地點的 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.display_name": {
-          "source": "Purchase Order Rows",
+          "source": "Purchase order rows",
           "message": "採購單明細行"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.short_desc": {
@@ -5544,7 +5544,7 @@
           "message": "訂單明細行（至少需要一行）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.YXJyaXZhbF9kYXRl.display_name": {
-          "source": "Arrival Date",
+          "source": "Arrival date",
           "message": "送達日期"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.YXJyaXZhbF9kYXRl.short_desc": {
@@ -5568,7 +5568,7 @@
           "message": "資料列的唯一識別碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.cHJpY2VfcGVyX3VuaXQ.display_name": {
-          "source": "Price Per Unit",
+          "source": "Price per unit",
           "message": "單價"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.cHJpY2VfcGVyX3VuaXQ.short_desc": {
@@ -5580,7 +5580,7 @@
           "message": "採購單貨幣的每單位價格"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.cHVyY2hhc2Vfb3JkZXJfaWQ.display_name": {
-          "source": "Purchase Order ID",
+          "source": "Purchase order ID",
           "message": "採購單 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.cHVyY2hhc2Vfb3JkZXJfaWQ.short_desc": {
@@ -5604,7 +5604,7 @@
           "message": "採購所使用的單位"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.display_name": {
-          "source": "UoM Conversion Rate",
+          "source": "UoM conversion rate",
           "message": "計量單位換算率"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.short_desc": {
@@ -5628,7 +5628,7 @@
           "message": "正在購買的變體數量"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.dGF4X25hbWU.display_name": {
-          "source": "Tax Name",
+          "source": "Tax name",
           "message": "稅項名稱"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.dGF4X25hbWU.short_desc": {
@@ -5640,7 +5640,7 @@
           "message": "套用於此資料列的稅率名稱"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.dGF4X3JhdGU.display_name": {
-          "source": "Tax Rate",
+          "source": "Tax rate",
           "message": "稅率"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.dGF4X3JhdGU.short_desc": {
@@ -5652,7 +5652,7 @@
           "message": "字串格式的稅率值（`tax_rate_id` 的替代項）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.dGF4X3JhdGVfaWQ.display_name": {
-          "source": "Tax Rate ID",
+          "source": "Tax rate ID",
           "message": "稅率 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.dGF4X3JhdGVfaWQ.short_desc": {
@@ -5688,7 +5688,7 @@
           "message": "更新 Katana MRP 中的現有採購訂單。可見欄位取決於所選的 `entity_type` — `tracking_location_id` 僅可針對 `outsourced` 採購訂單提交。"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.aWQ.display_name": {
-          "source": "Purchase Order ID",
+          "source": "Purchase order ID",
           "message": "採購單 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.aWQ.short_desc": {
@@ -5724,7 +5724,7 @@
           "message": "接收地點 ID（必填）"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.b3JkZXJfbm8.display_name": {
-          "source": "Order No.",
+          "source": "Order no.",
           "message": "訂單編號"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.b3JkZXJfbm8.short_desc": {
@@ -5736,7 +5736,7 @@
           "message": "訂單編號（若省略則自動產生）"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.ZW50aXR5X3R5cGU.display_name": {
-          "source": "Entity Type",
+          "source": "Entity type",
           "message": "實體類型"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.ZW50aXR5X3R5cGU.short_desc": {
@@ -5768,7 +5768,7 @@
           "message": "ISO 4217 貨幣代碼"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.ZXhwZWN0ZWRfYXJyaXZhbF9kYXRl.display_name": {
-          "source": "Expected Arrival",
+          "source": "Expected arrival",
           "message": "預計送達"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.ZXhwZWN0ZWRfYXJyaXZhbF9kYXRl.short_desc": {
@@ -5780,7 +5780,7 @@
           "message": "預計送達日期"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.b3JkZXJfY3JlYXRlZF9kYXRl.display_name": {
-          "source": "Order Created Date",
+          "source": "Order created date",
           "message": "訂單建立日期"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.b3JkZXJfY3JlYXRlZF9kYXRl.short_desc": {
@@ -5804,11 +5804,11 @@
           "message": "採購訂單狀態"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.c3RhdHVz.allowed-value.c3RyaW5nOk5PVF9SRUNFSVZFRA.display_name": {
-          "source": "Not Received",
+          "source": "Not received",
           "message": "未收到"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.c3RhdHVz.allowed-value.c3RyaW5nOlBBUlRJQUxMWV9SRUNFSVZFRA.display_name": {
-          "source": "Partially Received",
+          "source": "Partially received",
           "message": "部分已收貨"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.c3RhdHVz.allowed-value.c3RyaW5nOlJFQ0VJVkVE.display_name": {
@@ -5816,7 +5816,7 @@
           "message": "已接收"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "附加資訊"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -5828,7 +5828,7 @@
           "message": "自由格式的附加資訊"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.dHJhY2tpbmdfbG9jYXRpb25faWQ.display_name": {
-          "source": "Tracking Location ID",
+          "source": "Tracking location ID",
           "message": "追蹤地點 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.dHJhY2tpbmdfbG9jYXRpb25faWQ.short_desc": {
@@ -5852,7 +5852,7 @@
           "message": "從 Katana MRP 刪除採購訂單"
         },
         "app.S2F0YW5h.action.ZGVsZXRlLXB1cmNoYXNlLW9yZGVy.option.aWQ.display_name": {
-          "source": "Purchase Order ID",
+          "source": "Purchase order ID",
           "message": "採購單 ID"
         },
         "app.S2F0YW5h.action.ZGVsZXRlLXB1cmNoYXNlLW9yZGVy.option.aWQ.short_desc": {
@@ -5884,7 +5884,7 @@
           "message": "取得特定明細行"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.cHVyY2hhc2Vfb3JkZXJfaWQ.display_name": {
-          "source": "Purchase Order ID",
+          "source": "Purchase order ID",
           "message": "採購單 ID"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.cHVyY2hhc2Vfb3JkZXJfaWQ.short_desc": {
@@ -5936,7 +5936,7 @@
           "message": "僅篩選出具有指定整數 ID 的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "建立時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -5948,7 +5948,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後建立的記錄 (ISO 8601，例如 `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "建立時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -5960,7 +5960,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前建立的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "更新時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -5972,7 +5972,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "更新時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -5984,7 +5984,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -6028,7 +6028,7 @@
           "message": "在 Katana MRP 中的現有採購單中新增明細行"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHVyY2hhc2Vfb3JkZXJfaWQ.display_name": {
-          "source": "Purchase Order ID",
+          "source": "Purchase order ID",
           "message": "採購單 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHVyY2hhc2Vfb3JkZXJfaWQ.short_desc": {
@@ -6064,7 +6064,7 @@
           "message": "數量"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHJpY2VfcGVyX3VuaXQ.display_name": {
-          "source": "Price Per Unit",
+          "source": "Price per unit",
           "message": "單價"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHJpY2VfcGVyX3VuaXQ.short_desc": {
@@ -6076,7 +6076,7 @@
           "message": "單價"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X3JhdGVfaWQ.display_name": {
-          "source": "Tax Rate ID",
+          "source": "Tax rate ID",
           "message": "稅率 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X3JhdGVfaWQ.short_desc": {
@@ -6088,7 +6088,7 @@
           "message": "稅率 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X3JhdGU.display_name": {
-          "source": "Tax Rate",
+          "source": "Tax rate",
           "message": "稅率"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X3JhdGU.short_desc": {
@@ -6100,7 +6100,7 @@
           "message": "字串格式的稅率值（`tax_rate_id` 的替代項）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X25hbWU.display_name": {
-          "source": "Tax Name",
+          "source": "Tax name",
           "message": "稅項名稱"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X25hbWU.short_desc": {
@@ -6112,7 +6112,7 @@
           "message": "套用於此資料列的稅率名稱"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.display_name": {
-          "source": "UoM Conversion Rate",
+          "source": "UoM conversion rate",
           "message": "計量單位換算率"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.short_desc": {
@@ -6136,7 +6136,7 @@
           "message": "採購計量單位"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.YXJyaXZhbF9kYXRl.display_name": {
-          "source": "Arrival Date",
+          "source": "Arrival date",
           "message": "送達日期"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.YXJyaXZhbF9kYXRl.short_desc": {
@@ -6208,7 +6208,7 @@
           "message": "數量"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHJpY2VfcGVyX3VuaXQ.display_name": {
-          "source": "Price Per Unit",
+          "source": "Price per unit",
           "message": "單價"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHJpY2VfcGVyX3VuaXQ.short_desc": {
@@ -6220,7 +6220,7 @@
           "message": "單價"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X3JhdGVfaWQ.display_name": {
-          "source": "Tax Rate ID",
+          "source": "Tax rate ID",
           "message": "稅率 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X3JhdGVfaWQ.short_desc": {
@@ -6232,7 +6232,7 @@
           "message": "稅率 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X3JhdGU.display_name": {
-          "source": "Tax Rate",
+          "source": "Tax rate",
           "message": "稅率"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X3JhdGU.short_desc": {
@@ -6244,7 +6244,7 @@
           "message": "字串格式的稅率值（`tax_rate_id` 的替代項）"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X25hbWU.display_name": {
-          "source": "Tax Name",
+          "source": "Tax name",
           "message": "稅項名稱"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X25hbWU.short_desc": {
@@ -6256,7 +6256,7 @@
           "message": "套用於此資料列的稅率名稱"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.display_name": {
-          "source": "UoM Conversion Rate",
+          "source": "UoM conversion rate",
           "message": "計量單位換算率"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.short_desc": {
@@ -6280,7 +6280,7 @@
           "message": "採購計量單位"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.YXJyaXZhbF9kYXRl.display_name": {
-          "source": "Arrival Date",
+          "source": "Arrival date",
           "message": "送達日期"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.YXJyaXZhbF9kYXRl.short_desc": {
@@ -6292,7 +6292,7 @@
           "message": "預計送達日期"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cmVjZWl2ZWRfZGF0ZQ.display_name": {
-          "source": "Received Date",
+          "source": "Received date",
           "message": "接收日期"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cmVjZWl2ZWRfZGF0ZQ.short_desc": {
@@ -6356,7 +6356,7 @@
           "message": "依名稱篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -6364,7 +6364,7 @@
           "message": "依名字篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.bGFzdF9uYW1l.short_desc": {
@@ -6460,7 +6460,7 @@
           "message": "僅篩選出具有指定整數 ID 的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "建立時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -6472,7 +6472,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後建立的記錄 (ISO 8601，例如 `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "建立時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -6484,7 +6484,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前建立的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "更新時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -6496,7 +6496,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "更新時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -6508,7 +6508,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -6564,7 +6564,7 @@
           "message": "客戶名稱（必填）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -6576,7 +6576,7 @@
           "message": "客戶名字"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.bGFzdF9uYW1l.short_desc": {
@@ -6660,7 +6660,7 @@
           "message": "外部參考識別碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.ZGlzY291bnRfcmF0ZQ.display_name": {
-          "source": "Discount Rate",
+          "source": "Discount rate",
           "message": "折扣率"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.ZGlzY291bnRfcmF0ZQ.short_desc": {
@@ -6756,7 +6756,7 @@
           "message": "如果 `True`，則此地址為客戶的預設地址"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.YWRkcmVzc2Vz.field.ZW50aXR5X3R5cGU.display_name": {
-          "source": "Entity Type",
+          "source": "Entity type",
           "message": "實體類型"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.YWRkcmVzc2Vz.field.ZW50aXR5X3R5cGU.short_desc": {
@@ -6776,7 +6776,7 @@
           "message": "運送"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.YWRkcmVzc2Vz.field.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.YWRkcmVzc2Vz.field.Zmlyc3RfbmFtZQ.short_desc": {
@@ -6800,7 +6800,7 @@
           "message": "地址的唯一識別碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.YWRkcmVzc2Vz.field.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.YWRkcmVzc2Vz.field.bGFzdF9uYW1l.short_desc": {
@@ -6860,7 +6860,7 @@
           "message": "州、省或地區"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.YWRkcmVzc2Vz.field.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.YWRkcmVzc2Vz.field.emlw.short_desc": {
@@ -6908,7 +6908,7 @@
           "message": "客戶名稱（必填）"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVy.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVy.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -6920,7 +6920,7 @@
           "message": "客戶名字"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVy.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVy.option.bGFzdF9uYW1l.short_desc": {
@@ -7004,7 +7004,7 @@
           "message": "外部參考識別碼"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVy.option.ZGlzY291bnRfcmF0ZQ.display_name": {
-          "source": "Discount Rate",
+          "source": "Discount rate",
           "message": "折扣率"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVy.option.ZGlzY291bnRfcmF0ZQ.short_desc": {
@@ -7028,7 +7028,7 @@
           "message": "預設貨幣"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVy.option.ZGVmYXVsdF9zaGlwcGluZ19pZA.display_name": {
-          "source": "Default Shipping Address ID",
+          "source": "Default shipping address ID",
           "message": "預設運送地址 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVy.option.ZGVmYXVsdF9zaGlwcGluZ19pZA.short_desc": {
@@ -7092,7 +7092,7 @@
           "message": "依客戶篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.ZW50aXR5X3R5cGU.display_name": {
-          "source": "Entity Type",
+          "source": "Entity type",
           "message": "實體類型"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.ZW50aXR5X3R5cGU.short_desc": {
@@ -7144,7 +7144,7 @@
           "message": "僅篩選出具有指定整數 ID 的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "建立時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -7156,7 +7156,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後建立的記錄 (ISO 8601，例如 `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "建立時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -7168,7 +7168,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前建立的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "更新時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -7180,7 +7180,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "更新時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -7192,7 +7192,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -7248,7 +7248,7 @@
           "message": "父項客戶的 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.ZW50aXR5X3R5cGU.display_name": {
-          "source": "Entity Type",
+          "source": "Entity type",
           "message": "實體類型"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.ZW50aXR5X3R5cGU.short_desc": {
@@ -7268,7 +7268,7 @@
           "message": "運送"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -7280,7 +7280,7 @@
           "message": "收件人名字"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.bGFzdF9uYW1l.short_desc": {
@@ -7364,7 +7364,7 @@
           "message": "州或省/地區"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.emlw.short_desc": {
@@ -7412,7 +7412,7 @@
           "message": "要更新的地址 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -7424,7 +7424,7 @@
           "message": "收件人名字"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.bGFzdF9uYW1l.short_desc": {
@@ -7508,7 +7508,7 @@
           "message": "州或省/地區"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.emlw.short_desc": {
@@ -7628,7 +7628,7 @@
           "message": "僅篩選出具有指定整數 ID 的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "建立時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -7640,7 +7640,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後建立的記錄 (ISO 8601，例如 `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "建立時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -7652,7 +7652,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前建立的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "更新時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -7664,7 +7664,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "更新時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -7676,7 +7676,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -7816,7 +7816,7 @@
           "message": "國家名稱或 ISO 代碼"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN1cHBsaWVy.option.YWRkcmVzc2Vz.field.Y3JlYXRlZF9hdA.display_name": {
-          "source": "Created At",
+          "source": "Created at",
           "message": "建立時間"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN1cHBsaWVy.option.YWRkcmVzc2Vz.field.Y3JlYXRlZF9hdA.short_desc": {
@@ -7888,7 +7888,7 @@
           "message": "此地址所屬的供應商 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN1cHBsaWVy.option.YWRkcmVzc2Vz.field.dXBkYXRlZF9hdA.display_name": {
-          "source": "Updated At",
+          "source": "Updated at",
           "message": "更新時間"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN1cHBsaWVy.option.YWRkcmVzc2Vz.field.dXBkYXRlZF9hdA.short_desc": {
@@ -7900,7 +7900,7 @@
           "message": "更新時間的 UTC 時間戳記"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN1cHBsaWVy.option.YWRkcmVzc2Vz.field.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN1cHBsaWVy.option.YWRkcmVzc2Vz.field.emlw.short_desc": {
@@ -8084,7 +8084,7 @@
           "message": "僅篩選出具有指定整數 ID 的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "建立時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -8096,7 +8096,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後建立的記錄 (ISO 8601，例如 `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "建立時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -8108,7 +8108,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前建立的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "更新時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -8120,7 +8120,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "更新時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -8132,7 +8132,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -8192,7 +8192,7 @@
           "message": "依地點篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.aW5jbHVkZV9hcmNoaXZlZA.display_name": {
-          "source": "Include Archived",
+          "source": "Include archived",
           "message": "包含已封存項目"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.aW5jbHVkZV9hcmNoaXZlZA.short_desc": {
@@ -8236,7 +8236,7 @@
           "message": "僅篩選出具有指定整數 ID 的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "建立時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -8248,7 +8248,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後建立的記錄 (ISO 8601，例如 `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "建立時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -8260,7 +8260,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前建立的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "更新時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -8272,7 +8272,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "更新時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -8284,7 +8284,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -8420,7 +8420,7 @@
           "message": "依地點篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.c3RvY2tfYWRqdXN0bWVudF9udW1iZXI.display_name": {
-          "source": "Adjustment Number",
+          "source": "Adjustment number",
           "message": "調整編號"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.c3RvY2tfYWRqdXN0bWVudF9udW1iZXI.short_desc": {
@@ -8464,7 +8464,7 @@
           "message": "僅篩選出具有指定整數 ID 的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "建立時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -8476,7 +8476,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後建立的記錄 (ISO 8601，例如 `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "建立時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -8488,7 +8488,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前建立的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "更新時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -8500,7 +8500,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "更新時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -8512,7 +8512,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -8556,7 +8556,7 @@
           "message": "在 Katana MRP 中建立新庫存調整"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9udW1iZXI.display_name": {
-          "source": "Adjustment Number",
+          "source": "Adjustment number",
           "message": "調整編號"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9udW1iZXI.short_desc": {
@@ -8580,7 +8580,7 @@
           "message": "調整的位置（必填）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9kYXRl.display_name": {
-          "source": "Adjustment Date",
+          "source": "Adjustment date",
           "message": "調整日期"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9kYXRl.short_desc": {
@@ -8604,7 +8604,7 @@
           "message": "調整原因"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "附加資訊"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -8640,7 +8640,7 @@
           "message": "與此調整相關的批次 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9yb3dz.field.Y29zdF9wZXJfdW5pdA.display_name": {
-          "source": "Cost Per Unit",
+          "source": "Cost per unit",
           "message": "每單位成本"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9yb3dz.field.Y29zdF9wZXJfdW5pdA.short_desc": {
@@ -8676,7 +8676,7 @@
           "message": "調整數量（正數表示增加，負數表示減少）"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9yb3dz.field.c3RvY2tfYWRqdXN0bWVudF9pZA.display_name": {
-          "source": "Stock Adjustment ID",
+          "source": "Stock adjustment ID",
           "message": "庫存調整 ID"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9yb3dz.field.c3RvY2tfYWRqdXN0bWVudF9pZA.short_desc": {
@@ -8712,7 +8712,7 @@
           "message": "更新 Katana MRP 中的現有庫存調整"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.aWQ.display_name": {
-          "source": "Stock Adjustment ID",
+          "source": "Stock adjustment ID",
           "message": "庫存調整 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.aWQ.short_desc": {
@@ -8724,7 +8724,7 @@
           "message": "要更新的庫存調整 ID"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9udW1iZXI.display_name": {
-          "source": "Adjustment Number",
+          "source": "Adjustment number",
           "message": "調整編號"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9udW1iZXI.short_desc": {
@@ -8748,7 +8748,7 @@
           "message": "調整的位置（必填）"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9kYXRl.display_name": {
-          "source": "Adjustment Date",
+          "source": "Adjustment date",
           "message": "調整日期"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9kYXRl.short_desc": {
@@ -8772,7 +8772,7 @@
           "message": "調整原因"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "附加資訊"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -8796,7 +8796,7 @@
           "message": "從 Katana MRP 刪除庫存調整"
         },
         "app.S2F0YW5h.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.option.aWQ.display_name": {
-          "source": "Stock Adjustment ID",
+          "source": "Stock adjustment ID",
           "message": "庫存調整 ID"
         },
         "app.S2F0YW5h.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.option.aWQ.short_desc": {
@@ -8844,7 +8844,7 @@
           "message": "依地點篩選"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.YmF0Y2hfbnVtYmVy.display_name": {
-          "source": "Batch Number",
+          "source": "Batch number",
           "message": "批號"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.YmF0Y2hfbnVtYmVy.short_desc": {
@@ -8888,7 +8888,7 @@
           "message": "僅篩選出具有指定整數 ID 的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "建立時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -8900,7 +8900,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後建立的記錄 (ISO 8601，例如 `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "建立時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -8912,7 +8912,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前建立的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "更新時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -8924,7 +8924,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "更新時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -8936,7 +8936,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -8960,7 +8960,7 @@
           "message": "列出 Katana MRP 中的稅率"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.aWQ.display_name": {
-          "source": "Tax Rate ID",
+          "source": "Tax rate ID",
           "message": "稅率 ID"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.aWQ.short_desc": {
@@ -9012,7 +9012,7 @@
           "message": "僅篩選出具有指定整數 ID 的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "建立時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -9024,7 +9024,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後建立的記錄 (ISO 8601，例如 `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "建立時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -9036,7 +9036,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前建立的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "更新時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -9048,7 +9048,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "更新時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -9060,7 +9060,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -9172,7 +9172,7 @@
           "message": "僅篩選出具有指定整數 ID 的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "建立時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -9184,7 +9184,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後建立的記錄 (ISO 8601，例如 `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "建立時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -9196,7 +9196,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前建立的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "更新時間（最小值）"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -9208,7 +9208,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之後更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "更新時間（最大值）"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -9220,7 +9220,7 @@
           "message": "僅傳回在此 UTC 時間戳記或之前更新的記錄"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "包含已刪除項"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -9276,7 +9276,7 @@
           "message": "Katana 將 POST 事件發送到的 URL (必填)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.display_name": {
-          "source": "Subscribed Events",
+          "source": "Subscribed events",
           "message": "已訂閱事件"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.short_desc": {
@@ -9288,239 +9288,239 @@
           "message": "要訂閱的 Katana 事件名稱清單 (必填)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLmNyZWF0ZWQ.display_name": {
-          "source": "Sales Order Created",
+          "source": "Sales order created",
           "message": "銷售訂單已建立"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLnBhY2tlZA.display_name": {
-          "source": "Sales Order Packed",
+          "source": "Sales order packed",
           "message": "銷售訂單已包裝"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLmRlbGl2ZXJlZA.display_name": {
-          "source": "Sales Order Delivered",
+          "source": "Sales order delivered",
           "message": "銷售訂單已交付"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLnVwZGF0ZWQ.display_name": {
-          "source": "Sales Order Updated",
+          "source": "Sales order updated",
           "message": "銷售訂單已更新"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLmRlbGV0ZWQ.display_name": {
-          "source": "Sales Order Deleted",
+          "source": "Sales order deleted",
           "message": "銷售訂單已刪除"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLmF2YWlsYWJpbGl0eV91cGRhdGVk.display_name": {
-          "source": "Sales Order Availability Updated",
+          "source": "Sales order availability updated",
           "message": "銷售訂單可用性已更新"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLmNyZWF0ZWQ.display_name": {
-          "source": "Purchase Order Created",
+          "source": "Purchase order created",
           "message": "採購訂單已建立"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLnVwZGF0ZWQ.display_name": {
-          "source": "Purchase Order Updated",
+          "source": "Purchase order updated",
           "message": "採購訂單已更新"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLmRlbGV0ZWQ.display_name": {
-          "source": "Purchase Order Deleted",
+          "source": "Purchase order deleted",
           "message": "採購訂單已刪除"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLnBhcnRpYWxseV9yZWNlaXZlZA.display_name": {
-          "source": "Purchase Order Partially Received",
+          "source": "Purchase order partially received",
           "message": "採購訂單已部分收貨"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLnJlY2VpdmVk.display_name": {
-          "source": "Purchase Order Received",
+          "source": "Purchase order received",
           "message": "採購訂單已收貨"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "Purchase Order Row Created",
+          "source": "Purchase order row created",
           "message": "採購訂單列已建立"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyX3Jvdy5yZWNlaXZlZA.display_name": {
-          "source": "Purchase Order Row Received",
+          "source": "Purchase order row received",
           "message": "採購訂單列已收貨"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyX3Jvdy51cGRhdGVk.display_name": {
-          "source": "Purchase Order Row Updated",
+          "source": "Purchase order row updated",
           "message": "採購訂單列已更新"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyX3Jvdy5kZWxldGVk.display_name": {
-          "source": "Purchase Order Row Deleted",
+          "source": "Purchase order row deleted",
           "message": "採購訂單列已刪除"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXIuY3JlYXRlZA.display_name": {
-          "source": "Outsourced Purchase Order Created",
+          "source": "Outsourced purchase order created",
           "message": "委外採購訂單已建立"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXIudXBkYXRlZA.display_name": {
-          "source": "Outsourced Purchase Order Updated",
+          "source": "Outsourced purchase order updated",
           "message": "委外採購訂單已更新"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXIuZGVsZXRlZA.display_name": {
-          "source": "Outsourced Purchase Order Deleted",
+          "source": "Outsourced purchase order deleted",
           "message": "委外採購訂單已刪除"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXIucmVjZWl2ZWQ.display_name": {
-          "source": "Outsourced Purchase Order Received",
+          "source": "Outsourced purchase order received",
           "message": "委外採購訂單已收貨"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcm93LmNyZWF0ZWQ.display_name": {
-          "source": "Outsourced Purchase Order Row Created",
+          "source": "Outsourced purchase order row created",
           "message": "委外採購訂單列已建立"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcm93LnVwZGF0ZWQ.display_name": {
-          "source": "Outsourced Purchase Order Row Updated",
+          "source": "Outsourced purchase order row updated",
           "message": "委外採購訂單列已更新"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcm93LmRlbGV0ZWQ.display_name": {
-          "source": "Outsourced Purchase Order Row Deleted",
+          "source": "Outsourced purchase order row deleted",
           "message": "委外採購訂單列已刪除"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcm93LnJlY2VpdmVk.display_name": {
-          "source": "Outsourced Purchase Order Row Received",
+          "source": "Outsourced purchase order row received",
           "message": "委外採購訂單列已收貨"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcmVjaXBlX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "Outsourced PO Recipe Row Created",
+          "source": "Outsourced PO recipe row created",
           "message": "委外 PO 配方列已建立"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcmVjaXBlX3Jvdy51cGRhdGVk.display_name": {
-          "source": "Outsourced PO Recipe Row Updated",
+          "source": "Outsourced PO recipe row updated",
           "message": "委外 PO 配方列已更新"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcmVjaXBlX3Jvdy5kZWxldGVk.display_name": {
-          "source": "Outsourced PO Recipe Row Deleted",
+          "source": "Outsourced PO recipe row deleted",
           "message": "委外 PO 配方列已刪除"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuY3JlYXRlZA.display_name": {
-          "source": "Manufacturing Order Created",
+          "source": "Manufacturing order created",
           "message": "製造訂單已建立"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIudXBkYXRlZA.display_name": {
-          "source": "Manufacturing Order Updated",
+          "source": "Manufacturing order updated",
           "message": "製造訂單已更新"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuZGVsZXRlZA.display_name": {
-          "source": "Manufacturing Order Deleted",
+          "source": "Manufacturing order deleted",
           "message": "製造訂單已刪除"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuaW5fcHJvZ3Jlc3M.display_name": {
-          "source": "Manufacturing Order In Progress",
+          "source": "Manufacturing order in progress",
           "message": "製造訂單進行中"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuYmxvY2tlZA.display_name": {
-          "source": "Manufacturing Order Blocked",
+          "source": "Manufacturing order blocked",
           "message": "製造訂單已受阻"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuZG9uZQ.display_name": {
-          "source": "Manufacturing Order Done",
+          "source": "Manufacturing order done",
           "message": "製造訂單已完成"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfcmVjaXBlX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "MO Recipe Row Created",
+          "source": "MO recipe row created",
           "message": "MO 配方列已建立"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfcmVjaXBlX3Jvdy51cGRhdGVk.display_name": {
-          "source": "MO Recipe Row Updated",
+          "source": "MO recipe row updated",
           "message": "MO 配方列已更新"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfcmVjaXBlX3Jvdy5kZWxldGVk.display_name": {
-          "source": "MO Recipe Row Deleted",
+          "source": "MO recipe row deleted",
           "message": "MO 配方列已刪除"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfcmVjaXBlX3Jvdy5pbmdyZWRpZW50c19pbl9zdG9jaw.display_name": {
-          "source": "MO Recipe Row Ingredients In Stock",
+          "source": "MO recipe row ingredients in stock",
           "message": "MO 配方列原料有庫存"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "MO Operation Row Created",
+          "source": "MO operation row created",
           "message": "MO 工序列已建立"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy51cGRhdGVk.display_name": {
-          "source": "MO Operation Row Updated",
+          "source": "MO operation row updated",
           "message": "MO 工序列已更新"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5kZWxldGVk.display_name": {
-          "source": "MO Operation Row Deleted",
+          "source": "MO operation row deleted",
           "message": "MO 工序列已刪除"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5pbl9wcm9ncmVzcw.display_name": {
-          "source": "MO Operation Row In Progress",
+          "source": "MO operation row in progress",
           "message": "MO 工序列進行中"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5wYXVzZWQ.display_name": {
-          "source": "MO Operation Row Paused",
+          "source": "MO operation row paused",
           "message": "MO 工序列已暫停"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5ibG9ja2Vk.display_name": {
-          "source": "MO Operation Row Blocked",
+          "source": "MO operation row blocked",
           "message": "MO 工序列已受阻"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5jb21wbGV0ZWQ.display_name": {
-          "source": "MO Operation Row Completed",
+          "source": "MO operation row completed",
           "message": "MO 工序列已完成"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOmN1cnJlbnRfaW52ZW50b3J5LnByb2R1Y3RfdXBkYXRlZA.display_name": {
-          "source": "Inventory Product Updated",
+          "source": "Inventory product updated",
           "message": "庫存產品已更新"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOmN1cnJlbnRfaW52ZW50b3J5Lm1hdGVyaWFsX3VwZGF0ZWQ.display_name": {
-          "source": "Inventory Material Updated",
+          "source": "Inventory material updated",
           "message": "庫存物料已更新"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOmN1cnJlbnRfaW52ZW50b3J5LnByb2R1Y3Rfb3V0X29mX3N0b2Nr.display_name": {
-          "source": "Inventory Product Out Of Stock",
+          "source": "Inventory product out of stock",
           "message": "庫存產品缺貨"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOmN1cnJlbnRfaW52ZW50b3J5Lm1hdGVyaWFsX291dF9vZl9zdG9jaw.display_name": {
-          "source": "Inventory Material Out Of Stock",
+          "source": "Inventory material out of stock",
           "message": "庫存物料缺貨"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3QuY3JlYXRlZA.display_name": {
-          "source": "Product Created",
+          "source": "Product created",
           "message": "產品已建立"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3QudXBkYXRlZA.display_name": {
-          "source": "Product Updated",
+          "source": "Product updated",
           "message": "產品已更新"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3QuZGVsZXRlZA.display_name": {
-          "source": "Product Deleted",
+          "source": "Product deleted",
           "message": "產品已刪除"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hdGVyaWFsLmNyZWF0ZWQ.display_name": {
-          "source": "Material Created",
+          "source": "Material created",
           "message": "物料已建立"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hdGVyaWFsLnVwZGF0ZWQ.display_name": {
-          "source": "Material Updated",
+          "source": "Material updated",
           "message": "物料已更新"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hdGVyaWFsLmRlbGV0ZWQ.display_name": {
-          "source": "Material Deleted",
+          "source": "Material deleted",
           "message": "物料已刪除"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnZhcmlhbnQuY3JlYXRlZA.display_name": {
-          "source": "Variant Created",
+          "source": "Variant created",
           "message": "變體已建立"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnZhcmlhbnQudXBkYXRlZA.display_name": {
-          "source": "Variant Updated",
+          "source": "Variant updated",
           "message": "變體已更新"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnZhcmlhbnQuZGVsZXRlZA.display_name": {
-          "source": "Variant Deleted",
+          "source": "Variant deleted",
           "message": "變體已刪除"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3RfcmVjaXBlX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "Product Recipe Row Created",
+          "source": "Product recipe row created",
           "message": "產品配方列已建立"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3RfcmVjaXBlX3Jvdy51cGRhdGVk.display_name": {
-          "source": "Product Recipe Row Updated",
+          "source": "Product recipe row updated",
           "message": "產品配方列已更新"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3RfcmVjaXBlX3Jvdy5kZWxldGVk.display_name": {
-          "source": "Product Recipe Row Deleted",
+          "source": "Product recipe row deleted",
           "message": "產品配方列已刪除"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.ZGVzY3JpcHRpb24.display_name": {
@@ -9572,7 +9572,7 @@
           "message": "Katana 將 POST 事件發送到的 URL (必填)"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.display_name": {
-          "source": "Subscribed Events",
+          "source": "Subscribed events",
           "message": "已訂閱事件"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.short_desc": {
@@ -9584,239 +9584,239 @@
           "message": "要訂閱的 Katana 事件名稱清單 (必填)"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLmNyZWF0ZWQ.display_name": {
-          "source": "Sales Order Created",
+          "source": "Sales order created",
           "message": "銷售訂單已建立"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLnBhY2tlZA.display_name": {
-          "source": "Sales Order Packed",
+          "source": "Sales order packed",
           "message": "銷售訂單已包裝"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLmRlbGl2ZXJlZA.display_name": {
-          "source": "Sales Order Delivered",
+          "source": "Sales order delivered",
           "message": "銷售訂單已交付"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLnVwZGF0ZWQ.display_name": {
-          "source": "Sales Order Updated",
+          "source": "Sales order updated",
           "message": "銷售訂單已更新"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLmRlbGV0ZWQ.display_name": {
-          "source": "Sales Order Deleted",
+          "source": "Sales order deleted",
           "message": "銷售訂單已刪除"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLmF2YWlsYWJpbGl0eV91cGRhdGVk.display_name": {
-          "source": "Sales Order Availability Updated",
+          "source": "Sales order availability updated",
           "message": "銷售訂單可用性已更新"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLmNyZWF0ZWQ.display_name": {
-          "source": "Purchase Order Created",
+          "source": "Purchase order created",
           "message": "採購訂單已建立"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLnVwZGF0ZWQ.display_name": {
-          "source": "Purchase Order Updated",
+          "source": "Purchase order updated",
           "message": "採購訂單已更新"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLmRlbGV0ZWQ.display_name": {
-          "source": "Purchase Order Deleted",
+          "source": "Purchase order deleted",
           "message": "採購訂單已刪除"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLnBhcnRpYWxseV9yZWNlaXZlZA.display_name": {
-          "source": "Purchase Order Partially Received",
+          "source": "Purchase order partially received",
           "message": "採購訂單已部分收貨"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLnJlY2VpdmVk.display_name": {
-          "source": "Purchase Order Received",
+          "source": "Purchase order received",
           "message": "採購訂單已收貨"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "Purchase Order Row Created",
+          "source": "Purchase order row created",
           "message": "採購訂單列已建立"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyX3Jvdy5yZWNlaXZlZA.display_name": {
-          "source": "Purchase Order Row Received",
+          "source": "Purchase order row received",
           "message": "採購訂單列已收貨"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyX3Jvdy51cGRhdGVk.display_name": {
-          "source": "Purchase Order Row Updated",
+          "source": "Purchase order row updated",
           "message": "採購訂單列已更新"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyX3Jvdy5kZWxldGVk.display_name": {
-          "source": "Purchase Order Row Deleted",
+          "source": "Purchase order row deleted",
           "message": "採購訂單列已刪除"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXIuY3JlYXRlZA.display_name": {
-          "source": "Outsourced Purchase Order Created",
+          "source": "Outsourced purchase order created",
           "message": "委外採購訂單已建立"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXIudXBkYXRlZA.display_name": {
-          "source": "Outsourced Purchase Order Updated",
+          "source": "Outsourced purchase order updated",
           "message": "委外採購訂單已更新"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXIuZGVsZXRlZA.display_name": {
-          "source": "Outsourced Purchase Order Deleted",
+          "source": "Outsourced purchase order deleted",
           "message": "委外採購訂單已刪除"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXIucmVjZWl2ZWQ.display_name": {
-          "source": "Outsourced Purchase Order Received",
+          "source": "Outsourced purchase order received",
           "message": "委外採購訂單已收貨"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcm93LmNyZWF0ZWQ.display_name": {
-          "source": "Outsourced Purchase Order Row Created",
+          "source": "Outsourced purchase order row created",
           "message": "委外採購訂單列已建立"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcm93LnVwZGF0ZWQ.display_name": {
-          "source": "Outsourced Purchase Order Row Updated",
+          "source": "Outsourced purchase order row updated",
           "message": "委外採購訂單列已更新"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcm93LmRlbGV0ZWQ.display_name": {
-          "source": "Outsourced Purchase Order Row Deleted",
+          "source": "Outsourced purchase order row deleted",
           "message": "委外採購訂單列已刪除"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcm93LnJlY2VpdmVk.display_name": {
-          "source": "Outsourced Purchase Order Row Received",
+          "source": "Outsourced purchase order row received",
           "message": "委外採購訂單列已收貨"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcmVjaXBlX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "Outsourced PO Recipe Row Created",
+          "source": "Outsourced PO recipe row created",
           "message": "委外 PO 配方列已建立"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcmVjaXBlX3Jvdy51cGRhdGVk.display_name": {
-          "source": "Outsourced PO Recipe Row Updated",
+          "source": "Outsourced PO recipe row updated",
           "message": "委外 PO 配方列已更新"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcmVjaXBlX3Jvdy5kZWxldGVk.display_name": {
-          "source": "Outsourced PO Recipe Row Deleted",
+          "source": "Outsourced PO recipe row deleted",
           "message": "委外 PO 配方列已刪除"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuY3JlYXRlZA.display_name": {
-          "source": "Manufacturing Order Created",
+          "source": "Manufacturing order created",
           "message": "製造訂單已建立"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIudXBkYXRlZA.display_name": {
-          "source": "Manufacturing Order Updated",
+          "source": "Manufacturing order updated",
           "message": "製造訂單已更新"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuZGVsZXRlZA.display_name": {
-          "source": "Manufacturing Order Deleted",
+          "source": "Manufacturing order deleted",
           "message": "製造訂單已刪除"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuaW5fcHJvZ3Jlc3M.display_name": {
-          "source": "Manufacturing Order In Progress",
+          "source": "Manufacturing order in progress",
           "message": "製造訂單進行中"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuYmxvY2tlZA.display_name": {
-          "source": "Manufacturing Order Blocked",
+          "source": "Manufacturing order blocked",
           "message": "製造訂單已受阻"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuZG9uZQ.display_name": {
-          "source": "Manufacturing Order Done",
+          "source": "Manufacturing order done",
           "message": "製造訂單已完成"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfcmVjaXBlX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "MO Recipe Row Created",
+          "source": "MO recipe row created",
           "message": "MO 配方列已建立"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfcmVjaXBlX3Jvdy51cGRhdGVk.display_name": {
-          "source": "MO Recipe Row Updated",
+          "source": "MO recipe row updated",
           "message": "MO 配方列已更新"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfcmVjaXBlX3Jvdy5kZWxldGVk.display_name": {
-          "source": "MO Recipe Row Deleted",
+          "source": "MO recipe row deleted",
           "message": "MO 配方列已刪除"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfcmVjaXBlX3Jvdy5pbmdyZWRpZW50c19pbl9zdG9jaw.display_name": {
-          "source": "MO Recipe Row Ingredients In Stock",
+          "source": "MO recipe row ingredients in stock",
           "message": "MO 配方列原料有庫存"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "MO Operation Row Created",
+          "source": "MO operation row created",
           "message": "MO 工序列已建立"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy51cGRhdGVk.display_name": {
-          "source": "MO Operation Row Updated",
+          "source": "MO operation row updated",
           "message": "MO 工序列已更新"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5kZWxldGVk.display_name": {
-          "source": "MO Operation Row Deleted",
+          "source": "MO operation row deleted",
           "message": "MO 工序列已刪除"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5pbl9wcm9ncmVzcw.display_name": {
-          "source": "MO Operation Row In Progress",
+          "source": "MO operation row in progress",
           "message": "MO 工序列進行中"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5wYXVzZWQ.display_name": {
-          "source": "MO Operation Row Paused",
+          "source": "MO operation row paused",
           "message": "MO 工序列已暫停"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5ibG9ja2Vk.display_name": {
-          "source": "MO Operation Row Blocked",
+          "source": "MO operation row blocked",
           "message": "MO 工序列已受阻"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5jb21wbGV0ZWQ.display_name": {
-          "source": "MO Operation Row Completed",
+          "source": "MO operation row completed",
           "message": "MO 工序列已完成"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOmN1cnJlbnRfaW52ZW50b3J5LnByb2R1Y3RfdXBkYXRlZA.display_name": {
-          "source": "Inventory Product Updated",
+          "source": "Inventory product updated",
           "message": "庫存產品已更新"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOmN1cnJlbnRfaW52ZW50b3J5Lm1hdGVyaWFsX3VwZGF0ZWQ.display_name": {
-          "source": "Inventory Material Updated",
+          "source": "Inventory material updated",
           "message": "庫存物料已更新"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOmN1cnJlbnRfaW52ZW50b3J5LnByb2R1Y3Rfb3V0X29mX3N0b2Nr.display_name": {
-          "source": "Inventory Product Out Of Stock",
+          "source": "Inventory product out of stock",
           "message": "庫存產品缺貨"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOmN1cnJlbnRfaW52ZW50b3J5Lm1hdGVyaWFsX291dF9vZl9zdG9jaw.display_name": {
-          "source": "Inventory Material Out Of Stock",
+          "source": "Inventory material out of stock",
           "message": "庫存物料缺貨"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3QuY3JlYXRlZA.display_name": {
-          "source": "Product Created",
+          "source": "Product created",
           "message": "產品已建立"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3QudXBkYXRlZA.display_name": {
-          "source": "Product Updated",
+          "source": "Product updated",
           "message": "產品已更新"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3QuZGVsZXRlZA.display_name": {
-          "source": "Product Deleted",
+          "source": "Product deleted",
           "message": "產品已刪除"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hdGVyaWFsLmNyZWF0ZWQ.display_name": {
-          "source": "Material Created",
+          "source": "Material created",
           "message": "物料已建立"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hdGVyaWFsLnVwZGF0ZWQ.display_name": {
-          "source": "Material Updated",
+          "source": "Material updated",
           "message": "物料已更新"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hdGVyaWFsLmRlbGV0ZWQ.display_name": {
-          "source": "Material Deleted",
+          "source": "Material deleted",
           "message": "物料已刪除"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnZhcmlhbnQuY3JlYXRlZA.display_name": {
-          "source": "Variant Created",
+          "source": "Variant created",
           "message": "變體已建立"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnZhcmlhbnQudXBkYXRlZA.display_name": {
-          "source": "Variant Updated",
+          "source": "Variant updated",
           "message": "變體已更新"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnZhcmlhbnQuZGVsZXRlZA.display_name": {
-          "source": "Variant Deleted",
+          "source": "Variant deleted",
           "message": "變體已刪除"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3RfcmVjaXBlX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "Product Recipe Row Created",
+          "source": "Product recipe row created",
           "message": "產品配方列已建立"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3RfcmVjaXBlX3Jvdy51cGRhdGVk.display_name": {
-          "source": "Product Recipe Row Updated",
+          "source": "Product recipe row updated",
           "message": "產品配方列已更新"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3RfcmVjaXBlX3Jvdy5kZWxldGVk.display_name": {
-          "source": "Product Recipe Row Deleted",
+          "source": "Product recipe row deleted",
           "message": "產品配方列已刪除"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.ZGVzY3JpcHRpb24.display_name": {

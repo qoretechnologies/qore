@@ -23,28 +23,28 @@ public class KatanaMaterialsDataProvider inherits KatanaDataProviderBase {
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by material name"},
             "is_sellable": <DataProviderOptionInfo>{
-                "display_name": "Is Sellable", "short_desc": "Sellable filter",
+                "display_name": "Is sellable", "short_desc": "Sellable filter",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "Filter by `is_sellable`"},
             "is_purchasable": <DataProviderOptionInfo>{
-                "display_name": "Is Purchasable", "short_desc": "Purchasable filter",
+                "display_name": "Is purchasable", "short_desc": "Purchasable filter",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "Filter by `is_purchasable`"},
             "category_name": <DataProviderOptionInfo>{
-                "display_name": "Category Name", "short_desc": "Filter by category",
+                "display_name": "Category name", "short_desc": "Filter by category",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by category name"},
             "default_supplier_id": <DataProviderOptionInfo>{
-                "display_name": "Default Supplier ID",
+                "display_name": "Default supplier ID",
                 "short_desc": "Default supplier filter",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Filter by default supplier ID"},
             "batch_tracked": <DataProviderOptionInfo>{
-                "display_name": "Batch Tracked", "short_desc": "Batch tracking filter",
+                "display_name": "Batch tracked", "short_desc": "Batch tracking filter",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "Filter by batch tracking flag"},
             "serial_tracked": <DataProviderOptionInfo>{
-                "display_name": "Serial Tracked", "short_desc": "Serial tracking filter",
+                "display_name": "Serial tracked", "short_desc": "Serial tracking filter",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "Filter by serial tracking flag"},
         } + CommonSearchOptions;

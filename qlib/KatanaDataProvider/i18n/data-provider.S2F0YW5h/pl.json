@@ -368,7 +368,7 @@
           "message": "Filtruj według nazwy produktu"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aXNfc2VsbGFibGU.display_name": {
-          "source": "Is Sellable",
+          "source": "Is sellable",
           "message": "Do sprzedaży"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aXNfc2VsbGFibGU.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Filtruj według flagi możliwości sprzedaży"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aXNfcHJvZHVjaWJsZQ.display_name": {
-          "source": "Is Producible",
+          "source": "Is producible",
           "message": "Do produkcji"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aXNfcHJvZHVjaWJsZQ.short_desc": {
@@ -384,7 +384,7 @@
           "message": "Filtruj według flagi możliwości produkcji"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aXNfcHVyY2hhc2FibGU.display_name": {
-          "source": "Is Purchasable",
+          "source": "Is purchasable",
           "message": "Do zakupu"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aXNfcHVyY2hhc2FibGU.short_desc": {
@@ -392,7 +392,7 @@
           "message": "Filtruj według flagi możliwości zakupu"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y2F0ZWdvcnlfbmFtZQ.display_name": {
-          "source": "Category Name",
+          "source": "Category name",
           "message": "Nazwa kategorii"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y2F0ZWdvcnlfbmFtZQ.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Filtruj według kategorii"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.display_name": {
-          "source": "Default Supplier ID",
+          "source": "Default supplier ID",
           "message": "ID domyślnego dostawcy"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.short_desc": {
@@ -408,7 +408,7 @@
           "message": "Filtruj według domyślnego dostawcy"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.YmF0Y2hfdHJhY2tlZA.display_name": {
-          "source": "Batch Tracked",
+          "source": "Batch tracked",
           "message": "Śledzone według partii"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.YmF0Y2hfdHJhY2tlZA.short_desc": {
@@ -416,7 +416,7 @@
           "message": "Filtruj według flagi śledzenia partii"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.c2VyaWFsX3RyYWNrZWQ.display_name": {
-          "source": "Serial Tracked",
+          "source": "Serial tracked",
           "message": "Śledzenie numerem seryjnym"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.c2VyaWFsX3RyYWNrZWQ.short_desc": {
@@ -432,7 +432,7 @@
           "message": "Filtruj według jednostki miary"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aXNfYXV0b19hc3NlbWJseQ.display_name": {
-          "source": "Is Auto Assembly",
+          "source": "Is auto assembly",
           "message": "Automatyczny montaż"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aXNfYXV0b19hc3NlbWJseQ.short_desc": {
@@ -440,7 +440,7 @@
           "message": "Filtruj według flagi automatycznego montażu"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aW5jbHVkZV9hcmNoaXZlZA.display_name": {
-          "source": "Include Archived",
+          "source": "Include archived",
           "message": "Uwzględnij zarchiwizowane"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aW5jbHVkZV9hcmNoaXZlZA.short_desc": {
@@ -488,7 +488,7 @@
           "message": "Filtruj wyniki tylko do rekordów o podanych całkowitych ID"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -500,7 +500,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -512,7 +512,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -524,7 +524,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -536,7 +536,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Dołącz usunięte"
         },
         "app.S2F0YW5h.action.bGlzdC1wcm9kdWN0cw.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Nazwa produktu (wymagane)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dW9t.display_name": {
-          "source": "Unit of Measure",
+          "source": "Unit of measure",
           "message": "Jednostka miary"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dW9t.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Jeśli `True`, produkt może być kupowany"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.display_name": {
-          "source": "Default Supplier",
+          "source": "Default supplier",
           "message": "Domyślny dostawca"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Domyślny identyfikator dostawcy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "Dodatkowe informacje"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Dodatkowe informacje w dowolnej formie"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.YmF0Y2hfdHJhY2tlZA.display_name": {
-          "source": "Batch Tracked",
+          "source": "Batch tracked",
           "message": "Śledzone według partii"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.YmF0Y2hfdHJhY2tlZA.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Jeśli `True`, zapasy są śledzone według partii"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.c2VyaWFsX3RyYWNrZWQ.display_name": {
-          "source": "Serial Tracked",
+          "source": "Serial tracked",
           "message": "Śledzenie numerem seryjnym"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.c2VyaWFsX3RyYWNrZWQ.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Jeśli `True`, zapasy są śledzone według numeru seryjnego"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.b3BlcmF0aW9uc19pbl9zZXF1ZW5jZQ.display_name": {
-          "source": "Operations In Sequence",
+          "source": "Operations in sequence",
           "message": "Operacje sekwencyjne"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.b3BlcmF0aW9uc19pbl9zZXF1ZW5jZQ.short_desc": {
@@ -724,7 +724,7 @@
           "message": "Jednostka miary zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.display_name": {
-          "source": "Purchase UoM Conversion",
+          "source": "Purchase UoM conversion",
           "message": "Przeliczenie JM zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.short_desc": {
@@ -748,7 +748,7 @@
           "message": "Lista wariantów produktu (wymagany co najmniej jeden)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.Y29uZmlnX2F0dHJpYnV0ZXM.display_name": {
-          "source": "Config Attributes",
+          "source": "Config attributes",
           "message": "Atrybuty konfiguracyjne"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.Y29uZmlnX2F0dHJpYnV0ZXM.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Lista atrybutów konfiguracji przypisanych do tej wariantu"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6S2F0YW5hQ29uZmlnQXR0cmlidXRlRGF0YVR5cGU6aGFzaDxhdXRvPiNiNGFhZGQ5YjFkYjYxZDg3OWUzNjgxMjUzOTIwODkzNzUwMWYxZGFjN2FjYjI5MDE5M2E0MTMxYjg0OWM4NTE3.field.Y29uZmlnX25hbWU.display_name": {
-          "source": "Config Name",
+          "source": "Config name",
           "message": "Nazwa konfiguracji"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6S2F0YW5hQ29uZmlnQXR0cmlidXRlRGF0YVR5cGU6aGFzaDxhdXRvPiNiNGFhZGQ5YjFkYjYxZDg3OWUzNjgxMjUzOTIwODkzNzUwMWYxZGFjN2FjYjI5MDE5M2E0MTMxYjg0OWM4NTE3.field.Y29uZmlnX25hbWU.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Nazwa atrybutu konfiguracji (np. `Color`)"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6S2F0YW5hQ29uZmlnQXR0cmlidXRlRGF0YVR5cGU6aGFzaDxhdXRvPiNiNGFhZGQ5YjFkYjYxZDg3OWUzNjgxMjUzOTIwODkzNzUwMWYxZGFjN2FjYjI5MDE5M2E0MTMxYjg0OWM4NTE3.field.Y29uZmlnX3ZhbHVl.display_name": {
-          "source": "Config Value",
+          "source": "Config value",
           "message": "Wartość konfiguracji"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6S2F0YW5hQ29uZmlnQXR0cmlidXRlRGF0YVR5cGU6aGFzaDxhdXRvPiNiNGFhZGQ5YjFkYjYxZDg3OWUzNjgxMjUzOTIwODkzNzUwMWYxZGFjN2FjYjI5MDE5M2E0MTMxYjg0OWM4NTE3.field.Y29uZmlnX3ZhbHVl.short_desc": {
@@ -784,7 +784,7 @@
           "message": "Wartość atrybutu konfiguracji (np. `Red`)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Pola niestandardowe"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Lista wartości pól niestandardowych dla wariantu"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6S2F0YW5hQ3VzdG9tRmllbGRFbnRyeURhdGFUeXBlOmhhc2g8YXV0bz4jNjdhYjcxMTYxOTg5NzQ0NmNjOWJlZjNmMDA4MzdlMGUzYTc0NWU2YjhhZWRkOTE2NTFiNzllNmNkNTFhODg3Mw.field.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "Nazwa pola"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6S2F0YW5hQ3VzdG9tRmllbGRFbnRyeURhdGFUeXBlOmhhc2g8YXV0bz4jNjdhYjcxMTYxOTg5NzQ0NmNjOWJlZjNmMDA4MzdlMGUzYTc0NWU2YjhhZWRkOTE2NTFiNzllNmNkNTFhODg3Mw.field.ZmllbGRfbmFtZQ.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Nazwa pola niestandardowego"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6S2F0YW5hQ3VzdG9tRmllbGRFbnRyeURhdGFUeXBlOmhhc2g8YXV0bz4jNjdhYjcxMTYxOTg5NzQ0NmNjOWJlZjNmMDA4MzdlMGUzYTc0NWU2YjhhZWRkOTE2NTFiNzllNmNkNTFhODg3Mw.field.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "Wartość pola"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6S2F0YW5hQ3VzdG9tRmllbGRFbnRyeURhdGFUeXBlOmhhc2g8YXV0bz4jNjdhYjcxMTYxOTg5NzQ0NmNjOWJlZjNmMDA4MzdlMGUzYTc0NWU2YjhhZWRkOTE2NTFiNzllNmNkNTFhODg3Mw.field.ZmllbGRfdmFsdWU.short_desc": {
@@ -832,7 +832,7 @@
           "message": "Unikatowy identyfikator wariantu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.aW50ZXJuYWxfYmFyY29kZQ.display_name": {
-          "source": "Internal Barcode",
+          "source": "Internal barcode",
           "message": "Wewnętrzny kod kreskowy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.aW50ZXJuYWxfYmFyY29kZQ.short_desc": {
@@ -868,7 +868,7 @@
           "message": "ID produktu nadrzędnego, jeśli ten wariant należy do produktu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.cHVyY2hhc2VfcHJpY2U.display_name": {
-          "source": "Purchase Price",
+          "source": "Purchase price",
           "message": "Cena zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.cHVyY2hhc2VfcHJpY2U.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Cena zakupu (koszt) dla wariantu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.cmVnaXN0ZXJlZF9iYXJjb2Rl.display_name": {
-          "source": "Registered Barcode",
+          "source": "Registered barcode",
           "message": "Zarejestrowany kod kreskowy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.cmVnaXN0ZXJlZF9iYXJjb2Rl.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Zarejestrowany kod kreskowy, np. UPC lub EAN"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.c2FsZXNfcHJpY2U.display_name": {
-          "source": "Sales Price",
+          "source": "Sales price",
           "message": "Cena sprzedaży"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.c2FsZXNfcHJpY2U.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Unikalny identyfikator jednostki magazynowej"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.c3VwcGxpZXJfaXRlbV9jb2Rlcw.display_name": {
-          "source": "Supplier Item Codes",
+          "source": "Supplier item codes",
           "message": "Kody pozycji dostawcy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.c3VwcGxpZXJfaXRlbV9jb2Rlcw.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Lista dozwolonych wartości dla tej atrybutu konfiguracji"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.Y3VzdG9tX2ZpZWxkX2NvbGxlY3Rpb25faWQ.display_name": {
-          "source": "Custom Field Collection",
+          "source": "Custom field collection",
           "message": "Kolekcja pól niestandardowych"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.Y3VzdG9tX2ZpZWxkX2NvbGxlY3Rpb25faWQ.short_desc": {
@@ -976,7 +976,7 @@
           "message": "ID kolekcji pól niestandardowych"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.aXNfYXV0b19hc3NlbWJseQ.display_name": {
-          "source": "Auto Assembly",
+          "source": "Auto assembly",
           "message": "Automatyczny montaż"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXByb2R1Y3Q.option.aXNfYXV0b19hc3NlbWJseQ.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Nazwa produktu (wymagane)"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.dW9t.display_name": {
-          "source": "Unit of Measure",
+          "source": "Unit of measure",
           "message": "Jednostka miary"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.dW9t.short_desc": {
@@ -1084,7 +1084,7 @@
           "message": "Jeśli `True`, produkt może być kupowany"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.display_name": {
-          "source": "Default Supplier",
+          "source": "Default supplier",
           "message": "Domyślny dostawca"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "Domyślny identyfikator dostawcy"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "Dodatkowe informacje"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "Dodatkowe informacje w dowolnej formie"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.YmF0Y2hfdHJhY2tlZA.display_name": {
-          "source": "Batch Tracked",
+          "source": "Batch tracked",
           "message": "Śledzone według partii"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.YmF0Y2hfdHJhY2tlZA.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "Jeśli `True`, zapasy są śledzone według partii"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.c2VyaWFsX3RyYWNrZWQ.display_name": {
-          "source": "Serial Tracked",
+          "source": "Serial tracked",
           "message": "Śledzenie numerem seryjnym"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.c2VyaWFsX3RyYWNrZWQ.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "Jeśli `True`, zapasy są śledzone według numeru seryjnego"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.b3BlcmF0aW9uc19pbl9zZXF1ZW5jZQ.display_name": {
-          "source": "Operations In Sequence",
+          "source": "Operations in sequence",
           "message": "Operacje sekwencyjne"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.b3BlcmF0aW9uc19pbl9zZXF1ZW5jZQ.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Jednostka miary zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.display_name": {
-          "source": "Purchase UoM Conversion",
+          "source": "Purchase UoM conversion",
           "message": "Przeliczenie JM zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "Lista dozwolonych wartości dla tej atrybutu konfiguracji"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.Y3VzdG9tX2ZpZWxkX2NvbGxlY3Rpb25faWQ.display_name": {
-          "source": "Custom Field Collection",
+          "source": "Custom field collection",
           "message": "Kolekcja pól niestandardowych"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.Y3VzdG9tX2ZpZWxkX2NvbGxlY3Rpb25faWQ.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "ID kolekcji pól niestandardowych"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.aXNfYXV0b19hc3NlbWJseQ.display_name": {
-          "source": "Auto Assembly",
+          "source": "Auto assembly",
           "message": "Automatyczny montaż"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXByb2R1Y3Q.option.aXNfYXV0b19hc3NlbWJseQ.short_desc": {
@@ -1292,7 +1292,7 @@
           "message": "Filtruj według nazwy materiału"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y2F0ZWdvcnlfbmFtZQ.display_name": {
-          "source": "Category Name",
+          "source": "Category name",
           "message": "Nazwa kategorii"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y2F0ZWdvcnlfbmFtZQ.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Filtruj według kategorii"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.display_name": {
-          "source": "Default Supplier ID",
+          "source": "Default supplier ID",
           "message": "ID domyślnego dostawcy"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.short_desc": {
@@ -1308,7 +1308,7 @@
           "message": "Filtruj według domyślnego dostawcy"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.YmF0Y2hfdHJhY2tlZA.display_name": {
-          "source": "Batch Tracked",
+          "source": "Batch tracked",
           "message": "Śledzone według partii"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.YmF0Y2hfdHJhY2tlZA.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "Filtruj wyniki tylko do rekordów o podanych całkowitych ID"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -1364,7 +1364,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -1376,7 +1376,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -1388,7 +1388,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -1400,7 +1400,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Dołącz usunięte"
         },
         "app.S2F0YW5h.action.bGlzdC1tYXRlcmlhbHM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "Nazwa materiału (wymagana)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dW9t.display_name": {
-          "source": "Unit of Measure",
+          "source": "Unit of measure",
           "message": "Jednostka miary"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dW9t.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "Jeśli `True`, może być sprzedawane"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.display_name": {
-          "source": "Default Supplier",
+          "source": "Default supplier",
           "message": "Domyślny dostawca"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.short_desc": {
@@ -1504,7 +1504,7 @@
           "message": "Domyślny identyfikator dostawcy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "Dodatkowe informacje"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "Dodatkowe informacje w dowolnej formie"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.YmF0Y2hfdHJhY2tlZA.display_name": {
-          "source": "Batch Tracked",
+          "source": "Batch tracked",
           "message": "Śledzone według partii"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.YmF0Y2hfdHJhY2tlZA.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "Jednostka miary zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.display_name": {
-          "source": "Purchase UoM Conversion",
+          "source": "Purchase UoM conversion",
           "message": "Przeliczenie JM zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "Lista wariantów materiału (wymagany co najmniej jeden)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.Y29uZmlnX2F0dHJpYnV0ZXM.display_name": {
-          "source": "Config Attributes",
+          "source": "Config attributes",
           "message": "Atrybuty konfiguracyjne"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.Y29uZmlnX2F0dHJpYnV0ZXM.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Lista atrybutów konfiguracji przypisanych do tej wariantu"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFcxaGRHVnlhV0ZzOkthdGFuYUNvbmZpZ0F0dHJpYnV0ZURhdGFUeXBlOmhhc2g8YXV0bz4jYjRhYWRkOWIxZGI2MWQ4NzllMzY4MTI1MzkyMDg5Mzc1MDFmMWRhYzdhY2IyOTAxOTNhNDEzMWI4NDljODUxNw.field.Y29uZmlnX25hbWU.display_name": {
-          "source": "Config Name",
+          "source": "Config name",
           "message": "Nazwa konfiguracji"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFcxaGRHVnlhV0ZzOkthdGFuYUNvbmZpZ0F0dHJpYnV0ZURhdGFUeXBlOmhhc2g8YXV0bz4jYjRhYWRkOWIxZGI2MWQ4NzllMzY4MTI1MzkyMDg5Mzc1MDFmMWRhYzdhY2IyOTAxOTNhNDEzMWI4NDljODUxNw.field.Y29uZmlnX25hbWU.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "Nazwa atrybutu konfiguracji (np. `Color`)"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFcxaGRHVnlhV0ZzOkthdGFuYUNvbmZpZ0F0dHJpYnV0ZURhdGFUeXBlOmhhc2g8YXV0bz4jYjRhYWRkOWIxZGI2MWQ4NzllMzY4MTI1MzkyMDg5Mzc1MDFmMWRhYzdhY2IyOTAxOTNhNDEzMWI4NDljODUxNw.field.Y29uZmlnX3ZhbHVl.display_name": {
-          "source": "Config Value",
+          "source": "Config value",
           "message": "Wartość konfiguracji"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFcxaGRHVnlhV0ZzOkthdGFuYUNvbmZpZ0F0dHJpYnV0ZURhdGFUeXBlOmhhc2g8YXV0bz4jYjRhYWRkOWIxZGI2MWQ4NzllMzY4MTI1MzkyMDg5Mzc1MDFmMWRhYzdhY2IyOTAxOTNhNDEzMWI4NDljODUxNw.field.Y29uZmlnX3ZhbHVl.short_desc": {
@@ -1600,7 +1600,7 @@
           "message": "Wartość atrybutu konfiguracji (np. `Red`)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Pola niestandardowe"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -1612,7 +1612,7 @@
           "message": "Lista wartości pól niestandardowych dla wariantu"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFcxaGRHVnlhV0ZzOkthdGFuYUN1c3RvbUZpZWxkRW50cnlEYXRhVHlwZTpoYXNoPGF1dG8-IzY3YWI3MTE2MTk4OTc0NDZjYzliZWYzZjAwODM3ZTBlM2E3NDVlNmI4YWVkZDkxNjUxYjc5ZTZjZDUxYTg4NzM.field.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "Nazwa pola"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFcxaGRHVnlhV0ZzOkthdGFuYUN1c3RvbUZpZWxkRW50cnlEYXRhVHlwZTpoYXNoPGF1dG8-IzY3YWI3MTE2MTk4OTc0NDZjYzliZWYzZjAwODM3ZTBlM2E3NDVlNmI4YWVkZDkxNjUxYjc5ZTZjZDUxYTg4NzM.field.ZmllbGRfbmFtZQ.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "Nazwa pola niestandardowego"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFcxaGRHVnlhV0ZzOkthdGFuYUN1c3RvbUZpZWxkRW50cnlEYXRhVHlwZTpoYXNoPGF1dG8-IzY3YWI3MTE2MTk4OTc0NDZjYzliZWYzZjAwODM3ZTBlM2E3NDVlNmI4YWVkZDkxNjUxYjc5ZTZjZDUxYTg4NzM.field.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "Wartość pola"
         },
         "app.S2F0YW5h.type.YWN0aW9uOlkzSmxZWFJsTFcxaGRHVnlhV0ZzOkthdGFuYUN1c3RvbUZpZWxkRW50cnlEYXRhVHlwZTpoYXNoPGF1dG8-IzY3YWI3MTE2MTk4OTc0NDZjYzliZWYzZjAwODM3ZTBlM2E3NDVlNmI4YWVkZDkxNjUxYjc5ZTZjZDUxYTg4NzM.field.ZmllbGRfdmFsdWU.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "Unikatowy identyfikator wariantu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.aW50ZXJuYWxfYmFyY29kZQ.display_name": {
-          "source": "Internal Barcode",
+          "source": "Internal barcode",
           "message": "Wewnętrzny kod kreskowy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.aW50ZXJuYWxfYmFyY29kZQ.short_desc": {
@@ -1684,7 +1684,7 @@
           "message": "ID produktu nadrzędnego, jeśli ten wariant należy do produktu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.cHVyY2hhc2VfcHJpY2U.display_name": {
-          "source": "Purchase Price",
+          "source": "Purchase price",
           "message": "Cena zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.cHVyY2hhc2VfcHJpY2U.short_desc": {
@@ -1696,7 +1696,7 @@
           "message": "Cena zakupu (koszt) dla wariantu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.cmVnaXN0ZXJlZF9iYXJjb2Rl.display_name": {
-          "source": "Registered Barcode",
+          "source": "Registered barcode",
           "message": "Zarejestrowany kod kreskowy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.cmVnaXN0ZXJlZF9iYXJjb2Rl.short_desc": {
@@ -1708,7 +1708,7 @@
           "message": "Zarejestrowany kod kreskowy, np. UPC lub EAN"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.c2FsZXNfcHJpY2U.display_name": {
-          "source": "Sales Price",
+          "source": "Sales price",
           "message": "Cena sprzedaży"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.c2FsZXNfcHJpY2U.short_desc": {
@@ -1732,7 +1732,7 @@
           "message": "Unikalny identyfikator jednostki magazynowej"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.c3VwcGxpZXJfaXRlbV9jb2Rlcw.display_name": {
-          "source": "Supplier Item Codes",
+          "source": "Supplier item codes",
           "message": "Kody pozycji dostawcy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.dmFyaWFudHM.field.c3VwcGxpZXJfaXRlbV9jb2Rlcw.short_desc": {
@@ -1780,7 +1780,7 @@
           "message": "Lista dozwolonych wartości dla tej atrybutu konfiguracji"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.Y3VzdG9tX2ZpZWxkX2NvbGxlY3Rpb25faWQ.display_name": {
-          "source": "Custom Field Collection",
+          "source": "Custom field collection",
           "message": "Kolekcja pól niestandardowych"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hdGVyaWFs.option.Y3VzdG9tX2ZpZWxkX2NvbGxlY3Rpb25faWQ.short_desc": {
@@ -1828,7 +1828,7 @@
           "message": "Nazwa materiału (wymagana)"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.dW9t.display_name": {
-          "source": "Unit of Measure",
+          "source": "Unit of measure",
           "message": "Jednostka miary"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.dW9t.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "Jeśli `True`, może być sprzedawane"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.display_name": {
-          "source": "Default Supplier",
+          "source": "Default supplier",
           "message": "Domyślny dostawca"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.ZGVmYXVsdF9zdXBwbGllcl9pZA.short_desc": {
@@ -1876,7 +1876,7 @@
           "message": "Domyślny identyfikator dostawcy"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "Dodatkowe informacje"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "Dodatkowe informacje w dowolnej formie"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.YmF0Y2hfdHJhY2tlZA.display_name": {
-          "source": "Batch Tracked",
+          "source": "Batch tracked",
           "message": "Śledzone według partii"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.YmF0Y2hfdHJhY2tlZA.short_desc": {
@@ -1912,7 +1912,7 @@
           "message": "Jednostka miary zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.display_name": {
-          "source": "Purchase UoM Conversion",
+          "source": "Purchase UoM conversion",
           "message": "Przeliczenie JM zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.short_desc": {
@@ -1960,7 +1960,7 @@
           "message": "Lista dozwolonych wartości dla tej atrybutu konfiguracji"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.Y3VzdG9tX2ZpZWxkX2NvbGxlY3Rpb25faWQ.display_name": {
-          "source": "Custom Field Collection",
+          "source": "Custom field collection",
           "message": "Kolekcja pól niestandardowych"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hdGVyaWFs.option.Y3VzdG9tX2ZpZWxkX2NvbGxlY3Rpb25faWQ.short_desc": {
@@ -2088,7 +2088,7 @@
           "message": "Filtruj wyniki tylko do rekordów o podanych całkowitych ID"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -2100,7 +2100,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -2112,7 +2112,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -2124,7 +2124,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -2136,7 +2136,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Dołącz usunięte"
         },
         "app.S2F0YW5h.action.bGlzdC12YXJpYW50cw.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -2216,7 +2216,7 @@
           "message": "Identyfikator nadrzędnego materiału (wyklucza się wzajemnie z `product_id`)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.c2FsZXNfcHJpY2U.display_name": {
-          "source": "Sales Price",
+          "source": "Sales price",
           "message": "Cena sprzedaży"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.c2FsZXNfcHJpY2U.short_desc": {
@@ -2228,7 +2228,7 @@
           "message": "Cena sprzedaży wariantu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.cHVyY2hhc2VfcHJpY2U.display_name": {
-          "source": "Purchase Price",
+          "source": "Purchase price",
           "message": "Cena zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.cHVyY2hhc2VfcHJpY2U.short_desc": {
@@ -2240,7 +2240,7 @@
           "message": "Cena zakupu wariantu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.aW50ZXJuYWxfYmFyY29kZQ.display_name": {
-          "source": "Internal Barcode",
+          "source": "Internal barcode",
           "message": "Wewnętrzny kod kreskowy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.aW50ZXJuYWxfYmFyY29kZQ.short_desc": {
@@ -2252,7 +2252,7 @@
           "message": "Wewnętrzny kod kreskowy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.cmVnaXN0ZXJlZF9iYXJjb2Rl.display_name": {
-          "source": "Registered Barcode",
+          "source": "Registered barcode",
           "message": "Zarejestrowany kod kreskowy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.cmVnaXN0ZXJlZF9iYXJjb2Rl.short_desc": {
@@ -2264,7 +2264,7 @@
           "message": "Zarejestrowany kod kreskowy (np. UPC/EAN)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.c3VwcGxpZXJfaXRlbV9jb2Rlcw.display_name": {
-          "source": "Supplier Item Codes",
+          "source": "Supplier item codes",
           "message": "Kody pozycji dostawcy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.c3VwcGxpZXJfaXRlbV9jb2Rlcw.short_desc": {
@@ -2276,7 +2276,7 @@
           "message": "Kody pozycji specyficzne dla dostawcy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.display_name": {
-          "source": "Config Attributes",
+          "source": "Config attributes",
           "message": "Atrybuty konfiguracyjne"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.short_desc": {
@@ -2288,7 +2288,7 @@
           "message": "Lista przypisań atrybutów konfiguracyjnych"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.field.Y29uZmlnX25hbWU.display_name": {
-          "source": "Config Name",
+          "source": "Config name",
           "message": "Nazwa konfiguracji"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.field.Y29uZmlnX25hbWU.short_desc": {
@@ -2300,7 +2300,7 @@
           "message": "Nazwa atrybutu konfiguracji (np. `Color`)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.field.Y29uZmlnX3ZhbHVl.display_name": {
-          "source": "Config Value",
+          "source": "Config value",
           "message": "Wartość konfiguracji"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.field.Y29uZmlnX3ZhbHVl.short_desc": {
@@ -2312,7 +2312,7 @@
           "message": "Wartość atrybutu konfiguracji (np. `Red`)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Pola niestandardowe"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -2324,7 +2324,7 @@
           "message": "Lista wartości pól niestandardowych"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "Nazwa pola"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.ZmllbGRfbmFtZQ.short_desc": {
@@ -2336,7 +2336,7 @@
           "message": "Nazwa pola niestandardowego"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "Wartość pola"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.ZmllbGRfdmFsdWU.short_desc": {
@@ -2408,7 +2408,7 @@
           "message": "Identyfikator nadrzędnego materiału (wyklucza się wzajemnie z `product_id`)"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.c2FsZXNfcHJpY2U.display_name": {
-          "source": "Sales Price",
+          "source": "Sales price",
           "message": "Cena sprzedaży"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.c2FsZXNfcHJpY2U.short_desc": {
@@ -2420,7 +2420,7 @@
           "message": "Cena sprzedaży wariantu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.cHVyY2hhc2VfcHJpY2U.display_name": {
-          "source": "Purchase Price",
+          "source": "Purchase price",
           "message": "Cena zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.cHVyY2hhc2VfcHJpY2U.short_desc": {
@@ -2432,7 +2432,7 @@
           "message": "Cena zakupu wariantu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.aW50ZXJuYWxfYmFyY29kZQ.display_name": {
-          "source": "Internal Barcode",
+          "source": "Internal barcode",
           "message": "Wewnętrzny kod kreskowy"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.aW50ZXJuYWxfYmFyY29kZQ.short_desc": {
@@ -2444,7 +2444,7 @@
           "message": "Wewnętrzny kod kreskowy"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.cmVnaXN0ZXJlZF9iYXJjb2Rl.display_name": {
-          "source": "Registered Barcode",
+          "source": "Registered barcode",
           "message": "Zarejestrowany kod kreskowy"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.cmVnaXN0ZXJlZF9iYXJjb2Rl.short_desc": {
@@ -2456,7 +2456,7 @@
           "message": "Zarejestrowany kod kreskowy (np. UPC/EAN)"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.c3VwcGxpZXJfaXRlbV9jb2Rlcw.display_name": {
-          "source": "Supplier Item Codes",
+          "source": "Supplier item codes",
           "message": "Kody pozycji dostawcy"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.c3VwcGxpZXJfaXRlbV9jb2Rlcw.short_desc": {
@@ -2468,7 +2468,7 @@
           "message": "Kody pozycji specyficzne dla dostawcy"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.display_name": {
-          "source": "Config Attributes",
+          "source": "Config attributes",
           "message": "Atrybuty konfiguracyjne"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.short_desc": {
@@ -2480,7 +2480,7 @@
           "message": "Lista przypisań atrybutów konfiguracyjnych"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.field.Y29uZmlnX25hbWU.display_name": {
-          "source": "Config Name",
+          "source": "Config name",
           "message": "Nazwa konfiguracji"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.field.Y29uZmlnX25hbWU.short_desc": {
@@ -2492,7 +2492,7 @@
           "message": "Nazwa atrybutu konfiguracji (np. `Color`)"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.field.Y29uZmlnX3ZhbHVl.display_name": {
-          "source": "Config Value",
+          "source": "Config value",
           "message": "Wartość konfiguracji"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y29uZmlnX2F0dHJpYnV0ZXM.field.Y29uZmlnX3ZhbHVl.short_desc": {
@@ -2504,7 +2504,7 @@
           "message": "Wartość atrybutu konfiguracji (np. `Red`)"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Pola niestandardowe"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -2516,7 +2516,7 @@
           "message": "Lista wartości pól niestandardowych"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "Nazwa pola"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.ZmllbGRfbmFtZQ.short_desc": {
@@ -2528,7 +2528,7 @@
           "message": "Nazwa pola niestandardowego"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "Wartość pola"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXZhcmlhbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.ZmllbGRfdmFsdWU.short_desc": {
@@ -2592,11 +2592,11 @@
           "message": "Filtruj według statusu"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.c3RhdHVz.allowed-value.c3RyaW5nOk5PVF9TVEFSVEVE.display_name": {
-          "source": "Not Started",
+          "source": "Not started",
           "message": "Nierozpoczęte"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.c3RhdHVz.allowed-value.c3RyaW5nOklOX1BST0dSRVNT.display_name": {
-          "source": "In Progress",
+          "source": "In progress",
           "message": "W toku"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.c3RhdHVz.allowed-value.c3RyaW5nOkJMT0NLRUQ.display_name": {
@@ -2616,7 +2616,7 @@
           "message": "Filtruj według lokalizacji"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.b3JkZXJfbm8.display_name": {
-          "source": "Order Number",
+          "source": "Order number",
           "message": "Numer zamówienia"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.b3JkZXJfbm8.short_desc": {
@@ -2624,7 +2624,7 @@
           "message": "Filtruj według numeru zamówienia"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.aXNfbGlua2VkX3RvX3NhbGVzX29yZGVy.display_name": {
-          "source": "Linked To Sales Order",
+          "source": "Linked to sales order",
           "message": "Powiązane z zamówieniem sprzedaży"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.aXNfbGlua2VkX3RvX3NhbGVzX29yZGVy.short_desc": {
@@ -2672,7 +2672,7 @@
           "message": "Filtruj wyniki tylko do rekordów o podanych całkowitych ID"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -2684,7 +2684,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -2696,7 +2696,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -2708,7 +2708,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -2720,7 +2720,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Dołącz usunięte"
         },
         "app.S2F0YW5h.action.bGlzdC1tYW51ZmFjdHVyaW5nLW9yZGVycw.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "Utwórz nowe zlecenie produkcyjne w Katana MRP"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.b3JkZXJfbm8.display_name": {
-          "source": "Order No.",
+          "source": "Order no.",
           "message": "Nr zamówienia"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.b3JkZXJfbm8.short_desc": {
@@ -2800,7 +2800,7 @@
           "message": "ID lokalizacji produkcyjnej"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.cGxhbm5lZF9xdWFudGl0eQ.display_name": {
-          "source": "Planned Quantity",
+          "source": "Planned quantity",
           "message": "Planowana ilość"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.cGxhbm5lZF9xdWFudGl0eQ.short_desc": {
@@ -2812,7 +2812,7 @@
           "message": "Planowana ilość do wyprodukowania"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YWN0dWFsX3F1YW50aXR5.display_name": {
-          "source": "Actual Quantity",
+          "source": "Actual quantity",
           "message": "Rzeczywista ilość"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YWN0dWFsX3F1YW50aXR5.short_desc": {
@@ -2836,11 +2836,11 @@
           "message": "Status początkowy (przy tworzeniu dozwolony jest tylko `NOT_STARTED`)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.c3RhdHVz.allowed-value.c3RyaW5nOk5PVF9TVEFSVEVE.display_name": {
-          "source": "Not Started",
+          "source": "Not started",
           "message": "Nierozpoczęte"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.cHJvZHVjdGlvbl9kZWFkbGluZV9kYXRl.display_name": {
-          "source": "Production Deadline",
+          "source": "Production deadline",
           "message": "Termin produkcji"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.cHJvZHVjdGlvbl9kZWFkbGluZV9kYXRl.short_desc": {
@@ -2852,7 +2852,7 @@
           "message": "Termin produkcji"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.b3JkZXJfY3JlYXRlZF9kYXRl.display_name": {
-          "source": "Order Created Date",
+          "source": "Order created date",
           "message": "Data utworzenia zamówienia"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.b3JkZXJfY3JlYXRlZF9kYXRl.short_desc": {
@@ -2864,7 +2864,7 @@
           "message": "Data utworzenia zamówienia"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "Dodatkowe informacje"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -2876,7 +2876,7 @@
           "message": "Dodatkowe informacje w dowolnej formie"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YmF0Y2hfdHJhbnNhY3Rpb25z.display_name": {
-          "source": "Batch Transactions",
+          "source": "Batch transactions",
           "message": "Transakcje partii"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YmF0Y2hfdHJhbnNhY3Rpb25z.short_desc": {
@@ -2924,7 +2924,7 @@
           "message": "Zaktualizuj istniejące zlecenie produkcyjne w systemie Katana MRP"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.aWQ.display_name": {
-          "source": "Manufacturing Order ID",
+          "source": "Manufacturing order ID",
           "message": "ID zlecenia produkcyjnego"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.aWQ.short_desc": {
@@ -2936,7 +2936,7 @@
           "message": "Identyfikator zlecenia produkcyjnego do zaktualizowania"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.b3JkZXJfbm8.display_name": {
-          "source": "Order No.",
+          "source": "Order no.",
           "message": "Nr zamówienia"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.b3JkZXJfbm8.short_desc": {
@@ -2972,7 +2972,7 @@
           "message": "ID lokalizacji produkcyjnej"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.cGxhbm5lZF9xdWFudGl0eQ.display_name": {
-          "source": "Planned Quantity",
+          "source": "Planned quantity",
           "message": "Planowana ilość"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.cGxhbm5lZF9xdWFudGl0eQ.short_desc": {
@@ -2984,7 +2984,7 @@
           "message": "Planowana ilość do wyprodukowania"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YWN0dWFsX3F1YW50aXR5.display_name": {
-          "source": "Actual Quantity",
+          "source": "Actual quantity",
           "message": "Rzeczywista ilość"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YWN0dWFsX3F1YW50aXR5.short_desc": {
@@ -3008,11 +3008,11 @@
           "message": "Status zlecenia produkcyjnego"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.c3RhdHVz.allowed-value.c3RyaW5nOk5PVF9TVEFSVEVE.display_name": {
-          "source": "Not Started",
+          "source": "Not started",
           "message": "Nierozpoczęte"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.c3RhdHVz.allowed-value.c3RyaW5nOklOX1BST0dSRVNT.display_name": {
-          "source": "In Progress",
+          "source": "In progress",
           "message": "W toku"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.c3RhdHVz.allowed-value.c3RyaW5nOkJMT0NLRUQ.display_name": {
@@ -3024,7 +3024,7 @@
           "message": "Gotowe"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.cHJvZHVjdGlvbl9kZWFkbGluZV9kYXRl.display_name": {
-          "source": "Production Deadline",
+          "source": "Production deadline",
           "message": "Termin produkcji"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.cHJvZHVjdGlvbl9kZWFkbGluZV9kYXRl.short_desc": {
@@ -3036,7 +3036,7 @@
           "message": "Termin produkcji"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.b3JkZXJfY3JlYXRlZF9kYXRl.display_name": {
-          "source": "Order Created Date",
+          "source": "Order created date",
           "message": "Data utworzenia zamówienia"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.b3JkZXJfY3JlYXRlZF9kYXRl.short_desc": {
@@ -3048,7 +3048,7 @@
           "message": "Data utworzenia zamówienia"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "Dodatkowe informacje"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -3060,7 +3060,7 @@
           "message": "Dodatkowe informacje w dowolnej formie"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YmF0Y2hfdHJhbnNhY3Rpb25z.display_name": {
-          "source": "Batch Transactions",
+          "source": "Batch transactions",
           "message": "Transakcje partii"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.YmF0Y2hfdHJhbnNhY3Rpb25z.short_desc": {
@@ -3096,7 +3096,7 @@
           "message": "Ilość przemieszczona wewnątrz/z partii"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.ZG9uZV9kYXRl.display_name": {
-          "source": "Done Date",
+          "source": "Done date",
           "message": "Data ukończenia"
         },
         "app.S2F0YW5h.action.dXBkYXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.ZG9uZV9kYXRl.short_desc": {
@@ -3120,7 +3120,7 @@
           "message": "Usuń zlecenie produkcyjne z Katana MRP"
         },
         "app.S2F0YW5h.action.ZGVsZXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.aWQ.display_name": {
-          "source": "Manufacturing Order ID",
+          "source": "Manufacturing order ID",
           "message": "ID zlecenia produkcyjnego"
         },
         "app.S2F0YW5h.action.ZGVsZXRlLW1hbnVmYWN0dXJpbmctb3JkZXI.option.aWQ.short_desc": {
@@ -3160,7 +3160,7 @@
           "message": "Filtruj według statusu"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.c3RhdHVz.allowed-value.c3RyaW5nOk5PVF9TSElQUEVE.display_name": {
-          "source": "Not Shipped",
+          "source": "Not shipped",
           "message": "Niewysłane"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.c3RhdHVz.allowed-value.c3RyaW5nOlBBQ0tFRA.display_name": {
@@ -3192,7 +3192,7 @@
           "message": "Filtruj według lokalizacji"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.b3JkZXJfbm8.display_name": {
-          "source": "Order Number",
+          "source": "Order number",
           "message": "Numer zamówienia"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.b3JkZXJfbm8.short_desc": {
@@ -3208,7 +3208,7 @@
           "message": "Filtruj według źródła"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW52b2ljaW5nX3N0YXR1cw.display_name": {
-          "source": "Invoicing Status",
+          "source": "Invoicing status",
           "message": "Status fakturowania"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW52b2ljaW5nX3N0YXR1cw.short_desc": {
@@ -3216,7 +3216,7 @@
           "message": "Filtruj według statusu fakturowania"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdF9hdmFpbGFiaWxpdHk.display_name": {
-          "source": "Product Availability",
+          "source": "Product availability",
           "message": "Dostępność produktu"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdF9hdmFpbGFiaWxpdHk.short_desc": {
@@ -3224,7 +3224,7 @@
           "message": "Filtruj według dostępności produktu"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdF9hdmFpbGFiaWxpdHk.allowed-value.c3RyaW5nOklOX1NUT0NL.display_name": {
-          "source": "In Stock",
+          "source": "In stock",
           "message": "W magazynie"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdF9hdmFpbGFiaWxpdHk.allowed-value.c3RyaW5nOkVYUEVDVEVE.display_name": {
@@ -3236,15 +3236,15 @@
           "message": "Skompletowane"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdF9hdmFpbGFiaWxpdHk.allowed-value.c3RyaW5nOk5PVF9BVkFJTEFCTEU.display_name": {
-          "source": "Not Available",
+          "source": "Not available",
           "message": "Niedostępne"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdF9hdmFpbGFiaWxpdHk.allowed-value.c3RyaW5nOk5PVF9BUFBMSUNBQkxF.display_name": {
-          "source": "Not Applicable",
+          "source": "Not applicable",
           "message": "Nie dotyczy"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5ncmVkaWVudF9hdmFpbGFiaWxpdHk.display_name": {
-          "source": "Ingredient Availability",
+          "source": "Ingredient availability",
           "message": "Dostępność składników"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5ncmVkaWVudF9hdmFpbGFiaWxpdHk.short_desc": {
@@ -3256,11 +3256,11 @@
           "message": "Przetworzone"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5ncmVkaWVudF9hdmFpbGFiaWxpdHk.allowed-value.c3RyaW5nOklOX1NUT0NL.display_name": {
-          "source": "In Stock",
+          "source": "In stock",
           "message": "W magazynie"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5ncmVkaWVudF9hdmFpbGFiaWxpdHk.allowed-value.c3RyaW5nOk5PVF9BVkFJTEFCTEU.display_name": {
-          "source": "Not Available",
+          "source": "Not available",
           "message": "Niedostępne"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5ncmVkaWVudF9hdmFpbGFiaWxpdHk.allowed-value.c3RyaW5nOkVYUEVDVEVE.display_name": {
@@ -3268,15 +3268,15 @@
           "message": "Oczekiwane"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5ncmVkaWVudF9hdmFpbGFiaWxpdHk.allowed-value.c3RyaW5nOk5PX1JFQ0lQRQ.display_name": {
-          "source": "No Recipe",
+          "source": "No recipe",
           "message": "Brak receptury"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5ncmVkaWVudF9hdmFpbGFiaWxpdHk.allowed-value.c3RyaW5nOk5PVF9BUFBMSUNBQkxF.display_name": {
-          "source": "Not Applicable",
+          "source": "Not applicable",
           "message": "Nie dotyczy"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdGlvbl9zdGF0dXM.display_name": {
-          "source": "Production Status",
+          "source": "Production status",
           "message": "Status produkcji"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdGlvbl9zdGF0dXM.short_desc": {
@@ -3284,7 +3284,7 @@
           "message": "Filtruj według statusu produkcji"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdGlvbl9zdGF0dXM.allowed-value.c3RyaW5nOk5PVF9TVEFSVEVE.display_name": {
-          "source": "Not Started",
+          "source": "Not started",
           "message": "Nierozpoczęte"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdGlvbl9zdGF0dXM.allowed-value.c3RyaW5nOk5PTkU.display_name": {
@@ -3292,11 +3292,11 @@
           "message": "Brak"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdGlvbl9zdGF0dXM.allowed-value.c3RyaW5nOk5PVF9BUFBMSUNBQkxF.display_name": {
-          "source": "Not Applicable",
+          "source": "Not applicable",
           "message": "Nie dotyczy"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdGlvbl9zdGF0dXM.allowed-value.c3RyaW5nOklOX1BST0dSRVNT.display_name": {
-          "source": "In Progress",
+          "source": "In progress",
           "message": "W toku"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.cHJvZHVjdGlvbl9zdGF0dXM.allowed-value.c3RyaW5nOkJMT0NLRUQ.display_name": {
@@ -3308,7 +3308,7 @@
           "message": "Gotowe"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.ZWNvbW1lcmNlX3N0b3JlX25hbWU.display_name": {
-          "source": "Ecommerce Store Name",
+          "source": "Ecommerce store name",
           "message": "Nazwa sklepu e-commerce"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.ZWNvbW1lcmNlX3N0b3JlX25hbWU.short_desc": {
@@ -3316,7 +3316,7 @@
           "message": "Filtruj według sklepu e-commerce"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.ZWNvbW1lcmNlX29yZGVyX2lk.display_name": {
-          "source": "Ecommerce Order ID",
+          "source": "Ecommerce order ID",
           "message": "ID zamówienia e-commerce"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.ZWNvbW1lcmNlX29yZGVyX2lk.short_desc": {
@@ -3324,7 +3324,7 @@
           "message": "Filtruj według identyfikatora zamówienia e-commerce"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.ZWNvbW1lcmNlX29yZGVyX3R5cGU.display_name": {
-          "source": "Ecommerce Order Type",
+          "source": "Ecommerce order type",
           "message": "Typ zamówienia e-commerce"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.ZWNvbW1lcmNlX29yZGVyX3R5cGU.short_desc": {
@@ -3380,7 +3380,7 @@
           "message": "Filtruj wyniki tylko do rekordów o podanych całkowitych ID"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -3392,7 +3392,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -3404,7 +3404,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -3416,7 +3416,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -3428,7 +3428,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Dołącz usunięte"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlcnM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -3472,7 +3472,7 @@
           "message": "Utwórz nowe zamówienie sprzedaży w Katana MRP"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.b3JkZXJfbm8.display_name": {
-          "source": "Order No.",
+          "source": "Order no.",
           "message": "Nr zamówienia"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.b3JkZXJfbm8.short_desc": {
@@ -3508,7 +3508,7 @@
           "message": "Identyfikator lokalizacji realizacji"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.b3JkZXJfY3JlYXRlZF9kYXRl.display_name": {
-          "source": "Order Created Date",
+          "source": "Order created date",
           "message": "Data utworzenia zamówienia"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.b3JkZXJfY3JlYXRlZF9kYXRl.short_desc": {
@@ -3520,7 +3520,7 @@
           "message": "Data utworzenia zamówienia"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZGVsaXZlcnlfZGF0ZQ.display_name": {
-          "source": "Delivery Date",
+          "source": "Delivery date",
           "message": "Data dostawy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZGVsaXZlcnlfZGF0ZQ.short_desc": {
@@ -3560,11 +3560,11 @@
           "message": "Oczekujące"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c3RhdHVz.allowed-value.c3RyaW5nOk5PVF9TSElQUEVE.display_name": {
-          "source": "Not Shipped",
+          "source": "Not shipped",
           "message": "Niewysłane"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "Dodatkowe informacje"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -3576,7 +3576,7 @@
           "message": "Dodatkowe informacje w dowolnej formie"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.Y3VzdG9tZXJfcmVm.display_name": {
-          "source": "Customer Reference",
+          "source": "Customer reference",
           "message": "Referencja klienta"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.Y3VzdG9tZXJfcmVm.short_desc": {
@@ -3588,7 +3588,7 @@
           "message": "Numer referencyjny klienta"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZWNvbW1lcmNlX29yZGVyX3R5cGU.display_name": {
-          "source": "E-commerce Order Type",
+          "source": "E-commerce order type",
           "message": "Typ zamówienia e-commerce"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZWNvbW1lcmNlX29yZGVyX3R5cGU.short_desc": {
@@ -3600,7 +3600,7 @@
           "message": "Typ zamówienia e-commerce"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZWNvbW1lcmNlX3N0b3JlX25hbWU.display_name": {
-          "source": "E-commerce Store Name",
+          "source": "E-commerce store name",
           "message": "Nazwa sklepu e-commerce"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZWNvbW1lcmNlX3N0b3JlX25hbWU.short_desc": {
@@ -3612,7 +3612,7 @@
           "message": "Nazwa sklepu e-commerce"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZWNvbW1lcmNlX29yZGVyX2lk.display_name": {
-          "source": "E-commerce Order ID",
+          "source": "E-commerce order ID",
           "message": "Identyfikator zamówienia e-commerce"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.ZWNvbW1lcmNlX29yZGVyX2lk.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "Źródło zamówienia"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.dHJhY2tpbmdfbnVtYmVy.display_name": {
-          "source": "Tracking Number",
+          "source": "Tracking number",
           "message": "Numer śledzenia"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.dHJhY2tpbmdfbnVtYmVy.short_desc": {
@@ -3660,7 +3660,7 @@
           "message": "Adres URL śledzenia przesyłki"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.display_name": {
-          "source": "Sales Order Rows",
+          "source": "Sales order rows",
           "message": "Wiersze zamówienia sprzedaży"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.short_desc": {
@@ -3732,7 +3732,7 @@
           "message": "ID lokalizacji dla tej pozycji"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.field.cHJpY2VfcGVyX3VuaXQ.display_name": {
-          "source": "Price Per Unit",
+          "source": "Price per unit",
           "message": "Cena za jednostkę"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.field.cHJpY2VfcGVyX3VuaXQ.short_desc": {
@@ -3756,7 +3756,7 @@
           "message": "Ilość wariantu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.field.c2FsZXNfb3JkZXJfaWQ.display_name": {
-          "source": "Sales Order ID",
+          "source": "Sales order ID",
           "message": "Identyfikator zamówienia sprzedaży"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.field.c2FsZXNfb3JkZXJfaWQ.short_desc": {
@@ -3768,7 +3768,7 @@
           "message": "ID zamówienia sprzedaży, do którego należy ta pozycja"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.field.dGF4X3JhdGVfaWQ.display_name": {
-          "source": "Tax Rate ID",
+          "source": "Tax rate ID",
           "message": "Identyfikator stawki podatku"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.field.dGF4X3JhdGVfaWQ.short_desc": {
@@ -3780,7 +3780,7 @@
           "message": "ID stawki podatku zastosowanej do tej pozycji"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.field.dG90YWxfZGlzY291bnQ.display_name": {
-          "source": "Total Discount",
+          "source": "Total discount",
           "message": "Łączny rabat"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.c2FsZXNfb3JkZXJfcm93cw.field.dG90YWxfZGlzY291bnQ.short_desc": {
@@ -3852,7 +3852,7 @@
           "message": "Nazwa kraju lub kod ISO"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.ZW50aXR5X3R5cGU.display_name": {
-          "source": "Entity Type",
+          "source": "Entity type",
           "message": "Typ obiektu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.ZW50aXR5X3R5cGU.short_desc": {
@@ -3872,7 +3872,7 @@
           "message": "Wysyłka"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Imię"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.Zmlyc3RfbmFtZQ.short_desc": {
@@ -3896,7 +3896,7 @@
           "message": "Unikatowy identyfikator adresu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nazwisko"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.bGFzdF9uYW1l.short_desc": {
@@ -3944,7 +3944,7 @@
           "message": "Numer telefonu kontaktu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.c2FsZXNfb3JkZXJfaWQ.display_name": {
-          "source": "Sales Order ID",
+          "source": "Sales order ID",
           "message": "Identyfikator zamówienia sprzedaży"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.c2FsZXNfb3JkZXJfaWQ.short_desc": {
@@ -3968,7 +3968,7 @@
           "message": "Stan, prowincja lub region"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Kod pocztowy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.YWRkcmVzc2Vz.field.emlw.short_desc": {
@@ -3980,7 +3980,7 @@
           "message": "Kod pocztowy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Pola niestandardowe"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -4004,7 +4004,7 @@
           "message": "Zaktualizuj istniejące zamówienie sprzedaży w Katana MRP"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.aWQ.display_name": {
-          "source": "Sales Order ID",
+          "source": "Sales order ID",
           "message": "Identyfikator zamówienia sprzedaży"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.aWQ.short_desc": {
@@ -4016,7 +4016,7 @@
           "message": "Identyfikator zamówienia sprzedaży do zaktualizowania"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.b3JkZXJfbm8.display_name": {
-          "source": "Order No.",
+          "source": "Order no.",
           "message": "Nr zamówienia"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.b3JkZXJfbm8.short_desc": {
@@ -4052,7 +4052,7 @@
           "message": "Identyfikator lokalizacji realizacji"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.b3JkZXJfY3JlYXRlZF9kYXRl.display_name": {
-          "source": "Order Created Date",
+          "source": "Order created date",
           "message": "Data utworzenia zamówienia"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.b3JkZXJfY3JlYXRlZF9kYXRl.short_desc": {
@@ -4064,7 +4064,7 @@
           "message": "Data utworzenia zamówienia"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.ZGVsaXZlcnlfZGF0ZQ.display_name": {
-          "source": "Delivery Date",
+          "source": "Delivery date",
           "message": "Data dostawy"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.ZGVsaXZlcnlfZGF0ZQ.short_desc": {
@@ -4100,7 +4100,7 @@
           "message": "Status zamówienia sprzedaży"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.c3RhdHVz.allowed-value.c3RyaW5nOk5PVF9TSElQUEVE.display_name": {
-          "source": "Not Shipped",
+          "source": "Not shipped",
           "message": "Niewysłane"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.c3RhdHVz.allowed-value.c3RyaW5nOlBBQ0tFRA.display_name": {
@@ -4116,7 +4116,7 @@
           "message": "Anulowane"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "Dodatkowe informacje"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -4128,7 +4128,7 @@
           "message": "Dodatkowe informacje w dowolnej formie"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.Y3VzdG9tZXJfcmVm.display_name": {
-          "source": "Customer Reference",
+          "source": "Customer reference",
           "message": "Referencja klienta"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.Y3VzdG9tZXJfcmVm.short_desc": {
@@ -4140,7 +4140,7 @@
           "message": "Numer referencyjny klienta"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.dHJhY2tpbmdfbnVtYmVy.display_name": {
-          "source": "Tracking Number",
+          "source": "Tracking number",
           "message": "Numer śledzenia"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.dHJhY2tpbmdfbnVtYmVy.short_desc": {
@@ -4164,7 +4164,7 @@
           "message": "Adres URL śledzenia przesyłki"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Pola niestandardowe"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -4176,7 +4176,7 @@
           "message": "Dowolna tablica asocjacyjna wartości pól niestandardowych (klucze zależą od kolekcji pól niestandardowych skonfigurowanej dla zamówienia sprzedaży w Katana)"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.cGlja2VkX2RhdGU.display_name": {
-          "source": "Picked Date",
+          "source": "Picked date",
           "message": "Data skompletowania"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.cGlja2VkX2RhdGU.short_desc": {
@@ -4188,7 +4188,7 @@
           "message": "Data skompletowania zamówienia"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.Y29udmVyc2lvbl9yYXRl.display_name": {
-          "source": "Conversion Rate",
+          "source": "Conversion rate",
           "message": "Kurs wymiany"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.Y29udmVyc2lvbl9yYXRl.short_desc": {
@@ -4200,7 +4200,7 @@
           "message": "Kurs wymiany walut"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.Y29udmVyc2lvbl9kYXRl.display_name": {
-          "source": "Conversion Date",
+          "source": "Conversion date",
           "message": "Data przeliczenia"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.Y29udmVyc2lvbl9kYXRl.short_desc": {
@@ -4224,7 +4224,7 @@
           "message": "Usuń zamówienie sprzedaży z Katana MRP"
         },
         "app.S2F0YW5h.action.ZGVsZXRlLXNhbGVzLW9yZGVy.option.aWQ.display_name": {
-          "source": "Sales Order ID",
+          "source": "Sales order ID",
           "message": "Identyfikator zamówienia sprzedaży"
         },
         "app.S2F0YW5h.action.ZGVsZXRlLXNhbGVzLW9yZGVy.option.aWQ.short_desc": {
@@ -4256,7 +4256,7 @@
           "message": "Pobierz określony wiersz"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.c2FsZXNfb3JkZXJfaWQ.display_name": {
-          "source": "Sales Order ID",
+          "source": "Sales order ID",
           "message": "Identyfikator zamówienia sprzedaży"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.c2FsZXNfb3JkZXJfaWQ.short_desc": {
@@ -4308,7 +4308,7 @@
           "message": "Filtruj wyniki tylko do rekordów o podanych całkowitych ID"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -4320,7 +4320,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -4332,7 +4332,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -4344,7 +4344,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -4356,7 +4356,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Dołącz usunięte"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1yb3dz.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -4400,7 +4400,7 @@
           "message": "Dodaj wiersz do istniejącego zamówienia sprzedaży w Katana MRP"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.c2FsZXNfb3JkZXJfaWQ.display_name": {
-          "source": "Sales Order ID",
+          "source": "Sales order ID",
           "message": "Identyfikator zamówienia sprzedaży"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.c2FsZXNfb3JkZXJfaWQ.short_desc": {
@@ -4436,7 +4436,7 @@
           "message": "Ilość do sprzedaży"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.cHJpY2VfcGVyX3VuaXQ.display_name": {
-          "source": "Price Per Unit",
+          "source": "Price per unit",
           "message": "Cena za jednostkę"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.cHJpY2VfcGVyX3VuaXQ.short_desc": {
@@ -4448,7 +4448,7 @@
           "message": "Cena jednostkowa; w przypadku pominięcia domyślnie przyjmowana jest cena sprzedaży wariantu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.dGF4X3JhdGVfaWQ.display_name": {
-          "source": "Tax Rate ID",
+          "source": "Tax rate ID",
           "message": "Identyfikator stawki podatku"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.dGF4X3JhdGVfaWQ.short_desc": {
@@ -4472,7 +4472,7 @@
           "message": "Identyfikator lokalizacji"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.dG90YWxfZGlzY291bnQ.display_name": {
-          "source": "Total Discount",
+          "source": "Total discount",
           "message": "Łączny rabat"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.dG90YWxfZGlzY291bnQ.short_desc": {
@@ -4520,7 +4520,7 @@
           "message": "Wartość atrybutu (np. `Red`)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Pola niestandardowe"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLXJvdw.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -4580,7 +4580,7 @@
           "message": "Ilość do sprzedaży"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLXJvdw.option.cHJpY2VfcGVyX3VuaXQ.display_name": {
-          "source": "Price Per Unit",
+          "source": "Price per unit",
           "message": "Cena za jednostkę"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLXJvdw.option.cHJpY2VfcGVyX3VuaXQ.short_desc": {
@@ -4592,7 +4592,7 @@
           "message": "Cena jednostkowa; w przypadku pominięcia domyślnie przyjmowana jest cena sprzedaży wariantu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLXJvdw.option.dGF4X3JhdGVfaWQ.display_name": {
-          "source": "Tax Rate ID",
+          "source": "Tax rate ID",
           "message": "Identyfikator stawki podatku"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLXJvdw.option.dGF4X3JhdGVfaWQ.short_desc": {
@@ -4616,7 +4616,7 @@
           "message": "Identyfikator lokalizacji"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLXJvdw.option.dG90YWxfZGlzY291bnQ.display_name": {
-          "source": "Total Discount",
+          "source": "Total discount",
           "message": "Łączny rabat"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLXJvdw.option.dG90YWxfZGlzY291bnQ.short_desc": {
@@ -4664,7 +4664,7 @@
           "message": "Wartość atrybutu (np. `Red`)"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLXJvdw.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Pola niestandardowe"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLXJvdw.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -4720,7 +4720,7 @@
           "message": "Pobierz określony adres"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.c2FsZXNfb3JkZXJfaWQ.display_name": {
-          "source": "Sales Order ID",
+          "source": "Sales order ID",
           "message": "Identyfikator zamówienia sprzedaży"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.c2FsZXNfb3JkZXJfaWQ.short_desc": {
@@ -4728,7 +4728,7 @@
           "message": "Filtruj według zamówienia sprzedaży"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.ZW50aXR5X3R5cGU.display_name": {
-          "source": "Entity Type",
+          "source": "Entity type",
           "message": "Typ obiektu"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.ZW50aXR5X3R5cGU.short_desc": {
@@ -4780,7 +4780,7 @@
           "message": "Filtruj wyniki tylko do rekordów o podanych całkowitych ID"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -4792,7 +4792,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -4804,7 +4804,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -4816,7 +4816,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -4828,7 +4828,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Dołącz usunięte"
         },
         "app.S2F0YW5h.action.bGlzdC1zYWxlcy1vcmRlci1hZGRyZXNzZXM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -4872,7 +4872,7 @@
           "message": "Dołącz adres `billing` lub `shipping` do zamówienia sprzedaży"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.c2FsZXNfb3JkZXJfaWQ.display_name": {
-          "source": "Sales Order ID",
+          "source": "Sales order ID",
           "message": "Identyfikator zamówienia sprzedaży"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.c2FsZXNfb3JkZXJfaWQ.short_desc": {
@@ -4884,7 +4884,7 @@
           "message": "Identyfikator nadrzędnego zamówienia sprzedaży"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.ZW50aXR5X3R5cGU.display_name": {
-          "source": "Entity Type",
+          "source": "Entity type",
           "message": "Typ obiektu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.ZW50aXR5X3R5cGU.short_desc": {
@@ -4904,7 +4904,7 @@
           "message": "Wysyłka"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Imię"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -4916,7 +4916,7 @@
           "message": "Imię odbiorcy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nazwisko"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.bGFzdF9uYW1l.short_desc": {
@@ -5000,7 +5000,7 @@
           "message": "Stan lub region"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Kod pocztowy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.emlw.short_desc": {
@@ -5048,7 +5048,7 @@
           "message": "Identyfikator adresu do zaktualizowania"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Imię"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -5060,7 +5060,7 @@
           "message": "Imię odbiorcy"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nazwisko"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.bGFzdF9uYW1l.short_desc": {
@@ -5144,7 +5144,7 @@
           "message": "Stan lub region"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Kod pocztowy"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXNhbGVzLW9yZGVyLWFkZHJlc3M.option.emlw.short_desc": {
@@ -5220,11 +5220,11 @@
           "message": "Filtruj według statusu"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.c3RhdHVz.allowed-value.c3RyaW5nOk5PVF9SRUNFSVZFRA.display_name": {
-          "source": "Not Received",
+          "source": "Not received",
           "message": "Nieotrzymane"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.c3RhdHVz.allowed-value.c3RyaW5nOlBBUlRJQUxMWV9SRUNFSVZFRA.display_name": {
-          "source": "Partially Received",
+          "source": "Partially received",
           "message": "Częściowo odebrane"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.c3RhdHVz.allowed-value.c3RyaW5nOlJFQ0VJVkVE.display_name": {
@@ -5248,7 +5248,7 @@
           "message": "Filtruj według lokalizacji"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.b3JkZXJfbm8.display_name": {
-          "source": "Order Number",
+          "source": "Order number",
           "message": "Numer zamówienia"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.b3JkZXJfbm8.short_desc": {
@@ -5256,7 +5256,7 @@
           "message": "Filtruj według numeru zamówienia"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.ZW50aXR5X3R5cGU.display_name": {
-          "source": "Entity Type",
+          "source": "Entity type",
           "message": "Typ obiektu"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.ZW50aXR5X3R5cGU.short_desc": {
@@ -5308,7 +5308,7 @@
           "message": "Filtruj wyniki tylko do rekordów o podanych całkowitych ID"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -5320,7 +5320,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -5332,7 +5332,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -5344,7 +5344,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -5356,7 +5356,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Dołącz usunięte"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlcnM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -5424,7 +5424,7 @@
           "message": "Identyfikator lokalizacji odbioru (wymagane)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.b3JkZXJfbm8.display_name": {
-          "source": "Order No.",
+          "source": "Order no.",
           "message": "Nr zamówienia"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.b3JkZXJfbm8.short_desc": {
@@ -5436,7 +5436,7 @@
           "message": "Numer zamówienia (generowany automatycznie, jeśli pominięty)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.ZW50aXR5X3R5cGU.display_name": {
-          "source": "Entity Type",
+          "source": "Entity type",
           "message": "Typ obiektu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.ZW50aXR5X3R5cGU.short_desc": {
@@ -5468,7 +5468,7 @@
           "message": "Kod waluty ISO 4217"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.ZXhwZWN0ZWRfYXJyaXZhbF9kYXRl.display_name": {
-          "source": "Expected Arrival",
+          "source": "Expected arrival",
           "message": "Oczekiwana dostawa"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.ZXhwZWN0ZWRfYXJyaXZhbF9kYXRl.short_desc": {
@@ -5480,7 +5480,7 @@
           "message": "Oczekiwana data dostawy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.b3JkZXJfY3JlYXRlZF9kYXRl.display_name": {
-          "source": "Order Created Date",
+          "source": "Order created date",
           "message": "Data utworzenia zamówienia"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.b3JkZXJfY3JlYXRlZF9kYXRl.short_desc": {
@@ -5504,11 +5504,11 @@
           "message": "Stan początkowy (podczas tworzenia dozwolony jest tylko `NOT_RECEIVED`)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.c3RhdHVz.allowed-value.c3RyaW5nOk5PVF9SRUNFSVZFRA.display_name": {
-          "source": "Not Received",
+          "source": "Not received",
           "message": "Nieotrzymane"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "Dodatkowe informacje"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -5520,7 +5520,7 @@
           "message": "Dodatkowe informacje w dowolnej formie"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.dHJhY2tpbmdfbG9jYXRpb25faWQ.display_name": {
-          "source": "Tracking Location ID",
+          "source": "Tracking location ID",
           "message": "Identyfikator lokalizacji śledzenia"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.dHJhY2tpbmdfbG9jYXRpb25faWQ.short_desc": {
@@ -5532,7 +5532,7 @@
           "message": "Identyfikator lokalizacji śledzenia"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.display_name": {
-          "source": "Purchase Order Rows",
+          "source": "Purchase order rows",
           "message": "Wiersze zamówienia zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.short_desc": {
@@ -5544,7 +5544,7 @@
           "message": "Wiersze zamówienia (wymagany co najmniej jeden)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.YXJyaXZhbF9kYXRl.display_name": {
-          "source": "Arrival Date",
+          "source": "Arrival date",
           "message": "Data dostawy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.YXJyaXZhbF9kYXRl.short_desc": {
@@ -5568,7 +5568,7 @@
           "message": "Unikatowy identyfikator wiersza"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.cHJpY2VfcGVyX3VuaXQ.display_name": {
-          "source": "Price Per Unit",
+          "source": "Price per unit",
           "message": "Cena za jednostkę"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.cHJpY2VfcGVyX3VuaXQ.short_desc": {
@@ -5580,7 +5580,7 @@
           "message": "Cena za jednostkę w walucie zamówienia zakupowego"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.cHVyY2hhc2Vfb3JkZXJfaWQ.display_name": {
-          "source": "Purchase Order ID",
+          "source": "Purchase order ID",
           "message": "Identyfikator zamówienia zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.cHVyY2hhc2Vfb3JkZXJfaWQ.short_desc": {
@@ -5604,7 +5604,7 @@
           "message": "Jednostka miary używana przy zakupie"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.display_name": {
-          "source": "UoM Conversion Rate",
+          "source": "UoM conversion rate",
           "message": "Współczynnik konwersji j.m."
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.short_desc": {
@@ -5628,7 +5628,7 @@
           "message": "Ilość wariantu zakupionego"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.dGF4X25hbWU.display_name": {
-          "source": "Tax Name",
+          "source": "Tax name",
           "message": "Nazwa podatku"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.dGF4X25hbWU.short_desc": {
@@ -5640,7 +5640,7 @@
           "message": "Nazwa podatku zastosowanego do tego wiersza"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.dGF4X3JhdGU.display_name": {
-          "source": "Tax Rate",
+          "source": "Tax rate",
           "message": "Stawka podatku"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.dGF4X3JhdGU.short_desc": {
@@ -5652,7 +5652,7 @@
           "message": "Wartość stawki podatku jako ciąg znaków (alternatywa dla `tax_rate_id`)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.dGF4X3JhdGVfaWQ.display_name": {
-          "source": "Tax Rate ID",
+          "source": "Tax rate ID",
           "message": "Identyfikator stawki podatku"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVy.option.cHVyY2hhc2Vfb3JkZXJfcm93cw.field.dGF4X3JhdGVfaWQ.short_desc": {
@@ -5688,7 +5688,7 @@
           "message": "Zaktualizuj istniejące zamówienie zakupu w systemie Katana MRP. Widoczne pola zależą od wybranego `entity_type` — `tracking_location_id` można przesłać tylko dla zamówień zakupu `outsourced`."
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.aWQ.display_name": {
-          "source": "Purchase Order ID",
+          "source": "Purchase order ID",
           "message": "Identyfikator zamówienia zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.aWQ.short_desc": {
@@ -5724,7 +5724,7 @@
           "message": "Identyfikator lokalizacji odbioru (wymagane)"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.b3JkZXJfbm8.display_name": {
-          "source": "Order No.",
+          "source": "Order no.",
           "message": "Nr zamówienia"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.b3JkZXJfbm8.short_desc": {
@@ -5736,7 +5736,7 @@
           "message": "Numer zamówienia (generowany automatycznie, jeśli pominięty)"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.ZW50aXR5X3R5cGU.display_name": {
-          "source": "Entity Type",
+          "source": "Entity type",
           "message": "Typ obiektu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.ZW50aXR5X3R5cGU.short_desc": {
@@ -5768,7 +5768,7 @@
           "message": "Kod waluty ISO 4217"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.ZXhwZWN0ZWRfYXJyaXZhbF9kYXRl.display_name": {
-          "source": "Expected Arrival",
+          "source": "Expected arrival",
           "message": "Oczekiwana dostawa"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.ZXhwZWN0ZWRfYXJyaXZhbF9kYXRl.short_desc": {
@@ -5780,7 +5780,7 @@
           "message": "Oczekiwana data dostawy"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.b3JkZXJfY3JlYXRlZF9kYXRl.display_name": {
-          "source": "Order Created Date",
+          "source": "Order created date",
           "message": "Data utworzenia zamówienia"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.b3JkZXJfY3JlYXRlZF9kYXRl.short_desc": {
@@ -5804,11 +5804,11 @@
           "message": "Status zamówienia zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.c3RhdHVz.allowed-value.c3RyaW5nOk5PVF9SRUNFSVZFRA.display_name": {
-          "source": "Not Received",
+          "source": "Not received",
           "message": "Nieotrzymane"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.c3RhdHVz.allowed-value.c3RyaW5nOlBBUlRJQUxMWV9SRUNFSVZFRA.display_name": {
-          "source": "Partially Received",
+          "source": "Partially received",
           "message": "Częściowo odebrane"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.c3RhdHVz.allowed-value.c3RyaW5nOlJFQ0VJVkVE.display_name": {
@@ -5816,7 +5816,7 @@
           "message": "Odebrane"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "Dodatkowe informacje"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -5828,7 +5828,7 @@
           "message": "Dodatkowe informacje w dowolnej formie"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.dHJhY2tpbmdfbG9jYXRpb25faWQ.display_name": {
-          "source": "Tracking Location ID",
+          "source": "Tracking location ID",
           "message": "Identyfikator lokalizacji śledzenia"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVy.option.dHJhY2tpbmdfbG9jYXRpb25faWQ.short_desc": {
@@ -5852,7 +5852,7 @@
           "message": "Usuń zamówienie zakupu z Katana MRP"
         },
         "app.S2F0YW5h.action.ZGVsZXRlLXB1cmNoYXNlLW9yZGVy.option.aWQ.display_name": {
-          "source": "Purchase Order ID",
+          "source": "Purchase order ID",
           "message": "Identyfikator zamówienia zakupu"
         },
         "app.S2F0YW5h.action.ZGVsZXRlLXB1cmNoYXNlLW9yZGVy.option.aWQ.short_desc": {
@@ -5884,7 +5884,7 @@
           "message": "Pobierz określony wiersz"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.cHVyY2hhc2Vfb3JkZXJfaWQ.display_name": {
-          "source": "Purchase Order ID",
+          "source": "Purchase order ID",
           "message": "Identyfikator zamówienia zakupu"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.cHVyY2hhc2Vfb3JkZXJfaWQ.short_desc": {
@@ -5936,7 +5936,7 @@
           "message": "Filtruj wyniki tylko do rekordów o podanych całkowitych ID"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -5948,7 +5948,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -5960,7 +5960,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -5972,7 +5972,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -5984,7 +5984,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Dołącz usunięte"
         },
         "app.S2F0YW5h.action.bGlzdC1wdXJjaGFzZS1vcmRlci1yb3dz.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -6028,7 +6028,7 @@
           "message": "Dodaj wiersz do istniejącego zamówienia zakupu w Katana MRP"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHVyY2hhc2Vfb3JkZXJfaWQ.display_name": {
-          "source": "Purchase Order ID",
+          "source": "Purchase order ID",
           "message": "Identyfikator zamówienia zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHVyY2hhc2Vfb3JkZXJfaWQ.short_desc": {
@@ -6064,7 +6064,7 @@
           "message": "Ilość"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHJpY2VfcGVyX3VuaXQ.display_name": {
-          "source": "Price Per Unit",
+          "source": "Price per unit",
           "message": "Cena za jednostkę"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHJpY2VfcGVyX3VuaXQ.short_desc": {
@@ -6076,7 +6076,7 @@
           "message": "Cena za jednostkę"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X3JhdGVfaWQ.display_name": {
-          "source": "Tax Rate ID",
+          "source": "Tax rate ID",
           "message": "Identyfikator stawki podatku"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X3JhdGVfaWQ.short_desc": {
@@ -6088,7 +6088,7 @@
           "message": "Identyfikator stawki podatku"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X3JhdGU.display_name": {
-          "source": "Tax Rate",
+          "source": "Tax rate",
           "message": "Stawka podatku"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X3JhdGU.short_desc": {
@@ -6100,7 +6100,7 @@
           "message": "Wartość stawki podatku jako ciąg znaków (alternatywa dla `tax_rate_id`)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X25hbWU.display_name": {
-          "source": "Tax Name",
+          "source": "Tax name",
           "message": "Nazwa podatku"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X25hbWU.short_desc": {
@@ -6112,7 +6112,7 @@
           "message": "Nazwa podatku zastosowanego do tego wiersza"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.display_name": {
-          "source": "UoM Conversion Rate",
+          "source": "UoM conversion rate",
           "message": "Współczynnik konwersji j.m."
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.short_desc": {
@@ -6136,7 +6136,7 @@
           "message": "Jednostka miary zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.YXJyaXZhbF9kYXRl.display_name": {
-          "source": "Arrival Date",
+          "source": "Arrival date",
           "message": "Data dostawy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.YXJyaXZhbF9kYXRl.short_desc": {
@@ -6208,7 +6208,7 @@
           "message": "Ilość"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHJpY2VfcGVyX3VuaXQ.display_name": {
-          "source": "Price Per Unit",
+          "source": "Price per unit",
           "message": "Cena za jednostkę"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHJpY2VfcGVyX3VuaXQ.short_desc": {
@@ -6220,7 +6220,7 @@
           "message": "Cena za jednostkę"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X3JhdGVfaWQ.display_name": {
-          "source": "Tax Rate ID",
+          "source": "Tax rate ID",
           "message": "Identyfikator stawki podatku"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X3JhdGVfaWQ.short_desc": {
@@ -6232,7 +6232,7 @@
           "message": "Identyfikator stawki podatku"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X3JhdGU.display_name": {
-          "source": "Tax Rate",
+          "source": "Tax rate",
           "message": "Stawka podatku"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X3JhdGU.short_desc": {
@@ -6244,7 +6244,7 @@
           "message": "Wartość stawki podatku jako ciąg znaków (alternatywa dla `tax_rate_id`)"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X25hbWU.display_name": {
-          "source": "Tax Name",
+          "source": "Tax name",
           "message": "Nazwa podatku"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.dGF4X25hbWU.short_desc": {
@@ -6256,7 +6256,7 @@
           "message": "Nazwa podatku zastosowanego do tego wiersza"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.display_name": {
-          "source": "UoM Conversion Rate",
+          "source": "UoM conversion rate",
           "message": "Współczynnik konwersji j.m."
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cHVyY2hhc2VfdW9tX2NvbnZlcnNpb25fcmF0ZQ.short_desc": {
@@ -6280,7 +6280,7 @@
           "message": "Jednostka miary zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.YXJyaXZhbF9kYXRl.display_name": {
-          "source": "Arrival Date",
+          "source": "Arrival date",
           "message": "Data dostawy"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.YXJyaXZhbF9kYXRl.short_desc": {
@@ -6292,7 +6292,7 @@
           "message": "Oczekiwana data dostawy"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cmVjZWl2ZWRfZGF0ZQ.display_name": {
-          "source": "Received Date",
+          "source": "Received date",
           "message": "Data odebrania"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXB1cmNoYXNlLW9yZGVyLXJvdw.option.cmVjZWl2ZWRfZGF0ZQ.short_desc": {
@@ -6356,7 +6356,7 @@
           "message": "Filtruj według nazwy"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Imię"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -6364,7 +6364,7 @@
           "message": "Filtruj według imienia"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nazwisko"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.bGFzdF9uYW1l.short_desc": {
@@ -6460,7 +6460,7 @@
           "message": "Filtruj wyniki tylko do rekordów o podanych całkowitych ID"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -6472,7 +6472,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -6484,7 +6484,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -6496,7 +6496,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -6508,7 +6508,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Dołącz usunięte"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lcnM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -6564,7 +6564,7 @@
           "message": "Nazwa klienta (wymagane)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Imię"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -6576,7 +6576,7 @@
           "message": "Imię klienta"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nazwisko"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.bGFzdF9uYW1l.short_desc": {
@@ -6660,7 +6660,7 @@
           "message": "Zewnętrzny identyfikator referencyjny"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.ZGlzY291bnRfcmF0ZQ.display_name": {
-          "source": "Discount Rate",
+          "source": "Discount rate",
           "message": "Stawka rabatu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.ZGlzY291bnRfcmF0ZQ.short_desc": {
@@ -6756,7 +6756,7 @@
           "message": "Jeśli `True`, to jest domyślnym adresem dla klienta"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.YWRkcmVzc2Vz.field.ZW50aXR5X3R5cGU.display_name": {
-          "source": "Entity Type",
+          "source": "Entity type",
           "message": "Typ obiektu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.YWRkcmVzc2Vz.field.ZW50aXR5X3R5cGU.short_desc": {
@@ -6776,7 +6776,7 @@
           "message": "Wysyłka"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.YWRkcmVzc2Vz.field.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Imię"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.YWRkcmVzc2Vz.field.Zmlyc3RfbmFtZQ.short_desc": {
@@ -6800,7 +6800,7 @@
           "message": "Unikatowy identyfikator adresu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.YWRkcmVzc2Vz.field.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nazwisko"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.YWRkcmVzc2Vz.field.bGFzdF9uYW1l.short_desc": {
@@ -6860,7 +6860,7 @@
           "message": "Stan, prowincja lub region"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.YWRkcmVzc2Vz.field.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Kod pocztowy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVy.option.YWRkcmVzc2Vz.field.emlw.short_desc": {
@@ -6908,7 +6908,7 @@
           "message": "Nazwa klienta (wymagane)"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVy.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Imię"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVy.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -6920,7 +6920,7 @@
           "message": "Imię klienta"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVy.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nazwisko"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVy.option.bGFzdF9uYW1l.short_desc": {
@@ -7004,7 +7004,7 @@
           "message": "Zewnętrzny identyfikator referencyjny"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVy.option.ZGlzY291bnRfcmF0ZQ.display_name": {
-          "source": "Discount Rate",
+          "source": "Discount rate",
           "message": "Stawka rabatu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVy.option.ZGlzY291bnRfcmF0ZQ.short_desc": {
@@ -7028,7 +7028,7 @@
           "message": "Domyślna waluta"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVy.option.ZGVmYXVsdF9zaGlwcGluZ19pZA.display_name": {
-          "source": "Default Shipping Address ID",
+          "source": "Default shipping address ID",
           "message": "Identyfikator domyślnego adresu dostawy"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVy.option.ZGVmYXVsdF9zaGlwcGluZ19pZA.short_desc": {
@@ -7092,7 +7092,7 @@
           "message": "Filtruj według klienta"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.ZW50aXR5X3R5cGU.display_name": {
-          "source": "Entity Type",
+          "source": "Entity type",
           "message": "Typ obiektu"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.ZW50aXR5X3R5cGU.short_desc": {
@@ -7144,7 +7144,7 @@
           "message": "Filtruj wyniki tylko do rekordów o podanych całkowitych ID"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -7156,7 +7156,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -7168,7 +7168,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -7180,7 +7180,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -7192,7 +7192,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Dołącz usunięte"
         },
         "app.S2F0YW5h.action.bGlzdC1jdXN0b21lci1hZGRyZXNzZXM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -7248,7 +7248,7 @@
           "message": "Identyfikator klienta nadrzędnego"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.ZW50aXR5X3R5cGU.display_name": {
-          "source": "Entity Type",
+          "source": "Entity type",
           "message": "Typ obiektu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.ZW50aXR5X3R5cGU.short_desc": {
@@ -7268,7 +7268,7 @@
           "message": "Wysyłka"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Imię"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -7280,7 +7280,7 @@
           "message": "Imię odbiorcy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nazwisko"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.bGFzdF9uYW1l.short_desc": {
@@ -7364,7 +7364,7 @@
           "message": "Stan lub region"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Kod pocztowy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.emlw.short_desc": {
@@ -7412,7 +7412,7 @@
           "message": "Identyfikator adresu do zaktualizowania"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Imię"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -7424,7 +7424,7 @@
           "message": "Imię odbiorcy"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nazwisko"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.bGFzdF9uYW1l.short_desc": {
@@ -7508,7 +7508,7 @@
           "message": "Stan lub region"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Kod pocztowy"
         },
         "app.S2F0YW5h.action.dXBkYXRlLWN1c3RvbWVyLWFkZHJlc3M.option.emlw.short_desc": {
@@ -7628,7 +7628,7 @@
           "message": "Filtruj wyniki tylko do rekordów o podanych całkowitych ID"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -7640,7 +7640,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -7652,7 +7652,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -7664,7 +7664,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -7676,7 +7676,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Dołącz usunięte"
         },
         "app.S2F0YW5h.action.bGlzdC1zdXBwbGllcnM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -7816,7 +7816,7 @@
           "message": "Nazwa kraju lub kod ISO"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN1cHBsaWVy.option.YWRkcmVzc2Vz.field.Y3JlYXRlZF9hdA.display_name": {
-          "source": "Created At",
+          "source": "Created at",
           "message": "Data utworzenia"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN1cHBsaWVy.option.YWRkcmVzc2Vz.field.Y3JlYXRlZF9hdA.short_desc": {
@@ -7888,7 +7888,7 @@
           "message": "ID dostawcy, do którego należy ten adres"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN1cHBsaWVy.option.YWRkcmVzc2Vz.field.dXBkYXRlZF9hdA.display_name": {
-          "source": "Updated At",
+          "source": "Updated at",
           "message": "Data aktualizacji"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN1cHBsaWVy.option.YWRkcmVzc2Vz.field.dXBkYXRlZF9hdA.short_desc": {
@@ -7900,7 +7900,7 @@
           "message": "Czas aktualizacji zgodny z formatem UTC"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN1cHBsaWVy.option.YWRkcmVzc2Vz.field.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Kod pocztowy"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN1cHBsaWVy.option.YWRkcmVzc2Vz.field.emlw.short_desc": {
@@ -8084,7 +8084,7 @@
           "message": "Filtruj wyniki tylko do rekordów o podanych całkowitych ID"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -8096,7 +8096,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -8108,7 +8108,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -8120,7 +8120,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -8132,7 +8132,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Dołącz usunięte"
         },
         "app.S2F0YW5h.action.bGlzdC1sb2NhdGlvbnM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -8192,7 +8192,7 @@
           "message": "Filtruj według lokalizacji"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.aW5jbHVkZV9hcmNoaXZlZA.display_name": {
-          "source": "Include Archived",
+          "source": "Include archived",
           "message": "Uwzględnij zarchiwizowane"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.aW5jbHVkZV9hcmNoaXZlZA.short_desc": {
@@ -8236,7 +8236,7 @@
           "message": "Filtruj wyniki tylko do rekordów o podanych całkowitych ID"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -8248,7 +8248,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -8260,7 +8260,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -8272,7 +8272,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -8284,7 +8284,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Dołącz usunięte"
         },
         "app.S2F0YW5h.action.bGlzdC1pbnZlbnRvcnk.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -8420,7 +8420,7 @@
           "message": "Filtruj według lokalizacji"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.c3RvY2tfYWRqdXN0bWVudF9udW1iZXI.display_name": {
-          "source": "Adjustment Number",
+          "source": "Adjustment number",
           "message": "Numer korekty"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.c3RvY2tfYWRqdXN0bWVudF9udW1iZXI.short_desc": {
@@ -8464,7 +8464,7 @@
           "message": "Filtruj wyniki tylko do rekordów o podanych całkowitych ID"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -8476,7 +8476,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -8488,7 +8488,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -8500,7 +8500,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -8512,7 +8512,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Dołącz usunięte"
         },
         "app.S2F0YW5h.action.bGlzdC1zdG9jay1hZGp1c3RtZW50cw.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -8556,7 +8556,7 @@
           "message": "Utwórz nową korektę magazynową w Katana MRP"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9udW1iZXI.display_name": {
-          "source": "Adjustment Number",
+          "source": "Adjustment number",
           "message": "Numer korekty"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9udW1iZXI.short_desc": {
@@ -8580,7 +8580,7 @@
           "message": "Lokalizacja korekty (wymagane)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9kYXRl.display_name": {
-          "source": "Adjustment Date",
+          "source": "Adjustment date",
           "message": "Data korekty"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9kYXRl.short_desc": {
@@ -8604,7 +8604,7 @@
           "message": "Powód korekty"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "Dodatkowe informacje"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -8640,7 +8640,7 @@
           "message": "ID partii, z którą jest powiązana ta korekta"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9yb3dz.field.Y29zdF9wZXJfdW5pdA.display_name": {
-          "source": "Cost Per Unit",
+          "source": "Cost per unit",
           "message": "Koszt za jednostkę"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9yb3dz.field.Y29zdF9wZXJfdW5pdA.short_desc": {
@@ -8676,7 +8676,7 @@
           "message": "Ilość korekty (dodatnia dla zwiększenia, ujemna dla zmniejszenia)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9yb3dz.field.c3RvY2tfYWRqdXN0bWVudF9pZA.display_name": {
-          "source": "Stock Adjustment ID",
+          "source": "Stock adjustment ID",
           "message": "ID korekty magazynowej"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9yb3dz.field.c3RvY2tfYWRqdXN0bWVudF9pZA.short_desc": {
@@ -8712,7 +8712,7 @@
           "message": "Zaktualizuj istniejącą korektę magazynową w systemie Katana MRP"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.aWQ.display_name": {
-          "source": "Stock Adjustment ID",
+          "source": "Stock adjustment ID",
           "message": "ID korekty magazynowej"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.aWQ.short_desc": {
@@ -8724,7 +8724,7 @@
           "message": "Identyfikator korekty magazynowej do zaktualizowania"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9udW1iZXI.display_name": {
-          "source": "Adjustment Number",
+          "source": "Adjustment number",
           "message": "Numer korekty"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9udW1iZXI.short_desc": {
@@ -8748,7 +8748,7 @@
           "message": "Lokalizacja korekty (wymagane)"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9kYXRl.display_name": {
-          "source": "Adjustment Date",
+          "source": "Adjustment date",
           "message": "Data korekty"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.c3RvY2tfYWRqdXN0bWVudF9kYXRl.short_desc": {
@@ -8772,7 +8772,7 @@
           "message": "Powód korekty"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.YWRkaXRpb25hbF9pbmZv.display_name": {
-          "source": "Additional Info",
+          "source": "Additional info",
           "message": "Dodatkowe informacje"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.YWRkaXRpb25hbF9pbmZv.short_desc": {
@@ -8796,7 +8796,7 @@
           "message": "Usuń korektę magazynową z Katana MRP"
         },
         "app.S2F0YW5h.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.option.aWQ.display_name": {
-          "source": "Stock Adjustment ID",
+          "source": "Stock adjustment ID",
           "message": "ID korekty magazynowej"
         },
         "app.S2F0YW5h.action.ZGVsZXRlLXN0b2NrLWFkanVzdG1lbnQ.option.aWQ.short_desc": {
@@ -8844,7 +8844,7 @@
           "message": "Filtruj według lokalizacji"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.YmF0Y2hfbnVtYmVy.display_name": {
-          "source": "Batch Number",
+          "source": "Batch number",
           "message": "Numer partii"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.YmF0Y2hfbnVtYmVy.short_desc": {
@@ -8888,7 +8888,7 @@
           "message": "Filtruj wyniki tylko do rekordów o podanych całkowitych ID"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -8900,7 +8900,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -8912,7 +8912,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -8924,7 +8924,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -8936,7 +8936,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Dołącz usunięte"
         },
         "app.S2F0YW5h.action.bGlzdC1iYXRjaC1zdG9ja3M.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -8960,7 +8960,7 @@
           "message": "Pobierz listę stawek podatkowych z Katana MRP"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.aWQ.display_name": {
-          "source": "Tax Rate ID",
+          "source": "Tax rate ID",
           "message": "Identyfikator stawki podatku"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.aWQ.short_desc": {
@@ -9012,7 +9012,7 @@
           "message": "Filtruj wyniki tylko do rekordów o podanych całkowitych ID"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -9024,7 +9024,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -9036,7 +9036,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -9048,7 +9048,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -9060,7 +9060,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Dołącz usunięte"
         },
         "app.S2F0YW5h.action.bGlzdC10YXgtcmF0ZXM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -9172,7 +9172,7 @@
           "message": "Filtruj wyniki tylko do rekordów o podanych całkowitych ID"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9taW4.display_name": {
-          "source": "Created At (Min)",
+          "source": "Created at (min)",
           "message": "Utworzono (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9taW4.short_desc": {
@@ -9184,7 +9184,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub później (ISO 8601, np. `2026-04-09T16:58:14Z`)"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9tYXg.display_name": {
-          "source": "Created At (Max)",
+          "source": "Created at (max)",
           "message": "Utworzono (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.Y3JlYXRlZF9hdF9tYXg.short_desc": {
@@ -9196,7 +9196,7 @@
           "message": "Zwracaj tylko rekordy utworzone w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9taW4.display_name": {
-          "source": "Updated At (Min)",
+          "source": "Updated at (min)",
           "message": "Zaktualizowano (min.)"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9taW4.short_desc": {
@@ -9208,7 +9208,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub później"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9tYXg.display_name": {
-          "source": "Updated At (Max)",
+          "source": "Updated at (max)",
           "message": "Zaktualizowano (maks.)"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.dXBkYXRlZF9hdF9tYXg.short_desc": {
@@ -9220,7 +9220,7 @@
           "message": "Zwracaj tylko rekordy zaktualizowane w tym znaczniku czasu UTC lub wcześniej"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Dołącz usunięte"
         },
         "app.S2F0YW5h.action.bGlzdC13ZWJob29rcw.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -9276,7 +9276,7 @@
           "message": "Adres URL, pod który Katana będzie wysyłać zdarzenia metodą POST (wymagane)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.display_name": {
-          "source": "Subscribed Events",
+          "source": "Subscribed events",
           "message": "Subskrybowane zdarzenia"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.short_desc": {
@@ -9288,239 +9288,239 @@
           "message": "Lista nazw zdarzeń Katana do subskrybowania (wymagane)"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLmNyZWF0ZWQ.display_name": {
-          "source": "Sales Order Created",
+          "source": "Sales order created",
           "message": "Utworzono zamówienie sprzedaży"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLnBhY2tlZA.display_name": {
-          "source": "Sales Order Packed",
+          "source": "Sales order packed",
           "message": "Spakowano zamówienie sprzedaży"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLmRlbGl2ZXJlZA.display_name": {
-          "source": "Sales Order Delivered",
+          "source": "Sales order delivered",
           "message": "Dostarczono zamówienie sprzedaży"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLnVwZGF0ZWQ.display_name": {
-          "source": "Sales Order Updated",
+          "source": "Sales order updated",
           "message": "Zaktualizowano zamówienie sprzedaży"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLmRlbGV0ZWQ.display_name": {
-          "source": "Sales Order Deleted",
+          "source": "Sales order deleted",
           "message": "Usunięto zamówienie sprzedaży"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLmF2YWlsYWJpbGl0eV91cGRhdGVk.display_name": {
-          "source": "Sales Order Availability Updated",
+          "source": "Sales order availability updated",
           "message": "Zaktualizowano dostępność zamówienia sprzedaży"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLmNyZWF0ZWQ.display_name": {
-          "source": "Purchase Order Created",
+          "source": "Purchase order created",
           "message": "Utworzono zamówienie zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLnVwZGF0ZWQ.display_name": {
-          "source": "Purchase Order Updated",
+          "source": "Purchase order updated",
           "message": "Zaktualizowano zamówienie zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLmRlbGV0ZWQ.display_name": {
-          "source": "Purchase Order Deleted",
+          "source": "Purchase order deleted",
           "message": "Usunięto zamówienie zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLnBhcnRpYWxseV9yZWNlaXZlZA.display_name": {
-          "source": "Purchase Order Partially Received",
+          "source": "Purchase order partially received",
           "message": "Częściowo odebrano zamówienie zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLnJlY2VpdmVk.display_name": {
-          "source": "Purchase Order Received",
+          "source": "Purchase order received",
           "message": "Odebrano zamówienie zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "Purchase Order Row Created",
+          "source": "Purchase order row created",
           "message": "Utworzono wiersz zamówienia zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyX3Jvdy5yZWNlaXZlZA.display_name": {
-          "source": "Purchase Order Row Received",
+          "source": "Purchase order row received",
           "message": "Odebrano wiersz zamówienia zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyX3Jvdy51cGRhdGVk.display_name": {
-          "source": "Purchase Order Row Updated",
+          "source": "Purchase order row updated",
           "message": "Zaktualizowano wiersz zamówienia zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyX3Jvdy5kZWxldGVk.display_name": {
-          "source": "Purchase Order Row Deleted",
+          "source": "Purchase order row deleted",
           "message": "Usunięto wiersz zamówienia zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXIuY3JlYXRlZA.display_name": {
-          "source": "Outsourced Purchase Order Created",
+          "source": "Outsourced purchase order created",
           "message": "Utworzono zlecone zamówienie zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXIudXBkYXRlZA.display_name": {
-          "source": "Outsourced Purchase Order Updated",
+          "source": "Outsourced purchase order updated",
           "message": "Zaktualizowano zlecone zamówienie zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXIuZGVsZXRlZA.display_name": {
-          "source": "Outsourced Purchase Order Deleted",
+          "source": "Outsourced purchase order deleted",
           "message": "Usunięto zlecone zamówienie zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXIucmVjZWl2ZWQ.display_name": {
-          "source": "Outsourced Purchase Order Received",
+          "source": "Outsourced purchase order received",
           "message": "Odebrano zlecone zamówienie zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcm93LmNyZWF0ZWQ.display_name": {
-          "source": "Outsourced Purchase Order Row Created",
+          "source": "Outsourced purchase order row created",
           "message": "Utworzono wiersz zleconego zamówienia zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcm93LnVwZGF0ZWQ.display_name": {
-          "source": "Outsourced Purchase Order Row Updated",
+          "source": "Outsourced purchase order row updated",
           "message": "Zaktualizowano wiersz zleconego zamówienia zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcm93LmRlbGV0ZWQ.display_name": {
-          "source": "Outsourced Purchase Order Row Deleted",
+          "source": "Outsourced purchase order row deleted",
           "message": "Usunięto wiersz zleconego zamówienia zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcm93LnJlY2VpdmVk.display_name": {
-          "source": "Outsourced Purchase Order Row Received",
+          "source": "Outsourced purchase order row received",
           "message": "Odebrano wiersz zleconego zamówienia zakupu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcmVjaXBlX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "Outsourced PO Recipe Row Created",
+          "source": "Outsourced PO recipe row created",
           "message": "Utworzono wiersz receptury zleconego PO"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcmVjaXBlX3Jvdy51cGRhdGVk.display_name": {
-          "source": "Outsourced PO Recipe Row Updated",
+          "source": "Outsourced PO recipe row updated",
           "message": "Zaktualizowano wiersz receptury zleconego PO"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcmVjaXBlX3Jvdy5kZWxldGVk.display_name": {
-          "source": "Outsourced PO Recipe Row Deleted",
+          "source": "Outsourced PO recipe row deleted",
           "message": "Usunięto wiersz receptury zleconego PO"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuY3JlYXRlZA.display_name": {
-          "source": "Manufacturing Order Created",
+          "source": "Manufacturing order created",
           "message": "Utworzono zlecenie produkcyjne"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIudXBkYXRlZA.display_name": {
-          "source": "Manufacturing Order Updated",
+          "source": "Manufacturing order updated",
           "message": "Zaktualizowano zlecenie produkcyjne"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuZGVsZXRlZA.display_name": {
-          "source": "Manufacturing Order Deleted",
+          "source": "Manufacturing order deleted",
           "message": "Usunięto zlecenie produkcyjne"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuaW5fcHJvZ3Jlc3M.display_name": {
-          "source": "Manufacturing Order In Progress",
+          "source": "Manufacturing order in progress",
           "message": "Zlecenie produkcyjne w toku"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuYmxvY2tlZA.display_name": {
-          "source": "Manufacturing Order Blocked",
+          "source": "Manufacturing order blocked",
           "message": "Zablokowano zlecenie produkcyjne"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuZG9uZQ.display_name": {
-          "source": "Manufacturing Order Done",
+          "source": "Manufacturing order done",
           "message": "Ukończono zlecenie produkcyjne"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfcmVjaXBlX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "MO Recipe Row Created",
+          "source": "MO recipe row created",
           "message": "Utworzono wiersz receptury MO"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfcmVjaXBlX3Jvdy51cGRhdGVk.display_name": {
-          "source": "MO Recipe Row Updated",
+          "source": "MO recipe row updated",
           "message": "Zaktualizowano wiersz receptury MO"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfcmVjaXBlX3Jvdy5kZWxldGVk.display_name": {
-          "source": "MO Recipe Row Deleted",
+          "source": "MO recipe row deleted",
           "message": "Usunięto wiersz receptury MO"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfcmVjaXBlX3Jvdy5pbmdyZWRpZW50c19pbl9zdG9jaw.display_name": {
-          "source": "MO Recipe Row Ingredients In Stock",
+          "source": "MO recipe row ingredients in stock",
           "message": "Składniki wiersza receptury MO w magazynie"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "MO Operation Row Created",
+          "source": "MO operation row created",
           "message": "Utworzono wiersz operacji MO"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy51cGRhdGVk.display_name": {
-          "source": "MO Operation Row Updated",
+          "source": "MO operation row updated",
           "message": "Zaktualizowano wiersz operacji MO"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5kZWxldGVk.display_name": {
-          "source": "MO Operation Row Deleted",
+          "source": "MO operation row deleted",
           "message": "Usunięto wiersz operacji MO"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5pbl9wcm9ncmVzcw.display_name": {
-          "source": "MO Operation Row In Progress",
+          "source": "MO operation row in progress",
           "message": "Wiersz operacji MO w toku"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5wYXVzZWQ.display_name": {
-          "source": "MO Operation Row Paused",
+          "source": "MO operation row paused",
           "message": "Wstrzymano wiersz operacji MO"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5ibG9ja2Vk.display_name": {
-          "source": "MO Operation Row Blocked",
+          "source": "MO operation row blocked",
           "message": "Zablokowano wiersz operacji MO"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5jb21wbGV0ZWQ.display_name": {
-          "source": "MO Operation Row Completed",
+          "source": "MO operation row completed",
           "message": "Ukończono wiersz operacji MO"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOmN1cnJlbnRfaW52ZW50b3J5LnByb2R1Y3RfdXBkYXRlZA.display_name": {
-          "source": "Inventory Product Updated",
+          "source": "Inventory product updated",
           "message": "Zaktualizowano produkt w magazynie"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOmN1cnJlbnRfaW52ZW50b3J5Lm1hdGVyaWFsX3VwZGF0ZWQ.display_name": {
-          "source": "Inventory Material Updated",
+          "source": "Inventory material updated",
           "message": "Zaktualizowano materiał w magazynie"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOmN1cnJlbnRfaW52ZW50b3J5LnByb2R1Y3Rfb3V0X29mX3N0b2Nr.display_name": {
-          "source": "Inventory Product Out Of Stock",
+          "source": "Inventory product out of stock",
           "message": "Brak produktu w magazynie"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOmN1cnJlbnRfaW52ZW50b3J5Lm1hdGVyaWFsX291dF9vZl9zdG9jaw.display_name": {
-          "source": "Inventory Material Out Of Stock",
+          "source": "Inventory material out of stock",
           "message": "Brak materiału w magazynie"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3QuY3JlYXRlZA.display_name": {
-          "source": "Product Created",
+          "source": "Product created",
           "message": "Utworzono produkt"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3QudXBkYXRlZA.display_name": {
-          "source": "Product Updated",
+          "source": "Product updated",
           "message": "Zaktualizowano produkt"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3QuZGVsZXRlZA.display_name": {
-          "source": "Product Deleted",
+          "source": "Product deleted",
           "message": "Usunięto produkt"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hdGVyaWFsLmNyZWF0ZWQ.display_name": {
-          "source": "Material Created",
+          "source": "Material created",
           "message": "Utworzono materiał"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hdGVyaWFsLnVwZGF0ZWQ.display_name": {
-          "source": "Material Updated",
+          "source": "Material updated",
           "message": "Zaktualizowano materiał"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hdGVyaWFsLmRlbGV0ZWQ.display_name": {
-          "source": "Material Deleted",
+          "source": "Material deleted",
           "message": "Usunięto materiał"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnZhcmlhbnQuY3JlYXRlZA.display_name": {
-          "source": "Variant Created",
+          "source": "Variant created",
           "message": "Utworzono wariant"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnZhcmlhbnQudXBkYXRlZA.display_name": {
-          "source": "Variant Updated",
+          "source": "Variant updated",
           "message": "Zaktualizowano wariant"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnZhcmlhbnQuZGVsZXRlZA.display_name": {
-          "source": "Variant Deleted",
+          "source": "Variant deleted",
           "message": "Usunięto wariant"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3RfcmVjaXBlX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "Product Recipe Row Created",
+          "source": "Product recipe row created",
           "message": "Utworzono wiersz receptury produktu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3RfcmVjaXBlX3Jvdy51cGRhdGVk.display_name": {
-          "source": "Product Recipe Row Updated",
+          "source": "Product recipe row updated",
           "message": "Zaktualizowano wiersz receptury produktu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3RfcmVjaXBlX3Jvdy5kZWxldGVk.display_name": {
-          "source": "Product Recipe Row Deleted",
+          "source": "Product recipe row deleted",
           "message": "Usunięto wiersz receptury produktu"
         },
         "app.S2F0YW5h.action.Y3JlYXRlLXdlYmhvb2s.option.ZGVzY3JpcHRpb24.display_name": {
@@ -9572,7 +9572,7 @@
           "message": "Adres URL, pod który Katana będzie wysyłać zdarzenia metodą POST (wymagane)"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.display_name": {
-          "source": "Subscribed Events",
+          "source": "Subscribed events",
           "message": "Subskrybowane zdarzenia"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.short_desc": {
@@ -9584,239 +9584,239 @@
           "message": "Lista nazw zdarzeń Katana do subskrybowania (wymagane)"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLmNyZWF0ZWQ.display_name": {
-          "source": "Sales Order Created",
+          "source": "Sales order created",
           "message": "Utworzono zamówienie sprzedaży"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLnBhY2tlZA.display_name": {
-          "source": "Sales Order Packed",
+          "source": "Sales order packed",
           "message": "Spakowano zamówienie sprzedaży"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLmRlbGl2ZXJlZA.display_name": {
-          "source": "Sales Order Delivered",
+          "source": "Sales order delivered",
           "message": "Dostarczono zamówienie sprzedaży"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLnVwZGF0ZWQ.display_name": {
-          "source": "Sales Order Updated",
+          "source": "Sales order updated",
           "message": "Zaktualizowano zamówienie sprzedaży"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLmRlbGV0ZWQ.display_name": {
-          "source": "Sales Order Deleted",
+          "source": "Sales order deleted",
           "message": "Usunięto zamówienie sprzedaży"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnNhbGVzX29yZGVyLmF2YWlsYWJpbGl0eV91cGRhdGVk.display_name": {
-          "source": "Sales Order Availability Updated",
+          "source": "Sales order availability updated",
           "message": "Zaktualizowano dostępność zamówienia sprzedaży"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLmNyZWF0ZWQ.display_name": {
-          "source": "Purchase Order Created",
+          "source": "Purchase order created",
           "message": "Utworzono zamówienie zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLnVwZGF0ZWQ.display_name": {
-          "source": "Purchase Order Updated",
+          "source": "Purchase order updated",
           "message": "Zaktualizowano zamówienie zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLmRlbGV0ZWQ.display_name": {
-          "source": "Purchase Order Deleted",
+          "source": "Purchase order deleted",
           "message": "Usunięto zamówienie zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLnBhcnRpYWxseV9yZWNlaXZlZA.display_name": {
-          "source": "Purchase Order Partially Received",
+          "source": "Purchase order partially received",
           "message": "Częściowo odebrano zamówienie zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyLnJlY2VpdmVk.display_name": {
-          "source": "Purchase Order Received",
+          "source": "Purchase order received",
           "message": "Odebrano zamówienie zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "Purchase Order Row Created",
+          "source": "Purchase order row created",
           "message": "Utworzono wiersz zamówienia zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyX3Jvdy5yZWNlaXZlZA.display_name": {
-          "source": "Purchase Order Row Received",
+          "source": "Purchase order row received",
           "message": "Odebrano wiersz zamówienia zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyX3Jvdy51cGRhdGVk.display_name": {
-          "source": "Purchase Order Row Updated",
+          "source": "Purchase order row updated",
           "message": "Zaktualizowano wiersz zamówienia zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnB1cmNoYXNlX29yZGVyX3Jvdy5kZWxldGVk.display_name": {
-          "source": "Purchase Order Row Deleted",
+          "source": "Purchase order row deleted",
           "message": "Usunięto wiersz zamówienia zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXIuY3JlYXRlZA.display_name": {
-          "source": "Outsourced Purchase Order Created",
+          "source": "Outsourced purchase order created",
           "message": "Utworzono zlecone zamówienie zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXIudXBkYXRlZA.display_name": {
-          "source": "Outsourced Purchase Order Updated",
+          "source": "Outsourced purchase order updated",
           "message": "Zaktualizowano zlecone zamówienie zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXIuZGVsZXRlZA.display_name": {
-          "source": "Outsourced Purchase Order Deleted",
+          "source": "Outsourced purchase order deleted",
           "message": "Usunięto zlecone zamówienie zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXIucmVjZWl2ZWQ.display_name": {
-          "source": "Outsourced Purchase Order Received",
+          "source": "Outsourced purchase order received",
           "message": "Odebrano zlecone zamówienie zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcm93LmNyZWF0ZWQ.display_name": {
-          "source": "Outsourced Purchase Order Row Created",
+          "source": "Outsourced purchase order row created",
           "message": "Utworzono wiersz zleconego zamówienia zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcm93LnVwZGF0ZWQ.display_name": {
-          "source": "Outsourced Purchase Order Row Updated",
+          "source": "Outsourced purchase order row updated",
           "message": "Zaktualizowano wiersz zleconego zamówienia zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcm93LmRlbGV0ZWQ.display_name": {
-          "source": "Outsourced Purchase Order Row Deleted",
+          "source": "Outsourced purchase order row deleted",
           "message": "Usunięto wiersz zleconego zamówienia zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcm93LnJlY2VpdmVk.display_name": {
-          "source": "Outsourced Purchase Order Row Received",
+          "source": "Outsourced purchase order row received",
           "message": "Odebrano wiersz zleconego zamówienia zakupu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcmVjaXBlX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "Outsourced PO Recipe Row Created",
+          "source": "Outsourced PO recipe row created",
           "message": "Utworzono wiersz receptury zleconego PO"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcmVjaXBlX3Jvdy51cGRhdGVk.display_name": {
-          "source": "Outsourced PO Recipe Row Updated",
+          "source": "Outsourced PO recipe row updated",
           "message": "Zaktualizowano wiersz receptury zleconego PO"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm91dHNvdXJjZWRfcHVyY2hhc2Vfb3JkZXJfcmVjaXBlX3Jvdy5kZWxldGVk.display_name": {
-          "source": "Outsourced PO Recipe Row Deleted",
+          "source": "Outsourced PO recipe row deleted",
           "message": "Usunięto wiersz receptury zleconego PO"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuY3JlYXRlZA.display_name": {
-          "source": "Manufacturing Order Created",
+          "source": "Manufacturing order created",
           "message": "Utworzono zlecenie produkcyjne"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIudXBkYXRlZA.display_name": {
-          "source": "Manufacturing Order Updated",
+          "source": "Manufacturing order updated",
           "message": "Zaktualizowano zlecenie produkcyjne"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuZGVsZXRlZA.display_name": {
-          "source": "Manufacturing Order Deleted",
+          "source": "Manufacturing order deleted",
           "message": "Usunięto zlecenie produkcyjne"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuaW5fcHJvZ3Jlc3M.display_name": {
-          "source": "Manufacturing Order In Progress",
+          "source": "Manufacturing order in progress",
           "message": "Zlecenie produkcyjne w toku"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuYmxvY2tlZA.display_name": {
-          "source": "Manufacturing Order Blocked",
+          "source": "Manufacturing order blocked",
           "message": "Zablokowano zlecenie produkcyjne"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXIuZG9uZQ.display_name": {
-          "source": "Manufacturing Order Done",
+          "source": "Manufacturing order done",
           "message": "Ukończono zlecenie produkcyjne"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfcmVjaXBlX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "MO Recipe Row Created",
+          "source": "MO recipe row created",
           "message": "Utworzono wiersz receptury MO"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfcmVjaXBlX3Jvdy51cGRhdGVk.display_name": {
-          "source": "MO Recipe Row Updated",
+          "source": "MO recipe row updated",
           "message": "Zaktualizowano wiersz receptury MO"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfcmVjaXBlX3Jvdy5kZWxldGVk.display_name": {
-          "source": "MO Recipe Row Deleted",
+          "source": "MO recipe row deleted",
           "message": "Usunięto wiersz receptury MO"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfcmVjaXBlX3Jvdy5pbmdyZWRpZW50c19pbl9zdG9jaw.display_name": {
-          "source": "MO Recipe Row Ingredients In Stock",
+          "source": "MO recipe row ingredients in stock",
           "message": "Składniki wiersza receptury MO w magazynie"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "MO Operation Row Created",
+          "source": "MO operation row created",
           "message": "Utworzono wiersz operacji MO"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy51cGRhdGVk.display_name": {
-          "source": "MO Operation Row Updated",
+          "source": "MO operation row updated",
           "message": "Zaktualizowano wiersz operacji MO"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5kZWxldGVk.display_name": {
-          "source": "MO Operation Row Deleted",
+          "source": "MO operation row deleted",
           "message": "Usunięto wiersz operacji MO"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5pbl9wcm9ncmVzcw.display_name": {
-          "source": "MO Operation Row In Progress",
+          "source": "MO operation row in progress",
           "message": "Wiersz operacji MO w toku"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5wYXVzZWQ.display_name": {
-          "source": "MO Operation Row Paused",
+          "source": "MO operation row paused",
           "message": "Wstrzymano wiersz operacji MO"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5ibG9ja2Vk.display_name": {
-          "source": "MO Operation Row Blocked",
+          "source": "MO operation row blocked",
           "message": "Zablokowano wiersz operacji MO"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hbnVmYWN0dXJpbmdfb3JkZXJfb3BlcmF0aW9uX3Jvdy5jb21wbGV0ZWQ.display_name": {
-          "source": "MO Operation Row Completed",
+          "source": "MO operation row completed",
           "message": "Ukończono wiersz operacji MO"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOmN1cnJlbnRfaW52ZW50b3J5LnByb2R1Y3RfdXBkYXRlZA.display_name": {
-          "source": "Inventory Product Updated",
+          "source": "Inventory product updated",
           "message": "Zaktualizowano produkt w magazynie"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOmN1cnJlbnRfaW52ZW50b3J5Lm1hdGVyaWFsX3VwZGF0ZWQ.display_name": {
-          "source": "Inventory Material Updated",
+          "source": "Inventory material updated",
           "message": "Zaktualizowano materiał w magazynie"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOmN1cnJlbnRfaW52ZW50b3J5LnByb2R1Y3Rfb3V0X29mX3N0b2Nr.display_name": {
-          "source": "Inventory Product Out Of Stock",
+          "source": "Inventory product out of stock",
           "message": "Brak produktu w magazynie"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOmN1cnJlbnRfaW52ZW50b3J5Lm1hdGVyaWFsX291dF9vZl9zdG9jaw.display_name": {
-          "source": "Inventory Material Out Of Stock",
+          "source": "Inventory material out of stock",
           "message": "Brak materiału w magazynie"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3QuY3JlYXRlZA.display_name": {
-          "source": "Product Created",
+          "source": "Product created",
           "message": "Utworzono produkt"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3QudXBkYXRlZA.display_name": {
-          "source": "Product Updated",
+          "source": "Product updated",
           "message": "Zaktualizowano produkt"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3QuZGVsZXRlZA.display_name": {
-          "source": "Product Deleted",
+          "source": "Product deleted",
           "message": "Usunięto produkt"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hdGVyaWFsLmNyZWF0ZWQ.display_name": {
-          "source": "Material Created",
+          "source": "Material created",
           "message": "Utworzono materiał"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hdGVyaWFsLnVwZGF0ZWQ.display_name": {
-          "source": "Material Updated",
+          "source": "Material updated",
           "message": "Zaktualizowano materiał"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOm1hdGVyaWFsLmRlbGV0ZWQ.display_name": {
-          "source": "Material Deleted",
+          "source": "Material deleted",
           "message": "Usunięto materiał"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnZhcmlhbnQuY3JlYXRlZA.display_name": {
-          "source": "Variant Created",
+          "source": "Variant created",
           "message": "Utworzono wariant"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnZhcmlhbnQudXBkYXRlZA.display_name": {
-          "source": "Variant Updated",
+          "source": "Variant updated",
           "message": "Zaktualizowano wariant"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnZhcmlhbnQuZGVsZXRlZA.display_name": {
-          "source": "Variant Deleted",
+          "source": "Variant deleted",
           "message": "Usunięto wariant"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3RfcmVjaXBlX3Jvdy5jcmVhdGVk.display_name": {
-          "source": "Product Recipe Row Created",
+          "source": "Product recipe row created",
           "message": "Utworzono wiersz receptury produktu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3RfcmVjaXBlX3Jvdy51cGRhdGVk.display_name": {
-          "source": "Product Recipe Row Updated",
+          "source": "Product recipe row updated",
           "message": "Zaktualizowano wiersz receptury produktu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.c3Vic2NyaWJlZF9ldmVudHM.allowed-value.c3RyaW5nOnByb2R1Y3RfcmVjaXBlX3Jvdy5kZWxldGVk.display_name": {
-          "source": "Product Recipe Row Deleted",
+          "source": "Product recipe row deleted",
           "message": "Usunięto wiersz receptury produktu"
         },
         "app.S2F0YW5h.action.dXBkYXRlLXdlYmhvb2s.option.ZGVzY3JpcHRpb24.display_name": {

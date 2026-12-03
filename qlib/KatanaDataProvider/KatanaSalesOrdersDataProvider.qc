@@ -32,7 +32,7 @@ public class KatanaSalesOrdersDataProvider inherits KatanaDataProviderBase {
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Filter by location ID", "ref_data": "locations"},
             "order_no": <DataProviderOptionInfo>{
-                "display_name": "Order Number", "short_desc": "Filter by order number",
+                "display_name": "Order number", "short_desc": "Filter by order number",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by order number"},
             "source": <DataProviderOptionInfo>{
@@ -40,17 +40,17 @@ public class KatanaSalesOrdersDataProvider inherits KatanaDataProviderBase {
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by sales order source"},
             "ecommerce_store_name": <DataProviderOptionInfo>{
-                "display_name": "Ecommerce Store Name",
+                "display_name": "Ecommerce store name",
                 "short_desc": "Filter by ecommerce store",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by the ecommerce store name"},
             "ecommerce_order_id": <DataProviderOptionInfo>{
-                "display_name": "Ecommerce Order ID",
+                "display_name": "Ecommerce order ID",
                 "short_desc": "Filter by ecommerce order ID",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by the ecommerce platform's order identifier"},
             "ecommerce_order_type": <DataProviderOptionInfo>{
-                "display_name": "Ecommerce Order Type",
+                "display_name": "Ecommerce order type",
                 "short_desc": "Filter by ecommerce order type",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by the ecommerce order type"},
@@ -60,24 +60,24 @@ public class KatanaSalesOrdersDataProvider inherits KatanaDataProviderBase {
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by ISO 4217 currency code (e.g. `USD`, `EUR`)"},
             "invoicing_status": <DataProviderOptionInfo>{
-                "display_name": "Invoicing Status",
+                "display_name": "Invoicing status",
                 "short_desc": "Filter by invoicing status",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by sales order invoicing status"},
             "product_availability": <DataProviderOptionInfo>{
-                "display_name": "Product Availability",
+                "display_name": "Product availability",
                 "short_desc": "Filter by product availability",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by product availability status",
                 "allowed_values": SoProductAvailabilityAllowed},
             "ingredient_availability": <DataProviderOptionInfo>{
-                "display_name": "Ingredient Availability",
+                "display_name": "Ingredient availability",
                 "short_desc": "Filter by ingredient availability",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by ingredient availability status",
                 "allowed_values": SoIngredientAvailabilityAllowed},
             "production_status": <DataProviderOptionInfo>{
-                "display_name": "Production Status",
+                "display_name": "Production status",
                 "short_desc": "Filter by production status",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by production status",
