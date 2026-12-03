@@ -1299,7 +1299,8 @@ QoreHashNode* q_ds_masked_hash(const QoreHashNode* h, unsigned flags) {
             // the value of an option is shown only if the driver is already loaded and declares the option without
             // declaring it sensitive (QDBI_OPT_SENSITIVE), and if the value can be shown in a datasource string;
             // every other value is masked: an option of a driver that is not loaded, that the driver does not declare
-            // (such as an option of a driver with DBI_CAP_OPTION_PASSTHRU) or that it declares sensitive (qore#7070);
+            // (a defensive backstop: the library refuses to set such an option) or that it declares sensitive
+            // (qore#7070);
             // the driver is never loaded here
             ReferenceHolder<QoreHashNode> oh(new QoreHashNode(autoTypeInfo), nullptr);
             bool valid = true;

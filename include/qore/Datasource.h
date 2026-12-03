@@ -981,9 +981,9 @@ public:
           values in use); the last setter of a value replaces the previous one.  The encoding is not one of them
         - the setters of the options that choose the destination (qore#8343): for a driver that declares
           @ref DBI_CAP_DESTINATION_OPTIONS, the setters of the options that it registers with
-          @ref QDBI_OPT_DESTINATION; for a driver that does not, the setter of every option (fail-closed); the setter
-          of an option that the driver does not register (such as an option of a driver with
-          @ref DBI_CAP_OPTION_PASSTHRU) counts in both cases
+          @ref QDBI_OPT_DESTINATION; for a driver that does not, the setter of every option (fail-closed); an option
+          that the driver does not register would count in both cases, as a defensive backstop (the library refuses
+          to set such an option)
 
         A driver that judges an option by a rule of its own can add it with addOptionChooser(); the setters that are
         entries already are not added again.
