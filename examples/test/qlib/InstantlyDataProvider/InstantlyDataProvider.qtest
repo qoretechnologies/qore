@@ -74,6 +74,17 @@ class FakeInstantlyHandler inherits AbstractHttpRequestHandler {
                 "body": make_json({"message": "campaign not found"}),
             };
         }
+        if (hdr.method == "GET" && hdr.path =~ /block-lists-entries/) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({"items": (
+                    {"id": "b1", "bl_value": "example.org", "timestamp_created": "2026-03-10T12:00:00Z"},
+                    {"id": "b2", "bl_value": "example.net", "timestamp_created": "2026-03-11T12:00:00Z",
+                        "created_at": "2026-03-11T12:01:00Z"},
+                )}),
+            };
+        }
         if (hdr.method == "GET" && hdr.path =~ /campaigns\/c1$/) {
             return <HttpResponseInfo>{
                 "code": 200,
@@ -419,6 +430,17 @@ public class InstantlyDataProviderTest inherits QUnit::Test {
         assertEq("Bearer test-key", handler.requests[0].authorization);
         assertNothing(handler.requests[0].body);
 
+        AbstractDataProviderRecordIterator entries = provider.getChildProvider("block-list").searchRecords();
+        assertTrue(entries.next());
+        hash<auto> entry = entries.getValue();
+        assertEq("2026-03-10T12:00:00Z", entry.timestamp_created);
+        assertFalse(entry.hasKey("created_at"));
+        assertTrue(entries.next());
+        entry = entries.getValue();
+        assertEq("2026-03-11T12:00:00Z", entry.timestamp_created);
+        assertEq("2026-03-11T12:01:00Z", entry.created_at);
+        assertFalse(entries.next());
+
         # a rate-limited request is retried after the time given by the server
         handler.requests = ();
         handler.rate_limited = 1;
@@ -575,6 +597,8 @@ public class InstantlyDataProviderTest inherits QUnit::Test {
         hash<string, AbstractDataField> blockListFields = blockListType.getFields();
         assertTrue(blockListFields.hasKey("id"));
         assertTrue(blockListFields.hasKey("bl_value"));
+        assertEq("Created at", blockListFields.timestamp_created.getDisplayName());
+        assertEq("Created at (alternate field)", blockListFields.created_at.getDisplayName());
 
         # Test custom tag data type
         InstantlyDataProvider::InstantlyCustomTagDataType tagType();
