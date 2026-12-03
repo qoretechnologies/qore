@@ -60,7 +60,7 @@ of CPU on a release build:
 
 The caps were kept after the slot simplification (qore#8317, see below). The calibration series was run again with
 the simplification on and off in the same release build (6 kinds of 100 to 1600 statements, levels 0 to 3, the
-minimum of 2 runs, `I` the size reference size). The size of one function that compiles in 3 s by the fit over all
+minimum of 2 runs, `I` the size that the budget checks). The size of one function that compiles in 3 s by the fit over all
 kinds, and by the fit of the slowest kind:
 
 |!level|!all kinds, on|!all kinds, off|!slowest kind, on|!slowest kind, off
@@ -163,8 +163,9 @@ The temporaries that the exits of a function release with a table are slots of i
 (`QoreIRToLLVM::finalizeCleanupFrame()`). LLVM's function passes walk the users of the frame (the address of each
 slot, the memset that clears it and each helper call given it) and the uses of the slot addresses, so these must grow
 linearly with the function. `QORE_IR_OPT_STATS` prints a `cleanup-frame` line for each function with its slots, the
-users of the frame and the uses of the slot addresses; `ir/JITCleanupFrameCost.qtest` checks that they grow linearly
-and that the frame has few users besides the slot addresses. Hiding the frame from the optimizer with
+users of the frame and the uses of the slot addresses as lowered (before the slot simplification);
+`ir/JITCleanupFrameCost.qtest` checks that they grow linearly and that the frame has few users besides the slot
+addresses. Hiding the frame from the optimizer with
 `llvm.launder.invariant.group` saved 3% to 5% of the whole compile of functions with thousands of slots, but changed
 the code (the escape of the frame at the entry removes the tail markers that let dead stores be removed), so it was
 not adopted; qore#8380 lowers opaque frame intrinsics late instead.
