@@ -8,7 +8,7 @@
           "message": "Połączenie z REST API [Cohere](https://cohere.com) do czatu, embeddings, rerankingu i klasyfikacji.\n\nWymaga klucza API do uwierzytelniania typu Bearer. Uzyskaj swój klucz API na [pulpicie Cohere](https://dashboard.cohere.com/api-keys).\n\nModele używane podczas wyboru tego połączenia do czatu, embeddings i rerankingu są ustawiane niezależnie za pomocą opcji `chat-model`, `embedding-model` i `rerank-model`.\n\nTesty pingowe weryfikują klucz API bez generowania treści. Powodzenie testu nie oznacza, że klucz próbny ma jeszcze dostęp do inferencji."
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Cohere REST Connection",
+          "source": "Cohere REST connection",
           "message": "Połączenie REST Cohere"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

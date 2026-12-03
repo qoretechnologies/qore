@@ -8,7 +8,7 @@
           "message": "Połączenie z [GitHub](https://github.com) do repozytoriów, zadań, żądań pull, wydań i tajemnic Actions.\n\n**Uwierzytelnianie** to jedno z:\n- **token dostępu osobistego** w `token`, szczegółowy lub klasyczny, wysyłany jako token nośnikowy. Token szczegółowy może być ograniczony do jednego repozytorium, co jest najszerszym wyborem; lub\n- **przepływ kodu autoryzacyjnego OAuth2** z `oauth2_client_id` i `oauth2_client_secret` z aplikacji OAuth zarejestrowanej na GitHubie.\n\nKażde żądanie wysyła `X-GitHub-Api-Version: 2022-11-28`, ponieważ GitHub wersjonuje swój interfejs REST według daty i brak wersji oznacza akceptację bieżącej domyślnej.\n\nGitHub to znak towarowy firmy GitHub, Inc."
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitHub REST Connection",
+          "source": "GitHub REST connection",
           "message": "Połączenie REST GitHub"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.aGVhZGVycw.desc": {

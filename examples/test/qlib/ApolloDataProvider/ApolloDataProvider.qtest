@@ -320,7 +320,7 @@ public class ApolloDataProviderTest inherits QUnit::Test {
 
         # Verify connection scheme info
         hash<auto> scheme = ConnectionSchemeCache::getScheme("apollorest");
-        assertEq("Apollo REST Connection", scheme.display_name);
+        assertEq("Apollo REST connection", scheme.display_name);
     }
 
     #! Child provider tests

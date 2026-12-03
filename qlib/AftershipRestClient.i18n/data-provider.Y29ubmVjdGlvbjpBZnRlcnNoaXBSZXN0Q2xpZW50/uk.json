@@ -8,7 +8,7 @@
           "message": "З'єднання з REST API Aftership для відстеження посилок та управління поверненнями.\n\nВимагає ключ API (встановлюється як `apikey`) з [панелі керування Aftership](https://admin.aftership.com/). З'єднання використовує схему URL `aftership://` і автоматично встановлює необхідний заголовок `as-api-key` для всіх запитів до API"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Aftership REST Connection",
+          "source": "Aftership REST connection",
           "message": "З'єднання Aftership REST"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

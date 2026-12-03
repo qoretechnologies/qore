@@ -8,7 +8,7 @@
           "message": "連接到 [GitHub](https://github.com) 的連接，用於儲存庫、問題、拉取請求、發行版本和 Actions 秘密。\n\n**驗證** 方式為：\n- 一個 **個人存取權杖**，以 `token` 傳送，可為細粒度或傳統類型，作為承載權杖。細粒度權杖可限定於單一儲存庫，這是範圍最窄的選項；或\n- 使用 `oauth2_client_id` 和 `oauth2_client_secret` 的 **OAuth2 授權碼流程**，從 GitHub 上註冊的 OAuth 應用程式取得。\n\n每個請求都必須傳送 `X-GitHub-Api-Version: 2022-11-28`，因為 GitHub 以日期版本化其 REST API，若未傳送版本，則會接受目前預設的版本。\n\nGitHub 是 GitHub, Inc. 的商標。"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitHub REST Connection",
+          "source": "GitHub REST connection",
           "message": "GitHub REST 連接"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.aGVhZGVycw.desc": {

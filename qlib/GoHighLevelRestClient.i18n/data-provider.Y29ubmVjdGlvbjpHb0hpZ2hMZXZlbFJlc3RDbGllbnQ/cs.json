@@ -8,7 +8,7 @@
           "message": "Připojení k REST API GoHighLevel pro CRM, kontakty, příležitosti, kalendáře, konverzace a automatizaci marketingu"
         },
         "connection.R29IaWdoTGV2ZWxSZXN0Q2xpZW50.scheme.R29IaWdoTGV2ZWxSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "GoHighLevel REST Connection",
+          "source": "GoHighLevel REST connection",
           "message": "Připojení k REST API GoHighLevel"
         },
         "connection.R29IaWdoTGV2ZWxSZXN0Q2xpZW50.scheme.R29IaWdoTGV2ZWxSZXN0Q29ubmVjdGlvbg.option.bG9jYXRpb25faWQ.desc": {

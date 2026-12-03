@@ -6,6 +6,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires ConnectionProvider
 %requires QUnit
 %requires ../../LiveProviderTest.qm
 %requires Logger
@@ -866,6 +867,8 @@ class ElevenLabsDataProviderTest inherits QUnit::Test {
     }
 
     testConnectionScheme() {
+        assertEq("ElevenLabs REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("elevenlabs").display_name);
         # Verify connection scheme structure
         hash<auto> scheme = ElevenLabsRestClient::ElevenLabsRestConnection::ConnectionScheme;
         assertEq(True, scheme.options.hasKey("apikey"), "connection scheme has apikey option");

@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem REST xAI Grok.\n\nWymaga klucza API do uwierzytelniania typu Bearer. Uzyskaj klucz API w [konsoli xAI](https://console.x.ai/)"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "xAI Grok REST Connection",
+          "source": "xAI Grok REST connection",
           "message": "Połączenie REST xAI Grok"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {

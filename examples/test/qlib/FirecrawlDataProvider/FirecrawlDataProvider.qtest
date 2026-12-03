@@ -551,6 +551,8 @@ public class FirecrawlDataProviderTest inherits QUnit::Test {
 
     #! Connection tests - verify connection scheme registration
     connectionTests() {
+        assertEq("Firecrawl REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("firecrawlrest").display_name);
         # Verify the firecrawlrest:// scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("firecrawlrest");
 

@@ -8,7 +8,7 @@
           "message": "Una conexión a [GitHub](https://github.com) para repositorios, problemas, solicitudes de cambios, lanzamientos y secretos de Acciones.\n\n**Autenticación** es uno de los siguientes:\n- un **token de acceso personal** en `token`, con granularidad fina o clásico, enviado como token portador. Un token con granularidad fina puede estar limitado a un único repositorio, que es la opción más restrictiva; o\n- el flujo de autorización OAuth2 con `oauth2_client_id` y `oauth2_client_secret` desde una aplicación OAuth registrada en GitHub.\n\nCada solicitud envía `X-GitHub-Api-Version: 2022-11-28`, porque GitHub versiona su API REST por fecha y no enviar una versión significa aceptar la que actualmente es la predeterminada.\n\nGitHub es una marca registrada de GitHub, Inc."
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitHub REST Connection",
+          "source": "GitHub REST connection",
           "message": "Conexión REST de GitHub"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.aGVhZGVycw.desc": {

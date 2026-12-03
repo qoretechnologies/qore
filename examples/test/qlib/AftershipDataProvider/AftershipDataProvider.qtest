@@ -26,6 +26,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires ConnectionProvider
 %requires QUnit
 %requires ../../LiveProviderTest.qm
 %requires Logger
@@ -487,6 +488,8 @@ class AftershipDataProviderTest inherits QUnit::Test {
     }
 
     private testProviderStructure() {
+        assertEq("Aftership REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("aftership").display_name);
         AftershipDataProvider root(fake_rest);
         assertEq("aftership", root.getName());
 

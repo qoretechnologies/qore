@@ -596,6 +596,8 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
 
     #! Connection tests - verify REST connection
     connectionTests() {
+        assertEq("GoHighLevel REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("gohighlevelres").display_name);
         checkJson();
         # Verify the scheme is registered
         hash<auto> scheme = ConnectionSchemeCache::getScheme("gohighlevelres");

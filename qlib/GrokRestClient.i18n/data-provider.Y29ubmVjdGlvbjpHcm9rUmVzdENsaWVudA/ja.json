@@ -8,7 +8,7 @@
           "message": "xAI Grok REST API への接続。\n\nBearer 認証には API キーが必要です。API キーは [xAI コンソール](https://console.x.ai/) から取得できます"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "xAI Grok REST Connection",
+          "source": "xAI Grok REST connection",
           "message": "xAI Grok REST 接続"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {

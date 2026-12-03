@@ -8,7 +8,7 @@
           "message": "用於包裹追蹤與退貨管理的 Aftership REST API 連接。\n\n需要從 [Aftership 控制台](https://admin.aftership.com/) 設定 API 金鑰（以 `apikey` 表示）。此連接使用 `aftership://` 通訊協定，並自動在所有 API 請求中設定所需的 `as-api-key` 標頭"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Aftership REST Connection",
+          "source": "Aftership REST connection",
           "message": "Aftership REST 連接"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

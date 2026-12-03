@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Anthropic REST Connection",
-          "message": "Anthropic REST Connection"
+          "source": "Anthropic REST connection",
+          "message": "Anthropic REST connection"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Anthropic Claude REST API",
