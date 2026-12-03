@@ -38,7 +38,7 @@ public class KeapProductDataType inherits HashDataType {
             },
             "product_name": {
                 "type": StringOrNothingType,
-                "display_name": "Product Name",
+                "display_name": "Product name",
                 "short_desc": "The product name",
                 "desc": "The name of the product",
                 "example_value": "Premium Subscription",

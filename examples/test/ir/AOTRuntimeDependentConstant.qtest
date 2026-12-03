@@ -15,8 +15,9 @@
 
 %exec-class AOTRuntimeDependentConstantTest
 
-#! Qore::Option::HAVE_SIGNAL_HANDLING in code compiled ahead of time
-/** The constant depends on how the running library was initialized: it is False in <tt>qore -b</tt>.  The parser
+#! Qore::Option::HAVE_SIGNAL_HANDLING and Qore::Option::HAVE_DETERMINISTIC_GC in code compiled ahead of time
+/** The constants depend on how the running library was initialized: \c HAVE_SIGNAL_HANDLING is False in
+    <tt>qore -b</tt>, and \c HAVE_DETERMINISTIC_GC in <tt>qore -g</tt>.  The parser
     replaced every reference to a builtin constant with its value, so qcc froze its own value into everything it
     compiled: a compiled module loaded into <tt>qore -b</tt> read True, and a qcc started without signal handling
     would have compiled False into every program.  References to it now resolve by name in the process the code
@@ -25,7 +26,8 @@
     The \c HAVE_SIGNAL_HANDLING parse define is decided when the code is parsed, which for compiled code is in
     qcc; it follows whether the library supports signal handling there, whatever qcc's own initialization.
 
-    Each case runs its programs in child processes, so both initializations of the library are covered.
+    Each case runs its programs in child processes, so both initializations of the library are covered; the sources
+    name \c HAVE_SIGNAL_HANDLING, which each case replaces with the constant it checks.
 */
 class AOTRuntimeDependentConstantTest inherits QUnit::Test {
     public {
@@ -107,6 +109,14 @@ map printf(\"%s=%s\\n\", $1.key, $1.value ? \"True\" : \"False\"), h.pairIterato
 ";
     }
 
+    public {
+        #! the constants checked and the qore option that makes each False
+        const Constants = (
+            ("HAVE_SIGNAL_HANDLING", "-b"),
+            ("HAVE_DETERMINISTIC_GC", "-g"),
+        );
+    }
+
     private {
         string qore_bin;
         string qcc_bin;
@@ -117,12 +127,22 @@ map printf(\"%s=%s\\n\", $1.key, $1.value ? \"True\" : \"False\"), h.pairIterato
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
-        addTestCase("interpreted code reads the value of its process", \testInterpreted());
-        addTestCase("a compiled module reads the value of the process that loads it", \testCompiledModule());
-        addTestCase("a compiled executable reads its own value and keeps the parse define",
-            \testCompiledExecutable());
+        foreach list<string> c in (Constants) {
+            string cname = c[0];
+            string opt = c[1];
+            addTestCase(cname + ": interpreted code reads the value of its process", \testInterpreted(), (cname, opt));
+            addTestCase(cname + ": a compiled module reads the value of the process that loads it",
+                \testCompiledModule(), (cname, opt));
+            addTestCase(cname + ": a compiled executable reads its own value and keeps the parse define",
+                \testCompiledExecutable(), cname);
+        }
 
         set_return_value(main());
+    }
+
+    #! Returns the source with the constant checked in place of \c HAVE_SIGNAL_HANDLING
+    private static string forConstant(string src, string cname) {
+        return replace(src, "HAVE_SIGNAL_HANDLING", cname);
     }
 
     #! Returns the \c key=True|False lines a child prints as a hash
@@ -178,36 +198,37 @@ map printf(\"%s=%s\\n\", $1.key, $1.value ? \"True\" : \"False\"), h.pairIterato
         }
     }
 
-    testInterpreted() {
+    testInterpreted(string cname, string opt) {
         TmpDir tmp("qore-aot-rtdep-interp-");
         string script = tmp.path + "/forms.q";
-        writeFile(script, "%modern\n" + FormsSource);
+        writeFile(script, "%modern\n" + forConstant(FormsSource, cname));
 
         hash<string, bool> normal = runChild(sprintf("%s %s", qore_bin, script), "qore");
         bool supported = normal.top;
         # every form, including the parse define, reads the running library's value
         checkValues(normal, supported, "qore");
 
-        hash<string, bool> nosig = runChild(sprintf("%s -b %s", qore_bin, script), "qore -b");
-        checkValues(nosig, False, "qore -b");
+        hash<string, bool> nosig = runChild(sprintf("%s %s %s", qore_bin, opt, script), "qore " + opt);
+        checkValues(nosig, False, "qore " + opt);
 
         foreach string mode in ("ir", "jit") {
             hash<string, bool> tiered = runChild(sprintf("%s --exec-mode=%s %s", qore_bin, mode, script), "qore " + mode);
             checkValues(tiered, supported, "qore --exec-mode=" + mode);
-            tiered = runChild(sprintf("%s -b --exec-mode=%s %s", qore_bin, mode, script), "qore -b " + mode);
-            checkValues(tiered, False, "qore -b --exec-mode=" + mode);
+            tiered = runChild(sprintf("%s %s --exec-mode=%s %s", qore_bin, opt, mode, script),
+                sprintf("qore %s %s", opt, mode));
+            checkValues(tiered, False, sprintf("qore %s --exec-mode=%s", opt, mode));
         }
     }
 
-    testCompiledModule() {
+    testCompiledModule(string cname, string opt) {
         skipWithoutQcc();
         TmpDir tmp("qore-aot-rtdep-module-");
         string src = tmp.path + "/src";
         string mod = tmp.path + "/mod";
         mkdir(src);
         mkdir(mod);
-        writeFile(src + "/RtDepProvider.qm", ProviderModuleSource);
-        writeFile(src + "/RtDepConsumer.qm", ConsumerModuleSource);
+        writeFile(src + "/RtDepProvider.qm", forConstant(ProviderModuleSource, cname));
+        writeFile(src + "/RtDepConsumer.qm", forConstant(ConsumerModuleSource, cname));
         if (compile(sprintf("-m -o %s/RtDepProvider.qmod %s/RtDepProvider.qm", mod, src), "the provider")) {
             return;
         }
@@ -224,30 +245,30 @@ map printf(\"%s=%s\\n\", $1.key, $1.value ? \"True\" : \"False\"), h.pairIterato
         bool supported = normal."const";
         checkValues(normal, supported, "compiled modules in qore");
 
-        hash<string, bool> nosig = runChild(sprintf("%s %s -b %s", env, qore_bin, reader),
-            "qore -b loading compiled modules");
+        hash<string, bool> nosig = runChild(sprintf("%s %s %s %s", env, qore_bin, opt, reader),
+            sprintf("qore %s loading compiled modules", opt));
         # the parse define was decided when the module was compiled, which is the one thing that cannot follow
         # the loading process
-        checkValues(nosig, False, "compiled modules in qore -b", ("ifdef",));
+        checkValues(nosig, False, "compiled modules in qore " + opt, ("ifdef",));
         assertEq(supported, nosig.ifdef, "the parse define in a compiled module follows the library's support");
     }
 
-    testCompiledExecutable() {
+    testCompiledExecutable(string cname) {
         skipWithoutQcc();
         TmpDir tmp("qore-aot-rtdep-exe-");
         string script = tmp.path + "/forms.q";
-        writeFile(script, "%modern\n" + FormsSource);
+        writeFile(script, "%modern\n" + forConstant(FormsSource, cname));
         string exe = tmp.path + "/forms";
         if (compile(sprintf("-o %s %s", exe, script), "the executable")) {
             return;
         }
         hash<string, bool> h = runChild(exe, "the compiled executable");
         bool supported = h.top;
-        # the executable starts the library with signal handling, and the parse define follows the library's
+        # the executable starts the library with the feature enabled, and the parse define follows the library's
         # support rather than the compiler's initialization
         checkValues(h, supported, "compiled executable");
 
-        if (!supported) {
+        if (!supported || cname != "HAVE_SIGNAL_HANDLING") {
             return;
         }
         # the compiled program can install a signal handler

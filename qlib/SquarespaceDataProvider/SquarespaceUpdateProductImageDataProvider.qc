@@ -46,7 +46,7 @@ public class SquarespaceUpdateProductImageRequestDataType inherits HashDataType 
             },
             "altText": {
                 "type": StringType,
-                "display_name": "Alt Text",
+                "display_name": "Alt text",
                 "short_desc": "The alt text for the image",
                 "desc": "The alt text to set for the product image",
                 "required": True,

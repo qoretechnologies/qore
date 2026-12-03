@@ -18,7 +18,7 @@ public class BaseLinkerCourierPackageDataType inherits HashDataType {
                 "short_desc": "Courier-account identifier", "type": SoftStringOrNothingType},
             "service": {"display_name": "Service",
                 "short_desc": "Courier service identifier", "type": SoftStringOrNothingType},
-            "package_number": {"display_name": "Package Number",
+            "package_number": {"display_name": "Package number",
                 "short_desc": "Carrier tracking number", "type": SoftStringOrNothingType},
             "status": {"display_name": "Status",
                 "short_desc": "Package status label", "type": SoftStringOrNothingType},

@@ -24,7 +24,7 @@ public class BaseLinkerSetOrderPaymentRequestDataType inherits HashDataType {
                 "example_value": 99.99,
             },
             "payment_date": {
-                "display_name": "Payment Date",
+                "display_name": "Payment date",
                 "short_desc": "Payment timestamp",
                 "type": DateType,
                 "required": True,
@@ -42,7 +42,7 @@ public class BaseLinkerSetOrderPaymentRequestDataType inherits HashDataType {
                 "example_value": "Paid via Stripe",
             },
             "external_payment_id": {
-                "display_name": "External Payment ID",
+                "display_name": "External payment ID",
                 "short_desc": "Identifier assigned by the payment gateway",
                 "type": SoftStringOrNothingType,
                 "example_value": "ch_3NqZxYJk2aBcD1e0F2gH3iJ4",

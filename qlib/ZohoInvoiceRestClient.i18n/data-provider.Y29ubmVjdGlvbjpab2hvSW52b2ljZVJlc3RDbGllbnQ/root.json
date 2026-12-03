@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.Wm9ob0ludm9pY2VSZXN0Q2xpZW50.scheme.Wm9ob0ludm9pY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Zoho Invoice REST Connection",
-          "message": "Zoho Invoice REST Connection"
+          "source": "Zoho Invoice REST connection",
+          "message": "Zoho Invoice REST connection"
         },
         "connection.Wm9ob0ludm9pY2VSZXN0Q2xpZW50.scheme.Wm9ob0ludm9pY2VSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to the Zoho Invoice REST API",

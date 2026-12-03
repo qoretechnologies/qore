@@ -8,7 +8,7 @@
           "message": "用於表單建立與管理的 Tally.so REST API 連線。\n\n需要從您的 [Tally 帳戶設定](https://tally.so/settings/api) 設定 API 金鑰（設定為 `apikey`）。此連線使用 `tally://` 通訊協定"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Tally REST Connection",
+          "source": "Tally REST connection",
           "message": "Tally REST 連線"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

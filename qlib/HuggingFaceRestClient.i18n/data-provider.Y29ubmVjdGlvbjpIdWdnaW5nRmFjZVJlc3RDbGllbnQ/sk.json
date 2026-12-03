@@ -8,7 +8,7 @@
           "message": "Spojenie s REST API Hugging Face.\n\nVyžaduje kľúč API (nastavený ako `apikey`) z [Nastavenia Hugging Face](https://huggingface.co/settings/tokens). Spojeenie používa schému URL `huggingface://` a poskytuje prístup k Hub API pre modely, súbory dát a priestory"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Hugging Face REST Connection",
+          "source": "Hugging Face REST connection",
           "message": "Spojenie Hugging Face REST"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBp.desc": {

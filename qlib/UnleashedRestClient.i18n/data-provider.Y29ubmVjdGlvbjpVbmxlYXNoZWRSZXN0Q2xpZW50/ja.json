@@ -8,7 +8,7 @@
           "message": "在庫管理用のUnleashed Software REST APIへの接続。\n\nUnleashedは、製品、販売注文、仕入注文、顧客、仕入先、在庫レベルを管理できる強力なクラウドベースの在庫管理プラットフォームです。\n\n**機能：**\n- 顧客および顧客連絡先の管理\n- 販売注文の作成と追跡\n- 信用伝票の処理\n- 製品および在庫の管理\n- 仓库間の在庫レベルの追跡\n\n**認証：**\nUnleashedはHMAC-SHA256署名認証を使用します。API IDとAPIキーの両方が必要です。"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Unleashed REST Connection",
+          "source": "Unleashed REST connection",
           "message": "Unleashed REST 接続"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

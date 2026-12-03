@@ -8,7 +8,7 @@
           "message": "Připojte se k [Pinecone Admin](https://docs.pinecone.io/guides/organizations/manage-service-accounts) k zřízení projektů a správě přístupu.\n\n- Používá **ID klienta** a **tajný klíč** službového účtu\n- Automaticky získává a obnovuje tokeny OAuth2\n- Ověřuje přihlašovací údaje výpisem přístupných projektů\n\nVytvořte službový účet ve vaší organizaci Pinecone a udělte mu role potřebné pro jeho pracovní postupy."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Pinecone Admin Connection",
+          "source": "Pinecone Admin connection",
           "message": "Připojení k Pinecone Admin"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9pZA.desc": {
@@ -40,7 +40,7 @@
           "message": "Připojení k [Pinecone](https://www.pinecone.io) — spravované databázi vektorů pro semantické vyhledávání, hybridní vyhledávání a generování na základě zpětné vazby.\n\nVyžaduje API klíč, odesílaný v hlavičce `Api-Key` (NE `Authorization: Bearer`). Vytvořte jej v [konzoli Pinecone](https://app.pinecone.io/); klíč je omezen na jeden projekt, takže připojení má přístup pouze k indexům tohoto projektu.\n\nPinecone má **dvouplánovou architekturu**, a toto připojení zasahuje do obou. Řídicí plán na `https://api.pinecone.io` vytváří a popisuje indexy, zálohy a kolekce. Datový plán — vyhledávání, vkládání a načítání, tedy operace, které *jsou* Pinecone — žije na **samostatném hostiteli pro každý index**, který zná pouze řídicí plán. Akce, které jej dosahují, přijímají index jako volbu a hostitel se automaticky vyřeší a uloží do mezipaměti, takže nic tady nemusí být konfigurováno pro každý index zvlášť.\n\nStarší verze rozhraní API je pevně stanovena touto knihovnou a odesílána na každém volání, takže změna výchozí hodnoty na serveru nemůže ovlivnit chování běžícího toku."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Pinecone Vector Database Connection",
+          "source": "Pinecone vector database connection",
           "message": "Připojení k databázi Pinecone pro vektory"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

@@ -8,7 +8,7 @@
           "message": "Pripojenie k xAI Grok REST API.\n\nVyžaduje API kľúč pre overenie typu Bearer. Získajte svoj API kľúč z [xAI Konzoly](https://console.x.ai/)"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "xAI Grok REST Connection",
+          "source": "xAI Grok REST connection",
           "message": "xAI Grok REST Pripojenie"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {

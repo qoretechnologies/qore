@@ -114,7 +114,7 @@ public class WaveInvoicesDataProvider inherits WaveDataProviderBase {
                 ),
             },
             "invoiceNumber": <DataProviderOptionInfo>{
-                "display_name": "Invoice Number",
+                "display_name": "Invoice number",
                 "short_desc": "Filter by invoice number",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter invoices by invoice number",

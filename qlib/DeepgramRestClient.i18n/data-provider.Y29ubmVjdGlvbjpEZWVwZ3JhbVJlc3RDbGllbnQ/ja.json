@@ -8,7 +8,7 @@
           "message": "[Deepgram](https://deepgram.com)音声APIへの接続。\n\nDeepgramは、`/v1/listen`による自動音声認識（ASR）と、`/v1/speak`による音声合成（TTS）を提供し、両方向のリアルタイムWebSocketストリーミングも対応しています。\n\n`Authorization: Token`認証のためAPIキーが必要です（注：Deepgramは`Token`を使用しており、`Bearer`ではありません）。[Deepgramコンソール](https://console.deepgram.com)からAPIキーを取得してください。"
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Deepgram REST Connection",
+          "source": "Deepgram REST connection",
           "message": "Deepgram REST接続"
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

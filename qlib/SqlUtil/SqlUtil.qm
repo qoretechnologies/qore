@@ -8647,8 +8647,25 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         }
     }
 
+    # private function: raises DATASOURCE-ACCESS-DENIED if the calling code may not choose a connection target
+    /* code that a sandbox governs chooses a connection target only if its sandbox allows raw datasources: an early,
+       clear error for a configuration that the caller's data gives; the check when the datasource connects is the
+       boundary (qore#8320)
+    */
+    sub check_caller_raw_datasource() {
+        if (!SandboxManager::isRawDatasourceCreationAllowed()) {
+            throw "DATASOURCE-ACCESS-DENIED", "the calling code may not choose the connection target of a "
+                "datasource (its sandbox does not allow raw datasources); use a datasource that the host provides";
+        }
+    }
+
     # private variable to store the closure used to resolve the credentials of serialized datasources (if any)
     our *code ds_resolve;
+
+    # private variable: the proof of the code that registered the credential resolver, which the datasources of the
+    # resolver's configurations are created with, so that they are the host's choice (qore#8320); never returned or
+    # passed to other code
+    our *DatasourceCreatorProof ds_resolve_proof;
 
     #! the options of the masked datasource configuration that serialized data keeps: it identifies the connection
     const SqlUtilMaskOptions = {"show_db": True, "show_options": True};
@@ -8688,6 +8705,12 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         external information and sandboxed code get \c PERMISSION-DENIED, unless the host grants them with a policy
         barrier or a system-policy capability (qore#6844)
 
+        @warning the datasource that the resolver returns is the choice of the code that registered it, also when
+        sandboxed code restores the data (see @ref sandbox_raw_datasources): the resolver must be authoritative for
+        the target and must not copy the host name, the port or the database name from the masked configuration,
+        which comes from the serialized data and so from the caller; a resolver that passes them through connects the
+        host's credentials to a target that the caller chose (qore#8320)
+
         @param new_ds_resolve the callback, with the signature
         <tt>hash<auto>|string sub (string type, hash<auto> masked_config)</tt>, or @ref nothing to remove it
 
@@ -8700,6 +8723,8 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         DataProvider::checkSharedRegistrationOf("SqlUtil configuration", "datasource credential resolver", "",
             new_ds_resolve, !exists new_ds_resolve);
         ds_resolve = new_ds_resolve;
+        # the registering code chose the targets that the resolver gives (qore#8320)
+        ds_resolve_proof = exists new_ds_resolve ? new DatasourceCreatorProof() : NOTHING;
     }
 
     # private function: returns a datasource of the named connection of the given type (qore#7016)
@@ -8715,7 +8740,8 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         }
         # a pool of the connection, for an object that was serialized with a pool
         if (type == "DatasourcePool" && !(ds instanceof DatasourcePool)) {
-            DatasourcePool pool(cast<AbstractDatasource>(ds).getConfigHash());
+            # keeps the code that chose the connection (qore#8320)
+            DatasourcePool pool = cast<DatasourcePool>(cast<AbstractDatasource>(ds).newPool());
             pool.setConnectionName(name);
             return pool;
         }
@@ -8730,15 +8756,23 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
                 "datasource %s; expecting a datasource hash or string", config.type(),
                 mask_datasource(masked, SqlUtilMaskOptions));
         }
-        return sqlutil_new_ds(type, config);
+        # the resolver is authoritative for the target: the datasource is the registering code's choice (qore#8320)
+        return sqlutil_new_ds(type, config, ds_resolve_proof);
     }
 
-    # private function: creates a datasource of the given type from its configuration
-    AbstractDatasource sub sqlutil_new_ds(string type, auto config) {
+    # private function: creates a datasource of the given type from its configuration; with a proof, for the choice of
+    # the code that created it (qore#8320)
+    AbstractDatasource sub sqlutil_new_ds(string type, auto config, *DatasourceCreatorProof proof) {
         switch (type) {
             case "DatasourcePool":
+                if (proof) {
+                    return proof.newPool(config.typeCode() == NT_STRING ? parse_datasource(config) : config);
+                }
                 return new DatasourcePool(config);
             case "Datasource":
+                if (proof) {
+                    return proof.newDatasource(config);
+                }
                 return new Datasource(config);
             default:
                 throw "DATASOURCE-DESERIALIZATION-ERROR", sprintf("cannot deserialize datasource of unknown type %y",
@@ -8780,6 +8814,7 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
 
         # a deserialized configuration opens a connection of its own
         check_caller_database();
+        check_caller_raw_datasource();
         if (!exists dsh.ds_masked) {
             if (!exists dsh.ds_config && !exists dsh.ds) {
                 throw "DATASOURCE-DESERIALIZATION-ERROR", sprintf("the serialized data of a datasource of type %y "

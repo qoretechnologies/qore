@@ -502,7 +502,7 @@ public class DiscordRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("DiscordRestClient",
             "DiscordRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Discord REST Connection",
+            "display_name": "Discord REST connection",
             "short_desc": "A connection to the Discord REST API",
             "desc": "A connection to the Discord REST API",
             "cls": Class::forName("DiscordRestConnection"),

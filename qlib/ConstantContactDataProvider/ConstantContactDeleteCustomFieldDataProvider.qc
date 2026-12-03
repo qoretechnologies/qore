@@ -31,7 +31,7 @@ public class ConstantContactDeleteCustomFieldRequestDataType inherits HashDataTy
         const Fields = {
             "custom_field_id": {
                 "type": StringType,
-                "display_name": "Custom Field ID",
+                "display_name": "Custom field ID",
                 "short_desc": "The custom field to delete",
                 "desc": "The unique identifier of the custom field to delete",
                 "required": True,

@@ -8,7 +8,7 @@
           "message": "Підключення до REST API WooCommerce v3 для управління електронною комерцією.\n\nWooCommerce — найпопулярніша платформа для електронної комерції з відкритим кодом, побудована на WordPress. Ця інтеграція дозволяє керувати замовленнями, товарами, клієнтами, купонами, вебхуками, звітами, доставкою, податками та налаштуваннями магазину.\n\n**Аутентифікація:**\n- Використовує HTTP Basic Auth із Consumer Key та Consumer Secret\n- Згенеруйте облікові дані API в адміністративній панелі WordPress: WooCommerce > Налаштування > Додатково > REST API\n\n**Пагінація:**\n- Сторінкова з параметрами `page` та `per_page` (макс. `100` на сторінку)\n- Загальна кількість доступна в заголовках відповіді `X-WP-Total` та `X-WP-TotalPages`"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "WooCommerce REST Connection",
+          "source": "WooCommerce REST connection",
           "message": "Підключення до REST API WooCommerce"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

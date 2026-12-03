@@ -759,6 +759,37 @@ public:
     */
     DLLEXPORT bool trustsUncontrolledApis() const;
 
+    //! Sets whether code that the sandbox governs may choose the connection target of a datasource
+    /** @param allow true if the code may construct a \c Datasource or \c DatasourcePool from a driver and parameters,
+        a connection string or an option hash, deserialize one, or change the target of one (a connection value or an
+        option that chooses the target); false (the default) if it may only use the datasources and pools that trusted
+        code created and lent it
+
+        The policy is checked when a datasource connects: the connection is refused (\c DATASOURCE-ACCESS-DENIED) if
+        any of the code that chose its target is governed by a sandbox that denies raw datasources
+        (Datasource::getConnectChoosers()).  A sandbox that allows uncontrolled APIs allows raw datasources effectively
+        (getRawDatasourcePolicy()), as uncontrolled APIs reach any database.
+
+        @since %Qore 3.0 (qore#8320)
+    */
+    DLLEXPORT void setRawDatasourcePolicy(bool allow);
+
+    //! Returns the effective raw datasource policy; see setRawDatasourcePolicy()
+    /** @return true if the stored setting allows raw datasources or the manager allows uncontrolled APIs; for a
+        composition, true only if every member's effective policy is true (an empty composition denies)
+
+        @since %Qore 3.0 (qore#8320)
+    */
+    DLLEXPORT bool getRawDatasourcePolicy() const;
+
+    //! Returns the stored raw datasource setting (setRawDatasourcePolicy()), without the uncontrolled-API policy
+    /** For a composition, true only if every member's setting is true.  copy() and getConfiguration() carry this
+        setting, not the effective policy
+
+        @since %Qore 3.0 (qore#8320)
+    */
+    DLLEXPORT bool getRawDatasourcePolicySetting() const;
+
     //! @name Enforcement level (QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL)
     //@{
     //! Sets the enforcement level of the sandbox
@@ -1175,6 +1206,14 @@ private:
     @since %Qore 3.0
 */
 DLLEXPORT bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Purpose purpose);
+
+//! Returns true if the code running on the current thread may choose the connection target of a datasource
+/** Every sandbox that governs the code, resolved as for qore_sandbox_allows_uncontrolled_apis(), must allow raw
+    datasources (QoreSandboxManager::getRawDatasourcePolicy()); fails closed as that function does
+
+    @since %Qore 3.0 (qore#8320)
+*/
+DLLEXPORT bool qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Purpose purpose);
 
 //! Returns true if the code that calls into library code on the current thread is restricted from a functional domain
 /** A module is a capability: its code runs with its own Program's options, whatever the restrictions of the code that
@@ -1626,6 +1665,14 @@ DLLEXPORT QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram
     @since %Qore 3.0
 */
 #define _QORE_HAS_SANDBOX_UNCONTROLLED_API_POLICY 1
+
+//! defined if the raw datasource policy of sandboxes is available (qore#8320)
+/** QoreSandboxManager::setRawDatasourcePolicy(), QoreSandboxManager::getRawDatasourcePolicy(),
+    QoreSandboxManager::getRawDatasourcePolicySetting() and qore_sandbox_allows_raw_datasources()
+
+    @since %Qore 3.0
+*/
+#define _QORE_HAS_SANDBOX_RAW_DATASOURCE_POLICY 1
 
 // ---- sandbox enforcement level (QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL): caller query ----
 //! Returns true if the owner rules apply to the code running on the current thread

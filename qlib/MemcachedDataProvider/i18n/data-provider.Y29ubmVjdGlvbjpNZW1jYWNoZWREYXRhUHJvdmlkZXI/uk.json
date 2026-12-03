@@ -8,7 +8,7 @@
           "message": "Підключення до сервера memcached для кешування даних за допомогою бінарного протоколу memcached"
         },
         "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.display_name": {
-          "source": "Memcached Connection",
+          "source": "Memcached connection",
           "message": "Підключення до memcached"
         },
         "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.option.Y29ubmVjdF90aW1lb3V0.desc": {

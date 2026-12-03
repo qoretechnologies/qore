@@ -61,7 +61,7 @@ public class FirecrawlBatchScrapeResponseDataType inherits HashDataType {
                 "type": SoftIntOrNothingType,
             },
             "expiresAt": {
-                "display_name": "Expires At",
+                "display_name": "Expires at",
                 "short_desc": "Result expiration time",
                 "desc": "ISO 8601 timestamp when the batch scrape results will expire",
                 "type": SoftDateOrNothingType,

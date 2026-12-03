@@ -84,7 +84,7 @@
           "message": "Description lisible par l’homme, facultative, du champ"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.field.bmFtZQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "Nom du champ"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.ZmllbGRz.field.bmFtZQ.short_desc": {
@@ -152,7 +152,7 @@
           "message": "Un entier servant de seed pour le générateur de nombres aléatoires ; lorsqu'il est fourni, le même seed produira toujours la même séquence d'enregistrements, permettant des données de test reproductibles ; n'est effectif qu'avec la stratégie `random`"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.YmFzZV9kYXRl.display_name": {
-          "source": "Base Date",
+          "source": "Base date",
           "message": "Date de base"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtcmVjb3Jkcw.option.YmFzZV9kYXRl.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Un entier servant de seed pour le générateur de nombres aléatoires afin d'obtenir un résultat reproductible ; n'est effectif qu'avec la stratégie `random`"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.YmFzZV9kYXRl.display_name": {
-          "source": "Base Date",
+          "source": "Base date",
           "message": "Date de base"
         },
         "app.RGF0YUdlbmVyYXRvcg.action.Z2VuZXJhdGUtZnJvbS10ZW1wbGF0ZQ.option.YmFzZV9kYXRl.short_desc": {

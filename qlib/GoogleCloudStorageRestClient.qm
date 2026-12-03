@@ -312,7 +312,7 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
         #! The connection scheme information
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("GoogleCloudStorageRestClient",
             "GoogleCloudStorageRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Google Cloud Storage Connection",
+            "display_name": "Google Cloud Storage connection",
             "short_desc": "A connection to Google Cloud Storage",
             "desc": "A connection to [Google Cloud Storage](https://cloud.google.com/storage) — "
                 "Google's object storage service.  Authentication is via "

@@ -63,6 +63,8 @@ public class Main inherits QUnit::Test {
     }
 
     connectionTest() {
+        assertEq("Philips Hue REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("hue").display_name);
         checkModule();
         hash<auto> fake_opts = {
             "oauth2_client_id": "x",

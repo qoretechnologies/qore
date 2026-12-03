@@ -32,14 +32,14 @@ public class KeapWatchDataProviderBase inherits KeapDataProviderBase,
         #! Constructor options for watch providers
         const WatchConstructorOptions = BaseConstructorOptions + {
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "How often to poll for new records (seconds)",
                 "type": AbstractDataProviderType::get(SoftIntType),
                 "desc": "Polling interval in seconds (minimum " + MinPollInterval + ")",
                 "default_value": DefaultPollInterval,
             },
             "start_date": <DataProviderOptionInfo>{
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "Only detect records created after this date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Only detect records created after this date/time",

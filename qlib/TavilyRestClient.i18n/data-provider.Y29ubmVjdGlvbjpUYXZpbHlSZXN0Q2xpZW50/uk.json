@@ -8,7 +8,7 @@
           "message": "Підключення до [Tavily](https://www.tavily.com) — API пошуку, створеного для програм: семантичний веб-пошук, витягування сторінок, індексування сайтів та картографія, а також дослідницькі агенти, які шукають, читають і міркують, доки не зможуть відповісти.\n\nПотрібен ключ API, який надсилається як токен Bearer. Отримайте його на [панелі Tavily](https://app.tavily.com/)."
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Tavily Connection",
+          "source": "Tavily connection",
           "message": "Підключення до Tavily"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

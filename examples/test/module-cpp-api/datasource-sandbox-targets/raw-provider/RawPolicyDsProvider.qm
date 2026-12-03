@@ -1,0 +1,58 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a datasource provider module for datasource-raw-provider.qtest (qore#8320): it resolves a name for the calling code
+# to a "dbitargetprobe" datasource, and has a function that opens a datasource for a name as
+# DataProvider::checkSymbol() does: library code that builds the datasource from get_ds_string_ex() for its caller
+
+%modern
+
+%requires DatasourceProvider
+
+module RawPolicyDsProvider {
+    version = "1.0";
+    desc = "a caller-scoped datasource provider module for the raw datasource policy tests";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace RawPolicyDsProvider {
+    #! the datasource that the name resolves to
+    public const DsString = "dbitargetprobe:u/p@db%127.0.0.1";
+
+    #! a datasource string with a driver that the module resolves, so that the test shows that such a string is never
+    #! bound, whatever a module returns for it
+    public const DriverAlias = "dbitargetprobe:provider-alias";
+
+    #! declares that every datasource that the module returns is one that the calling code may use
+    public bool sub get_mod_caller_scoped() {
+        return True;
+    }
+
+    #! declares that the targets of the module's datasources are the host's choice (qore#8361)
+    public bool sub get_mod_host_targets() {
+        return True;
+    }
+
+    public string sub get_mod_ds_string(string str) {
+        if (str != "raw-provider-ds" && str != DriverAlias) {
+            throw "RAW-PROVIDER-UNKNOWN", sprintf("unknown datasource %y", str);
+        }
+        return DsString;
+    }
+
+    public *hash<string, string> sub get_mod_ds_hash() {
+        return {"raw-provider-ds": DsString};
+    }
+
+    #! opens the datasource of a name for the calling code, as DataProvider::checkSymbol() creates it: with the
+    #! snapshot of get_ds_string_ex(), if any (qore#8361)
+    public string sub open_resolved(string name) {
+        hash<DatasourceStringInfo> info = get_ds_string_ex(name);
+        Datasource ds = info.snapshot ? info.snapshot.newDatasource() : new Datasource(info.ds);
+        ds.open();
+        ds.close();
+        return "opened";
+    }
+}

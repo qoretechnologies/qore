@@ -56,7 +56,7 @@ public class CircleCommentDataType inherits HashDataType {
             },
             "user_name": {
                 "type": StringOrNothingType,
-                "display_name": "User Name",
+                "display_name": "User name",
                 "short_desc": "Author name",
                 "desc": "The name of the user who created the comment",
             },
@@ -68,13 +68,13 @@ public class CircleCommentDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "The date and time the comment was created",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "The date and time the comment was last updated",
             },

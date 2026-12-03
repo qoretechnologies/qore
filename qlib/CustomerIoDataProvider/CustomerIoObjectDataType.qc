@@ -34,7 +34,7 @@ public class CustomerIoObjectDataType inherits HashDataType {
         const Fields = {
             "object_type_id": {
                 "type": StringOrNothingType,
-                "display_name": "Object Type ID",
+                "display_name": "Object type ID",
                 "short_desc": "Object type ID",
                 "desc": "The object type identifier",
             },

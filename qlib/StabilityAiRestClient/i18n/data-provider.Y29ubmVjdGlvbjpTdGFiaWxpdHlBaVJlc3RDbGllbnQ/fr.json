@@ -8,7 +8,7 @@
           "message": "Une connexion à l’API REST [Stability AI](https://stability.ai) pour la génération et l’édition d’images, l’audio et les actifs 3D.\n\nNécessite une clé d’API pour l’authentification Bearer. Obtenez votre clé d’API dans le tableau de bord [Stability AI](https://platform.stability.ai)."
         },
         "connection.U3RhYmlsaXR5QWlSZXN0Q2xpZW50.scheme.U3RhYmlsaXR5QWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Stability AI Connection",
+          "source": "Stability AI connection",
           "message": "Connexion Stability AI"
         },
         "connection.U3RhYmlsaXR5QWlSZXN0Q2xpZW50.scheme.U3RhYmlsaXR5QWlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

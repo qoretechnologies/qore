@@ -77,6 +77,8 @@ class FakeZohoInventoryHandler inherits AbstractHttpRequestHandler {
             rv = {"code": 57, "message": "not authorized for this operation"};
         } else if (hdr.path =~ /organizations/) {
             rv = {"code": 0, "organizations": ({"organization_id": "o1", "name": "Org 1"},)};
+        } else if (hdr.path =~ /itemgroups/) {
+            rv = {"code": 0, "itemgroups": ({"group_id": "g1"}, {"group_id": "g2", "group_name": "Acme Parts"})};
         } else if (hdr.method == "GET") {
             *string id = (hdr.path =~ x/\/(?:items|invoices)\/([^\/?]+)/)[0];
             if (id) {
@@ -841,6 +843,10 @@ public class ZohoInventoryDataProviderTest inherits QUnit::Test {
         assertEq("o1", orgs[0].value);
         assertEq("inventory/v1/organizations", handler.requests[0].path);
 
+        list<hash<AllowedValueInfo>> groups = provider.getReferenceData("item_groups");
+        assertEq(("Item group g1", "Acme Parts"), map $1.display_name, groups);
+        assertEq(("g1", "g2"), map $1.value, groups);
+
         # requests with a body and DELETE requests use the organization ID of the client if none is given
         handler.requests = ();
         assertEq("POST done", provider.doPost("/items", {"name": "Widget"}).message);
@@ -1025,7 +1031,7 @@ public class ZohoInventoryDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify connection scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("zohoinventory");
-        assertEq("Zoho Inventory REST Connection", scheme.display_name);
+        assertEq("Zoho Inventory REST connection", scheme.display_name);
         assertTrue(scheme.short_desc.val());
         assertTrue(scheme.desc.val());
 
@@ -1172,6 +1178,7 @@ public class ZohoInventoryDataProviderTest inherits QUnit::Test {
             ZohoInventoryDataProvider::AppName, "create-contact");
         assertTrue(exists createContactAction, "create-contact action should exist");
         assertTrue(createContactAction.options.organization_id.ref_data == "organizations");
+        assertEq("Contact name", createContactAction.options.contact_name.display_name);
 
         # Verify event actions have correct action_code
         *hash<DataProviderActionInfo> newContactAction = DataProviderActionCatalog::getAppAction(

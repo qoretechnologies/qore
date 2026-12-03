@@ -8,7 +8,7 @@
           "message": "コンタクト、組織、機会、プロジェクト、タスク、リード、その他のCRMデータを管理するためのInsightly CRM REST APIへの接続。\n\n**APIキーの取得方法：**\n1. Insightlyアカウントにログイン\n2. 右上隅のプロフィールアバターをクリック\n3. **ユーザー設定**に移動\n4. **API**セクションを見つけ、APIキーをコピー\n\n**Pod/リージョン：**\nPodはAPIエンドポイントURLを決定します。InsightlyのURLに表示されます（例：`na1.insightly.com` は Pod `na1` を意味します）。指定しない場合、接続は `na1` にデフォルトされます。\n\n**レート制限：** 1秒あたり10件、プランに応じた日次上限あり。レート制限情報は `X-RateLimit-Limit` および `X-RateLimit-Remaining` レスポンスヘッダーに返されます"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Insightly CRM REST Connection",
+          "source": "Insightly CRM REST connection",
           "message": "Insightly CRM REST 接続"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

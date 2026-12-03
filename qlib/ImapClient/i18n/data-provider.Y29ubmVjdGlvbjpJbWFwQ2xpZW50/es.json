@@ -8,7 +8,7 @@
           "message": "Una conexión con un servidor IMAP4rev1 para leer y gestionar correos electrónicos.\n\nIMAP mantiene los mensajes en el servidor, por lo que se pueden buscar, recuperar, marcar y mover sin descargarlos ni eliminarlos. Este es el método estándar para integrarse con proveedores de correo que no publican su propia API"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.display_name": {
-          "source": "IMAP Connection",
+          "source": "IMAP connection",
           "message": "Conexión IMAP"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

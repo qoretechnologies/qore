@@ -56,7 +56,7 @@ public class QdrantDataProvider inherits QdrantDataProviderBase {
         #! Constructor options
         const ConstructorOptions = {
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client for accessing the Qdrant server",
                 "type": AbstractDataProviderType::get(new Type("RestClientIo::RestClientIo")),
                 "desc": "The REST client for accessing the Qdrant server",
@@ -69,7 +69,7 @@ public class QdrantDataProvider inherits QdrantDataProviderBase {
                     "as an option",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Options to any REST client created",
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Options to the `RestClientIo` constructor; only used if a `RestClientIo` object is "

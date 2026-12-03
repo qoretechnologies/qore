@@ -38,14 +38,14 @@ public class KeapFileDataType inherits HashDataType {
             },
             "file_name": {
                 "type": StringOrNothingType,
-                "display_name": "File Name",
+                "display_name": "File name",
                 "short_desc": "The file name",
                 "desc": "The name of the file",
                 "example_value": "proposal.pdf",
             },
             "file_size": {
                 "type": IntOrNothingType,
-                "display_name": "File Size",
+                "display_name": "File size",
                 "short_desc": "The file size in bytes",
                 "desc": "The size of the file in bytes",
             },
@@ -84,13 +84,13 @@ public class KeapFileDataType inherits HashDataType {
             },
             "date_created": {
                 "type": DateOrNothingType,
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "short_desc": "When the file was created",
                 "desc": "The timestamp when the file was created",
             },
             "last_updated": {
                 "type": DateOrNothingType,
-                "display_name": "Last Updated",
+                "display_name": "Last updated",
                 "short_desc": "When the file was last updated",
                 "desc": "The timestamp when the file was last updated",
             },

@@ -1504,13 +1504,18 @@ static void qore_aot_bind_constructor_variant(ScopedObjectCallNode* socn, const 
         return;
     }
     ExceptionSink xsink;
-    const AbstractQoreFunctionVariant* variant = qore_method_private::get(*constructor)->getFunction()
-        ->runtimeFindVariant(&xsink, args, false, nullptr);
+    // a variant resolved from the values of the arguments is bound only if the result depends on nothing else: when
+    // the search can have depended on whether a variant with QCF_CONDITIONAL_ACCESS can be called now, the call is
+    // left to the search made when it runs, as its module tells then whether the variant can be called (qore#8285)
+    bool content_dependent = false;
+    const QoreFunction* ctor_func = qore_method_private::get(*constructor)->getFunction();
+    const AbstractQoreFunctionVariant* variant = ctor_func->runtimeFindVariant(&xsink, args, false, nullptr, nullptr,
+        nullptr, nullptr, &content_dependent);
     if (xsink) {
         xsink.clear();
         return;
     }
-    if (variant && !variant->isUser()) {
+    if (variant && !variant->isUser() && !ctor_func->searchDependsOnCallableCheck(content_dependent)) {
         socn->setVariant(variant);
     }
 }
@@ -1520,13 +1525,17 @@ static void qore_aot_bind_default_function_call_variant(FunctionCallNode* fcn, c
     assert(fcn);
     assert(fe);
     ExceptionSink xsink;
-    const AbstractQoreFunctionVariant* variant = fe->getFunction()->runtimeFindVariant(&xsink, nullptr, false,
-        nullptr);
+    // (a search that checked a variant with QCF_CONDITIONAL_ACCESS is left to the call: see
+    // qore_aot_bind_constructor_variant())
+    bool content_dependent = false;
+    const QoreFunction* func = fe->getFunction();
+    const AbstractQoreFunctionVariant* variant = func->runtimeFindVariant(&xsink, nullptr, false, nullptr, nullptr,
+        nullptr, nullptr, &content_dependent);
     if (xsink) {
         xsink.clear();
         return;
     }
-    if (variant && !variant->isUser()) {
+    if (variant && !variant->isUser() && !func->searchDependsOnCallableCheck(content_dependent)) {
         fcn->setVariant(variant);
     }
 }
@@ -1536,13 +1545,17 @@ static void qore_aot_bind_default_static_method_call_variant(StaticMethodCallNod
     assert(smcn);
     assert(m);
     ExceptionSink xsink;
-    const AbstractQoreFunctionVariant* variant = qore_method_private::get(*m)->getFunction()
-        ->runtimeFindVariant(&xsink, nullptr, false, nullptr);
+    // (a search that checked a variant with QCF_CONDITIONAL_ACCESS is left to the call: see
+    // qore_aot_bind_constructor_variant())
+    bool content_dependent = false;
+    const QoreFunction* func = qore_method_private::get(*m)->getFunction();
+    const AbstractQoreFunctionVariant* variant = func->runtimeFindVariant(&xsink, nullptr, false, nullptr, nullptr,
+        nullptr, nullptr, &content_dependent);
     if (xsink) {
         xsink.clear();
         return;
     }
-    if (variant && !variant->isUser()) {
+    if (variant && !variant->isUser() && !func->searchDependsOnCallableCheck(content_dependent)) {
         smcn->setVariant(variant);
     }
 }
@@ -3750,6 +3763,15 @@ const AbstractQoreFunctionVariant* qore_aot_resolve_variant_from_arg_type_signat
         receiver_type_info, type_param_instantiation);
     if (xsink) {
         xsink.clear();
+    }
+    // a variant whose module tells when it is called whether it can be called is left to the run-time search, which
+    // checks it for each call, as the parser left it (qore#8285): its function can have inherited variants that the
+    // search selects while it cannot be called (the fallback below cannot return it either)
+    if (variant && (variant->getFlags() & QCF_CONDITIONAL_ACCESS)) {
+        if (type_param_instantiation) {
+            type_param_instantiation->clear();
+        }
+        return nullptr;
     }
     if (variant) {
         return variant;

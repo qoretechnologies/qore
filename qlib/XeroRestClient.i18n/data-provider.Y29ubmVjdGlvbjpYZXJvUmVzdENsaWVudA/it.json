@@ -8,7 +8,7 @@
           "message": "Una connessione a [Xero](https://www.xero.com) per contatti, fatture, pagamenti, transazioni bancarie, preventivi, progetti e dipendenti per la busta paga.\n\n**Autenticazione** è il flusso di autorizzazione OAuth2 con `oauth2_client_id` e `oauth2_client_secret` da un'app registrata nel portale sviluppatori di Xero. Lo scope `offline_access` viene richiesto per impostazione predefinita, senza il quale la connessione smette di funzionare quando il token di accesso scade.\n\n**`tenant_id` indica l'organizzazione.** Un credenziale Xero può accedere a più organizzazioni e ogni chiamata deve specificare quale intendere, quindi il tenant va qui e non in ogni azione - una connessione è una connessione ai libri di un'organizzazione. Viene compilato automaticamente quando la connessione viene autorizzata, da `GET /connections` - che elenca ciò a cui il credenziale può accedere ed è anche il ping.\n\n**`payroll_region`** seleziona l'API per la busta paga: l'Australia è servita da `payroll.xro/1.0` e Nuova Zelanda e Regno Unito da `payroll.xro/2.0`, che sono versioni diverse dell'API e non la stessa API in indirizzi diversi.\n\nXero è un marchio di Xero Limited."
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Xero REST Connection",
+          "source": "Xero REST connection",
           "message": "Connessione REST di Xero"
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.option.cGF5cm9sbF9yZWdpb24.allowed_values.c3RyaW5nOm56.desc": {

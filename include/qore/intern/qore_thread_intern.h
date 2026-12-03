@@ -457,6 +457,24 @@ DLLLOCAL const QoreProgram* runtime_get_module_call_program(const ThreadData* td
 */
 DLLLOCAL unsigned qore_get_cancel_raise_count();
 
+//! Returns the number of the checks of qore_check_cancel() in the current thread that found a request pending
+/** Counted with or without an exception sink: code whose cancellation checks only stop it (an IR lowering, which
+    checks without an exception sink) compares the number before and after it to know whether a check stopped it; see
+    qore_cancel_stopped()
+*/
+DLLLOCAL unsigned qore_get_cancel_found_count();
+
+//! Returns true if code that failed was stopped by a request pending for the current thread (qore#8321)
+/** The code was stopped if one of its cancellation checks found a request (qore_get_cancel_found_count() is no longer
+    @p found_count) or if a request is pending now: a Program interrupt, an expired sandbox call budget, a sandbox
+    memory limit, a thread or scope cancellation.  A request that is still pending is raised in @p xsink, if given.
+
+    @param found_count qore_get_cancel_found_count() when the code started
+    @param xsink where a request that is still pending is raised; may be null
+    @param operation the operation named in the exception
+*/
+DLLLOCAL bool qore_cancel_stopped(unsigned found_count, ExceptionSink* xsink, const char* operation);
+
 //! Checks for an explicit thread cancellation during parsing, respecting scope and cancellation deferral.
 DLLLOCAL bool qore_check_thread_cancel(ExceptionSink& xsink, const char* operation);
 
@@ -1659,6 +1677,9 @@ DLLLOCAL QoreStringNode* qore_get_caller_temp_dir();
     @since Qore 3.0
 */
 DLLLOCAL bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found = nullptr);
+//! returns true if every sandbox that governs the code of the thread allows raw datasources (qore#8320); see
+//! qore_thread_sandbox_allows_uncontrolled_apis()
+DLLLOCAL bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found = nullptr);
 
 //! Applies the fail-closed rule of the policy lookup to \a sm, a policy manager (referenced) that a walk resolved
 /** Returns \a sm if it is set; otherwise, for the code of a Program that a policy governs (not during library
@@ -1682,6 +1703,11 @@ DLLLOCAL QoreSandboxManager* qore_find_thread_sandbox_base_policy_manager_ref();
 /** (dbg_sandbox_drop_policy(), issues #6913, #6942)
 */
 DLLLOCAL QoreSandboxManager* qore_sandbox_dbg_filter_policy(QoreSandboxManager* sm);
+
+//! Makes the policy managers of \a pgm look as if they could not be referenced on the thread; returns the old Program
+/** (dbg_sandbox_unresolve_program(), issue #8133); nullptr ends it
+*/
+DLLLOCAL const QoreProgram* qore_sandbox_dbg_set_unresolved_program(const QoreProgram* pgm);
 #endif
 
 //! Returns true if \a sm, or a composition that it is a member of, governs the code running on the current thread

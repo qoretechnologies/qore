@@ -31,14 +31,18 @@ macro(_qore_config_set_paths _installed)
         string(REGEX REPLACE "/+" ";" _qore_config_rel_parts "${_qore_config_rel_dir}")
         list(REMOVE_ITEM _qore_config_rel_parts "" ".")
         # a library directory that leaves its parent ("..") cannot be followed back: the installed file keeps the
-        # absolute paths of the configured prefix then
+        # absolute paths of the configured prefix then; the links in the file's directory are resolved before the ".."
+        # steps are applied (REALPATH removes them lexically first), so that a file loaded through a linked directory
+        # (/lib64 -> usr/lib64) finds its real prefix (qore#8403)
         if (NOT ".." IN_LIST _qore_config_rel_parts)
             set(_qore_config_to_prefix "")
             foreach(_qore_config_part IN LISTS _qore_config_rel_parts)
                 string(APPEND _qore_config_to_prefix "../")
             endforeach()
             set(QORE_CONFIG_PREFIX_SETUP
-                "get_filename_component(_qore_install_prefix \"\${CMAKE_CURRENT_LIST_DIR}/${_qore_config_to_prefix}\" ABSOLUTE)")
+                "get_filename_component(_qore_config_real_dir \"\${CMAKE_CURRENT_LIST_DIR}\" REALPATH)
+get_filename_component(_qore_install_prefix \"\${_qore_config_real_dir}/${_qore_config_to_prefix}\" ABSOLUTE)
+unset(_qore_config_real_dir)")
             set(QORE_CONFIG_RELOCATABLE TRUE)
         endif()
     endif()

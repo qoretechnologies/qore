@@ -465,6 +465,9 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Last name",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("FreshBooks", "create-client")
+                .options{"lname"}.display_name);
         checkJson();
         # Test client data type
         FreshBooksDataProvider::FreshBooksClientDataType clientType();
@@ -1031,7 +1034,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify connection scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("freshbooks");
-        assertEq("FreshBooks REST Connection", scheme.display_name);
+        assertEq("FreshBooks REST connection", scheme.display_name);
         assertTrue(scheme.short_desc.val());
         assertTrue(scheme.desc.val());
 

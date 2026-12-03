@@ -73,6 +73,8 @@ public class ExaDataProviderTest inherits QUnit::Test {
     }
 
     private registrationTest() {
+        assertEq("REST client",
+            (new ExaDataProviderFactory()).getProviderInfo().constructor_options{"restclient"}.display_name);
         DataProvider::AbstractDataProviderFactory f = DataProvider::DataProvider::getFactory("exa");
         assertEq("exa", f.getInfo().name);
         hash<DataProviderAppInfo> app = DataProvider::DataProviderActionCatalog::getApp("Exa");

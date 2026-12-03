@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu einer [Milvus](https://milvus.io) oder [Zilliz Cloud](https://zilliz.com) (verwaltete Milvus) Vektor-Datenbank über die REST v2-API.\n\nAuthentifizierung: Bearer-Token (Milvus / Zilliz-Token).\n\nDie Verbindung verwendet das `milvus://`-Protokoll für unverschlüsselte HTTP-Verbindungen und `milvuss://` für Server hinter TLS."
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Milvus Vector DB Connection",
+          "source": "Milvus vector DB connection",
           "message": "Milvus-Vektor-Datenbank-Verbindung"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

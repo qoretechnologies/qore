@@ -52,7 +52,7 @@
           "message": "ak je `true`, objekt naparsuje názvy hlavičiek z prvého riadka hlavičky; v takom prípade, ak `header_lines` nie je explicitne nastavené, bude sa predpokladať `1`"
         },
         "app.Q3N2.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Formát dátumu"
         },
         "app.Q3N2.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -308,7 +308,7 @@
           "message": "Ak je `true` (predvolené), z polí bez úvodzoviek sa odstránia úvodné a koncové medzery; polia v úvodzovkách sa nikdy nemenia"
         },
         "app.Q3N2.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "Formát čísla"
         },
         "app.Q3N2.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -476,7 +476,7 @@
           "message": "ak je `true`, objekt naparsuje názvy hlavičiek z prvého riadka hlavičky; v takom prípade, ak `header_lines` nie je explicitne nastavené, bude sa predpokladať `1`"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Formát dátumu"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -732,7 +732,7 @@
           "message": "Ak je `true` (predvolené), z polí bez úvodzoviek sa odstránia úvodné a koncové medzery; polia v úvodzovkách sa nikdy nemenia"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "Formát čísla"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "Nastavuje hash mapujúci skutočné názvy kľúčov údajov na názvy výstupných polí pre prípad, že sa názvy údajových polí líšia; nemusí obsahovať každý údajový alebo výstupný kľúč; neprítomné kľúče sa budú považovať za namapované 1:1"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Formát dátumu"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "Reťazec oddeľujúci polia vo výstupných dátach (predvolené: `,`)"
         },
         "app.Q3N2.action.d3JpdGU.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "Časové pásmo"
         },
         "app.Q3N2.action.d3JpdGU.option.dGltZXpvbmU.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "Nastavuje hash mapujúci skutočné názvy kľúčov údajov na názvy výstupných polí pre prípad, že sa názvy údajových polí líšia; nemusí obsahovať každý údajový alebo výstupný kľúč; neprítomné kľúče sa budú považovať za namapované 1:1"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Formát dátumu"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "Reťazec oddeľujúci polia vo výstupných dátach (predvolené: `,`)"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "Časové pásmo"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dGltZXpvbmU.short_desc": {

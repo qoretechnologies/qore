@@ -29,7 +29,7 @@ public class AftershipCreateTrackingRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "tracking_number": {
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "Carrier tracking number",
                 "desc": "Carrier tracking number (4-100 characters)",
                 "type": AbstractDataProviderTypeMap."string",
@@ -56,19 +56,19 @@ public class AftershipCreateTrackingRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "order_number": {
-                "display_name": "Order Number",
+                "display_name": "Order number",
                 "short_desc": "Human-readable order number",
                 "desc": "Human-readable order number",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "order_id_path": {
-                "display_name": "Order ID Path",
+                "display_name": "Order ID path",
                 "short_desc": "URL to order in merchant system",
                 "desc": "URL to the order in the merchant's system",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "customer_name": {
-                "display_name": "Customer Name",
+                "display_name": "Customer name",
                 "short_desc": "Recipient name",
                 "desc": "Name of the package recipient",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -86,7 +86,7 @@ public class AftershipCreateTrackingRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "origin_country_region": {
-                "display_name": "Origin Country",
+                "display_name": "Origin country",
                 "short_desc": "Origin country code (ISO Alpha-3)",
                 "desc": "ISO Alpha-3 origin country code",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -116,7 +116,7 @@ public class AftershipCreateTrackingRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "destination_state": {
-                "display_name": "Destination State",
+                "display_name": "Destination state",
                 "short_desc": "Destination state or province",
                 "desc": "State or province of destination",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -128,13 +128,13 @@ public class AftershipCreateTrackingRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "destination_postal_code": {
-                "display_name": "Destination Postal Code",
+                "display_name": "Destination postal code",
                 "short_desc": "Destination postal code",
                 "desc": "Postal code of destination",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "delivery_type": {
-                "display_name": "Delivery Type",
+                "display_name": "Delivery type",
                 "short_desc": "Delivery method",
                 "desc": "Delivery method",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -154,31 +154,31 @@ public class AftershipCreateTrackingRequestDataType inherits HashDataType {
                 ),
             },
             "shipment_type": {
-                "display_name": "Shipment Type",
+                "display_name": "Shipment type",
                 "short_desc": "Carrier service description",
                 "desc": "Carrier service type description",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tracking_account_number": {
-                "display_name": "Tracking Account Number",
+                "display_name": "Tracking account number",
                 "short_desc": "Carrier account number",
                 "desc": "Carrier account number for tracking credentials",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tracking_key": {
-                "display_name": "Tracking Key",
+                "display_name": "Tracking key",
                 "short_desc": "Tracking credential",
                 "desc": "Tracking credential for certain carriers",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tracking_ship_date": {
-                "display_name": "Ship Date",
+                "display_name": "Ship date",
                 "short_desc": "Ship date",
                 "desc": "Ship date for the tracking",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
             },
             "order_date": {
-                "display_name": "Order Date",
+                "display_name": "Order date",
                 "short_desc": "Order placement date",
                 "desc": "Date when the order was placed",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
@@ -208,7 +208,7 @@ public class AftershipCreateTrackingRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "custom_fields": {
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom key-value data",
                 "desc": "Custom key-value string pairs for additional tracking data",
                 "type": AbstractDataProviderTypeMap."*hash",
@@ -226,7 +226,7 @@ public class AftershipCreateTrackingRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "shipment_tags": {
-                "display_name": "Shipment Tags",
+                "display_name": "Shipment tags",
                 "short_desc": "Tags for the shipment",
                 "desc": "List of tags to assign to the shipment for categorization",
                 "type": AbstractDataProviderType::get(SoftAutoListOrNothingType),

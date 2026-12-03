@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.display_name": {
-          "source": "MCP Connection",
-          "message": "MCP Connection"
+          "source": "MCP connection",
+          "message": "MCP connection"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.short_desc": {
           "source": "A connection to an MCP (Model Context Protocol) server",

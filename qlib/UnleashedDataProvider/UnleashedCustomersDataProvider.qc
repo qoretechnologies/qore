@@ -46,27 +46,27 @@ public class UnleashedCustomersDataProvider inherits UnleashedDataProviderBase {
         #! Search options for customers
         const SearchOptions = {
             "customerCode": <DataProviderOptionInfo>{
-                "display_name": "Customer Code",
+                "display_name": "Customer code",
                 "short_desc": "Filter by customer code",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter customers by their unique code",
                 "preselected": True,
             },
             "customerName": <DataProviderOptionInfo>{
-                "display_name": "Customer Name",
+                "display_name": "Customer name",
                 "short_desc": "Filter by customer name",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter customers by name (partial match from start)",
                 "preselected": True,
             },
             "contactEmail": <DataProviderOptionInfo>{
-                "display_name": "Contact Email",
+                "display_name": "Contact email",
                 "short_desc": "Filter by contact email",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter by contact email address",
             },
             "customerType": <DataProviderOptionInfo>{
-                "display_name": "Customer Type",
+                "display_name": "Customer type",
                 "short_desc": "Filter by customer type",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter by customer type name",
@@ -84,7 +84,7 @@ public class UnleashedCustomersDataProvider inherits UnleashedDataProviderBase {
                 "desc": "Whether to include obsolete customers (default: false)",
             },
             "pageSize": <DataProviderOptionInfo>{
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Number of results per page (max 200, default 200)",

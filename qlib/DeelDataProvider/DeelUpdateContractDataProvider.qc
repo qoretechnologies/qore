@@ -59,7 +59,7 @@ public class DeelUpdateContractRequestDataType inherits HashDataType {
             },
             "job_title": {
                 "type": StringOrNothingType,
-                "display_name": "Job Title",
+                "display_name": "Job title",
                 "short_desc": "Updated job title",
                 "desc": "The updated job title for the contract",
                 "example_value": "Senior Software Engineer",

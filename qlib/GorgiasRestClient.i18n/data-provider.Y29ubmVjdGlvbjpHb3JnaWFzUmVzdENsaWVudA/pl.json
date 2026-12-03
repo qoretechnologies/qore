@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem REST Gorgias do zarządzania zgłoszeniami klientów, danymi klientów oraz operacjami pomocy technicznej"
         },
         "connection.R29yZ2lhc1Jlc3RDbGllbnQ.scheme.R29yZ2lhc1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Gorgias REST Connection",
+          "source": "Gorgias REST connection",
           "message": "Połączenie REST Gorgias"
         },
         "connection.R29yZ2lhc1Jlc3RDbGllbnQ.scheme.R29yZ2lhc1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

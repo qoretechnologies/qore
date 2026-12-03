@@ -40,13 +40,13 @@ public class SmartSheetUserDataType inherits DataProvider::HashDataType {
                 "desc": "The email address of the user",
             },
             "firstName": {
-                "display_name": "First Name",
+                "display_name": "First name",
                 "type": SoftStringOrNothingType,
                 "short_desc": "User's first name",
                 "desc": "The first name of the user",
             },
             "lastName": {
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "type": SoftStringOrNothingType,
                 "short_desc": "User's last name",
                 "desc": "The last name of the user",
@@ -161,14 +161,14 @@ public class SmartSheetCreateUserRequestDataType inherits DataProvider::HashData
                 "desc": "Whether the user should be a resource viewer",
             },
             "firstName": {
-                "display_name": "First Name",
+                "display_name": "First name",
                 "type": SoftStringOrNothingType,
                 "short_desc": "User's first name",
                 "desc": "The first name of the new user",
                 "preselected": True,
             },
             "lastName": {
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "type": SoftStringOrNothingType,
                 "short_desc": "User's last name",
                 "desc": "The last name of the new user",
@@ -195,14 +195,14 @@ public class SmartSheetUpdateUserRequestDataType inherits DataProvider::HashData
                 "ref_data": "users",
             },
             "firstName": {
-                "display_name": "First Name",
+                "display_name": "First name",
                 "type": SoftStringOrNothingType,
                 "short_desc": "User's first name",
                 "desc": "The new first name for the user",
                 "preselected": True,
             },
             "lastName": {
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "type": SoftStringOrNothingType,
                 "short_desc": "User's last name",
                 "desc": "The new last name for the user",
@@ -253,7 +253,7 @@ public class SmartSheetDeleteUserRequestDataType inherits DataProvider::HashData
                 "ref_data": "users",
             },
             "transferTo": {
-                "display_name": "Transfer To",
+                "display_name": "Transfer to",
                 "type": SoftIntOrNothingType,
                 "short_desc": "User ID to transfer ownership to",
                 "desc": "The ID of the user to whom ownership of groups (and optionally "

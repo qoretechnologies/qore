@@ -8,7 +8,7 @@
           "message": "メール送信および管理用の Mailgun REST API への接続。\n\n**API キーの取得手順：**\n1. https://app.mailgun.com で Mailgun アカウントにログイン\n2. 設定の「API セキュリティ」に移動\n3. 新しい API キーを作成するか、既存のプライベートキーをコピー\n\n**リージョン選択：**\n- **US**：US ホストのアカウント用（api.mailgun.net）\n- **EU**：EU データ保持を希望するアカウント用（api.eu.mailgun.net）"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mailgun REST Connection",
+          "source": "Mailgun REST connection",
           "message": "Mailgun REST 接続"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

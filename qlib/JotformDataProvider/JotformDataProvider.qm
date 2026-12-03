@@ -159,7 +159,7 @@ module JotformDataProvider {
                     "type": AbstractDataProviderTypeMap."*hash",
                 },
                 "orderby": <ActionOptionInfo>{
-                    "display_name": "Order By",
+                    "display_name": "Order by",
                     "short_desc": "Sort order",
                     "desc": "Field to sort by (e.g., `created_at`, `updated_at`)",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -286,7 +286,7 @@ module JotformDataProvider {
                     "type": AbstractDataProviderTypeMap."*hash",
                 },
                 "orderby": <ActionOptionInfo>{
-                    "display_name": "Order By",
+                    "display_name": "Order by",
                     "short_desc": "Sort order",
                     "desc": "Field to sort by (e.g., `created_at`, `updated_at`, `title`)",
                     "type": AbstractDataProviderTypeMap."*string",

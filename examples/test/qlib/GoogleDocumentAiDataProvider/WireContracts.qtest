@@ -98,6 +98,8 @@ class DocumentAiWireTest inherits QUnit::Test {
     private hash<auto> last() { return handler.calls[-1]; }
 
     private processTest() {
+        assertEq("MIME type",
+            (new GoogleDocumentAiProcessDocumentRequestDataType()).getFields(){"mime_type"}.getDisplayName());
         handler.response = {"document": {"text": "QORE INVOICE 12.34", "mimeType": "application/pdf",
             "pages": ({"pageNumber": 1, "dimension": {"width": 100.0, "height": 200.0, "unit": "points"},
                 "tables": ({"headerRows": ({"cells": ({"rowSpan": 1, "colSpan": 1,

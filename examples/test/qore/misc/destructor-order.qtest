@@ -98,8 +98,16 @@ class DestructorOrderTest inherits QUnit::Test {
         closureChain(DeepDepth);
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     #! each closure captures itself, so each level is a recursive set collected when the chain is released
     deepCycleTest() {
+        requireGc();
         events = ();
         *code head;
         for (int i = DeepDepth - 1; i >= 0; --i) {

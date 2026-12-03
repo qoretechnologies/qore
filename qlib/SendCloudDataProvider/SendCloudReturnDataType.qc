@@ -109,13 +109,13 @@ public class SendCloudReturnDataType inherits HashDataType {
             },
             "created_at": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "Timestamp when the return was created",
             },
             "updated_at": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "Timestamp when the return was last updated",
             },
@@ -127,7 +127,7 @@ public class SendCloudReturnDataType inherits HashDataType {
             },
             "tracking_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "Carrier tracking number",
                 "desc": "Tracking number of the return shipment",
             },
@@ -277,7 +277,7 @@ public class SendCloudReturnCreateRequestDataType inherits HashDataType {
             },
             "address": {
                 "type": new SendCloudAddressDataType(AutoHashOrNothingType),
-                "display_name": "Pickup Address",
+                "display_name": "Pickup address",
                 "short_desc": "Pickup address for the return",
                 "desc": "Pickup address for the return (if different from the original shipping address)",
             },
@@ -321,7 +321,7 @@ public class SendCloudReturnUpdateRequestDataType inherits HashDataType {
             },
             "tracking_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "Carrier tracking number",
                 "desc": "Tracking number to associate with the return",
             },

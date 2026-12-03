@@ -185,6 +185,23 @@ enum class QoreMemberWriteOp {
 using q_member_write_gate_t = QoreValue (*)(QoreObject* self, AbstractPrivateData* data, const char* member,
     QoreValue value, QoreMemberWriteOp operation, ExceptionSink* xsink);
 
+//! A callback that tells whether an external builtin variant with QCF_CONDITIONAL_ACCESS can be called now
+/** @param qc the class that the variant's method belongs to (the class that registered the callback)
+    @param ptr the module data registered with the variant (the \c ptr argument of QoreClass::addMethod(),
+    addConstMethod(), addStaticMethod() or addConstructor())
+
+    @return true if the variant can be called now; false if the run-time variant search is to take another variant
+
+    @note called by the run-time variant search for every variant with QCF_CONDITIONAL_ACCESS that it considers, from
+    any thread and concurrently, without any %Qore lock held: it must be thread safe and cheap (such as a read of a
+    cached flag), must not call %Qore code, and cannot raise an exception (the type is \c noexcept)
+
+    @see QoreClass::setVariantCallableCheck()
+
+    @since %Qore 3.0
+*/
+using q_external_variant_callable_t = bool (*)(const QoreClass& qc, const void* ptr) noexcept;
+
 //! A callback that reads a declared member whose value is held in external storage
 /** @param self the object; borrowed for the duration of the call
     @param data the object's private data for the class that declared the member; referenced for the duration of
@@ -1058,6 +1075,40 @@ public:
         @since %Qore 3.0
     */
     DLLEXPORT bool hasMemberWriteGate() const;
+
+    //! Registers the check of the external builtin variants of the class with QCF_CONDITIONAL_ACCESS
+    /** The run-time variant search calls the check for each variant of the class with QCF_CONDITIONAL_ACCESS that it
+        considers, with the variant's \c ptr (see QoreClass::addMethod(), addConstMethod(), addStaticMethod() and
+        addConstructor() with a \c ptr argument); a variant that the check refuses is not selected while another
+        variant matches the call, and is called only if no other variant matches it, so that the module raises its own
+        error.  Because the check runs at each run-time search, a variant becomes selectable as soon as the check
+        accepts it.  The parse-time searches leave a call that they would commit to a variant with the flag to the
+        run-time search.  Variants without the flag are never checked and pay nothing for it.
+
+        @param f the check; nullptr removes it, and then every variant of the class with the flag can be called
+
+        @note the check is called from any thread, concurrently, without any %Qore lock held: it must be thread safe
+        and cheap, must not call %Qore code, and cannot raise an exception (the type is \c noexcept).  A variant is
+        checked with the check of the class that it was added to: the variants of a subclass with the subclass's
+        check, and the variants that a copy of the class shares with the class with the class's check (a copy made
+        after the check was registered has it too, for the variants added to the copy).  Register it before the class
+        is used, normally when the class is created; registering it later is safe, but a search running concurrently
+        may still use the previous check
+
+        @par Example
+        @code{.cpp}
+        static bool java_member_callable(const QoreClass& qc, const void* ptr) noexcept {
+            return static_cast<const JavaMember*>(ptr)->isAccessibleNow();
+        }
+        // ...
+        qc->addMethod(member, "add", exec_java_method, Public, QCF_CONDITIONAL_ACCESS, QDOM_DEFAULT,
+            bigIntTypeInfo, {bigIntTypeInfo}, {QoreValue()}, {"l"});
+        qc->setVariantCallableCheck(java_member_callable);
+        @endcode
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT void setVariantCallableCheck(q_external_variant_callable_t f);
 
     //! returns true if the class implements a "memberGate" method
     DLLEXPORT bool hasMemberGate() const;

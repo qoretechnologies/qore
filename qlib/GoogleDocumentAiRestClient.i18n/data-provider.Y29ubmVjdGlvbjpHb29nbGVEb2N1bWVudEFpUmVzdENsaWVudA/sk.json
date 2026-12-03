@@ -8,7 +8,7 @@
           "message": "Spojenie s [Google Document AI](https://cloud.google.com/document-ai) — spravovanou službou na extrakciu dát z dokumentov. Overenie sa vykonáva prostredníctvom GcpAuth pomocou predvolených prihlasovacích údajov aplikácie alebo súboru s explicitným službovým účtom alebo prihlasovacím údajom autorizovaného užívateľa."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Google Document AI Connection",
+          "source": "Google Document AI connection",
           "message": "Spojenie Google Document AI"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.desc": {

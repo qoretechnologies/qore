@@ -8,7 +8,7 @@
           "message": "Spojenie s REST rozhraním Voyage AI pre textové vložky a re-ranking.\n\nVyžaduje API kľúč (nastavený ako `apikey`) z [Dashboardu Voyage AI](https://dash.voyageai.com/). Spojeenie používa schému `voyage://`.\n\nModely použité pri výbere tejto spojenia pre vložky a re-ranking sú nastavené nezávisle pomocou možností `embedding-model` a `rerank-model`"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Voyage AI REST Connection",
+          "source": "Voyage AI REST connection",
           "message": "Spojenie REST Voyage AI"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.desc": {

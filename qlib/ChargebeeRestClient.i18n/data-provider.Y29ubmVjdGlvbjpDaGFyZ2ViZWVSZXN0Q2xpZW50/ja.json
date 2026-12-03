@@ -8,7 +8,7 @@
           "message": "サブスクリプション課金および収益管理用の Chargebee REST API への接続。\n\nChargebee は、企業の定期収益を管理するためのサブスクリプション課金および収益管理プラットフォームです。この統合により、サブスクリプション、顧客、請求書、クーポンの管理およびイベント通知の受信が可能になります。\n\n**レート制限：**\n- テストサイト：分間約 150 回\n- 本番サイト：プランに応じた制限\n- 制限を超えた場合、HTTP 429 と Retry-After ヘッダーが返されます"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chargebee REST Connection",
+          "source": "Chargebee REST connection",
           "message": "Chargebee REST 接続"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

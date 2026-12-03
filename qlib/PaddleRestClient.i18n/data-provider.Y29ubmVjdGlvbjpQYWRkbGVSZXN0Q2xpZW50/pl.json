@@ -8,7 +8,7 @@
           "message": "Połączenie z REST API [Paddle](https://www.paddle.com) do rozliczeń, subskrypcji i płatności.\n\nPaddle to **sprzedawca rejestrowy**: sprzedaje Twoją oprogramowanie w Twoim imieniu, więc obsługuje przetwarzanie płatności, podatek VAT i faktury, a następnie wypłaca saldo. Integracja działa z produktami katalogowymi i cenami, klientami, transakcjami, subskrypcjami i raportami.\n\n**Uwierzytelnianie** to klucz API wysyłany jako token nośnik; nie ma przepływu OAuth2. Klucz tworzony jest w panelu Paddle pod **Paddle > Narzędzia dla deweloperów > Uwierzytelnianie** i nadawany jest jawnie określony zestaw uprawnień, dzięki czemu może być dopasowany dokładnie do potrzeb integracji.\n\n**Środowisko testowe i produkcyjne są osobnymi środowiskami** z osobnymi danymi i osobnymi kluczami. Ustaw `instance_type` zgodnie z kluczem.\n\nPaddle to znak towarowy Paddle.com Market Ltd."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Paddle REST Connection",
+          "source": "Paddle REST connection",
           "message": "Połączenie REST Paddle"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.allowed_values.c3RyaW5nOmFwaQ.desc": {

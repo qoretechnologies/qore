@@ -60,7 +60,7 @@
           "message": "Non utilizzare alcuna serializzazione dei dati"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.aGVhZGVycw.display_name": {
-          "source": "Request Headers",
+          "source": "Request headers",
           "message": "Intestazioni della richiesta"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.aGVhZGVycw.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Intestazioni HTTP da aggiungere nella richiesta di connessione iniziale"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.aHR0cF92ZXJzaW9u.display_name": {
-          "source": "HTTP Version",
+          "source": "HTTP version",
           "message": "Versione HTTP"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.aHR0cF92ZXJzaW9u.short_desc": {
@@ -104,7 +104,7 @@
           "message": "Richiede HTTP/3 (QUIC), genera errore se non disponibile (TLS richiesto)"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bGFzdF9ldmVudF9pZA.display_name": {
-          "source": "Last Event ID",
+          "source": "Last event ID",
           "message": "ID dell'ultimo evento"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bGFzdF9ldmVudF9pZA.short_desc": {
@@ -188,7 +188,7 @@
           "message": "Il metodo HTTP da utilizzare per la richiesta di connessione SSE; predefinito: GET. Utilizzare POST per le API che richiedono un corpo della richiesta (es. API di streaming di OpenAI, Anthropic)"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.Ym9keQ.display_name": {
-          "source": "Request Body",
+          "source": "Request body",
           "message": "Corpo della richiesta"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.Ym9keQ.short_desc": {

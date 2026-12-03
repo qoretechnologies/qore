@@ -8,7 +8,7 @@
           "message": "與 Sewio WebSocket 服務的連接"
         },
         "connection.U2V3aW9XZWJTb2NrZXRDbGllbnQ.scheme.U2V3aW9XZWJTb2NrZXRDb25uZWN0aW9u.display_name": {
-          "source": "Sewio WebSocket Connection",
+          "source": "Sewio WebSocket connection",
           "message": "Sewio WebSocket 連接"
         },
         "connection.U2V3aW9XZWJTb2NrZXRDbGllbnQ.scheme.U2V3aW9XZWJTb2NrZXRDb25uZWN0aW9u.option.YXBpa2V5.desc": {

@@ -353,20 +353,33 @@ foreach string kind in ((\"stdin\", \"pipe\")) {
             "redirected File without a name refused under composed policy");
 
         # contexts that no restricting filesystem policy governs
-        assertEq("ok", res.allow_all_pipe,
+        assertPipeChownAllowed(res.allow_all_pipe,
             "redirected File without a name allowed under allow-all filesystem sandbox");
         assertEq("ok", res.trusted_stdin, "redirected stdin allowed under trusted (allow-all) sandbox");
-        assertEq("ok", res.trusted_pipe, "redirected File without a name allowed under trusted (allow-all) sandbox");
+        assertPipeChownAllowed(res.trusted_pipe,
+            "redirected File without a name allowed under trusted (allow-all) sandbox");
         assertRegex(NamelessRefused, res.restrict_nameless,
             "File without a name (a pipe) refused under default-deny policy");
-        assertEq("ok", res.barrier_nameless,
+        assertPipeChownAllowed(res.barrier_nameless,
             "File without a name allowed inside createSystemPolicyCall() capability");
         # a capability that acts for sandboxed code redirects only between the Files of that code's sandbox
         # (qore#8356): the Files that it opens and makes itself are the host's
         assertRegex("^SANDBOX-OBJECT-ACCESS-ERROR: .*that its sandbox did not create", res.barrier_pipe,
             "createSystemPolicyCall() capability cannot redirect the host's File for sandboxed code");
         assertEq("ok", res.unsandboxed_stdin, "redirected stdin allowed without sandbox");
-        assertEq("ok", res.unsandboxed_pipe, "redirected File without a name allowed without sandbox");
+        assertPipeChownAllowed(res.unsandboxed_pipe, "redirected File without a name allowed without sandbox");
+    }
+
+    #! asserts that the policy let the change of the owner of a pipe through: the system made it, or refused it
+    /** POSIX lets a system refuse fchown() on a pipe (EINVAL), whatever the IDs, and macOS does: there the error of
+        the system, after the policy's check, is the outcome, not a refusal of the policy
+    */
+    private assertPipeChownAllowed(string rv, string msg) {
+        if (PlatformOS == "Darwin") {
+            assertRegex("^FILE-CHOWN-ERROR: the chown\\(-1, -1\\) operation failed.*Invalid argument", rv, msg);
+        } else {
+            assertEq("ok", rv, msg);
+        }
     }
 
     testPoNoFilesystem() {

@@ -46,7 +46,7 @@ public class InstantlyCustomTagsDataProvider inherits InstantlyDataProviderBase 
         #! Search options
         const SearchOptions = {
             "resource_type": <DataProviderOptionInfo>{
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "Filter by resource type",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter custom tags by resource type (e.g., account, campaign)",

@@ -10127,14 +10127,21 @@ void map_get_plain_list_lvalue(QoreValue& n, ExceptionSink* xsink, LValueHelper*
     n.assign(copy.release());
 }
 
+// the copy is made first and the value is released only once n holds the copy: a copy that fails (std::bad_alloc)
+// leaves n with the value and its reference, which the caller releases with the other values of the call, as the
+// functions above do (qore#8081); releasing it first left n with a node that had no reference of its own
 void map_get_plain_hash(QoreValue& n, ExceptionSink* xsink) {
-    ReferenceHolder<QoreHashNode> h(n.get<QoreHashNode>(), xsink);
-    n.assign(copy_strip_complex_types(*h));
+    QoreHashNode* h = n.get<QoreHashNode>();
+    AbstractQoreNode* copy = copy_strip_complex_types(h);
+    n.assign(copy);
+    h->deref(xsink);
 }
 
 void map_get_plain_list(QoreValue& n, ExceptionSink* xsink) {
-    ReferenceHolder<QoreListNode> l(n.get<QoreListNode>(), xsink);
-    n.assign(copy_strip_complex_types(*l));
+    QoreListNode* l = n.get<QoreListNode>();
+    AbstractQoreNode* copy = copy_strip_complex_types(l);
+    n.assign(copy);
+    l->deref(xsink);
 }
 
 // Normalize a container stored under a no-narrow lvalue type: hash<auto!> and

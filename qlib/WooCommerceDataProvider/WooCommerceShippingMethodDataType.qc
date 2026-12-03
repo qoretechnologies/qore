@@ -61,13 +61,13 @@ public class WooCommerceShippingMethodDataType inherits HashDataType {
                 "desc": "The shipping method type identifier (e.g., `flat_rate`, `free_shipping`)",
             },
             "method_title": {
-                "display_name": "Method Title",
+                "display_name": "Method title",
                 "short_desc": "Shipping method type name",
                 "type": StringOrNothingType,
                 "desc": "The human-readable name for the shipping method type",
             },
             "method_description": {
-                "display_name": "Method Description",
+                "display_name": "Method description",
                 "short_desc": "Shipping method description",
                 "type": StringOrNothingType,
                 "desc": "The description of the shipping method type",

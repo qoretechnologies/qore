@@ -50,7 +50,7 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("RedisDataProvider",
             "RedisConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Redis Connection",
+            "display_name": "Redis connection",
             "short_desc": "A connection to a Redis server",
             "desc": "A connection to a Redis server using the `redis` or `rediss` (TLS) protocols",
             "cls": Class::forName("RedisDataProvider::RedisConnection"),

@@ -62,7 +62,7 @@ public class InsightlyEmailDataType inherits HashDataType {
                 "desc": "The size of the email in bytes",
             },
             "OWNER_USER_ID": {
-                "type": SoftIntOrNothingType, "display_name": "Owner User ID",
+                "type": SoftIntOrNothingType, "display_name": "Owner user ID",
                 "short_desc": "The owner user identifier",
                 "desc": "The ID of the user who owns this email",
             },
@@ -74,7 +74,7 @@ public class InsightlyEmailDataType inherits HashDataType {
                 "desc": "A list of links to related objects",
             },
             "DATE_CREATED_UTC": {
-                "type": SoftDateOrNothingType, "display_name": "Date Created",
+                "type": SoftDateOrNothingType, "display_name": "Date created",
                 "short_desc": "Creation timestamp (UTC)",
                 "desc": "The UTC timestamp when the email was created",
             },

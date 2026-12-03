@@ -40,7 +40,7 @@ public class ZohoInventoryGetContactPersonDataProvider inherits ZohoInventoryDat
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "contact_person_id": <DataProviderOptionInfo>{
-                "display_name": "Contact Person ID",
+                "display_name": "Contact person ID",
                 "short_desc": "The contact person to retrieve",
                 "type": AbstractDataProviderType::get(SoftStringType),
                 "desc": "The ID of the contact person to retrieve",
@@ -52,7 +52,7 @@ public class ZohoInventoryGetContactPersonDataProvider inherits ZohoInventoryDat
         const RequestType = new HashDataType("ZohoInventoryGetContactPersonRequest",
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "contact_person_id": {
-                "display_name": "Contact Person ID",
+                "display_name": "Contact person ID",
                 "type": SoftStringType,
                 "desc": "The ID of the contact person to retrieve",
             },

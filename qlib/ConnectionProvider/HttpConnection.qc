@@ -173,7 +173,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         #! Connection entry info
         const hash<ConnectionSchemeInfo> ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ConnectionProvider",
             "HttpConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "HTTP Connection",
+            "display_name": "HTTP connection",
             "short_desc": "A connection to a HTTP server",
             "desc": "A connectioas to a HTTP server",
             "cls": Class::forName("HttpConnection"),

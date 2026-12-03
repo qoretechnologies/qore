@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem API Mews REST"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mews REST Connection",
+          "source": "Mews REST connection",
           "message": "Połączenie z Mews REST"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50.desc": {

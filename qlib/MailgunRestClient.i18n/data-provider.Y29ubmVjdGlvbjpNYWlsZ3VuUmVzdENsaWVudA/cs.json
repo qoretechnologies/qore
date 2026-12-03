@@ -8,7 +8,7 @@
           "message": "Připojení k REST API Mailgun pro odesílání a správu e-mailů.\n\n**Chcete-li získat svůj klíč API:**\n1. Přihlaste se do svého účtu Mailgun na https://app.mailgun.com\n2. Přejděte do sekce API zabezpečení v nastavení\n3. Vytvořte nový klíč API nebo zkopírujte svůj stávající soukromý klíč\n\n**Výběr oblasti:**\n- **US**: Pro účty umístěné v USA (api.mailgun.net)\n- **Evropa**: Pro účty umístěné v EU s datovou rezidencí v Evropě (api.eu.mailgun.net)"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mailgun REST Connection",
+          "source": "Mailgun REST connection",
           "message": "Připojení REST Mailgun"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

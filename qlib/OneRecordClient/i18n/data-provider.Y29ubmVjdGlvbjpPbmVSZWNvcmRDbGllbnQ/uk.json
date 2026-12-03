@@ -8,7 +8,7 @@
           "message": "Підключення до сервера IATA ONE Record для обміну даними про повітряну вантажну перевезення через REST/JSON-LD"
         },
         "connection.T25lUmVjb3JkQ2xpZW50.scheme.T25lUmVjb3JkQ29ubmVjdGlvbg.display_name": {
-          "source": "ONE Record Connection",
+          "source": "ONE Record connection",
           "message": "Підключення ONE Record"
         },
         "connection.T25lUmVjb3JkQ2xpZW50.scheme.T25lUmVjb3JkQ29ubmVjdGlvbg.short_desc": {

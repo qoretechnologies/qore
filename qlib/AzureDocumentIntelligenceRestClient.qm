@@ -431,7 +431,7 @@ public class AzureDocumentIntelligenceRestConnection inherits RestClient::RestCo
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("AzureDocumentIntelligenceRestClient",
             "AzureDocumentIntelligenceRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Azure Document Intelligence Connection",
+            "display_name": "Azure Document Intelligence connection",
             "short_desc": "A connection to Azure Document Intelligence",
             "desc": "A connection to [Azure Document Intelligence](https://azure.microsoft.com/products/ai-services/ai-document-intelligence) "
                 "(formerly Form Recognizer) — Microsoft's managed document "

@@ -53,20 +53,20 @@ public class StripeDataProvider inherits RestSchemaActions::RestSchemaActionSetD
         #! Constructor options
         const ConstructorOptions = {
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The Stripe REST client to use",
                 "type": AbstractDataProviderType::get(new Type("StripeRestClient::StripeRestClientIo")),
                 "desc": "The `StripeRestClientIo` object to use for API calls",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Options for the Stripe REST client",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for the `StripeRestClientIo` constructor; only used when a client is "
                     "created for a call",
             },
             "api_key": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "A Stripe secret or restricted key",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "A Stripe secret key (`sk_live_…` or `sk_test_…`) or restricted key "

@@ -53,13 +53,13 @@ public class TallySubmissionDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "createdAt": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "Timestamp when the submission was created",
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "updatedAt": {
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "Timestamp when the submission was last updated",
                 "type": AbstractDataProviderTypeMap."*date",

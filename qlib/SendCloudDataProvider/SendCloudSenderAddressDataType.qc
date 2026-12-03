@@ -37,13 +37,13 @@ public class SendCloudSenderAddressDataType inherits HashDataType {
             },
             "company_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "Sender company name",
                 "desc": "Company name on the sender address",
             },
             "contact_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Contact Name",
+                "display_name": "Contact name",
                 "short_desc": "Primary contact name",
                 "desc": "Contact name on the sender address",
             },
@@ -79,7 +79,7 @@ public class SendCloudSenderAddressDataType inherits HashDataType {
             },
             "postal_code": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "Postal/ZIP code",
                 "desc": "Postal code of the sender address",
             },
@@ -103,7 +103,7 @@ public class SendCloudSenderAddressDataType inherits HashDataType {
             },
             "vat_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "VAT Number",
+                "display_name": "VAT number",
                 "short_desc": "VAT number",
                 "desc": "VAT number associated with the sender",
             },

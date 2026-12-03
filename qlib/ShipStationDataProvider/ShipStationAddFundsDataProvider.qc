@@ -31,7 +31,7 @@ public class ShipStationAddFundsRequestDataType inherits HashDataType {
         const Fields = {
             "carrierCode": {
                 "type": StringType,
-                "display_name": "Carrier Code",
+                "display_name": "Carrier code",
                 "short_desc": "The carrier code",
                 "desc": "The carrier code to add funds to (typically `stamps_com`)",
                 "required": True,
@@ -59,13 +59,13 @@ public class ShipStationAddFundsResponseDataType inherits HashDataType {
         const Fields = {
             "name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Carrier Name",
+                "display_name": "Carrier name",
                 "short_desc": "The carrier name",
                 "desc": "The name of the carrier",
             },
             "code": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Carrier Code",
+                "display_name": "Carrier code",
                 "short_desc": "The carrier code",
                 "desc": "The carrier code",
             },

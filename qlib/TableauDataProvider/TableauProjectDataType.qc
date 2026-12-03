@@ -50,13 +50,13 @@ public class TableauProjectDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the project was created",
                 "desc": "When the project was created",
             },
             "updatedAt": {
                 "type": DateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the project was last updated",
                 "desc": "When the project was last updated",
             },
@@ -68,7 +68,7 @@ public class TableauProjectDataType inherits HashDataType {
             },
             "parentProjectId": {
                 "type": StringOrNothingType,
-                "display_name": "Parent Project ID",
+                "display_name": "Parent project ID",
                 "short_desc": "The ID of the parent project",
                 "desc": "The ID of the parent project",
             },

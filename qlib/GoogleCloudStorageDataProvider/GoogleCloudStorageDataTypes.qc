@@ -42,7 +42,7 @@ public class GoogleCloudStorageBucketDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "project_number": {
-                "display_name": "Project Number",
+                "display_name": "Project number",
                 "short_desc": "The project number owning the bucket",
                 "desc": "The numeric project number of the project that owns the bucket",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -57,7 +57,7 @@ public class GoogleCloudStorageBucketDataType inherits HashDataType {
                 "example_value": "US",
             },
             "location_type": {
-                "display_name": "Location Type",
+                "display_name": "Location type",
                 "short_desc": "The kind of location",
                 "desc": "The type of location: `region`, `dual-region` or `multi-region`",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -167,7 +167,7 @@ public class GoogleCloudStorageObjectDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "content_type": {
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "short_desc": "The object's MIME type",
                 "desc": "The MIME type of the object's content",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -241,7 +241,7 @@ public class GoogleCloudStorageObjectDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "custom_time": {
-                "display_name": "Custom Time",
+                "display_name": "Custom time",
                 "short_desc": "A user-specified timestamp on the object",
                 "desc": "A user-specified date and time on the object, usable in lifecycle rules",
                 "type": DateOrNothingType,
@@ -319,7 +319,7 @@ public class GoogleCloudStorageDownloadResultDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*binary",
             },
             "content_type": {
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "short_desc": "The object's MIME type",
                 "desc": "The MIME type Google Cloud Storage served the content with",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -474,7 +474,7 @@ public class GoogleCloudStorageObjectListDataType inherits HashDataType {
                 "type": new ListDataType("GoogleCloudStoragePrefixes", SoftStringType, True),
             },
             "next_page_token": {
-                "display_name": "Next Page Token",
+                "display_name": "Next page token",
                 "short_desc": "Token for the next page of results",
                 "desc": "The token to pass as `page_token` to retrieve the next page; absent when "
                     "this is the last page",
@@ -498,7 +498,7 @@ public class GoogleCloudStorageBucketListDataType inherits HashDataType {
                 "type": new ListDataType("GoogleCloudStorageBuckets", GoogleCloudStorageBucketDataType, True),
             },
             "next_page_token": {
-                "display_name": "Next Page Token",
+                "display_name": "Next page token",
                 "short_desc": "Token for the next page of results",
                 "desc": "The token to pass as `page_token` to retrieve the next page; absent when "
                     "this is the last page",

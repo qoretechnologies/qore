@@ -8,7 +8,7 @@
           "message": "Připojení k REST API [Cohere](https://cohere.com) pro chat, vektorizaci, přeřazování a klasifikaci.\n\nVyžaduje klíč pro ověření pomocí Bearer. Získejte svůj klíč na [Cohere dashboardu](https://dashboard.cohere.com/api-keys).\n\nModely používané při výběru této připojení pro chat, vektorizaci a přeřazování jsou nastaveny samostatně pomocí možností `chat-model`, `embedding-model` a `rerank-model`.\n\nOvěření připojení testuje klíč bez generování obsahu. Úspěšné ověření neznamená, že má testovací klíč zbývající kvótu pro inferenci."
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Cohere REST Connection",
+          "source": "Cohere REST connection",
           "message": "Připojení REST Cohere"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

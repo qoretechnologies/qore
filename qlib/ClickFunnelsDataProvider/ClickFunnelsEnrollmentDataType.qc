@@ -66,13 +66,13 @@ public class ClickFunnelsEnrollmentDataType inherits HashDataType {
             },
             "created_at": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the enrollment was created",
                 "desc": "The timestamp when the enrollment was created",
             },
             "updated_at": {
                 "type": DateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the enrollment was last updated",
                 "desc": "The timestamp when the enrollment was last updated",
             },

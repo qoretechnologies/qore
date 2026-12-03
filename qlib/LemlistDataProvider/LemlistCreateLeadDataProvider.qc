@@ -48,7 +48,7 @@ public class LemlistCreateLeadRequestDataType inherits HashDataType {
             },
             "firstName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Lead first name",
                 "desc": "The first name of the lead",
                 "preselected": True,
@@ -56,7 +56,7 @@ public class LemlistCreateLeadRequestDataType inherits HashDataType {
             },
             "lastName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Lead last name",
                 "desc": "The last name of the lead",
                 "preselected": True,
@@ -64,7 +64,7 @@ public class LemlistCreateLeadRequestDataType inherits HashDataType {
             },
             "companyName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "Lead company name",
                 "desc": "The name of the company the lead works for",
             },

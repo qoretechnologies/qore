@@ -318,7 +318,7 @@ const qore_option_s qore_option_list_l[] = {
 #endif
    },
    { QORE_OPT_DETERMINISTIC_GC,
-     "HAVE_DETEMINISTIC_GC",
+     "HAVE_DETERMINISTIC_GC",
      QO_OPTION,
      true
    },
@@ -521,18 +521,35 @@ int q_add_module_to_blacklist(const char* name, const char* msg) {
     return QMM.addModuleToBlacklist(name, msg);
 }
 
+bool qore_option_runtime_value(const qore_option_s& o) {
+    // the options that also depend on how the library was initialized: the value of the matching constant
+    // (HAVE_DETERMINISTIC_GC, HAVE_SIGNAL_HANDLING; qore#8357)
+    if (!o.value) {
+        return false;
+    }
+    if (!strcmp(o.option, QORE_OPT_DETERMINISTIC_GC)) {
+        return qore_is_gc_enabled();
+    }
+    if (!strcmp(o.option, QORE_OPT_SIGNAL_HANDLING)) {
+        return !(qore_library_options & QLO_DISABLE_SIGNAL_HANDLING);
+    }
+    return true;
+}
+
 bool q_get_option_value(const char* opt) {
     for (unsigned i = 0; i < QORE_OPTION_LIST_SIZE; ++i) {
-        if (!strcasecmp(opt, qore_option_list_l[i].option))
-            return qore_option_list_l[i].value;
+        if (!strcasecmp(opt, qore_option_list_l[i].option)) {
+            return qore_option_runtime_value(qore_option_list_l[i]);
+        }
     }
     return false;
 }
 
 bool q_get_option_constant_value(const char* opt) {
     for (unsigned i = 0; i < QORE_OPTION_LIST_SIZE; ++i) {
-        if (!strcasecmp(opt, qore_option_list_l[i].constant))
-            return qore_option_list_l[i].value;
+        if (!strcasecmp(opt, qore_option_list_l[i].constant)) {
+            return qore_option_runtime_value(qore_option_list_l[i]);
+        }
     }
     return false;
 }
@@ -6243,5 +6260,16 @@ void qore_dbg_fail_aot_parse_ref_alloc(int64 n) {
 
 bool qore_dbg_aot_parse_ref_alloc_fails() {
     return qore_dbg_aot_parse_ref_alloc_fail_countdown && !--qore_dbg_aot_parse_ref_alloc_fail_countdown;
+}
+
+//! the allocations of the state of a copy of a RuntimeConfig left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_runtime_config_copy_fail_countdown = 0;
+
+void qore_dbg_fail_runtime_config_copy(int64 n) {
+    qore_dbg_runtime_config_copy_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_runtime_config_copy_fails() {
+    return qore_dbg_runtime_config_copy_fail_countdown && !--qore_dbg_runtime_config_copy_fail_countdown;
 }
 #endif

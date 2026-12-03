@@ -46,7 +46,7 @@ public class IntercomReplyConversationRequestDataType inherits HashDataType {
             },
             "message_type": {
                 "type": StringType,
-                "display_name": "Message Type",
+                "display_name": "Message type",
                 "short_desc": "Whether the reply is seen by the contact",
                 "desc": "Whether the reply is seen by the contact.\n\n"
                     "`comment` is a reply the contact sees and is notified about, `note` is an internal "
@@ -111,7 +111,7 @@ public class IntercomReplyConversationRequestDataType inherits HashDataType {
             },
             "created_at": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the reply was written",
                 "desc": "When the reply was written, if it is being recorded after the fact.\n\n"
                     "Sent to Intercom as a count of seconds since the epoch; Intercom uses the current "

@@ -32,7 +32,7 @@ public class PerplexityChatStreamEventDataType inherits HashDataType {
     public {
         const Fields = {
             "type": {
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "The stream event type",
                 "desc": "The stream event type (e.g., `delta`, `done`, `error`)",
                 "type": AbstractDataProviderTypeMap."*string",

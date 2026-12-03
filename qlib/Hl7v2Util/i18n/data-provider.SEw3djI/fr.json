@@ -28,7 +28,7 @@
           "message": "Lire les données de message HL7 v2 à partir d'un fichier et renvoyer un enregistrement typé par segment."
         },
         "app.SEw3djI.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Chemin du fichier"
         },
         "app.SEw3djI.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Écrire les données de message HL7 v2 dans un fichier à partir de segments analysés ou d'enregistrements de segments simples. La réponse inclut le `path` de sortie, le nombre de caractères sérialisés et le nombre de segments."
         },
         "app.SEw3djI.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Chemin du fichier"
         },
         "app.SEw3djI.action.d3JpdGU.option.cGF0aA.short_desc": {

@@ -40,7 +40,7 @@ public class ZohoInventoryDeleteItemGroupDataProvider inherits ZohoInventoryData
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "group_id": <DataProviderOptionInfo>{
-                "display_name": "Item Group ID",
+                "display_name": "Item group ID",
                 "short_desc": "The item group to delete",
                 "type": AbstractDataProviderType::get(SoftStringType),
                 "desc": "The ID of the item group to delete",
@@ -52,7 +52,7 @@ public class ZohoInventoryDeleteItemGroupDataProvider inherits ZohoInventoryData
         const RequestType = new HashDataType("ZohoInventoryDeleteItemGroupRequest",
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "group_id": {
-                "display_name": "Item Group ID",
+                "display_name": "Item group ID",
                 "type": SoftStringType,
                 "desc": "The ID of the item group to delete",
             },

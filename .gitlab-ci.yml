@@ -265,7 +265,8 @@ check-build-separate-units:
 # jobs that build Qore (ci-build-log.sh: build/build.log of the build jobs, of test-macos and of build-perf, the only
 # release build with gcc, and build-separate-units/build.log of check-build-separate-units, whose separate compilation
 # units show warnings that the single compilation unit hides), reported by platform and build type, qore#7757: the job
-# downloads only that file of each job's artifacts, prints the warnings and keeps them as a report.  It exits with 3
+# downloads each build log (using the macOS job trace when its runner cannot upload artifacts), prints the warnings
+# and keeps them as a report.  It exits with 3
 # when there are any, which is allowed, so the pipeline passes with a warning (the job is orange) and the warnings are
 # fixed in the next batch; any other failure of the check is a failure.  It also reports the memory that the compiles of
 # the build jobs used (build/compile-memory.txt, which build.sh writes with ci-compile-memory.py, qore#7780) and exits

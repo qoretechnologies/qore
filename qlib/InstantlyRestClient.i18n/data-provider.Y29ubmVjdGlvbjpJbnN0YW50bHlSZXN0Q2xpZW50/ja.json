@@ -8,7 +8,7 @@
           "message": "Instantly REST APIへの接続（メールアウトリーチおよびセールス自動化用）。\n\nInstantlyは、キャンペーン、リード、メールアカウントの管理およびエンゲージメントメトリクスの追跡を可能にする、冷メールアウトリーチプラットフォームです。\n\n**APIバージョン:** v2\n**認証:** ベアラー認証（APIキー）"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Instantly REST Connection",
+          "source": "Instantly REST connection",
           "message": "Instantly REST接続"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

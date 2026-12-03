@@ -221,7 +221,7 @@ public class BitlyRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("BitlyRestClient",
             "BitlyRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Bitly REST Connection",
+            "display_name": "Bitly REST connection",
             "short_desc": "A connection to the Bitly REST API",
             "desc": "A connection to the Bitly REST API for URL shortening, branded links, "
                 "QR codes, campaigns, and click analytics",

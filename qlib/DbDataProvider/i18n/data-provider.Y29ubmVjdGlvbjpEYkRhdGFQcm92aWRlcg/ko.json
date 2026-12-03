@@ -8,7 +8,7 @@
           "message": "데이터소스 연결 문자열을 사용하여 데이터베이스 서버에 연결"
         },
         "connection.RGJEYXRhUHJvdmlkZXI.scheme.RGF0YXNvdXJjZUNvbm5lY3Rpb24.display_name": {
-          "source": "Database Connection",
+          "source": "Database connection",
           "message": "데이터베이스 연결"
         },
         "connection.RGJEYXRhUHJvdmlkZXI.scheme.RGF0YXNvdXJjZUNvbm5lY3Rpb24.option.bWF4.desc": {

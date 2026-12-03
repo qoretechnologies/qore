@@ -40,7 +40,7 @@ public class EasyPostAddressInputType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "zip": {
-                "display_name": "ZIP / Postal Code",
+                "display_name": "ZIP / postal code",
                 "short_desc": "ZIP or postal code",
                 "desc": "ZIP / postal code",
                 "type": SoftStringOrNothingType,
@@ -82,19 +82,19 @@ public class EasyPostAddressInputType inherits HashDataType {
                 "type": SoftBoolOrNothingType,
             },
             "carrier_facility": {
-                "display_name": "Carrier Facility",
+                "display_name": "Carrier facility",
                 "short_desc": "Carrier facility name",
                 "desc": "Optional carrier facility identifier",
                 "type": SoftStringOrNothingType,
             },
             "federal_tax_id": {
-                "display_name": "Federal Tax ID",
+                "display_name": "Federal tax ID",
                 "short_desc": "Federal tax identifier",
                 "desc": "Federal tax identifier of the address holder",
                 "type": SoftStringOrNothingType,
             },
             "state_tax_id": {
-                "display_name": "State Tax ID",
+                "display_name": "State tax ID",
                 "short_desc": "State tax identifier",
                 "desc": "State tax identifier of the address holder",
                 "type": SoftStringOrNothingType,
@@ -135,7 +135,7 @@ public class EasyPostAddressVerificationDetailsType inherits HashDataType {
         const Fields = {
             "latitude": {"display_name": "Latitude", "type": SoftFloatOrNothingType, "desc": "Latitude of the address"},
             "longitude": {"display_name": "Longitude", "type": SoftFloatOrNothingType, "desc": "Longitude of the address"},
-            "time_zone": {"display_name": "Time Zone", "type": SoftStringOrNothingType, "desc": "Time zone of the address (e.g. `America/Los_Angeles`)"},
+            "time_zone": {"display_name": "Time zone", "type": SoftStringOrNothingType, "desc": "Time zone of the address (e.g. `America/Los_Angeles`)"},
         };
     }
     constructor() {
@@ -201,7 +201,7 @@ public class EasyPostAddressType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "Object type (Address)",
                 "desc": "Always `Address`",
                 "type": SoftStringOrNothingType,
@@ -216,19 +216,19 @@ public class EasyPostAddressType inherits HashDataType {
             "street2": {"display_name": "Street 2", "type": SoftStringOrNothingType, "desc": "Second line of the street address"},
             "city": {"display_name": "City", "type": SoftStringOrNothingType, "desc": "City"},
             "state": {"display_name": "State", "type": SoftStringOrNothingType, "desc": "State or province code"},
-            "zip": {"display_name": "ZIP / Postal Code", "type": SoftStringOrNothingType, "desc": "ZIP or postal code"},
+            "zip": {"display_name": "ZIP / postal code", "type": SoftStringOrNothingType, "desc": "ZIP or postal code"},
             "country": {"display_name": "Country", "type": SoftStringOrNothingType, "desc": "ISO 2-letter country code"},
             "name": {"display_name": "Name", "type": SoftStringOrNothingType, "desc": "Recipient name"},
             "company": {"display_name": "Company", "type": SoftStringOrNothingType, "desc": "Company name"},
             "phone": {"display_name": "Phone", "type": SoftStringOrNothingType, "desc": "Phone number"},
             "email": {"display_name": "Email", "type": SoftStringOrNothingType, "desc": "Email address"},
             "residential": {"display_name": "Residential", "type": SoftBoolOrNothingType, "desc": "Whether the address is residential"},
-            "carrier_facility": {"display_name": "Carrier Facility", "type": SoftStringOrNothingType, "desc": "Carrier facility name"},
-            "federal_tax_id": {"display_name": "Federal Tax ID", "type": SoftStringOrNothingType, "desc": "Federal tax identifier"},
-            "state_tax_id": {"display_name": "State Tax ID", "type": SoftStringOrNothingType, "desc": "State tax identifier"},
+            "carrier_facility": {"display_name": "Carrier facility", "type": SoftStringOrNothingType, "desc": "Carrier facility name"},
+            "federal_tax_id": {"display_name": "Federal tax ID", "type": SoftStringOrNothingType, "desc": "Federal tax identifier"},
+            "state_tax_id": {"display_name": "State tax ID", "type": SoftStringOrNothingType, "desc": "State tax identifier"},
             "verifications": {"display_name": "Verifications", "type": new EasyPostAddressVerificationsType(AutoHashOrNothingType), "desc": "Verification results from EasyPost (delivery and zip4)"},
-            "created_at": {"display_name": "Created At", "type": SoftDateOrNothingType, "desc": "Creation timestamp"},
-            "updated_at": {"display_name": "Updated At", "type": SoftDateOrNothingType, "desc": "Last-update timestamp"},
+            "created_at": {"display_name": "Created at", "type": SoftDateOrNothingType, "desc": "Creation timestamp"},
+            "updated_at": {"display_name": "Updated at", "type": SoftDateOrNothingType, "desc": "Last-update timestamp"},
         };
     }
     constructor() {

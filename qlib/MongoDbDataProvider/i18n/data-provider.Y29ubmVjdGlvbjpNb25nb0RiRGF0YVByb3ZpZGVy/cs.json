@@ -8,7 +8,7 @@
           "message": "Spojení s serverem [MongoDB](https://www.mongodb.com) nebo clusterem [MongoDB Atlas](https://www.mongodb.com/atlas) pro ukládání, načítání, agregaci dokumentů a vyhledávání vektorů v Atlasu.\n\nPoužijte `mongodb://` adresu URL pro server nebo replikovou sadu s známými hostiteli a `mongodb+srv://` adresu URL pro Atlas, kde jsou hostitelé zjišťovány prostřednictvím DNS a TLS je implicitní. Adresa URL pro Atlas vypadá jako `mongodb+srv://cluster0.abcde.mongodb.net`.\n\nPřihlašovací údaje zadávejte jako volby `username` a `password` místo v URL: jsou pak uloženy jako možnosti spojení – heslo jako heslo – a jsou URL-kódována při vytváření klienta, takže heslo obsahující `@`, `:` nebo `/` funguje bez nutnosti jej kódovat volajícím."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.display_name": {
-          "source": "MongoDB Connection",
+          "source": "MongoDB connection",
           "message": "Spojení s MongoDB"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

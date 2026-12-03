@@ -23,11 +23,11 @@ public class KatanaCustomersDataProvider inherits KatanaDataProviderBase {
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by customer name"},
             "first_name": <DataProviderOptionInfo>{
-                "display_name": "First Name", "short_desc": "Filter by first name",
+                "display_name": "First name", "short_desc": "Filter by first name",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by customer first name"},
             "last_name": <DataProviderOptionInfo>{
-                "display_name": "Last Name", "short_desc": "Filter by last name",
+                "display_name": "Last name", "short_desc": "Filter by last name",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by customer last name"},
             "company": <DataProviderOptionInfo>{

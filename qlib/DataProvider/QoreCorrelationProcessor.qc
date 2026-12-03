@@ -57,7 +57,7 @@ public class QoreCorrelationProcessor inherits AbstractDataProvider {
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Window Size",
+                "display_name": "Window size",
                 "short_desc": "Number of records per correlation window",
                 "desc": "The number of records to accumulate before computing the correlation "
                     "matrix; the window is cleared after each computation.\n\n"

@@ -92,7 +92,7 @@ public class GeneratorGenerateRecordsDataProvider inherits DataProvider::Abstrac
                 "type": AbstractDataProviderTypeMap."int",
             },
             "base_date": <DataProviderOptionInfo>{
-                "display_name": "Base Date",
+                "display_name": "Base date",
                 "short_desc": "Fixed base date for date field generation",
                 "desc": "A fixed date/time value used as the reference point for generating date fields; "
                     "when provided with a seed, this ensures full cross-run reproducibility of date fields; "

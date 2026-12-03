@@ -68,7 +68,7 @@ public class RestSchemaDataProvider inherits RestSchemaDataProviderCommon {
                     "instead of setting this option",
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(new Type("AbstractRestClient"), NOTHING, {
                     DTT_ClientOnly: True,
@@ -82,7 +82,7 @@ public class RestSchemaDataProvider inherits RestSchemaDataProviderCommon {
                     "via `AbstractRestClient::copyWithUrl()` so the supplied object is not mutated",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "The options to use when creating a REST client",
                 "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
                     DTT_ClientOnly: True,
@@ -103,7 +103,7 @@ public class RestSchemaDataProvider inherits RestSchemaDataProviderCommon {
                 "required_groups": ("schema",),
             },
             "schema_location": <DataProviderOptionInfo>{
-                "display_name": "Schema Location",
+                "display_name": "Schema location",
                 "short_desc": "The REST schema source URL",
                 "type": (
                     AbstractDataProviderType::get(StringType, NOTHING, {

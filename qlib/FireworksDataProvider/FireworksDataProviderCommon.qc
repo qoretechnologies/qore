@@ -31,7 +31,7 @@ public class FireworksDataProviderCommon inherits DataProvider::AbstractDataProv
 
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "Fireworks AI API Key",
+                "display_name": "Fireworks AI API key",
                 "short_desc": "Fireworks AI API key for Bearer authentication",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Fireworks AI API key.  Get one from the "
@@ -46,7 +46,7 @@ public class FireworksDataProviderCommon inherits DataProvider::AbstractDataProv
                 "default_value": DefaultFireworksUrl,
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo"), NOTHING, {
@@ -55,7 +55,7 @@ public class FireworksDataProviderCommon inherits DataProvider::AbstractDataProv
                 "desc": "The REST client object to use",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "The options to use when creating a REST client",
                 "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
                     DTT_ClientOnly: True,
@@ -63,7 +63,7 @@ public class FireworksDataProviderCommon inherits DataProvider::AbstractDataProv
                 "desc": "Options to the RestClientIo constructor.",
             },
             "api": <DataProviderOptionInfo>{
-                "display_name": "API Version",
+                "display_name": "API version",
                 "short_desc": "Fireworks API version segment",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The API version segment used for `/v1/*` routing.",

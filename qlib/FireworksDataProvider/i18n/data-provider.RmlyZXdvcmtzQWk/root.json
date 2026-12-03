@@ -28,8 +28,8 @@
           "message": "Make a custom HTTP / REST API call to **Fireworks AI** using the configured connection's authentication.\n\nSpecify the HTTP method, the URI path (relative to the connection's API base URL), optional query parameters, headers, and request body. The response is returned as a hash containing the status code, response headers, and response body.\n\nUse this action for endpoints that are not yet exposed as first-class actions on this app."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
-          "message": "HTTP Method"
+          "source": "HTTP method",
+          "message": "HTTP method"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
           "source": "The HTTP method to use for the request",
@@ -136,8 +136,8 @@
           "message": "HTTP `TRACE`"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
-          "message": "URI Path"
+          "source": "URI path",
+          "message": "URI path"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
           "source": "The URI path relative to the connection's API base URL",
@@ -148,16 +148,16 @@
           "message": "The URI path relative to the connection's API base URL. May contain `{name}` placeholders that are replaced from `path_vars`. Example: `/users/{id}/comments`."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
-          "message": "Body Type"
+          "source": "Body type",
+          "message": "Body type"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
           "source": "How the body is serialized and what Content-Type is sent",
           "message": "How the body is serialized and what Content-Type is sent"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
-          "message": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on."
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
+          "message": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
           "source": "Auto",
@@ -196,8 +196,8 @@
           "message": "Serialize a hash of form fields as `application/x-www-form-urlencoded`. The body must be a hash whose values are scalars (strings/numbers/booleans)."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
-          "message": "Multipart Form"
+          "source": "Multipart form",
+          "message": "Multipart form"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
           "source": "Upload a file using multipart/form-data",
@@ -232,8 +232,8 @@
           "message": "Send the body as YAML. If the body is a hash it is serialized to YAML; if it is a string it is sent verbatim. Sets `Content-Type: application/x-yaml`."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
-          "message": "Plain Text"
+          "source": "Plain text",
+          "message": "Plain text"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
           "source": "Send body as text/plain",
@@ -244,8 +244,8 @@
           "message": "Send the body as plain text. The body must be a string. Sets `Content-Type: text/plain`."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
-          "message": "Raw Binary"
+          "source": "Raw binary",
+          "message": "Raw binary"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
           "source": "Send body as raw bytes",
@@ -268,8 +268,8 @@
           "message": "The request body. The effective type depends on `body_type`: JSON/form/YAML expect a hash, XML/text expect a string, multipart expects a file structure, binary expects raw bytes."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
-          "message": "Path Variables"
+          "source": "Path variables",
+          "message": "Path variables"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
           "source": "Values for {name} placeholders in path",
@@ -280,8 +280,8 @@
           "message": "Hash of values substituted into `{name}` placeholders in the URI path. Example: with `path = /users/{id}` and `path_vars = {id: 123}` the framework sends `/users/123`. Values are URL-encoded."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
-          "message": "Query Arguments"
+          "source": "Query arguments",
+          "message": "Query arguments"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
           "source": "Query string parameters",
@@ -292,8 +292,8 @@
           "message": "Hash of query string parameters to append to the URI path. Values are URL-encoded; list values are joined with `,`."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
-          "message": "Custom Headers"
+          "source": "Custom headers",
+          "message": "Custom headers"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
           "source": "Extra request headers",
@@ -304,8 +304,8 @@
           "message": "Hash of custom headers added to the request. These override any default headers set by `body_type` (e.g. supplying `Content-Type` here wins over the body-type default)."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
-          "message": "Expected Status Codes"
+          "source": "Expected status codes",
+          "message": "Expected status codes"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
           "source": "Response status codes treated as success",
@@ -316,8 +316,8 @@
           "message": "Optional list of HTTP status codes treated as success. If set and the response status is not in this list, the action throws `REST-STATUS-ERROR`. When unset, the REST client's default behavior applies (typically: 2xx is success, non-2xx throws)."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
-          "message": "Return Errors as Data"
+          "source": "Return errors as data",
+          "message": "Return errors as data"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
           "source": "Return non-2xx responses normally instead of throwing",
@@ -328,8 +328,8 @@
           "message": "If `True`, non-2xx HTTP responses return as the normal response hash (with the actual status code) instead of raising `REST-RESPONSE-ERROR`. Useful for handling 4xx/5xx as data - e.g. checking whether a resource exists. Overrides the connection's `error_passthru` setting for this call only."
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
-          "message": "Include Debug Info"
+          "source": "Include debug info",
+          "message": "Include debug info"
         },
         "app.RmlyZXdvcmtzQWk.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
           "source": "Include request/timing/size debug info in the response",
@@ -352,8 +352,8 @@
           "message": "List Accounts. Choose the account to use in subsequent Fireworks operations. Use `pageToken` with the returned `nextPageToken` to retrieve further pages."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cGFnZVNpemU.short_desc": {
           "source": "The maximum number of accounts to return",
@@ -364,8 +364,8 @@
           "message": "The maximum number of accounts to return. The maximum page_size is 200,\nvalues above 200 will be coerced to 200.\nIf unspecified, the default is 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token, received from a previous ListAccounts call",
@@ -388,8 +388,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.b3JkZXJCeQ.short_desc": {
           "source": "Not supported",
@@ -400,8 +400,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -436,8 +436,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQ.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -472,8 +472,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
-          "message": "Start Time"
+          "source": "Start time",
+          "message": "Start time"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.c3RhcnRUaW1l.short_desc": {
           "source": "This value is sent as an ISO-8601 timestamp in UTC",
@@ -484,8 +484,8 @@
           "message": "This value is sent as an ISO-8601 timestamp in UTC."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
-          "message": "End Time"
+          "source": "End time",
+          "message": "End time"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.ZW5kVGltZQ.short_desc": {
           "source": "This value is sent as an ISO-8601 timestamp in UTC",
@@ -496,8 +496,8 @@
           "message": "This value is sent as an ISO-8601 timestamp in UTC."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.dXNhZ2VUeXBl.display_name": {
-          "source": "Usage Type",
-          "message": "Usage Type"
+          "source": "Usage type",
+          "message": "Usage type"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.dXNhZ2VUeXBl.short_desc": {
           "source": "If not specified, loads filter options for serverless and dedicated usage only",
@@ -516,8 +516,8 @@
           "message": "Serverless"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.dXNhZ2VUeXBl.allowed-value.c3RyaW5nOkRFRElDQVRFRF9ERVBMT1lNRU5U.display_name": {
-          "source": "Dedicated Deployment",
-          "message": "Dedicated Deployment"
+          "source": "Dedicated deployment",
+          "message": "Dedicated deployment"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.dXNhZ2VUeXBl.allowed-value.c3RyaW5nOlRSQUlOSU5H.display_name": {
           "source": "Training",
@@ -548,8 +548,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
-          "message": "Start Time"
+          "source": "Start time",
+          "message": "Start time"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.c3RhcnRUaW1l.short_desc": {
           "source": "Start time of the audit logs to retrieve",
@@ -560,8 +560,8 @@
           "message": "Start time of the audit logs to retrieve.\nIf unspecified, the default is 30 days before now.\n\nThis value is sent as an ISO-8601 timestamp in UTC."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
-          "message": "End Time"
+          "source": "End time",
+          "message": "End time"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.ZW5kVGltZQ.short_desc": {
           "source": "End time of the audit logs to retrieve",
@@ -584,8 +584,8 @@
           "message": "Optional.\nFilter audit logs for user email associated with the account."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cGFnZVNpemU.short_desc": {
           "source": "The maximum number of audit logs to return",
@@ -596,8 +596,8 @@
           "message": "The maximum number of audit logs to return. The maximum page_size is 200,\nvalues above 200 will be coerced to 200.\nIf unspecified, the default is 10."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token, received from a previous ListAuditLogs call",
@@ -620,8 +620,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.b3JkZXJCeQ.short_desc": {
           "source": "Unused",
@@ -632,8 +632,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -668,8 +668,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cGFnZVNpemU.short_desc": {
           "source": "The maximum number of batch inference jobs to return",
@@ -680,8 +680,8 @@
           "message": "The maximum number of batch inference jobs to return. The maximum page_size is 200,\nvalues above 200 will be coerced to 200.\nIf unspecified, the default is 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token, received from a previous ListBatchInferenceJobs call",
@@ -704,8 +704,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.b3JkZXJCeQ.short_desc": {
           "source": "A comma-separated list of fields to order by",
@@ -716,8 +716,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -936,12 +936,12 @@
           "message": "BF16"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9CTE9DS1NDQUxFRF9NTQ.display_name": {
-          "source": "FP4 Blockscaled MM",
-          "message": "FP4 Blockscaled MM"
+          "source": "FP4 blockscaled MM",
+          "message": "FP4 blockscaled MM"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9NWF9NT0U.display_name": {
-          "source": "FP4 Mx MOE",
-          "message": "FP4 Mx MOE"
+          "source": "FP4 MX MOE",
+          "message": "FP4 MX MOE"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.Y29udGludWVkRnJvbUpvYk5hbWU.display_name": {
           "source": "Continued from job name",
@@ -1164,8 +1164,8 @@
           "message": "The customer-requested wall-clock run window for the job: how long it may\nrun before it is expired. This is the single public input that controls the\njob's lifetime. The server bounds it to [12h, 72h]; if unset it defaults to\n24h. The resulting concrete deadline is surfaced as expire_time\n(= create_time + the bounded window) and the job is expired once that\ndeadline passes. A duration (relative) is used rather than an absolute\ntimestamp because the client does not know create_time at submit time.\nCustomer-visible input."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hJbmZlcmVuY2VKb2JJZA.display_name": {
-          "source": "Batch Inference Job ID",
-          "message": "Batch Inference Job ID"
+          "source": "Batch inference job ID",
+          "message": "Batch inference job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hJbmZlcmVuY2VKb2JJZA.short_desc": {
           "source": "ID of the batch inference job",
@@ -1200,8 +1200,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hfaW5mZXJlbmNlX2pvYl9pZA.display_name": {
-          "source": "Batch Inference Job ID",
-          "message": "Batch Inference Job ID"
+          "source": "Batch inference job ID",
+          "message": "Batch inference job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hfaW5mZXJlbmNlX2pvYl9pZA.short_desc": {
           "source": "The Batch Inference Job Id",
@@ -1212,8 +1212,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJhdGNoLWluZmVyZW5jZS1qb2I.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJhdGNoLWluZmVyZW5jZS1qb2I.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -1248,8 +1248,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hfaW5mZXJlbmNlX2pvYl9pZA.display_name": {
-          "source": "Batch Inference Job ID",
-          "message": "Batch Inference Job ID"
+          "source": "Batch inference job ID",
+          "message": "Batch inference job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hfaW5mZXJlbmNlX2pvYl9pZA.short_desc": {
           "source": "The Batch Inference Job Id",
@@ -1284,8 +1284,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc3VtbWFyeQ.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
-          "message": "Start Time"
+          "source": "Start time",
+          "message": "Start time"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc3VtbWFyeQ.option.c3RhcnRUaW1l.short_desc": {
           "source": "Start time for the billing period",
@@ -1296,8 +1296,8 @@
           "message": "Start time for the billing period.\nNote: Costs are aggregated daily. Only the date portion (YYYY-MM-DD) is used;\nthe time portion is ignored. For example, 2025-10-05T07:18:29Z and\n2025-10-05T23:59:59Z are treated the same as 2025-10-05T00:00:00Z.\n\nThis value is sent as an ISO-8601 timestamp in UTC."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc3VtbWFyeQ.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
-          "message": "End Time"
+          "source": "End time",
+          "message": "End time"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc3VtbWFyeQ.option.ZW5kVGltZQ.short_desc": {
           "source": "End time for the billing period (exclusive)",
@@ -1496,8 +1496,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc2V0dGluZ3M.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc2V0dGluZ3M.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -1532,8 +1532,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
-          "message": "Start Time"
+          "source": "Start time",
+          "message": "Start time"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.c3RhcnRUaW1l.short_desc": {
           "source": "Costs returned are inclusive of 'start_time'",
@@ -1544,8 +1544,8 @@
           "message": "Costs returned are inclusive of `start_time`.\nstart_time must be before end_time.\n\nThis value is sent as an ISO-8601 timestamp in UTC."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
-          "message": "End Time"
+          "source": "End time",
+          "message": "End time"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.ZW5kVGltZQ.short_desc": {
           "source": "Costs returned are exclusive of 'end_time'",
@@ -1556,8 +1556,8 @@
           "message": "Costs returned are exclusive of `end_time`.\nend_time must not be more than 31 days after start_time.\n\nThis value is sent as an ISO-8601 timestamp in UTC."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.dXNhZ2VUeXBl.display_name": {
-          "source": "Usage Type",
-          "message": "Usage Type"
+          "source": "Usage type",
+          "message": "Usage type"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.dXNhZ2VUeXBl.short_desc": {
           "source": "Usage type to query usage for",
@@ -1576,8 +1576,8 @@
           "message": "Serverless"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.dXNhZ2VUeXBl.allowed-value.c3RyaW5nOkRFRElDQVRFRF9ERVBMT1lNRU5U.display_name": {
-          "source": "Dedicated Deployment",
-          "message": "Dedicated Deployment"
+          "source": "Dedicated deployment",
+          "message": "Dedicated deployment"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.dXNhZ2VUeXBl.allowed-value.c3RyaW5nOlRSQUlOSU5H.display_name": {
           "source": "Training",
@@ -1596,8 +1596,8 @@
           "message": "IANA timezone identifier for daily aggregation (e.g., \"America/Los_Angeles\", \"Europe/London\").\nWhen specified, the returned data will be aggregated into daily buckets based on this timezone.\nIf not specified or empty, defaults to \"UTC\".\nSee: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.Z3JvdXBCeQ.display_name": {
-          "source": "Group By",
-          "message": "Group By"
+          "source": "Group by",
+          "message": "Group by"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.Z3JvdXBCeQ.short_desc": {
           "source": "Dimensions to group usage by (multiple values allowed",
@@ -1644,8 +1644,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cGFnZVNpemU.short_desc": {
           "source": "The maximum number of datasets to return",
@@ -1656,8 +1656,8 @@
           "message": "The maximum number of datasets to return. The maximum page_size is 200,\nvalues above 200 will be coerced to 200.\nIf unspecified, the default is 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token, received from a previous ListDatasets call",
@@ -1680,8 +1680,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.b3JkZXJCeQ.short_desc": {
           "source": "A comma-separated list of fields to order by",
@@ -1692,8 +1692,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -1772,8 +1772,8 @@
           "message": "Completion"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRhdGFzZXQ.option.ZGF0YXNldA.field.Zm9ybWF0.allowed-value.c3RyaW5nOlJM.display_name": {
-          "source": "Reinforcement Learning",
-          "message": "Reinforcement Learning"
+          "source": "Reinforcement learning",
+          "message": "Reinforcement learning"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRhdGFzZXQ.option.ZGF0YXNldA.field.c291cmNlSm9iTmFtZQ.display_name": {
           "source": "Source job name",
@@ -1820,8 +1820,8 @@
           "message": "Completion"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOlJM.display_name": {
-          "source": "Reinforcement Learning",
-          "message": "Reinforcement Learning"
+          "source": "Reinforcement learning",
+          "message": "Reinforcement learning"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.c291cmNlRGF0YXNldElk.display_name": {
           "source": "Source dataset ID",
@@ -1880,8 +1880,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQ.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -1972,8 +1972,8 @@
           "message": "Completion"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.dHJhbnNmb3JtZWQ.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOlJM.display_name": {
-          "source": "Reinforcement Learning",
-          "message": "Reinforcement Learning"
+          "source": "Reinforcement learning",
+          "message": "Reinforcement learning"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.dHJhbnNmb3JtZWQ.field.c291cmNlRGF0YXNldElk.display_name": {
           "source": "Source dataset ID",
@@ -2012,8 +2012,8 @@
           "message": "Completion"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.Zm9ybWF0.allowed-value.c3RyaW5nOlJM.display_name": {
-          "source": "Reinforcement Learning",
-          "message": "Reinforcement Learning"
+          "source": "Reinforcement learning",
+          "message": "Reinforcement learning"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.c291cmNlSm9iTmFtZQ.display_name": {
           "source": "Source job name",
@@ -2100,8 +2100,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQtZG93bmxvYWQtZW5kcG9pbnQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQtZG93bmxvYWQtZW5kcG9pbnQ.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -2112,8 +2112,8 @@
           "message": "The fields to be returned in the response. If empty or \"*\", all fields will be returned."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQtZG93bmxvYWQtZW5kcG9pbnQ.option.ZG93bmxvYWRMaW5lYWdl.display_name": {
-          "source": "Download Lineage",
-          "message": "Download Lineage"
+          "source": "Download lineage",
+          "message": "Download lineage"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQtZG93bmxvYWQtZW5kcG9pbnQ.option.ZG93bmxvYWRMaW5lYWdl.short_desc": {
           "source": "If true, downloads entire lineage chain (all related datasets)",
@@ -2296,8 +2296,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cGFnZVNpemU.short_desc": {
           "source": "The maximum number of deployed models to return",
@@ -2308,8 +2308,8 @@
           "message": "The maximum number of deployed models to return. The maximum page_size is 200,\nvalues above 200 will be coerced to 200.\nIf unspecified, the default is 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token, received from a previous ListDeployedModels call",
@@ -2332,8 +2332,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.b3JkZXJCeQ.short_desc": {
           "source": "A comma-separated list of fields to order by",
@@ -2344,8 +2344,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -2440,8 +2440,8 @@
           "message": "If true, the deployed model will be publicly reachable."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveWVkLW1vZGVs.option.cmVwbGFjZU1lcmdlZEFkZG9u.display_name": {
-          "source": "Replace Merged Addon",
-          "message": "Replace Merged Addon"
+          "source": "Replace merged addon",
+          "message": "Replace merged addon"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveWVkLW1vZGVs.option.cmVwbGFjZU1lcmdlZEFkZG9u.short_desc": {
           "source": "Merges new addon to the base model, while unmerging/deleting any existing…",
@@ -2476,8 +2476,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.display_name": {
-          "source": "Deployed Model ID",
-          "message": "Deployed Model ID"
+          "source": "Deployed model ID",
+          "message": "Deployed model ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.short_desc": {
           "source": "The Deployed Model Id",
@@ -2488,8 +2488,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveWVkLW1vZGVs.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveWVkLW1vZGVs.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -2524,8 +2524,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.display_name": {
-          "source": "Deployed Model ID",
-          "message": "Deployed Model ID"
+          "source": "Deployed model ID",
+          "message": "Deployed model ID"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.short_desc": {
           "source": "The Deployed Model Id",
@@ -2620,8 +2620,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.display_name": {
-          "source": "Deployed Model ID",
-          "message": "Deployed Model ID"
+          "source": "Deployed model ID",
+          "message": "Deployed model ID"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.short_desc": {
           "source": "The Deployed Model Id",
@@ -2656,8 +2656,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cGFnZVNpemU.short_desc": {
           "source": "The maximum number of deployments to return",
@@ -2668,8 +2668,8 @@
           "message": "The maximum number of deployments to return. The maximum page_size is 200,\nvalues above 200 will be coerced to 200.\nIf unspecified, the default is 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token, received from a previous ListDeploymentShapes call",
@@ -2692,8 +2692,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.b3JkZXJCeQ.short_desc": {
           "source": "A comma-separated list of fields to order by",
@@ -2704,8 +2704,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -2716,8 +2716,8 @@
           "message": "The fields to be returned in the response. If empty or \"*\", all fields will be returned."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.dGFyZ2V0TW9kZWw.display_name": {
-          "source": "Target Model",
-          "message": "Target Model"
+          "source": "Target model",
+          "message": "Target model"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.dGFyZ2V0TW9kZWw.short_desc": {
           "source": "Target model that the returned deployment shapes should be compatible with",
@@ -2752,8 +2752,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.ZGVwbG95bWVudF9zaGFwZV9pZA.display_name": {
-          "source": "Deployment Shape ID",
-          "message": "Deployment Shape ID"
+          "source": "Deployment shape ID",
+          "message": "Deployment shape ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.ZGVwbG95bWVudF9zaGFwZV9pZA.short_desc": {
           "source": "The Deployment Shape Id",
@@ -2764,8 +2764,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -2776,8 +2776,8 @@
           "message": "The fields to be returned in the response. If empty or \"*\", all fields will be returned."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Shape Validation",
-          "message": "Skip Shape Validation"
+          "source": "Skip shape validation",
+          "message": "Skip shape validation"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.short_desc": {
           "source": "If true, returns the latest version regardless of validation status",
@@ -2812,8 +2812,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.ZGVwbG95bWVudF9zaGFwZV9pZA.display_name": {
-          "source": "Deployment Shape ID",
-          "message": "Deployment Shape ID"
+          "source": "Deployment shape ID",
+          "message": "Deployment shape ID"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.ZGVwbG95bWVudF9zaGFwZV9pZA.short_desc": {
           "source": "The Deployment Shape Id",
@@ -2824,8 +2824,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cGFnZVNpemU.short_desc": {
           "source": "The maximum number of deployment shape versions to return",
@@ -2836,8 +2836,8 @@
           "message": "The maximum number of deployment shape versions to return. The maximum page_size is 200,\nvalues above 200 will be coerced to 200.\nIf unspecified, the default is 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token, received from a previous ListDeploymentShapeVersions call",
@@ -2860,8 +2860,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.b3JkZXJCeQ.short_desc": {
           "source": "A comma-separated list of fields to order by",
@@ -2872,8 +2872,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -2908,8 +2908,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGUtdmVyc2lvbg.option.ZGVwbG95bWVudF9zaGFwZV9pZA.display_name": {
-          "source": "Deployment Shape ID",
-          "message": "Deployment Shape ID"
+          "source": "Deployment shape ID",
+          "message": "Deployment shape ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGUtdmVyc2lvbg.option.ZGVwbG95bWVudF9zaGFwZV9pZA.short_desc": {
           "source": "The Deployment Shape Id",
@@ -2932,8 +2932,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGUtdmVyc2lvbg.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGUtdmVyc2lvbg.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -2968,8 +2968,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cGFnZVNpemU.short_desc": {
           "source": "The maximum number of deployments to return",
@@ -2980,8 +2980,8 @@
           "message": "The maximum number of deployments to return. The maximum page_size is 200,\nvalues above 200 will be coerced to 200.\nIf unspecified, the default is 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token, received from a previous ListDeployments call",
@@ -3004,8 +3004,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.b3JkZXJCeQ.short_desc": {
           "source": "A comma-separated list of fields to order by",
@@ -3016,8 +3016,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.c2hvd0RlbGV0ZWQ.display_name": {
-          "source": "Show Deleted",
-          "message": "Show Deleted"
+          "source": "Show deleted",
+          "message": "Show deleted"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.c2hvd0RlbGV0ZWQ.short_desc": {
           "source": "If set, DELETED deployments will be included",
@@ -3028,8 +3028,8 @@
           "message": "If set, DELETED deployments will be included."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -3336,12 +3336,12 @@
           "message": "BF16"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9CTE9DS1NDQUxFRF9NTQ.display_name": {
-          "source": "FP4 Blockscaled MM",
-          "message": "FP4 Blockscaled MM"
+          "source": "FP4 blockscaled MM",
+          "message": "FP4 blockscaled MM"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9NWF9NT0U.display_name": {
-          "source": "FP4 Mx MOE",
-          "message": "FP4 Mx MOE"
+          "source": "FP4 MX MOE",
+          "message": "FP4 MX MOE"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.bWF4Q29uY3VycmVuY3lQZXJSZXBsaWNh.display_name": {
           "source": "Max concurrency per replica",
@@ -3732,8 +3732,8 @@
           "message": "Nebius"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.aG90TG9hZEJ1Y2tldFR5cGU.allowed-value.c3RyaW5nOkZXX0hPU1RFRA.display_name": {
-          "source": "Fireworks Hosted",
-          "message": "Fireworks Hosted"
+          "source": "Fireworks hosted",
+          "message": "Fireworks hosted"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZW5hYmxlSG90UmVsb2FkTGF0ZXN0QWRkb24.display_name": {
           "source": "Enable hot reload latest addon",
@@ -3832,8 +3832,8 @@
           "message": "When true, this deployment runs as preemptible."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZUF1dG9EZXBsb3k.display_name": {
-          "source": "Disable Auto Deploy",
-          "message": "Disable Auto Deploy"
+          "source": "Disable auto deploy",
+          "message": "Disable auto deploy"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZUF1dG9EZXBsb3k.short_desc": {
           "source": "By default, a deployment created with a currently undeployed base model",
@@ -3844,8 +3844,8 @@
           "message": "By default, a deployment created with a currently undeployed base model\nwill be deployed to this deployment. If true, this auto-deploy function\nis disabled."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZVNwZWN1bGF0aXZlRGVjb2Rpbmc.display_name": {
-          "source": "Disable Speculative Decoding",
-          "message": "Disable Speculative Decoding"
+          "source": "Disable speculative decoding",
+          "message": "Disable speculative decoding"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZVNwZWN1bGF0aXZlRGVjb2Rpbmc.short_desc": {
           "source": "By default, a deployment will use the speculative decoding settings from",
@@ -3868,8 +3868,8 @@
           "message": "The ID of the deployment. If not specified, a random ID will be generated."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dmFsaWRhdGVPbmx5.display_name": {
-          "source": "Validate Only",
-          "message": "Validate Only"
+          "source": "Validate only",
+          "message": "Validate only"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dmFsaWRhdGVPbmx5.short_desc": {
           "source": "If true, this will not create the deployment, but will return the deployment",
@@ -3880,8 +3880,8 @@
           "message": "If true, this will not create the deployment, but will return the deployment\nthat would be created."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Shape Validation",
-          "message": "Skip Shape Validation"
+          "source": "Skip shape validation",
+          "message": "Skip shape validation"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.short_desc": {
           "source": "By default, a deployment will ensure the deployment shape provided is validated",
@@ -3892,8 +3892,8 @@
           "message": "By default, a deployment will ensure the deployment shape provided is validated.\nIf true, we will not require the deployment shape to be validated."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.c2tpcEltYWdlVGFnVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Image Tag Validation",
-          "message": "Skip Image Tag Validation"
+          "source": "Skip image tag validation",
+          "message": "Skip image tag validation"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.c2tpcEltYWdlVGFnVmFsaWRhdGlvbg.short_desc": {
           "source": "If true, skip the image tag policy validation that blocks certain image tags",
@@ -3940,8 +3940,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQ.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -4260,12 +4260,12 @@
           "message": "BF16"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9CTE9DS1NDQUxFRF9NTQ.display_name": {
-          "source": "FP4 Blockscaled MM",
-          "message": "FP4 Blockscaled MM"
+          "source": "FP4 blockscaled MM",
+          "message": "FP4 blockscaled MM"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9NWF9NT0U.display_name": {
-          "source": "FP4 Mx MOE",
-          "message": "FP4 Mx MOE"
+          "source": "FP4 MX MOE",
+          "message": "FP4 MX MOE"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWF4Q29uY3VycmVuY3lQZXJSZXBsaWNh.display_name": {
           "source": "Max concurrency per replica",
@@ -4656,8 +4656,8 @@
           "message": "Nebius"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.aG90TG9hZEJ1Y2tldFR5cGU.allowed-value.c3RyaW5nOkZXX0hPU1RFRA.display_name": {
-          "source": "Fireworks Hosted",
-          "message": "Fireworks Hosted"
+          "source": "Fireworks hosted",
+          "message": "Fireworks hosted"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZW5hYmxlSG90UmVsb2FkTGF0ZXN0QWRkb24.display_name": {
           "source": "Enable hot reload latest addon",
@@ -4756,8 +4756,8 @@
           "message": "When true, this deployment runs as preemptible."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Shape Validation",
-          "message": "Skip Shape Validation"
+          "source": "Skip shape validation",
+          "message": "Skip shape validation"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.short_desc": {
           "source": "By default, updating a deployment shape will ensure the new deployment shape…",
@@ -4816,8 +4816,8 @@
           "message": "If true, this will perform a hard deletion."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRlcGxveW1lbnQ.option.aWdub3JlQ2hlY2tz.display_name": {
-          "source": "Ignore Checks",
-          "message": "Ignore Checks"
+          "source": "Ignore checks",
+          "message": "Ignore checks"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRlcGxveW1lbnQ.option.aWdub3JlQ2hlY2tz.short_desc": {
           "source": "If true, this will ignore checks and force the deletion of a deployment that…",
@@ -4936,8 +4936,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cGFnZVNpemU.short_desc": {
           "source": "The maximum number of deployment shards to return",
@@ -4948,8 +4948,8 @@
           "message": "The maximum number of deployment shards to return. The maximum page_size is 200,\nvalues above 200 will be coerced to 200.\nIf unspecified, the default is 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token, received from a previous ListDeploymentShards call",
@@ -4972,8 +4972,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.b3JkZXJCeQ.short_desc": {
           "source": "A comma-separated list of fields to order by",
@@ -4984,8 +4984,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -5068,8 +5068,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtbWV0cmljcw.option.dGltZVJhbmdl.display_name": {
-          "source": "Time Range",
-          "message": "Time Range"
+          "source": "Time range",
+          "message": "Time range"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtbWV0cmljcw.option.dGltZVJhbmdl.short_desc": {
           "source": "The time range to fetch metrics for (e.g. \"1m\", \"10m\", \"2h\")",
@@ -5080,8 +5080,8 @@
           "message": "The time range to fetch metrics for (e.g. \"1m\", \"10m\", \"2h\"). Defaults to 10m."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtbWV0cmljcw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtbWV0cmljcw.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -5200,8 +5200,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cGFnZVNpemU.short_desc": {
           "source": "The maximum number of dpo jobs to return",
@@ -5212,8 +5212,8 @@
           "message": "The maximum number of dpo jobs to return. The maximum page_size is 200,\nvalues above 200 will be coerced to 200.\nIf unspecified, the default is 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token, received from a previous ListDpoJobs call",
@@ -5236,8 +5236,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.b3JkZXJCeQ.short_desc": {
           "source": "A comma-separated list of fields to order by",
@@ -5248,8 +5248,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -5260,8 +5260,8 @@
           "message": "The fields to be returned in the response. If empty or \"*\", all fields will be returned."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.aW5jbHVkZUFyY2hpdmVk.display_name": {
-          "source": "Include Archived",
-          "message": "Include Archived"
+          "source": "Include archived",
+          "message": "Include archived"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.aW5jbHVkZUFyY2hpdmVk.short_desc": {
           "source": "If true, include archived (post-delete retention) jobs in the response",
@@ -5836,8 +5836,8 @@
           "message": "Orpo"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.bG9zc0NvbmZpZw.field.bWV0aG9k.allowed-value.c3RyaW5nOkdTUE9fVE9LRU4.display_name": {
-          "source": "Gspo Token",
-          "message": "Gspo Token"
+          "source": "GSPO token",
+          "message": "GSPO token"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.bG9zc0NvbmZpZw.field.b3Jwbw.display_name": {
           "source": "Orpo",
@@ -5956,8 +5956,8 @@
           "message": "Whether to try the account's reservation capacity before falling back to shared trainer capacity."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZHBvSm9iSWQ.display_name": {
-          "source": "DPO Job ID",
-          "message": "DPO Job ID"
+          "source": "DPO job ID",
+          "message": "DPO job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZHBvSm9iSWQ.short_desc": {
           "source": "ID of the DPO job, a random ID will be generated if not specified",
@@ -5992,8 +5992,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2I.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
-          "message": "DPO Job ID"
+          "source": "DPO job ID",
+          "message": "DPO job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2I.option.ZHBvX2pvYl9pZA.short_desc": {
           "source": "The Dpo Job Id",
@@ -6004,8 +6004,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2I.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2I.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -6040,8 +6040,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRwby1qb2I.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
-          "message": "DPO Job ID"
+          "source": "DPO job ID",
+          "message": "DPO job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRwby1qb2I.option.ZHBvX2pvYl9pZA.short_desc": {
           "source": "The Dpo Job Id",
@@ -6076,8 +6076,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLWRwby1qb2I.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
-          "message": "DPO Job ID"
+          "source": "DPO job ID",
+          "message": "DPO job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLWRwby1qb2I.option.ZHBvX2pvYl9pZA.short_desc": {
           "source": "The Dpo Job Id",
@@ -6112,8 +6112,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2ItbWV0cmljcy1maWxlLWVuZHBvaW50.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
-          "message": "DPO Job ID"
+          "source": "DPO job ID",
+          "message": "DPO job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2ItbWV0cmljcy1maWxlLWVuZHBvaW50.option.ZHBvX2pvYl9pZA.short_desc": {
           "source": "The Dpo Job Id",
@@ -6148,8 +6148,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLWRwby1qb2I.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
-          "message": "DPO Job ID"
+          "source": "DPO job ID",
+          "message": "DPO job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLWRwby1qb2I.option.ZHBvX2pvYl9pZA.short_desc": {
           "source": "The Dpo Job Id",
@@ -6184,12 +6184,12 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cGFnZVRva2Vu.short_desc": {
           "source": "Use 'nextPageToken' from the previous result to fetch another page",
@@ -6212,8 +6212,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.b3JkZXJCeQ.short_desc": {
           "source": "Order results by supported resource fields, for example 'name'",
@@ -6224,8 +6224,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -6364,8 +6364,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9i.option.ZXZhbHVhdGlvbl9qb2JfaWQ.display_name": {
-          "source": "Evaluation Job ID",
-          "message": "Evaluation Job ID"
+          "source": "Evaluation job ID",
+          "message": "Evaluation job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9i.option.ZXZhbHVhdGlvbl9qb2JfaWQ.short_desc": {
           "source": "The Evaluation Job Id",
@@ -6376,8 +6376,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9i.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9i.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -6412,8 +6412,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWV2YWx1YXRpb24tam9i.option.ZXZhbHVhdGlvbl9qb2JfaWQ.display_name": {
-          "source": "Evaluation Job ID",
-          "message": "Evaluation Job ID"
+          "source": "Evaluation job ID",
+          "message": "Evaluation job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWV2YWx1YXRpb24tam9i.option.ZXZhbHVhdGlvbl9qb2JfaWQ.short_desc": {
           "source": "The Evaluation Job Id",
@@ -6448,8 +6448,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9iLWV4ZWN1dGlvbi1sb2ctZW5kcG9pbnQ.option.ZXZhbHVhdGlvbl9qb2JfaWQ.display_name": {
-          "source": "Evaluation Job ID",
-          "message": "Evaluation Job ID"
+          "source": "Evaluation job ID",
+          "message": "Evaluation job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9iLWV4ZWN1dGlvbi1sb2ctZW5kcG9pbnQ.option.ZXZhbHVhdGlvbl9qb2JfaWQ.short_desc": {
           "source": "The Evaluation Job Id",
@@ -6484,12 +6484,12 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cGFnZVRva2Vu.short_desc": {
           "source": "Use 'nextPageToken' from the previous result to fetch another page",
@@ -6512,8 +6512,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.b3JkZXJCeQ.short_desc": {
           "source": "Order results by supported resource fields, for example 'name'",
@@ -6524,8 +6524,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -6576,12 +6576,12 @@
           "message": "Unspecified"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0OmdhdGV3YXlBc3NlcnRpb24jZGI2ZTdlOTQzYzRiYTI3NzNjOGQ5MzdmMjM0ZTA0ZGQ2ZTIxNWQ2YjdmY2ZkNGMxN2NjYjNiMThmNTE0MWZkOQ.field.YXNzZXJ0aW9uVHlwZQ.allowed-value.c3RyaW5nOkFTU0VSVElPTl9UWVBFX0xMTQ.display_name": {
-          "source": "Assertion Type Llm",
-          "message": "Assertion Type Llm"
+          "source": "Assertion type LLM",
+          "message": "Assertion type LLM"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0OmdhdGV3YXlBc3NlcnRpb24jZGI2ZTdlOTQzYzRiYTI3NzNjOGQ5MzdmMjM0ZTA0ZGQ2ZTIxNWQ2YjdmY2ZkNGMxN2NjYjNiMThmNTE0MWZkOQ.field.YXNzZXJ0aW9uVHlwZQ.allowed-value.c3RyaW5nOkFTU0VSVElPTl9UWVBFX0NPREU.display_name": {
-          "source": "Assertion Type Code",
-          "message": "Assertion Type Code"
+          "source": "Assertion type code",
+          "message": "Assertion type code"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0OmdhdGV3YXlBc3NlcnRpb24jZGI2ZTdlOTQzYzRiYTI3NzNjOGQ5MzdmMjM0ZTA0ZGQ2ZTIxNWQ2YjdmY2ZkNGMxN2NjYjNiMThmNTE0MWZkOQ.field.Y29kZUFzc2VydGlvbg.display_name": {
           "source": "Code assertion",
@@ -6716,8 +6716,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -6844,12 +6844,12 @@
           "message": "Unspecified"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtYXNzZXJ0aW9ucw.option.YXNzZXJ0aW9ucw.field.YXNzZXJ0aW9uVHlwZQ.allowed-value.c3RyaW5nOkFTU0VSVElPTl9UWVBFX0xMTQ.display_name": {
-          "source": "Assertion Type Llm",
-          "message": "Assertion Type Llm"
+          "source": "Assertion type LLM",
+          "message": "Assertion type LLM"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtYXNzZXJ0aW9ucw.option.YXNzZXJ0aW9ucw.field.YXNzZXJ0aW9uVHlwZQ.allowed-value.c3RyaW5nOkFTU0VSVElPTl9UWVBFX0NPREU.display_name": {
-          "source": "Assertion Type Code",
-          "message": "Assertion Type Code"
+          "source": "Assertion type code",
+          "message": "Assertion type code"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtYXNzZXJ0aW9ucw.option.YXNzZXJ0aW9ucw.field.Y29kZUFzc2VydGlvbg.display_name": {
           "source": "Code assertion",
@@ -6956,12 +6956,12 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cGFnZVRva2Vu.short_desc": {
           "source": "Use 'nextPageToken' from the previous result to fetch another page",
@@ -6984,8 +6984,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.b3JkZXJCeQ.short_desc": {
           "source": "Order results by supported resource fields, for example 'name'",
@@ -6996,8 +6996,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -7044,8 +7044,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvcg.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvcg.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -7140,8 +7140,8 @@
           "message": "Unspecified"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.Y3JpdGVyaWE.field.dHlwZQ.allowed-value.c3RyaW5nOkNPREVfU05JUFBFVFM.display_name": {
-          "source": "Code Snippets",
-          "message": "Code Snippets"
+          "source": "Code snippets",
+          "message": "Code snippets"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.cmVxdWlyZW1lbnRz.display_name": {
           "source": "Requirements",
@@ -7180,24 +7180,24 @@
           "message": "Unspecified"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.c291cmNl.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
-          "source": "Type Upload",
-          "message": "Type Upload"
+          "source": "Type upload",
+          "message": "Type upload"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.c291cmNl.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
-          "source": "Type Github",
-          "message": "Type Github"
+          "source": "Type GitHub",
+          "message": "Type GitHub"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.c291cmNl.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
-          "source": "Type Temporary",
-          "message": "Type Temporary"
+          "source": "Type temporary",
+          "message": "Type temporary"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.ZGVmYXVsdERhdGFzZXQ.display_name": {
           "source": "Default dataset",
           "message": "Default dataset"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.cHJlcGFyZUNvZGVVcGxvYWQ.display_name": {
-          "source": "Prepare Code Upload",
-          "message": "Prepare Code Upload"
+          "source": "Prepare code upload",
+          "message": "Prepare code upload"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.cHJlcGFyZUNvZGVVcGxvYWQ.short_desc": {
           "source": "If true, prepare a new code upload/build attempt by transitioning the",
@@ -7280,12 +7280,12 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cGFnZVRva2Vu.short_desc": {
           "source": "Use 'nextPageToken' from the previous result to fetch another page",
@@ -7308,8 +7308,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.b3JkZXJCeQ.short_desc": {
           "source": "Default order should be reverse chronological (newest first) per AIP-162",
@@ -7320,8 +7320,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -7380,8 +7380,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci12ZXJzaW9u.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci12ZXJzaW9u.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -7584,8 +7584,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci1idWlsZC1sb2ctZW5kcG9pbnQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci1idWlsZC1sb2ctZW5kcG9pbnQ.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -7632,8 +7632,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci1zb3VyY2UtY29kZS1lbmRwb2ludA.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci1zb3VyY2UtY29kZS1lbmRwb2ludA.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -7796,8 +7796,8 @@
           "message": "Unspecified"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOmdhdGV3YXlDcml0ZXJpb24jMmJjYjNjMzNiZTc2NDhhYTczZDg4ZWU5MjY2YWI3ZmQ2NzY0ZTJiYzg1N2E0MjZlMzc1ZjNkNDM3ZGFkNmI0Nw.field.dHlwZQ.allowed-value.c3RyaW5nOkNPREVfU05JUFBFVFM.display_name": {
-          "source": "Code Snippets",
-          "message": "Code Snippets"
+          "source": "Code snippets",
+          "message": "Code snippets"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJldmlldy1ldmFsdWF0b3I.option.ZXZhbHVhdG9y.field.ZGVmYXVsdERhdGFzZXQ.display_name": {
           "source": "Default dataset",
@@ -7844,16 +7844,16 @@
           "message": "Unspecified"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
-          "source": "Type Upload",
-          "message": "Type Upload"
+          "source": "Type upload",
+          "message": "Type upload"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
-          "source": "Type Github",
-          "message": "Type Github"
+          "source": "Type GitHub",
+          "message": "Type GitHub"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
-          "source": "Type Temporary",
-          "message": "Type Temporary"
+          "source": "Type temporary",
+          "message": "Type temporary"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJldmlldy1ldmFsdWF0b3I.option.c2FtcGxlRGF0YQ.display_name": {
           "source": "Sample data",
@@ -7936,8 +7936,8 @@
           "message": "Unspecified"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6Z2F0ZXdheUNyaXRlcmlvbiMyYmNiM2MzM2JlNzY0OGFhNzNkODhlZTkyNjZhYjdmZDY3NjRlMmJjODU3YTQyNmUzNzVmM2Q0MzdkYWQ2YjQ3.field.dHlwZQ.allowed-value.c3RyaW5nOkNPREVfU05JUFBFVFM.display_name": {
-          "source": "Code Snippets",
-          "message": "Code Snippets"
+          "source": "Code snippets",
+          "message": "Code snippets"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWV2YWx1YXRvcg.option.ZXZhbHVhdG9y.field.ZGVmYXVsdERhdGFzZXQ.display_name": {
           "source": "Default dataset",
@@ -7984,16 +7984,16 @@
           "message": "Unspecified"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
-          "source": "Type Upload",
-          "message": "Type Upload"
+          "source": "Type upload",
+          "message": "Type upload"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
-          "source": "Type Github",
-          "message": "Type Github"
+          "source": "Type GitHub",
+          "message": "Type GitHub"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
-          "source": "Type Temporary",
-          "message": "Type Temporary"
+          "source": "Type temporary",
+          "message": "Type temporary"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWV2YWx1YXRvcg.option.ZXZhbHVhdG9ySWQ.display_name": {
           "source": "Evaluator ID",
@@ -8024,8 +8024,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cGFnZVNpemU.short_desc": {
           "source": "The maximum number of models to return",
@@ -8036,8 +8036,8 @@
           "message": "The maximum number of models to return. The maximum page_size is 200,\nvalues above 200 will be coerced to 200.\nIf unspecified, the default is 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token, received from a previous ListModels call",
@@ -8060,8 +8060,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.b3JkZXJCeQ.short_desc": {
           "source": "A comma-separated list of fields to order by",
@@ -8072,8 +8072,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -8128,8 +8128,8 @@
           "message": "Native"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFcxdlpHVnM6KmdhdGV3YXlCYXNlTW9kZWxEZXRhaWxzIzg1OTU5Zjk3ODZhOTBjN2VhNDM4OWEzYjUxN2JhMzQ4ZjczZjI0MjNjMGZiMzA2NzUxYTk4MmI4NTdkZDhkNjQ.field.Y2hlY2twb2ludEZvcm1hdA.allowed-value.c3RyaW5nOkhVR0dJTkdGQUNF.display_name": {
-          "source": "Huggingface",
-          "message": "Huggingface"
+          "source": "Hugging Face",
+          "message": "Hugging Face"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFcxdlpHVnM6KmdhdGV3YXlCYXNlTW9kZWxEZXRhaWxzIzg1OTU5Zjk3ODZhOTBjN2VhNDM4OWEzYjUxN2JhMzQ4ZjczZjI0MjNjMGZiMzA2NzUxYTk4MmI4NTdkZDhkNjQ.field.Y2hlY2twb2ludEZvcm1hdA.allowed-value.c3RyaW5nOlVOSU5JVElBTElaRUQ.display_name": {
           "source": "Uninitialized",
@@ -8420,44 +8420,44 @@
           "message": "Unspecified"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkhGX0JBU0VfTU9ERUw.display_name": {
-          "source": "Hugging Face Base Model",
-          "message": "Hugging Face Base Model"
+          "source": "Hugging Face base model",
+          "message": "Hugging Face base model"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkhGX1BFRlRfQURET04.display_name": {
-          "source": "Hugging Face PEFT Add-on",
-          "message": "Hugging Face PEFT Add-on"
+          "source": "Hugging Face PEFT add-on",
+          "message": "Hugging Face PEFT add-on"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkhGX1RFRlRfQURET04.display_name": {
-          "source": "Hugging Face TEFT Add-on",
-          "message": "Hugging Face TEFT Add-on"
+          "source": "Hugging Face TEFT add-on",
+          "message": "Hugging Face TEFT add-on"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkZMVU1JTkFfQkFTRV9NT0RFTA.display_name": {
-          "source": "Flumina Base Model",
-          "message": "Flumina Base Model"
+          "source": "Flumina base model",
+          "message": "Flumina base model"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkZMVU1JTkFfQURET04.display_name": {
-          "source": "Flumina Add-on",
-          "message": "Flumina Add-on"
+          "source": "Flumina add-on",
+          "message": "Flumina add-on"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkRSQUZUX0FERE9O.display_name": {
-          "source": "Draft Add-on",
-          "message": "Draft Add-on"
+          "source": "Draft add-on",
+          "message": "Draft add-on"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkxJVkVfTUVSR0U.display_name": {
-          "source": "Live Merge",
-          "message": "Live Merge"
+          "source": "Live merge",
+          "message": "Live merge"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkNVU1RPTV9NT0RFTA.display_name": {
-          "source": "Custom Model",
-          "message": "Custom Model"
+          "source": "Custom model",
+          "message": "Custom model"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkVNQkVERElOR19NT0RFTA.display_name": {
-          "source": "Embedding Model",
-          "message": "Embedding Model"
+          "source": "Embedding model",
+          "message": "Embedding model"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOlNOQVBTSE9UX01PREVM.display_name": {
-          "source": "Snapshot Model",
-          "message": "Snapshot Model"
+          "source": "Snapshot model",
+          "message": "Snapshot model"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.cGVmdERldGFpbHM.display_name": {
           "source": "Peft details",
@@ -8504,12 +8504,12 @@
           "message": "Snapshot type"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.c25hcHNob3RUeXBl.allowed-value.c3RyaW5nOkZVTExfU05BUFNIT1Q.display_name": {
-          "source": "Full Snapshot",
-          "message": "Full Snapshot"
+          "source": "Full snapshot",
+          "message": "Full snapshot"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.c25hcHNob3RUeXBl.allowed-value.c3RyaW5nOklOQ1JFTUVOVEFMX1NOQVBTSE9U.display_name": {
-          "source": "Incremental Snapshot",
-          "message": "Incremental Snapshot"
+          "source": "Incremental snapshot",
+          "message": "Incremental snapshot"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.c3VwcG9ydHNJbWFnZUlucHV0.display_name": {
           "source": "Supports image input",
@@ -8648,8 +8648,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVs.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVs.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -8736,44 +8736,44 @@
           "message": "Unspecified"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkhGX0JBU0VfTU9ERUw.display_name": {
-          "source": "Hugging Face Base Model",
-          "message": "Hugging Face Base Model"
+          "source": "Hugging Face base model",
+          "message": "Hugging Face base model"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkhGX1BFRlRfQURET04.display_name": {
-          "source": "Hugging Face PEFT Add-on",
-          "message": "Hugging Face PEFT Add-on"
+          "source": "Hugging Face PEFT add-on",
+          "message": "Hugging Face PEFT add-on"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkhGX1RFRlRfQURET04.display_name": {
-          "source": "Hugging Face TEFT Add-on",
-          "message": "Hugging Face TEFT Add-on"
+          "source": "Hugging Face TEFT add-on",
+          "message": "Hugging Face TEFT add-on"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkZMVU1JTkFfQkFTRV9NT0RFTA.display_name": {
-          "source": "Flumina Base Model",
-          "message": "Flumina Base Model"
+          "source": "Flumina base model",
+          "message": "Flumina base model"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkZMVU1JTkFfQURET04.display_name": {
-          "source": "Flumina Add-on",
-          "message": "Flumina Add-on"
+          "source": "Flumina add-on",
+          "message": "Flumina add-on"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkRSQUZUX0FERE9O.display_name": {
-          "source": "Draft Add-on",
-          "message": "Draft Add-on"
+          "source": "Draft add-on",
+          "message": "Draft add-on"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkxJVkVfTUVSR0U.display_name": {
-          "source": "Live Merge",
-          "message": "Live Merge"
+          "source": "Live merge",
+          "message": "Live merge"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkNVU1RPTV9NT0RFTA.display_name": {
-          "source": "Custom Model",
-          "message": "Custom Model"
+          "source": "Custom model",
+          "message": "Custom model"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkVNQkVERElOR19NT0RFTA.display_name": {
-          "source": "Embedding Model",
-          "message": "Embedding Model"
+          "source": "Embedding model",
+          "message": "Embedding model"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOlNOQVBTSE9UX01PREVM.display_name": {
-          "source": "Snapshot Model",
-          "message": "Snapshot Model"
+          "source": "Snapshot model",
+          "message": "Snapshot model"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.Z2l0aHViVXJs.display_name": {
           "source": "GitHub URL",
@@ -8816,8 +8816,8 @@
           "message": "Native"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.YmFzZU1vZGVsRGV0YWlscw.field.Y2hlY2twb2ludEZvcm1hdA.allowed-value.c3RyaW5nOkhVR0dJTkdGQUNF.display_name": {
-          "source": "Huggingface",
-          "message": "Huggingface"
+          "source": "Hugging Face",
+          "message": "Hugging Face"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.YmFzZU1vZGVsRGV0YWlscw.field.Y2hlY2twb2ludEZvcm1hdA.allowed-value.c3RyaW5nOlVOSU5JVElBTElaRUQ.display_name": {
           "source": "Uninitialized",
@@ -9152,12 +9152,12 @@
           "message": "Snapshot type"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.c25hcHNob3RUeXBl.allowed-value.c3RyaW5nOkZVTExfU05BUFNIT1Q.display_name": {
-          "source": "Full Snapshot",
-          "message": "Full Snapshot"
+          "source": "Full snapshot",
+          "message": "Full snapshot"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.c25hcHNob3RUeXBl.allowed-value.c3RyaW5nOklOQ1JFTUVOVEFMX1NOQVBTSE9U.display_name": {
-          "source": "Incremental Snapshot",
-          "message": "Incremental Snapshot"
+          "source": "Incremental snapshot",
+          "message": "Incremental snapshot"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.dXNlVHJhaW5pbmdWMg.display_name": {
           "source": "Use training v2",
@@ -9320,8 +9320,8 @@
           "message": "Standard"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVwbG95LW1vZGVsLXZlcnNpb24.option.cm9sbG91dFN0cmF0ZWd5.allowed-value.c3RyaW5nOlJPTExPVVRfU1RSQVRFR1lfSE9UX1JFTE9BRA.display_name": {
-          "source": "Hot Reload",
-          "message": "Hot Reload"
+          "source": "Hot reload",
+          "message": "Hot reload"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVsLXZlcnNpb24tY291bnQ.display_name": {
           "source": "Get model version count",
@@ -9396,8 +9396,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVsLWRvd25sb2FkLWVuZHBvaW50.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVsLWRvd25sb2FkLWVuZHBvaW50.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -9724,12 +9724,12 @@
           "message": "BF16"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJlcGFyZS1tb2RlbA.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9CTE9DS1NDQUxFRF9NTQ.display_name": {
-          "source": "FP4 Blockscaled MM",
-          "message": "FP4 Blockscaled MM"
+          "source": "FP4 blockscaled MM",
+          "message": "FP4 blockscaled MM"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJlcGFyZS1tb2RlbA.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9NWF9NT0U.display_name": {
-          "source": "FP4 Mx MOE",
-          "message": "FP4 Mx MOE"
+          "source": "FP4 MX MOE",
+          "message": "FP4 MX MOE"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJlcGFyZS1tb2RlbA.option.cmVhZE1hc2s.display_name": {
           "source": "Read mask",
@@ -9796,8 +9796,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.c2tpcEhmQ29uZmlnVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Hf Config Validation",
-          "message": "Skip Hf Config Validation"
+          "source": "Skip HF config validation",
+          "message": "Skip HF config validation"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.c2tpcEhmQ29uZmlnVmFsaWRhdGlvbg.short_desc": {
           "source": "If true, skip the Hugging Face config validation",
@@ -9808,8 +9808,8 @@
           "message": "If true, skip the Hugging Face config validation."
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.dHJ1c3RSZW1vdGVDb2Rl.display_name": {
-          "source": "Trust Remote Code",
-          "message": "Trust Remote Code"
+          "source": "Trust remote code",
+          "message": "Trust remote code"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.dHJ1c3RSZW1vdGVDb2Rl.short_desc": {
           "source": "If true, trusts remote code when validating the Hugging Face config",
@@ -9820,8 +9820,8 @@
           "message": "If true, trusts remote code when validating the Hugging Face config."
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.Y29uZmlnT25seQ.display_name": {
-          "source": "Config Only",
-          "message": "Config Only"
+          "source": "Config only",
+          "message": "Config only"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.Y29uZmlnT25seQ.short_desc": {
           "source": "If true, skip tokenizer and parameter name validation",
@@ -9856,8 +9856,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cGFnZVNpemU.short_desc": {
           "source": "Maximum number of pricing plans to return",
@@ -9868,8 +9868,8 @@
           "message": "Maximum number of pricing plans to return"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cGFnZVRva2Vu.short_desc": {
           "source": "Page token from a previous ListPricingPlans call",
@@ -9892,8 +9892,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.b3JkZXJCeQ.short_desc": {
           "source": "Order by expression (e.g., \"create_time desc\")",
@@ -9904,8 +9904,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -9940,8 +9940,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXByaWNpbmctcGxhbg.option.cHJpY2luZ19wbGFuX2lk.display_name": {
-          "source": "Pricing Plan ID",
-          "message": "Pricing Plan ID"
+          "source": "Pricing plan ID",
+          "message": "Pricing plan ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXByaWNpbmctcGxhbg.option.cHJpY2luZ19wbGFuX2lk.short_desc": {
           "source": "The Pricing Plan Id",
@@ -9952,8 +9952,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXByaWNpbmctcGxhbg.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXByaWNpbmctcGxhbg.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -9988,8 +9988,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cGFnZVNpemU.short_desc": {
           "source": "The maximum number of quotas to return",
@@ -10000,8 +10000,8 @@
           "message": "The maximum number of quotas to return. The maximum page_size is 200,\nvalues above 200 will be coerced to 200.\nIf unspecified, the default is 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token, received from a previous ListQuotas call",
@@ -10024,8 +10024,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.b3JkZXJCeQ.short_desc": {
           "source": "A comma-separated list of fields to order by",
@@ -10036,8 +10036,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -10084,8 +10084,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXF1b3Rh.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXF1b3Rh.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -10120,8 +10120,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVNpemU.short_desc": {
           "source": "The maximum number of fine-tuning jobs to return",
@@ -10132,8 +10132,8 @@
           "message": "The maximum number of fine-tuning jobs to return. The maximum page_size is 200,\nvalues above 200 will be coerced to 200.\nIf unspecified, the default is 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token, received from a previous ListReinforcementLearningFineTuningJobs…",
@@ -10156,8 +10156,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.b3JkZXJCeQ.short_desc": {
           "source": "A comma-separated list of fields to order by",
@@ -10168,8 +10168,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -10936,8 +10936,8 @@
           "message": "Orpo"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.bG9zc0NvbmZpZw.field.bWV0aG9k.allowed-value.c3RyaW5nOkdTUE9fVE9LRU4.display_name": {
-          "source": "Gspo Token",
-          "message": "Gspo Token"
+          "source": "GSPO token",
+          "message": "GSPO token"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.bG9zc0NvbmZpZw.field.b3Jwbw.display_name": {
           "source": "Orpo",
@@ -11020,8 +11020,8 @@
           "message": "Whether to try the account's reservation capacity before falling back to shared trainer capacity."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudEZpbmVUdW5pbmdKb2JJZA.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
-          "message": "Reinforcement Fine Tuning Job ID"
+          "source": "Reinforcement fine tuning job ID",
+          "message": "Reinforcement fine tuning job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudEZpbmVUdW5pbmdKb2JJZA.short_desc": {
           "source": "ID of the reinforcement fine-tuning job, a random UUID will be generated if…",
@@ -11056,8 +11056,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
-          "message": "Reinforcement Fine Tuning Job ID"
+          "source": "Reinforcement fine tuning job ID",
+          "message": "Reinforcement fine tuning job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
           "source": "The Reinforcement Fine-tuning Job Id",
@@ -11068,8 +11068,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -11104,8 +11104,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
-          "message": "Reinforcement Fine Tuning Job ID"
+          "source": "Reinforcement fine tuning job ID",
+          "message": "Reinforcement fine tuning job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
           "source": "The Reinforcement Fine-tuning Job Id",
@@ -11848,8 +11848,8 @@
           "message": "Orpo"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.bG9zc0NvbmZpZw.field.bWV0aG9k.allowed-value.c3RyaW5nOkdTUE9fVE9LRU4.display_name": {
-          "source": "Gspo Token",
-          "message": "Gspo Token"
+          "source": "GSPO token",
+          "message": "GSPO token"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.bG9zc0NvbmZpZw.field.b3Jwbw.display_name": {
           "source": "Orpo",
@@ -11944,8 +11944,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
-          "message": "Reinforcement Fine Tuning Job ID"
+          "source": "Reinforcement fine tuning job ID",
+          "message": "Reinforcement fine tuning job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
           "source": "The Reinforcement Fine-tuning Job Id",
@@ -11980,8 +11980,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
-          "message": "Reinforcement Fine Tuning Job ID"
+          "source": "Reinforcement fine tuning job ID",
+          "message": "Reinforcement fine tuning job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
           "source": "The Reinforcement Fine-tuning Job Id",
@@ -12016,8 +12016,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9iLW1ldHJpY3MtZmlsZS1lbmRwb2ludA.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
-          "message": "Reinforcement Fine Tuning Job ID"
+          "source": "Reinforcement fine tuning job ID",
+          "message": "Reinforcement fine tuning job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9iLW1ldHJpY3MtZmlsZS1lbmRwb2ludA.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
           "source": "The Reinforcement Fine-tuning Job Id",
@@ -12052,8 +12052,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
-          "message": "Reinforcement Fine Tuning Job ID"
+          "source": "Reinforcement fine tuning job ID",
+          "message": "Reinforcement fine tuning job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
           "source": "The Reinforcement Fine-tuning Job Id",
@@ -12088,8 +12088,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cGFnZVNpemU.short_desc": {
           "source": "The maximum number of routers to return",
@@ -12100,8 +12100,8 @@
           "message": "The maximum number of routers to return. The maximum page_size is 200,\nvalues above 200 will be coerced to 200.\nIf unspecified, the default is 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token, received from a previous ListRouters call",
@@ -12124,8 +12124,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.b3JkZXJCeQ.short_desc": {
           "source": "A comma-separated list of fields to order by",
@@ -12136,8 +12136,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -12284,8 +12284,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJvdXRlcg.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJvdXRlcg.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -12456,8 +12456,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cGFnZVNpemU.short_desc": {
           "source": "The maximum number of models to return",
@@ -12468,8 +12468,8 @@
           "message": "The maximum number of models to return. The maximum page_size is 200,\nvalues above 200 will be coerced to 200. If unspecified, the default is 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token, received from a previous ListServerlessModels call",
@@ -12492,8 +12492,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.b3JkZXJCeQ.short_desc": {
           "source": "A comma-separated list of fields to order by",
@@ -12504,8 +12504,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -12648,8 +12648,8 @@
           "message": "Step size for each point (peak or average TPM within each window). Defaults to 4 hours."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtc2VydmVybGVzcy10b2tlbi11c2FnZQ.option.aW5jbHVkZVBlYWtUb2tlbnNQZXJNaW51dGVCeUJhc2VNb2RlbA.display_name": {
-          "source": "Include Peak Tokens Per Minute By Base Model",
-          "message": "Include Peak Tokens Per Minute By Base Model"
+          "source": "Include peak tokens per minute by base model",
+          "message": "Include peak tokens per minute by base model"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtc2VydmVybGVzcy10b2tlbi11c2FnZQ.option.aW5jbHVkZVBlYWtUb2tlbnNQZXJNaW51dGVCeUJhc2VNb2RlbA.short_desc": {
           "source": "Whether to include each section in the response",
@@ -12660,8 +12660,8 @@
           "message": "Whether to include each section in the response. At least one must be true; otherwise the\nrequest fails with INVALID_ARGUMENT."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtc2VydmVybGVzcy10b2tlbi11c2FnZQ.option.aW5jbHVkZUF2ZXJhZ2VUb2tlbnNQZXJNaW51dGVCeUJhc2VNb2RlbA.display_name": {
-          "source": "Include Average Tokens Per Minute By Base Model",
-          "message": "Include Average Tokens Per Minute By Base Model"
+          "source": "Include average tokens per minute by base model",
+          "message": "Include average tokens per minute by base model"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.display_name": {
           "source": "List supervised fine tuning jobs",
@@ -12688,8 +12688,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVNpemU.short_desc": {
           "source": "The maximum number of fine-tuning jobs to return",
@@ -12700,8 +12700,8 @@
           "message": "The maximum number of fine-tuning jobs to return. The maximum page_size is 200,\nvalues above 200 will be coerced to 200.\nIf unspecified, the default is 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token, received from a previous ListSupervisedFineTuningJobs call",
@@ -12724,8 +12724,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.b3JkZXJCeQ.short_desc": {
           "source": "A comma-separated list of fields to order by",
@@ -12736,8 +12736,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -13284,8 +13284,8 @@
           "message": "Pilot"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZEZpbmVUdW5pbmdKb2JJZA.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
-          "message": "Supervised Fine Tuning Job ID"
+          "source": "Supervised fine tuning job ID",
+          "message": "Supervised fine tuning job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZEZpbmVUdW5pbmdKb2JJZA.short_desc": {
           "source": "ID of the supervised fine-tuning job, a random UUID will be generated if not…",
@@ -13320,8 +13320,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
-          "message": "Supervised Fine Tuning Job ID"
+          "source": "Supervised fine tuning job ID",
+          "message": "Supervised fine tuning job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
           "source": "The Supervised Fine-tuning Job Id",
@@ -13332,8 +13332,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -13368,8 +13368,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
-          "message": "Supervised Fine Tuning Job ID"
+          "source": "Supervised fine tuning job ID",
+          "message": "Supervised fine tuning job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
           "source": "The Supervised Fine-tuning Job Id",
@@ -13404,8 +13404,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
-          "message": "Supervised Fine Tuning Job ID"
+          "source": "Supervised fine tuning job ID",
+          "message": "Supervised fine tuning job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
           "source": "The Supervised Fine-tuning Job Id",
@@ -13440,8 +13440,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
-          "message": "Supervised Fine Tuning Job ID"
+          "source": "Supervised fine tuning job ID",
+          "message": "Supervised fine tuning job ID"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
           "source": "The Supervised Fine-tuning Job Id",
@@ -14012,8 +14012,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cGFnZVNpemU.short_desc": {
           "source": "The maximum number of resources to return",
@@ -14024,8 +14024,8 @@
           "message": "The maximum number of resources to return. Max page_size is 200; values above 200 are coerced to 200.\nIf unspecified, the default is 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token from a previous ListTrainingShapes call",
@@ -14048,8 +14048,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.b3JkZXJCeQ.short_desc": {
           "source": "Order by fields, default \"create_time\"",
@@ -14060,8 +14060,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -14096,8 +14096,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBl.option.dHJhaW5pbmdfc2hhcGVfaWQ.display_name": {
-          "source": "Training Shape ID",
-          "message": "Training Shape ID"
+          "source": "Training shape ID",
+          "message": "Training shape ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBl.option.dHJhaW5pbmdfc2hhcGVfaWQ.short_desc": {
           "source": "The Training Shape Id",
@@ -14108,8 +14108,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBl.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBl.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -14144,8 +14144,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.dHJhaW5pbmdfc2hhcGVfaWQ.display_name": {
-          "source": "Training Shape ID",
-          "message": "Training Shape ID"
+          "source": "Training shape ID",
+          "message": "Training shape ID"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.dHJhaW5pbmdfc2hhcGVfaWQ.short_desc": {
           "source": "The Training Shape Id",
@@ -14156,8 +14156,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cGFnZVNpemU.short_desc": {
           "source": "The maximum number of versions to return",
@@ -14168,8 +14168,8 @@
           "message": "The maximum number of versions to return. Max page_size is 200; values above 200 are coerced.\nIf unspecified, the default is 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token from a previous ListTrainingShapeVersions call",
@@ -14192,8 +14192,8 @@
           "message": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
-          "message": "Order By"
+          "source": "Order by",
+          "message": "Order by"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.b3JkZXJCeQ.short_desc": {
           "source": "Order by fields, default \"create_time\"",
@@ -14204,8 +14204,8 @@
           "message": "Order results by supported resource fields, for example `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -14240,8 +14240,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBlLXZlcnNpb24.option.dHJhaW5pbmdfc2hhcGVfaWQ.display_name": {
-          "source": "Training Shape ID",
-          "message": "Training Shape ID"
+          "source": "Training shape ID",
+          "message": "Training shape ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBlLXZlcnNpb24.option.dHJhaW5pbmdfc2hhcGVfaWQ.short_desc": {
           "source": "The Training Shape Id",
@@ -14264,8 +14264,8 @@
           "message": "Select a resource or enter its ID or full resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBlLXZlcnNpb24.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
-          "message": "Read Mask"
+          "source": "Read mask",
+          "message": "Read mask"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBlLXZlcnNpb24.option.cmVhZE1hc2s.short_desc": {
           "source": "The fields to be returned in the response",
@@ -14424,8 +14424,8 @@
           "message": "Select an account or enter its ID or full `accounts/<id>` resource name.\n\nThis value is Accept a resource ID or full resource name and send the final ID segment.."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC11c2VyLXVzYWdlLWxpbWl0cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC11c2VyLXVzYWdlLWxpbWl0cw.option.cGFnZVNpemU.short_desc": {
           "source": "Maximum number of users to return",
@@ -14436,8 +14436,8 @@
           "message": "Maximum number of users to return. Coerced to a default when unset and to a\nmaximum when too large."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC11c2VyLXVzYWdlLWxpbWl0cw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC11c2VyLXVzYWdlLWxpbWl0cw.option.cGFnZVRva2Vu.short_desc": {
           "source": "A page token from a previous ListUserUsageLimits call",
@@ -14500,8 +14500,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBsb2FkLWRhdGFzZXQtZmlsZQ.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBsb2FkLWRhdGFzZXQtZmlsZQ.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -17780,8 +17780,8 @@
           "message": "Fireworks embedding model identifier, e.g. `accounts/fireworks/models/qwen3-embedding-8b`."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cHJvbXB0X3RlbXBsYXRl.display_name": {
-          "source": "Prompt Template",
-          "message": "Prompt Template"
+          "source": "Prompt template",
+          "message": "Prompt template"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cHJvbXB0X3RlbXBsYXRl.short_desc": {
           "source": "Format structured inputs before embedding using the model's template syntax",
@@ -17804,8 +17804,8 @@
           "message": "Number of output dimensions for models supporting variable embedding sizes."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2xvZ2l0cw.display_name": {
-          "source": "Return Logits",
-          "message": "Return Logits"
+          "source": "Return logits",
+          "message": "Return logits"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2xvZ2l0cw.short_desc": {
           "source": "Return scores for the selected token or class indices",
@@ -17828,8 +17828,8 @@
           "message": "Normalize embedding vectors, or apply softmax when `return_logits` is set."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.display_name": {
-          "source": "Encoding Format",
-          "message": "Encoding Format"
+          "source": "Encoding format",
+          "message": "Encoding format"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.short_desc": {
           "source": "Wire format for the returned vectors",
@@ -17908,8 +17908,8 @@
           "message": "Maximum number of ranked documents to return."
         },
         "app.RmlyZXdvcmtzQWk.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.display_name": {
-          "source": "Return Documents",
-          "message": "Return Documents"
+          "source": "Return documents",
+          "message": "Return documents"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.short_desc": {
           "source": "Include the original document text in the results",

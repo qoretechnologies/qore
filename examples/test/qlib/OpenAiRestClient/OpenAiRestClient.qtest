@@ -65,6 +65,8 @@ public class Main inherits QUnit::Test {
 
     connectionTest() {
         checkModule();
+        assertEq("OpenAi REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("openai").display_name);
         hash<auto> fake_opts = {
             "token": "x",
         };

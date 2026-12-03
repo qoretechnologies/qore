@@ -185,7 +185,7 @@ public const DriveWatchConstructorOptions = SharePointDataProviderBase::Construc
         "depends_on": ("site_id",),
     }),
     "poll_interval": <DataProviderOptionInfo>{
-        "display_name": "Poll Interval",
+        "display_name": "Poll interval",
         "short_desc": "Polling interval in seconds",
         "type": AbstractDataProviderType::get(SoftIntOrNothingType),
         "desc": "Polling interval in seconds (minimum `" + MinPollInterval + "`, default `"
@@ -360,7 +360,7 @@ public const ListWatchConstructorOptions = SharePointDataProviderBase::Construct
         "depends_on": ("site_id",),
     },
     "poll_interval": <DataProviderOptionInfo>{
-        "display_name": "Poll Interval",
+        "display_name": "Poll interval",
         "short_desc": "Polling interval in seconds",
         "type": AbstractDataProviderType::get(SoftIntOrNothingType),
         "desc": "Polling interval in seconds (minimum `" + MinPollInterval + "`, default `"

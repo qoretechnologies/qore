@@ -52,7 +52,7 @@
           "message": "Wenn `true`, parst das Objekt die Header-Namen aus der ersten Header-Zeile; wenn in diesem Fall `header_lines` nicht explizit gesetzt ist, wird `1` angenommen"
         },
         "app.Q3N2.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Datumsformat"
         },
         "app.Q3N2.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -308,7 +308,7 @@
           "message": "Bei `true` (Standard) werden führende und nachfolgende Leerzeichen aus Feldern ohne Anführungszeichen entfernt; Felder in Anführungszeichen werden nie geändert"
         },
         "app.Q3N2.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "Zahlenformat"
         },
         "app.Q3N2.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -476,7 +476,7 @@
           "message": "Wenn `true`, parst das Objekt die Header-Namen aus der ersten Header-Zeile; wenn in diesem Fall `header_lines` nicht explizit gesetzt ist, wird `1` angenommen"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Datumsformat"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -732,7 +732,7 @@
           "message": "Bei `true` (Standard) werden führende und nachfolgende Leerzeichen aus Feldern ohne Anführungszeichen entfernt; Felder in Anführungszeichen werden nie geändert"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "Zahlenformat"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "Legt einen Hash fest, der tatsächliche Datenschlüsselnamen den Ausgabefeldnamen zuordnet, falls sich die Datenfeldnamen unterscheiden; muss nicht jeden Daten- oder Ausgabeschlüssel enthalten; für nicht vorhandene Schlüssel wird eine 1:1-Zuordnung angenommen"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Datumsformat"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "Die Zeichenkette, die Felder in den Ausgabedaten trennt (Standard: `,`)"
         },
         "app.Q3N2.action.d3JpdGU.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "Zeitzone"
         },
         "app.Q3N2.action.d3JpdGU.option.dGltZXpvbmU.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "Legt einen Hash fest, der tatsächliche Datenschlüsselnamen den Ausgabefeldnamen zuordnet, falls sich die Datenfeldnamen unterscheiden; muss nicht jeden Daten- oder Ausgabeschlüssel enthalten; für nicht vorhandene Schlüssel wird eine 1:1-Zuordnung angenommen"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Datumsformat"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "Die Zeichenkette, die Felder in den Ausgabedaten trennt (Standard: `,`)"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "Zeitzone"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dGltZXpvbmU.short_desc": {

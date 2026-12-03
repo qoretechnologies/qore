@@ -8,7 +8,7 @@
           "message": "Připojení k REST rozhraní API SendCloud pro automatizaci doručování.\n\nSendCloud je platforma pro doručování používaná evropskými e-commerce obchodníky k správě zásilek, dopravců, doručovacích štítků, vrácených zásilek a sledování. Veřejné rozhraní API SendCloud je ověřováno pomocí **základního ověření HTTP**, kde uživatelské jméno je **public_key** vaší integrace a heslo je přidružené **secret_key**.\n\n**Důležité:** SendCloud **neposkytuje** testovací prostředí. Při psaní testů integrace použijte ID způsobu doručení `8` (*Neznačený list*) tak, aby nebyla vytvořena žádná skutečná zásilka ani účtována poplatková částka.\n\nMísto HTTP Basic Auth se připojení může ověřovat pomocí **OAuth2** (client credentials): nastavte ID klienta a tajný klíč OAuth2 na veřejný a tajný klíč integrace; přístupový token se vyžádá s rozsahem `api` a po vypršení se obnoví."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "SendCloud REST Connection",
+          "source": "SendCloud REST connection",
           "message": "Spojení REST API SendCloud"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

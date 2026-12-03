@@ -8,7 +8,7 @@
           "message": "Підключення до REST API Hugging Face.\n\nВимагає ключ API (встановлюється як `apikey`) з [Налаштувань Hugging Face](https://huggingface.co/settings/tokens). Підключення використовує схему URL `huggingface://` і надає доступ до Hub API для моделей, наборів даних і просторів"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Hugging Face REST Connection",
+          "source": "Hugging Face REST connection",
           "message": "Підключення до REST API Hugging Face"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBp.desc": {

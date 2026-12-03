@@ -360,6 +360,8 @@ public class HttpClientDataProviderTest inherits QUnit::Test {
     }
 
     httpClientDataProviderTest() {
+        assertEq("Request headers",
+            (new HttpClientDataProvider::HttpClientCallResponseDataType()).getFields(){"request-headers"}.getDisplayName());
         HttpClientDataProvider parent({"url": "127.0.0.1", "headers": {"Test": "x"}});
 
         AbstractDataProvider prov = parent.getChildProviderEx("call");

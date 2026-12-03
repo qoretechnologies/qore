@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Apollo REST-API für B2B-Vertriebsintelligenz, Kontakte, Konten, Deals und Datenbereicherung"
         },
         "connection.QXBvbGxvUmVzdENsaWVudA.scheme.QXBvbGxvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Apollo REST Connection",
+          "source": "Apollo REST connection",
           "message": "Apollo REST-Verbindung"
         },
         "connection.QXBvbGxvUmVzdENsaWVudA.scheme.QXBvbGxvUmVzdENvbm5lY3Rpb24.short_desc": {

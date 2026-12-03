@@ -172,14 +172,14 @@ public class QdrantSearchQueryGroupsRequestDataType inherits DataProvider::HashD
             },
             "group_size": {
                 "type": IntOrNothingType,
-                "display_name": "Group Size",
+                "display_name": "Group size",
                 "short_desc": "Max points per group",
                 "desc": "The maximum number of points to return per group",
                 "example_value": 3,
             },
             "group_by": {
                 "type": StringType,
-                "display_name": "Group By",
+                "display_name": "Group by",
                 "short_desc": "Payload field to group by",
                 "desc": "The name of the payload field to group results by",
                 "example_value": "category",

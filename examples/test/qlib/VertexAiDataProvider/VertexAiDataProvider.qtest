@@ -189,6 +189,8 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
     }
 
     private factoryTest() {
+        assertEq("REST client",
+            VertexAiDataProvider::VertexAiDataProviderCommon::ConstructorOptions{"restclient"}.display_name);
         AbstractDataProviderFactory f = DataProvider::getFactoryEx("vertex-ai");
         assertEq("vertex-ai", f.getName());
         hash<DataProviderInfo> pi = f.getProviderInfo();

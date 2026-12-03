@@ -30,7 +30,7 @@ public class WooCommerceGetTaxRateRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "id": {
-                "display_name": "Tax Rate ID",
+                "display_name": "Tax rate ID",
                 "type": IntType,
                 "desc": "The unique identifier for the tax rate",
                 "required": True,

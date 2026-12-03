@@ -8,7 +8,7 @@
           "message": "Spojení s REST API Constant Contact pro emailový marketing, kontakty, seznamy, kampaně a segmenty"
         },
         "connection.Q29uc3RhbnRDb250YWN0UmVzdENsaWVudA.scheme.Q29uc3RhbnRDb250YWN0UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Constant Contact REST Connection",
+          "source": "Constant Contact REST connection",
           "message": "Spojení s REST API Constant Contact"
         },
         "connection.Q29uc3RhbnRDb250YWN0UmVzdENsaWVudA.scheme.Q29uc3RhbnRDb250YWN0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

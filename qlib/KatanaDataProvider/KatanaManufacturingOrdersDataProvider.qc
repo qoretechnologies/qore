@@ -29,11 +29,11 @@ public class KatanaManufacturingOrdersDataProvider inherits KatanaDataProviderBa
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Filter by location ID", "ref_data": "locations"},
             "order_no": <DataProviderOptionInfo>{
-                "display_name": "Order Number", "short_desc": "Filter by order number",
+                "display_name": "Order number", "short_desc": "Filter by order number",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by order number"},
             "is_linked_to_sales_order": <DataProviderOptionInfo>{
-                "display_name": "Linked To Sales Order",
+                "display_name": "Linked to sales order",
                 "short_desc": "Filter MOs linked to a sales order",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "If `True`, returns only MOs created from a sales order"},

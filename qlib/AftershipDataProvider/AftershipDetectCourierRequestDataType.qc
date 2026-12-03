@@ -29,7 +29,7 @@ public class AftershipDetectCourierRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "tracking_number": {
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "Tracking number to identify",
                 "desc": "Tracking number to identify the courier for",
                 "type": AbstractDataProviderTypeMap."string",
@@ -37,25 +37,25 @@ public class AftershipDetectCourierRequestDataType inherits HashDataType {
                 "example_value": "1Z999AA10123456784",
             },
             "tracking_account_number": {
-                "display_name": "Tracking Account Number",
+                "display_name": "Tracking account number",
                 "short_desc": "Carrier account number",
                 "desc": "Carrier account number to help narrow courier detection",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tracking_key": {
-                "display_name": "Tracking Key",
+                "display_name": "Tracking key",
                 "short_desc": "Tracking credential",
                 "desc": "Tracking credential to help narrow courier detection",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tracking_ship_date": {
-                "display_name": "Ship Date",
+                "display_name": "Ship date",
                 "short_desc": "Ship date",
                 "desc": "Ship date to help narrow courier detection",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "origin_country_region": {
-                "display_name": "Origin Country",
+                "display_name": "Origin country",
                 "short_desc": "Origin country code (ISO Alpha-3)",
                 "desc": "ISO Alpha-3 origin country code to improve detection accuracy",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -73,13 +73,13 @@ public class AftershipDetectCourierRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderType::get(SoftAutoListOrNothingType),
             },
             "destination_postal_code": {
-                "display_name": "Destination Postal Code",
+                "display_name": "Destination postal code",
                 "short_desc": "Destination postal code",
                 "desc": "Destination postal code to improve detection accuracy",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "destination_state": {
-                "display_name": "Destination State",
+                "display_name": "Destination state",
                 "short_desc": "Destination state or province",
                 "desc": "State or province of destination to improve detection accuracy",
                 "type": AbstractDataProviderTypeMap."*string",

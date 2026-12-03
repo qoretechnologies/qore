@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.RGF0YVN0cmVhbUNsaWVudElv.scheme.RGF0YVN0cmVhbUNvbm5lY3Rpb25Jbw.display_name": {
-          "source": "DataStream REST Connection (Multiplexed I/O)",
-          "message": "DataStream REST Connection (Multiplexed I/O)"
+          "source": "DataStream REST connection (multiplexed I/O)",
+          "message": "DataStream REST connection (multiplexed I/O)"
         },
         "connection.RGF0YVN0cmVhbUNsaWVudElv.scheme.RGF0YVN0cmVhbUNvbm5lY3Rpb25Jbw.short_desc": {
           "source": "A connection to a DataStream API server using multiplexed I/O",

@@ -50,7 +50,7 @@ public class GoogleDriveListFilesDataProvider inherits GoogleDriveDataProviderBa
                 "preselected": True,
             },
             "mime_type": <DataProviderOptionInfo>{
-                "display_name": "MIME Type",
+                "display_name": "MIME type",
                 "short_desc": "Match only files of this MIME type",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Match only files of this MIME type; use "
@@ -64,7 +64,7 @@ public class GoogleDriveListFilesDataProvider inherits GoogleDriveDataProviderBa
                 "default_value": False,
             },
             "custom_query": <DataProviderOptionInfo>{
-                "display_name": "Custom Query",
+                "display_name": "Custom query",
                 "short_desc": "A raw Drive query expression",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "A raw Drive query expression, used instead of the other matching options when set; "
@@ -72,7 +72,7 @@ public class GoogleDriveListFilesDataProvider inherits GoogleDriveDataProviderBa
                 "example_value": "modifiedTime > '2026-01-01T00:00:00' and trashed = false",
             },
             "order_by": <DataProviderOptionInfo>{
-                "display_name": "Order By",
+                "display_name": "Order by",
                 "short_desc": "The sort order for results",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The sort order for results, as a Drive `orderBy` expression",
@@ -101,7 +101,7 @@ public class GoogleDriveListFilesDataProvider inherits GoogleDriveDataProviderBa
                 "default_value": True,
             },
             "page_size": <DataProviderOptionInfo>{
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "How many files to fetch per request",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "How many files to fetch per request; Drive caps this at `1000`.\n\n"

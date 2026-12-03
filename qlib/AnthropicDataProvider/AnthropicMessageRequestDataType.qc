@@ -174,7 +174,7 @@ public class AnthropicToolDefinitionDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "input_schema": {
-                "display_name": "Input Schema",
+                "display_name": "Input schema",
                 "short_desc": "JSON Schema for the tool input parameters",
                 "desc": "A JSON Schema object defining the expected parameters for the tool. Must include `type`, "
                     "`properties`, and optionally `required`",
@@ -310,7 +310,7 @@ public class AnthropicOutputConfigDataType inherits HashDataType {
     public {
         const Fields = {
             "format": {
-                "display_name": "Output Format",
+                "display_name": "Output format",
                 "short_desc": "Structured output format configuration",
                 "desc": "Structured output format. Set `type` to `json_schema` and provide the schema in the "
                     "`schema` field",
@@ -467,7 +467,7 @@ public class AnthropicMessageRequestDataType inherits HashDataType {
             },
             # Flattened action options (not sent directly to API; transformed in prepareRequest)
             "output_schema": {
-                "display_name": "Output Schema",
+                "display_name": "Output schema",
                 "short_desc": "JSON Schema for structured output",
                 "desc": "A JSON Schema object that constrains the model's output to match the specified structure. "
                     "Enables structured, machine-readable responses. Note: for `object` types, "

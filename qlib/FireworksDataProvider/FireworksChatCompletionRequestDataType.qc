@@ -28,20 +28,20 @@ public class FireworksChatToolCallDataType inherits HashDataType {
     public {
         const Fields = {
             "id": {
-                "display_name": "Tool Call ID",
+                "display_name": "Tool call ID",
                 "short_desc": "Unique identifier for the tool call",
                 "desc": "Unique identifier for this tool call.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "type": {
-                "display_name": "Tool Type",
+                "display_name": "Tool type",
                 "short_desc": "Type of tool invoked",
                 "desc": "Type of tool invoked.  `function` is the only supported type.",
                 "type": AbstractDataProviderTypeMap."string",
                 "example_value": "function",
             },
             "function": {
-                "display_name": "Function Call",
+                "display_name": "Function call",
                 "short_desc": "Function name and JSON-encoded arguments",
                 "desc": "Hash with `name` (string) and `arguments` (JSON-encoded string).",
                 "type": AbstractDataProviderTypeMap."hash",
@@ -79,19 +79,19 @@ public class FireworksChatMessageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "name": {
-                "display_name": "Author Name",
+                "display_name": "Author name",
                 "short_desc": "Optional name of the author",
                 "desc": "Optional name identifying the specific author of the message.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_call_id": {
-                "display_name": "Tool Call ID",
+                "display_name": "Tool call ID",
                 "short_desc": "ID of the tool call this message responds to",
                 "desc": "Required when `role` is `tool`.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_calls": {
-                "display_name": "Tool Calls",
+                "display_name": "Tool calls",
                 "short_desc": "Tool invocations emitted by the assistant",
                 "desc": "List of tool calls emitted by the assistant.",
                 "type": new ListDataType("FireworksChatToolCallList",
@@ -139,39 +139,39 @@ public class FireworksChatCompletionRequestDataType inherits HashDataType {
                 "example_value": 0.7,
             },
             "max_tokens": {
-                "display_name": "Max Tokens",
+                "display_name": "Max tokens",
                 "short_desc": "Maximum tokens to emit in the completion",
                 "desc": "Maximum number of tokens to generate.",
                 "type": AbstractDataProviderTypeMap."*softint",
                 "example_value": 1024,
             },
             "top_p": {
-                "display_name": "Top-P",
+                "display_name": "Top-p",
                 "short_desc": "Nucleus sampling cutoff (0-1)",
                 "desc": "Nucleus sampling cutoff.",
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "top_k": {
-                "display_name": "Top-K",
+                "display_name": "Top-k",
                 "short_desc": "Sample only from the K most likely next tokens",
                 "desc": "Restrict sampling to the K most likely next tokens.  Fireworks-specific "
                     "extension to the OpenAI chat API.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "frequency_penalty": {
-                "display_name": "Frequency Penalty",
+                "display_name": "Frequency penalty",
                 "short_desc": "Penalize tokens by frequency",
                 "desc": "Penalizes tokens by frequency.  Range `-2.0` to `2.0`.",
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "presence_penalty": {
-                "display_name": "Presence Penalty",
+                "display_name": "Presence penalty",
                 "short_desc": "Penalize repeated tokens",
                 "desc": "Penalizes tokens that have already appeared.  Range `-2.0` to `2.0`.",
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "stop": {
-                "display_name": "Stop Sequences",
+                "display_name": "Stop sequences",
                 "short_desc": "Stop sequences",
                 "desc": "Single string or list of strings; generation halts when emitted.",
                 "type": AbstractDataProviderTypeMap."*softlist",
@@ -189,7 +189,7 @@ public class FireworksChatCompletionRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "tool_choice": {
-                "display_name": "Tool Choice",
+                "display_name": "Tool choice",
                 "short_desc": "Whether and which tool the model must invoke",
                 "desc": "Tool invocation mode: `none`, `auto`, or `required`.",
                 "type": AbstractDataProviderTypeMap."*softstring",
@@ -203,7 +203,7 @@ public class FireworksChatCompletionRequestDataType inherits HashDataType {
                 ),
             },
             "response_format": {
-                "display_name": "Response Format",
+                "display_name": "Response format",
                 "short_desc": "Force structured output (e.g. JSON)",
                 "desc": "Hash that forces a structured response shape, e.g. "
                     "`{type: \"json_object\"}` or `{type: \"json_schema\", schema: {...}}`.",
@@ -245,7 +245,7 @@ public class FireworksEmbeddingRequestDataType inherits HashDataType {
                 "example_value": ("Hello, world!",),
             },
             "prompt_template": {
-                "display_name": "Prompt Template",
+                "display_name": "Prompt template",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Format structured inputs before embedding using the model's template syntax.",
                 "example_value": "Embed this text: {text}",
@@ -257,7 +257,7 @@ public class FireworksEmbeddingRequestDataType inherits HashDataType {
                 "example_value": 768,
             },
             "return_logits": {
-                "display_name": "Return Logits",
+                "display_name": "Return logits",
                 "type": AbstractDataProviderType::get("*list<int>"),
                 "desc": "Return scores for the selected token or class indices; an empty list requests all indices.",
                 "example_value": (0, 1),
@@ -268,7 +268,7 @@ public class FireworksEmbeddingRequestDataType inherits HashDataType {
                 "desc": "Normalize embedding vectors, or apply softmax when `return_logits` is set.",
             },
             "encoding_format": {
-                "display_name": "Encoding Format",
+                "display_name": "Encoding format",
                 "short_desc": "Wire format for the returned vectors",
                 "desc": "`float` (default) or `base64`.",
                 "type": AbstractDataProviderTypeMap."*softstring",

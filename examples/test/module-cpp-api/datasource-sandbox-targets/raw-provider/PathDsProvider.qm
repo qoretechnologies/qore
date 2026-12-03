@@ -1,0 +1,40 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a datasource provider module for datasource-raw-provider.qtest (qore#8361) that the environment names by its path,
+# so that it is not the host's choice: get_ds_string_ex() gives no snapshot for its datasources
+
+%modern
+
+module PathDsProvider {
+    version = "1.0";
+    desc = "a datasource provider module named by its path for the raw datasource policy tests";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PathDsProvider {
+    #! declares that every datasource that the module returns is one that the calling code may use
+    public bool sub get_mod_caller_scoped() {
+        return True;
+    }
+
+    #! declares that the targets of the module's datasources are the host's choice, so that only the module's
+    #! configuration decides (qore#8361)
+    public bool sub get_mod_host_targets() {
+        return True;
+    }
+
+    public string sub get_mod_ds_string(string str) {
+        if (str != "path-provider-ds") {
+            throw "PATH-PROVIDER-UNKNOWN", sprintf("unknown datasource %y", str);
+        }
+        # the same target as RawPolicyDsProvider's, so that only the module's configuration differs
+        return "dbitargetprobe:u/p@db%127.0.0.1";
+    }
+
+    public *hash<string, string> sub get_mod_ds_hash() {
+        return {"path-provider-ds": "dbitargetprobe:u/p@db%127.0.0.1"};
+    }
+}

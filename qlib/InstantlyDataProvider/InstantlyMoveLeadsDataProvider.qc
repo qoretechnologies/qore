@@ -46,7 +46,7 @@ public class InstantlyMoveLeadsRequestDataType inherits HashDataType {
             },
             "to_list_id": {
                 "type": StringOrNothingType,
-                "display_name": "To List ID",
+                "display_name": "To list ID",
                 "short_desc": "Target lead list UUID",
                 "desc": "The UUID of the lead list to move leads to",
                 "ref_data": "lead_lists",

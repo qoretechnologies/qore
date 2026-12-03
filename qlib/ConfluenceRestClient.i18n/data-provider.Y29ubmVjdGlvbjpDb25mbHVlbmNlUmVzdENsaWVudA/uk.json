@@ -8,7 +8,7 @@
           "message": "З'єднання з сайтом [Confluence Cloud](https://www.atlassian.com/software/confluence) для сторінок, блогів, просторів та завдань.\n\n**Сайт є з'єднанням.** При використанні потоку автентифікації OAuth2 сайт заповнюється автоматично — `cloud_id` читається з облікових даних після їх видачі — а при використанні API-токена він становить `site` (наприклад, `example.atlassian.net`). Цільовий URL визначається на основі того, що встановлено, і збережений URL, що не збігається, ігнорується замість того, щоб вирішувати, який сайт досягається.\n\n**Автентифікація** здійснюється одним із двох способів:\n- **API-токен** у `password` із електронною адресою облікового запису у `username`, надсилається як базова автентифікація — створюється на **id.atlassian.com > Безпека > API-токени**; або\n- **потік коду авторизації OAuth2** із `oauth2_client_id` та `oauth2_client_secret` з додатку, створеного в консолі розробників Atlassian.\n\nЦе з'єднання спрямоване на Confluence **Cloud**; Confluence Data Center має інший API.\n\nConfluence — товарний знак компанії Atlassian Pty Ltd."
         },
         "connection.Q29uZmx1ZW5jZVJlc3RDbGllbnQ.scheme.Q29uZmx1ZW5jZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Confluence REST Connection",
+          "source": "Confluence REST connection",
           "message": "З’єднання з REST-інтерфейсом Confluence"
         },
         "connection.Q29uZmx1ZW5jZVJlc3RDbGllbnQ.scheme.Q29uZmx1ZW5jZVJlc3RDb25uZWN0aW9u.option.Y2xvdWRfaWQ.desc": {

@@ -141,6 +141,8 @@ public class SegmentDataProviderTest inherits QUnit::Test {
     # ==================== UNIT TESTS ====================
 
     sanityTests() {
+        assertEq("Segment REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("segment").display_name);
         # Test that module loads correctly
         SegmentDataProvider dp({"apikey": "test-token"});
         assertEq("segment", dp.getName());
@@ -217,6 +219,8 @@ public class SegmentDataProviderTest inherits QUnit::Test {
     }
 
     dataTypeTests() {
+        assertEq("Updated at",
+            (new SegmentTrackingPlanDataType()).getFields(){"updatedAt"}.getDisplayName());
         # Test source data type
         SegmentSourceDataType sourceType();
         hash<string, AbstractDataField> fields = sourceType.getFields();

@@ -30,7 +30,7 @@ public class CdsRestDataProvider inherits CdsRestDataProviderBase {
         #! Dynamics-specific constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "api": <DataProviderOptionInfo>{
-                "display_name": "API Version",
+                "display_name": "API version",
                 "short_desc": "Sets the API version to use",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "Sets the Dynamics 365 API version to use",

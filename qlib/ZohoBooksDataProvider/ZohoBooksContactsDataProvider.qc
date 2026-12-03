@@ -25,7 +25,7 @@ public class ZohoBooksContactsDataProvider inherits ZohoBooksDataProviderBase {
                 "required": True,
             },
             "contact_type": <DataProviderOptionInfo>{
-                "display_name": "Contact Type",
+                "display_name": "Contact type",
                 "short_desc": "Filter by contact type",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter contacts by type",

@@ -116,13 +116,13 @@ module ChargebeeDataProvider {
                     "preselected": True,
                 },
                 "first_name": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "Filter by first name",
                     "desc": "Filter customers by their first name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "last_name": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "Filter by last name",
                     "desc": "Filter customers by their last name",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -170,13 +170,13 @@ module ChargebeeDataProvider {
                     "preselected": True,
                 },
                 "first_name": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "Customer first name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                 },
                 "last_name": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "Customer last name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
@@ -212,7 +212,7 @@ module ChargebeeDataProvider {
                     "preselected": True,
                 },
                 "first_name": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "Customer first name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
@@ -652,7 +652,7 @@ module ChargebeeDataProvider {
                     "preselected": True,
                 },
                 "discount_type": <ActionOptionInfo>{
-                    "display_name": "Discount Type",
+                    "display_name": "Discount type",
                     "short_desc": "Filter by discount type",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": (
@@ -710,7 +710,7 @@ module ChargebeeDataProvider {
                     "required": True,
                 },
                 "discount_type": <ActionOptionInfo>{
-                    "display_name": "Discount Type",
+                    "display_name": "Discount type",
                     "short_desc": "Type of discount",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -871,7 +871,7 @@ module ChargebeeDataProvider {
                     "required": True,
                 },
                 "currency_code": <ActionOptionInfo>{
-                    "display_name": "Currency Code",
+                    "display_name": "Currency code",
                     "short_desc": "Currency for the credits",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -906,7 +906,7 @@ module ChargebeeDataProvider {
                     "required": True,
                 },
                 "currency_code": <ActionOptionInfo>{
-                    "display_name": "Currency Code",
+                    "display_name": "Currency code",
                     "short_desc": "Currency for the credits",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -941,7 +941,7 @@ module ChargebeeDataProvider {
                     "required": True,
                 },
                 "currency_code": <ActionOptionInfo>{
-                    "display_name": "Currency Code",
+                    "display_name": "Currency code",
                     "short_desc": "Currency for the credits",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,

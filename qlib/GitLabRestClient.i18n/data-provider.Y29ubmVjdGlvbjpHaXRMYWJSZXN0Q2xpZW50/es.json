@@ -8,7 +8,7 @@
           "message": "Una conexión a [GitLab](https://gitlab.com) para código fuente, problemas, solicitudes de fusión, variables de CI/CD y wikis.\n\n**La instancia es la conexión.** `hostname` identifica la instalación de GitLab contra la que funciona esta conexión — `https://gitlab.com` o una instancia autoadministrada — y la URL objetivo y ambos puntos finales de OAuth2 se derivan de ella. GitLab.com y una instancia autoadministrada ejecutan la misma API sobre datos completamente diferentes, por lo que una integración apuntada al incorrecto no falla; funciona contra los repositorios equivocados.\n\n**Autenticación** es un token de acceso o el flujo de autorización OAuth2:\n- un token de acceso personal, de proyecto o de grupo con el ámbito `api`, creado en **Configuración del usuario > Tokens de acceso**, enviado como token portador; o\n- `oauth2_client_id` y `oauth2_client_secret` de una aplicación OAuth registrada en la instancia misma. No existe una aplicación compartida, por lo que una instancia autoadministrada necesita la suya propia.\n\nGitLab es una marca registrada de GitLab B.V."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitLab REST Connection",
+          "source": "GitLab REST connection",
           "message": "Conexión REST de GitLab"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.desc": {

@@ -184,7 +184,7 @@ public class CohereManifest {
                     "max_tokens": <RestSchemaFieldOverlayInfo>{
                         "example_value": 256,
                         "preselected": True,
-                        "display_name": "Max Tokens",
+                        "display_name": "Max tokens",
                         "short_desc": "Maximum tokens to emit",
                         "desc": "Maximum number of tokens to generate.",
                     },
@@ -209,7 +209,7 @@ public class CohereManifest {
                         "desc": "List of tool definitions.  Each entry has `type: function` and a `function` hash with `name`, `description`, and JSON-schema `parameters`.",
                     },
                     "response_format": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Response Format",
+                        "display_name": "Response format",
                         "short_desc": "Force structured output (e.g. JSON schema)",
                         "desc": "Hash that forces a structured response shape, e.g. `{type: \"json_object\"}` or `{type: \"json_object\", schema: {...}}`.",
                     },

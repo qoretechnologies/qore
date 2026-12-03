@@ -61,7 +61,7 @@ public class BigCommerceBlogPostDataType inherits HashDataType {
                 "desc": "Whether the blog post is published and visible",
             },
             "published_date": {
-                "display_name": "Published Date",
+                "display_name": "Published date",
                 "type": SoftDateOrNothingType,
                 "desc": "Date/time the blog post was published",
             },

@@ -1356,10 +1356,17 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
             || (exec_mode == QEM_TIERED
                 && qore_parse_options_support_ir(runtime_parse_options))) {
             // the IR is lowered once; every run goes through the once flag, which makes what the lowering stored (the
-            // IR, its options, the failure) visible to the threads that run the code later
+            // IR, its options, the failure) visible to the threads that run the code later.  A lowering that a request
+            // pending for the thread stopped (a Program interrupt, a sandbox limit, a thread cancellation) is not a
+            // failure: the flag stays unset, and the next run lowers the code again (qore#8321)
             QoreIRFunction* ir_func = nullptr;
+            // true if this run's lowering was stopped by a request pending for the thread
+            bool stopped = false;
             {
-                std::call_once(toplevel_ir_once, [this, pgm]() {
+                toplevel_ir_once.call([this, pgm, &stopped]() {
+                    // a failure after one of the lowering's cancellation checks found a request is not a failure of
+                    // the lowering
+                    const unsigned found_count = qore_get_cancel_found_count();
                     // Make the top-level function name unique per TopLevelStatementBlock
                     // to avoid name collisions in the JIT's compiled_functions map.
                     // Different child Programs each have their own TopLevelStatementBlock
@@ -1422,9 +1429,13 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                         QoreIRLowering lowering(builder, &parse_context);
                         std::string error;
                         if (!lowering.lowerStatementBlock(this, error)) {
+                            delete func;
+                            if (qore_cancel_stopped(found_count, nullptr, "top-level code IR lowering")) {
+                                stopped = true;
+                                return nullptr;
+                            }
                             toplevel_ir_failed = true;
                             toplevel_ir_fail_reason = std::string("lowering: ") + error;
-                            delete func;
                             printd(1, "IR lowering failed: %s\n", error.c_str());
                             qore_program_private::get(*pgm)->recordIRFallback(toplevel_ir_fail_reason);
                             return nullptr;
@@ -1433,9 +1444,13 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                             builder.createReturnNothing();
                         }
                         if (!QoreIRVerifier::verify(*func, error)) {
+                            delete func;
+                            if (qore_cancel_stopped(found_count, nullptr, "top-level code IR lowering")) {
+                                stopped = true;
+                                return nullptr;
+                            }
                             toplevel_ir_failed = true;
                             toplevel_ir_fail_reason = std::string("verification: ") + error;
-                            delete func;
                             printd(1, "IR verification failed: %s\n", error.c_str());
                             qore_program_private::get(*pgm)->recordIRFallback(toplevel_ir_fail_reason);
                             return nullptr;
@@ -1450,9 +1465,13 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                         std::string handler_compile_error;
                         int handlers_compiled = lowering.compileAllHandlerIRs(handler_compile_error);
                         if (handlers_compiled < 0) {
+                            delete func;
+                            if (qore_cancel_stopped(found_count, nullptr, "top-level code IR lowering")) {
+                                stopped = true;
+                                return nullptr;
+                            }
                             toplevel_ir_failed = true;
                             toplevel_ir_fail_reason = std::string("handler lowering: ") + handler_compile_error;
-                            delete func;
                             printd(1, "Top-level handler compilation failed: %s\n", handler_compile_error.c_str());
                             qore_program_private::get(*pgm)->recordIRFallback(toplevel_ir_fail_reason);
                             return nullptr;
@@ -1475,19 +1494,37 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                         }
                         return func;
                     };
-                    cached_toplevel_ir = lower(false);
-                    if (cached_toplevel_ir && cached_toplevel_ir->has_throw_dismissal) {
-                        cached_toplevel_ir->native_throw_body.reset(lower(true));
+                    // the code is stored only when its lowering is complete: a lowering that is stopped or that
+                    // throws stores nothing, and the next run lowers the code again
+                    std::unique_ptr<QoreIRFunction> toplevel(lower(false));
+                    if (toplevel && toplevel->has_throw_dismissal) {
+                        toplevel->native_throw_body.reset(lower(true));
                     }
+                    if (stopped) {
+                        cached_toplevel_ir_po_set = false;
+                        return false;
+                    }
+                    cached_toplevel_ir = toplevel.release();
+                    return true;
                 });
-                ir_func = cached_toplevel_ir;
+                // a run whose lowering was stopped reads nothing that the lowering stores: another thread can be
+                // lowering the code now
+                if (stopped) {
+                    // the request is raised if it is still pending; otherwise this run runs the code in the AST
+                    // interpreter, as the request no longer applies
+                    if (qore_check_cancel(xsink, "top-level code IR lowering")) {
+                        return -1;
+                    }
+                } else {
+                    ir_func = cached_toplevel_ir;
+                }
             }
 
             // If IR lowering failed, raise a hard error instead of silently
             // falling back to AST.  This path runs only under %modern
             // (ensureIrExecMode guarantees it), so any lowering gap is a
             // bug in the IR implementation that must surface.
-            if (toplevel_ir_failed
+            if (!stopped && toplevel_ir_failed
                     && !(exec_mode == QEM_TIERED && native_parse_info.legacy_location)) {
                 xsink->raiseException("IR-COMPILATION-ERROR",
                     "IR lowering of top-level code failed: %s (silent AST fallback "

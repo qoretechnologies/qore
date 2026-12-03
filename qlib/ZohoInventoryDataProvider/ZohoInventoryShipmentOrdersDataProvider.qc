@@ -50,7 +50,7 @@ public class ZohoInventoryShipmentOrdersDataProvider inherits ZohoInventoryDataP
                 "required": True,
             },
             "salesorder_id": <DataProviderOptionInfo>{
-                "display_name": "Sales Order ID",
+                "display_name": "Sales order ID",
                 "short_desc": "Filter by sales order",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter shipment orders by sales order",

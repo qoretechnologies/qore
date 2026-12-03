@@ -142,13 +142,13 @@ public class ElevenLabsCreateDubbingRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "start_time": {
-                "display_name": "Start Time",
+                "display_name": "Start time",
                 "short_desc": "Start position in seconds",
                 "desc": "The start position in seconds to clip the source content before dubbing",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "end_time": {
-                "display_name": "End Time",
+                "display_name": "End time",
                 "short_desc": "End position in seconds",
                 "desc": "The end position in seconds to clip the source content before dubbing",
                 "type": AbstractDataProviderTypeMap."*int",

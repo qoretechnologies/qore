@@ -27,7 +27,7 @@ public class BflDataProviderCommon inherits DataProvider::AbstractDataProvider {
     public {
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "BFL API key (sent as x-key header)",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The BFL API key — sent as the `x-key` header.",
@@ -41,7 +41,7 @@ public class BflDataProviderCommon inherits DataProvider::AbstractDataProvider {
                 "default_value": "https://api.bfl.ai",
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("BflRestClient::BflRestClientIo"),

@@ -186,6 +186,9 @@ public class GoogleDataProviderTest inherits QUnit::Test {
         actions are not allowed.
     */
     googleCalendarActionCatalogTest() {
+        assertEq("Start time",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("GoogleCalendar", "list-events")
+                .options{"timeMin"}.display_name);
         hash<DataProviderActionInfo> list_events = DataProviderActionCatalog::getAppAction(
             GoogleCalendarDataProvider::CalendarAppName, "list-events"
         );

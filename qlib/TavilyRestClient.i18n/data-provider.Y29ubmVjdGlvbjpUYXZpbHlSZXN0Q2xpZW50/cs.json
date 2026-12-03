@@ -8,7 +8,7 @@
           "message": "Připojení k [Tavily](https://www.tavily.com) — vyhledávací API navržené pro programy: smyslové vyhledávání na webu, extrakce stránek, procházení webů a mapování, a výzkumné agenty, které vyhledávají, čtou a uvažují, dokud nedokážou odpovědět.\n\nVyžaduje API klíč, odesílaný jako Bearer token. Získejte jej z [panelu Tavily](https://app.tavily.com/)."
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Tavily Connection",
+          "source": "Tavily connection",
           "message": "Připojení k Tavily"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

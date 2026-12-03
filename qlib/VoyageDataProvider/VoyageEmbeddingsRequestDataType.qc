@@ -79,7 +79,7 @@ public class VoyageEmbeddingsRequestDataType inherits HashDataType {
                 "example_value": ("The quick brown fox jumps over the lazy dog",),
             },
             "input_type": {
-                "display_name": "Input Type",
+                "display_name": "Input type",
                 "short_desc": "Whether the text is a search query or a document to be searched",
                 "desc": "Tells the model whether the input text is a search query or a document to be "
                     "searched. This optimizes the embeddings for better search accuracy.\n\n"
@@ -149,7 +149,7 @@ public class VoyageEmbeddingsRequestDataType inherits HashDataType {
                 ),
             },
             "encoding_format": {
-                "display_name": "Encoding Format",
+                "display_name": "Encoding format",
                 "short_desc": "How embedding values are encoded in the response",
                 "desc": "Controls how embedding vectors are formatted in the API response.\n\n"
                     "By default, embeddings are returned as plain number arrays. Set to `base64` to "
@@ -175,7 +175,7 @@ public class VoyageEmbeddingItemDataType inherits HashDataType {
     public {
         const Fields = {
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Always `embedding`",
                 "type": AbstractDataProviderTypeMap."string",
             },
@@ -202,7 +202,7 @@ public class VoyageUsageDataType inherits HashDataType {
     public {
         const Fields = {
             "total_tokens": {
-                "display_name": "Total Tokens",
+                "display_name": "Total tokens",
                 "desc": "Total number of tokens processed",
                 "type": AbstractDataProviderTypeMap."int",
             },

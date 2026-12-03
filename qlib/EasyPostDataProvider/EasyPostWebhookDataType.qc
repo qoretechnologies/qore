@@ -26,7 +26,7 @@ public class EasyPostWebhookType inherits HashDataType {
     public {
         const Fields = {
             "id": {"display_name": "ID", "type": SoftStringOrNothingType, "desc": "Webhook ID (`hook_xxx`)"},
-            "object": {"display_name": "Object Type", "type": SoftStringOrNothingType, "desc": "Always `Webhook`"},
+            "object": {"display_name": "Object type", "type": SoftStringOrNothingType, "desc": "Always `Webhook`"},
             "mode": {
                 "display_name": "Mode",
                 "type": SoftStringOrNothingType,
@@ -37,10 +37,10 @@ public class EasyPostWebhookType inherits HashDataType {
                 ),
             },
             "url": {"display_name": "URL", "type": SoftStringOrNothingType, "desc": "Webhook target URL"},
-            "disabled_at": {"display_name": "Disabled At", "type": SoftDateOrNothingType, "desc": "When the webhook was disabled, or `null` if active"},
-            "custom_headers": {"display_name": "Custom Headers", "type": new ListDataType("EasyPostWebhookHeaderList", new EasyPostCustomHeaderType(), True), "desc": "Custom HTTP headers sent with each webhook"},
-            "created_at": {"display_name": "Created At", "type": SoftDateOrNothingType, "desc": "Creation timestamp"},
-            "updated_at": {"display_name": "Updated At", "type": SoftDateOrNothingType, "desc": "Last-update timestamp"},
+            "disabled_at": {"display_name": "Disabled at", "type": SoftDateOrNothingType, "desc": "When the webhook was disabled, or `null` if active"},
+            "custom_headers": {"display_name": "Custom headers", "type": new ListDataType("EasyPostWebhookHeaderList", new EasyPostCustomHeaderType(), True), "desc": "Custom HTTP headers sent with each webhook"},
+            "created_at": {"display_name": "Created at", "type": SoftDateOrNothingType, "desc": "Creation timestamp"},
+            "updated_at": {"display_name": "Updated at", "type": SoftDateOrNothingType, "desc": "Last-update timestamp"},
         };
     }
     constructor() {

@@ -80,7 +80,7 @@ public class ShippoTransactionsDataProvider inherits ShippoDataProviderBase {
                 "desc": "Filter transactions by the rate object ID used to create the label",
             },
             "tracking_status": <DataProviderOptionInfo>{
-                "display_name": "Tracking Status",
+                "display_name": "Tracking status",
                 "short_desc": "Filter by tracking status",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter by tracking status",
@@ -101,7 +101,7 @@ public class ShippoTransactionsDataProvider inherits ShippoDataProviderBase {
                 "desc": "Page number for pagination (starting at 1)",
             },
             "results": <DataProviderOptionInfo>{
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Number of results per page (default 25, max 100)",

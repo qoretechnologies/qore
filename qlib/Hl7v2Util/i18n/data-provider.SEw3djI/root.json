@@ -28,8 +28,8 @@
           "message": "Read HL7 v2 message data from a file and return one typed record per segment."
         },
         "app.SEw3djI.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
-          "message": "File Path"
+          "source": "File path",
+          "message": "File path"
         },
         "app.SEw3djI.action.cmVhZA.option.cGF0aA.short_desc": {
           "source": "Path to the HL7 v2 message file",
@@ -112,8 +112,8 @@
           "message": "Write HL7 v2 message data to a file from parsed segments or simple segment records. The response includes the output `path`, serialized character count, and segment count."
         },
         "app.SEw3djI.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
-          "message": "File Path"
+          "source": "File path",
+          "message": "File path"
         },
         "app.SEw3djI.action.d3JpdGU.option.cGF0aA.short_desc": {
           "source": "Path to the HL7 v2 output file",

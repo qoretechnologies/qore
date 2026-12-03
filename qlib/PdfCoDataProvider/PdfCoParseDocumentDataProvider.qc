@@ -62,7 +62,7 @@ public class PdfCoParseDocumentRequestDataType inherits HashDataType {
             },
             "outputFormat": {
                 "type": StringOrNothingType,
-                "display_name": "Output Format",
+                "display_name": "Output format",
                 "short_desc": "Output format for results",
                 "desc": "Output format for results",
                 "allowed_values": (

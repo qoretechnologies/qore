@@ -61,7 +61,7 @@ public class WooCommerceSettingDataType inherits HashDataType {
                 "desc": "The current value of the setting",
             },
             "default_value": {
-                "display_name": "Default Value",
+                "display_name": "Default value",
                 "short_desc": "Default setting value",
                 "type": StringOrNothingType,
                 "desc": "The default value for the setting (corresponds to the `default` field in the API)",

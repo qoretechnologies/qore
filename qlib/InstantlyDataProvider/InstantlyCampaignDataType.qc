@@ -57,7 +57,7 @@ public class InstantlyCampaignDataType inherits HashDataType {
                 ),
             },
             "email_list": {
-                "display_name": "Email List",
+                "display_name": "Email list",
                 "short_desc": "Account emails for sending",
                 "type": SoftAutoListOrNothingType,
                 "desc": "List of account email addresses used for sending in this campaign",
@@ -81,7 +81,7 @@ public class InstantlyCampaignDataType inherits HashDataType {
                 "desc": "Whether open tracking is enabled for this campaign",
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "type": DateOrNothingType,
                 "desc": "The date and time the campaign was created",

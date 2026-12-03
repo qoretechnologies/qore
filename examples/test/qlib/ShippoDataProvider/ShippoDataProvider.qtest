@@ -285,6 +285,8 @@ public class ShippoDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Weight unit",
+            (new ShippoOrderDataType()).getFields(){"weight_unit"}.getDisplayName());
         checkJson();
         # Test address data type
         ShippoDataProvider::ShippoAddressDataType addressType();
@@ -477,7 +479,7 @@ public class ShippoDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify connection scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("shippo");
-        assertEq("Shippo REST Connection", scheme.display_name);
+        assertEq("Shippo REST connection", scheme.display_name);
         assertTrue(scheme.options.hasKey("apikey"));
         assertTrue(scheme.options."apikey".sensitive);
 
@@ -491,6 +493,8 @@ public class ShippoDataProviderTest inherits QUnit::Test {
 
     #! Action catalog tests - verify all actions are registered
     actionCatalogTests() {
+        assertEq("Order number", DataProviderActionCatalog::getAppActionEx("Shippo", "create-order")
+            .options{"order_number"}.display_name);
         checkJson();
         # Get all actions for the Shippo app
         *list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(

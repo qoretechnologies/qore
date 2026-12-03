@@ -62,13 +62,13 @@ public class BitlyBitlinkDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the bitlink was created",
                 "desc": "The ISO 8601 timestamp when the bitlink was created",
             },
             "created_by": {
                 "type": StringOrNothingType,
-                "display_name": "Created By",
+                "display_name": "Created by",
                 "short_desc": "Who created the bitlink",
                 "desc": "The identifier of the user who created the bitlink",
             },

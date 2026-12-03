@@ -28,7 +28,7 @@
           "message": "구성된 연결의 인증을 사용하여 **Zoho Invoice**에 사용자 지정 HTTP / REST API 호출을 수행합니다.\n\nHTTP 메서드, URI 경로(연결의 API 기본 URL 기준 상대 경로), 선택적 쿼리 매개변수, 헤더 및 요청 본문을 지정합니다. 응답은 상태 코드, 응답 헤더 및 응답 본문을 포함하는 해시로 반환됩니다.\n\n이 앱에서 아직 기본 액션으로 제공되지 않는 엔드포인트에 대해 이 액션을 사용하세요."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "HTTP 메서드"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
@@ -136,7 +136,7 @@
           "message": "HTTP `TRACE`"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
+          "source": "URI path",
           "message": "URI 경로"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "연결의 API 기본 URL에 대한 상대 URI 경로입니다. `path_vars`에서 대체되는 `{name}` 자리 표시자가 포함될 수 있습니다. 예: `/users/{id}/comments`."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
+          "source": "Body type",
           "message": "본문 유형"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
@@ -156,7 +156,7 @@
           "message": "본문이 직렬화되는 방식 및 전송되는 Content-Type"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
           "message": "본문 직렬화 모드 및 해당되는 `Content-Type` 헤더를 선택합니다. 이 필드를 변경하면 `body` 에디터의 형태가 변경됩니다. JSON을 선택하면 JSON 에디터가 표시되고, 멀티파트 폼을 선택하면 파일 선택기가 표시되는 방식입니다."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -196,7 +196,7 @@
           "message": "폼 필드의 해시를 `application/x-www-form-urlencoded`(으)로 직렬화합니다. 본문은 값이 스칼라(문자열/숫자/불리언)인 해시여야 합니다."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
+          "source": "Multipart form",
           "message": "멀티파트 폼"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
@@ -232,7 +232,7 @@
           "message": "본문을 YAML로 전송합니다. 본문이 해시인 경우 YAML로 직렬화되고, 문자열인 경우 그대로 전송됩니다. `Content-Type: application/x-yaml`을(를) 설정합니다."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "일반 텍스트"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
@@ -244,7 +244,7 @@
           "message": "본문을 일반 텍스트로 전송합니다. 본문은 문자열이어야 합니다. `Content-Type: text/plain`을(를) 설정합니다."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
+          "source": "Raw binary",
           "message": "원시 바이너리"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
@@ -268,7 +268,7 @@
           "message": "요청 본문입니다. 유효한 유형은 `body_type`에 따라 달라집니다. JSON/form/YAML은 해시를, XML/text는 문자열을, multipart는 파일 구조를, binary는 원시 바이트를 요구합니다."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
+          "source": "Path variables",
           "message": "경로 변수"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "URI 경로의 `{name}` 자리 표시자에 대체되는 값의 해시입니다. 예: `path = /users/{id}` 및 `path_vars = {id: 123}`이 있으면 프레임워크가 `/users/123`을(를) 전송합니다. 값은 URL 인코딩됩니다."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "쿼리 인수"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "URI 경로에 추가할 쿼리 문자열 매개변수 해시입니다. 값은 URL 인코딩되며, 목록 값은 `,`(으)로 연결됩니다."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "사용자 지정 헤더"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
@@ -304,7 +304,7 @@
           "message": "요청에 추가되는 사용자 지정 헤더의 해시입니다. 이는 `body_type`에 의해 설정된 기본 헤더보다 우선합니다(예: 여기에 `Content-Type`을(를) 제공하면 본문 유형 기본값보다 우선 적용됨)."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
+          "source": "Expected status codes",
           "message": "예상되는 상태 코드"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
@@ -316,7 +316,7 @@
           "message": "성공으로 처리되는 HTTP 상태 코드의 선택적 목록입니다. 설정되어 있고 응답 상태가 이 목록에 없는 경우 작업이 `REST-STATUS-ERROR` 예외를 발생시킵니다. 설정되지 않은 경우 REST 클라이언트의 기본 동작이 적용됩니다(일반적으로 2xx는 성공, 2xx 이외는 예외 발생)."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
+          "source": "Return errors as data",
           "message": "오류를 데이터로 반환"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -328,7 +328,7 @@
           "message": "`True`인 경우, 2xx가 아닌 HTTP 응답은 `REST-RESPONSE-ERROR`을(를) 발생시키는 대신 (실제 상태 코드와 함께) 일반 응답 해시로 반환됩니다. 리소스 존재 여부 확인 등 4xx/5xx를 데이터로 처리할 때 유용합니다. 이 호출에 대해서만 연결의 `error_passthru` 설정을 재정의합니다."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
+          "source": "Include debug info",
           "message": "디버그 정보 포함"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
@@ -368,7 +368,7 @@
           "message": "송장 대상 고객"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "참조 번호"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -380,7 +380,7 @@
           "message": "구매 주문 번호 또는 계약 번호와 같은 외부 참조"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZGF0ZQ.display_name": {
-          "source": "Invoice Date",
+          "source": "Invoice date",
           "message": "인보이스 날짜"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZGF0ZQ.short_desc": {
@@ -392,7 +392,7 @@
           "message": "인보이스 날짜 (지정하지 않으면 오늘로 기본 설정됨)"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX2RhdGU.display_name": {
-          "source": "Due Date",
+          "source": "Due date",
           "message": "마감일"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX2RhdGU.short_desc": {
@@ -404,7 +404,7 @@
           "message": "지급 기한 날짜"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "결제 조건"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -428,7 +428,7 @@
           "message": "인보이스에 적용된 할인 (금액 또는 백분율)"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "할인 유형"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -524,7 +524,7 @@
           "message": "업데이트할 송장"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "참조 번호"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -536,7 +536,7 @@
           "message": "구매 주문 번호 또는 계약 번호와 같은 외부 참조"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.display_name": {
-          "source": "Invoice Date",
+          "source": "Invoice date",
           "message": "인보이스 날짜"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.short_desc": {
@@ -548,7 +548,7 @@
           "message": "청구서 날짜"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.display_name": {
-          "source": "Due Date",
+          "source": "Due date",
           "message": "마감일"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.short_desc": {
@@ -560,7 +560,7 @@
           "message": "지급 기한 날짜"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "결제 조건"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -584,7 +584,7 @@
           "message": "인보이스에 적용된 할인 (금액 또는 백분율)"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "할인 유형"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -772,7 +772,7 @@
           "message": "고객별 필터링"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1pbnZvaWNlcw.option.ZGF0ZV9zdGFydA.display_name": {
-          "source": "Date Start",
+          "source": "Date start",
           "message": "시작 날짜"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1pbnZvaWNlcw.option.ZGF0ZV9zdGFydA.short_desc": {
@@ -784,7 +784,7 @@
           "message": "이 날짜(`YYYY-MM-DD`) 또는 그 이후에 생성된 청구서 필터링"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1pbnZvaWNlcw.option.ZGF0ZV9lbmQ.display_name": {
-          "source": "Date End",
+          "source": "Date end",
           "message": "종료 날짜"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1pbnZvaWNlcw.option.ZGF0ZV9lbmQ.short_desc": {
@@ -796,7 +796,7 @@
           "message": "이 날짜(`YYYY-MM-DD`) 또는 그 이전에 생성된 청구서 필터링"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1pbnZvaWNlcw.option.aW52b2ljZV9udW1iZXI.display_name": {
-          "source": "Invoice Number",
+          "source": "Invoice number",
           "message": "인보이스 번호"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1pbnZvaWNlcw.option.aW52b2ljZV9udW1iZXI.short_desc": {
@@ -940,7 +940,7 @@
           "message": "반복 청구서의 고객"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "결제 조건"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -964,7 +964,7 @@
           "message": "청구서에 적용할 할인 금액 또는 백분율"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "할인 유형"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -996,7 +996,7 @@
           "message": "각 청구서에서 고객에게 표시될 메모"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
+          "source": "Terms & conditions",
           "message": "이용 약관"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVybXM.short_desc": {
@@ -1040,7 +1040,7 @@
           "message": "Zoho Invoice 조직"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyaW5nX2ludm9pY2VfaWQ.display_name": {
-          "source": "Recurring Invoice ID",
+          "source": "Recurring invoice ID",
           "message": "반복 청구서 ID"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyaW5nX2ludm9pY2VfaWQ.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "업데이트할 정기 청구서"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "결제 조건"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "청구서에 적용할 할인 금액 또는 백분율"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "할인 유형"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -1104,7 +1104,7 @@
           "message": "각 청구서에서 고객에게 표시될 메모"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
+          "source": "Terms & conditions",
           "message": "이용 약관"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVybXM.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "Zoho Invoice 조직"
         },
         "app.Wm9ob0ludm9pY2U.action.Z2V0LXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyaW5nX2ludm9pY2VfaWQ.display_name": {
-          "source": "Recurring Invoice ID",
+          "source": "Recurring invoice ID",
           "message": "반복 청구서 ID"
         },
         "app.Wm9ob0ludm9pY2U.action.Z2V0LXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyaW5nX2ludm9pY2VfaWQ.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "Zoho Invoice 조직"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFyay1yZWN1cnJpbmctaW52b2ljZQ.option.cmVjdXJyaW5nX2ludm9pY2VfaWQ.display_name": {
-          "source": "Recurring Invoice ID",
+          "source": "Recurring invoice ID",
           "message": "반복 청구서 ID"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFyay1yZWN1cnJpbmctaW52b2ljZQ.option.cmVjdXJyaW5nX2ludm9pY2VfaWQ.short_desc": {
@@ -1248,7 +1248,7 @@
           "message": "Zoho Invoice 조직"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9uYW1l.display_name": {
-          "source": "Contact Name",
+          "source": "Contact name",
           "message": "담당자 이름"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9uYW1l.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "연락처 이름"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "회사 이름"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -1316,7 +1316,7 @@
           "message": "연락처 또는 회사의 웹사이트 URL"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0cmVldA.display_name": {
-          "source": "Billing Address",
+          "source": "Billing address",
           "message": "청구지 주소"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0cmVldA.short_desc": {
@@ -1328,7 +1328,7 @@
           "message": "청구지 상세 주소"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NpdHk.display_name": {
-          "source": "Billing City",
+          "source": "Billing city",
           "message": "청구지 시/군/구"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NpdHk.short_desc": {
@@ -1340,7 +1340,7 @@
           "message": "청구지 주소의 시/군/구"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0YXRl.display_name": {
-          "source": "Billing State",
+          "source": "Billing state",
           "message": "청구지 시/도"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0YXRl.short_desc": {
@@ -1364,7 +1364,7 @@
           "message": "청구지 주소의 우편번호"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NvdW50cnk.display_name": {
-          "source": "Billing Country",
+          "source": "Billing country",
           "message": "청구지 국가"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NvdW50cnk.short_desc": {
@@ -1376,7 +1376,7 @@
           "message": "청구지 주소의 국가"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "결제 조건"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -1428,7 +1428,7 @@
           "message": "업데이트할 연락처"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "회사 이름"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "연락처 또는 회사의 웹사이트 URL"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0cmVldA.display_name": {
-          "source": "Billing Address",
+          "source": "Billing address",
           "message": "청구지 주소"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0cmVldA.short_desc": {
@@ -1500,7 +1500,7 @@
           "message": "청구지 상세 주소"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NpdHk.display_name": {
-          "source": "Billing City",
+          "source": "Billing city",
           "message": "청구지 시/군/구"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NpdHk.short_desc": {
@@ -1512,7 +1512,7 @@
           "message": "청구지 주소의 시/군/구"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0YXRl.display_name": {
-          "source": "Billing State",
+          "source": "Billing state",
           "message": "청구지 시/도"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0YXRl.short_desc": {
@@ -1536,7 +1536,7 @@
           "message": "청구지 주소의 우편번호"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NvdW50cnk.display_name": {
-          "source": "Billing Country",
+          "source": "Billing country",
           "message": "청구지 국가"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NvdW50cnk.short_desc": {
@@ -1548,7 +1548,7 @@
           "message": "청구지 주소의 국가"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "결제 조건"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -1664,7 +1664,7 @@
           "message": "비활성 연락처만"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1jb250YWN0cw.option.Y29udGFjdF9uYW1l.display_name": {
-          "source": "Contact Name",
+          "source": "Contact name",
           "message": "담당자 이름"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1jb250YWN0cw.option.Y29udGFjdF9uYW1l.short_desc": {
@@ -1676,7 +1676,7 @@
           "message": "이름으로 연락처 검색 (부분 일치)"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1jb250YWN0cw.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "회사 이름"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1jb250YWN0cw.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -1780,7 +1780,7 @@
           "message": "비용 금액"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.ZGF0ZQ.display_name": {
-          "source": "Expense Date",
+          "source": "Expense date",
           "message": "지출 날짜"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.ZGF0ZQ.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "지출 설명"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.dmVuZG9yX25hbWU.display_name": {
-          "source": "Vendor Name",
+          "source": "Vendor name",
           "message": "공급업체 이름"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.dmVuZG9yX25hbWU.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "이 지출을 고객에게 청구해야 하는지 여부"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "참조 번호"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -1904,7 +1904,7 @@
           "message": "업데이트할 비용"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.ZGF0ZQ.display_name": {
-          "source": "Expense Date",
+          "source": "Expense date",
           "message": "지출 날짜"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.ZGF0ZQ.short_desc": {
@@ -1928,7 +1928,7 @@
           "message": "지출 설명"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.dmVuZG9yX25hbWU.display_name": {
-          "source": "Vendor Name",
+          "source": "Vendor name",
           "message": "공급업체 이름"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.dmVuZG9yX25hbWU.short_desc": {
@@ -1988,7 +1988,7 @@
           "message": "이 지출을 고객에게 청구해야 하는지 여부"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "참조 번호"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "고객별로 경비 필터링(청구 가능 경비의 경우)"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1leHBlbnNlcw.option.ZGF0ZV9zdGFydA.display_name": {
-          "source": "Date Start",
+          "source": "Date start",
           "message": "시작 날짜"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1leHBlbnNlcw.option.ZGF0ZV9zdGFydA.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "이 날짜(`YYYY-MM-DD`) 또는 그 이후에 발생한 경비 필터링"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1leHBlbnNlcw.option.ZGF0ZV9lbmQ.display_name": {
-          "source": "Date End",
+          "source": "Date end",
           "message": "종료 날짜"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1leHBlbnNlcw.option.ZGF0ZV9lbmQ.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "반복 비용에 대한 설명"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.dmVuZG9yX25hbWU.display_name": {
-          "source": "Vendor Name",
+          "source": "Vendor name",
           "message": "공급업체 이름"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.dmVuZG9yX25hbWU.short_desc": {
@@ -2268,7 +2268,7 @@
           "message": "Zoho Invoice 조직"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyaW5nX2V4cGVuc2VfaWQ.display_name": {
-          "source": "Recurring Expense ID",
+          "source": "Recurring expense ID",
           "message": "반복 비용 ID"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyaW5nX2V4cGVuc2VfaWQ.short_desc": {
@@ -2288,7 +2288,7 @@
           "message": "반복 비용에 대한 설명"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.dmVuZG9yX25hbWU.display_name": {
-          "source": "Vendor Name",
+          "source": "Vendor name",
           "message": "공급업체 이름"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.dmVuZG9yX25hbWU.short_desc": {
@@ -2368,7 +2368,7 @@
           "message": "Zoho Invoice 조직"
         },
         "app.Wm9ob0ludm9pY2U.action.ZGVsZXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyaW5nX2V4cGVuc2VfaWQ.display_name": {
-          "source": "Recurring Expense ID",
+          "source": "Recurring expense ID",
           "message": "반복 비용 ID"
         },
         "app.Wm9ob0ludm9pY2U.action.ZGVsZXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyaW5nX2V4cGVuc2VfaWQ.short_desc": {
@@ -2396,7 +2396,7 @@
           "message": "Zoho Invoice 조직"
         },
         "app.Wm9ob0ludm9pY2U.action.Z2V0LXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyaW5nX2V4cGVuc2VfaWQ.display_name": {
-          "source": "Recurring Expense ID",
+          "source": "Recurring expense ID",
           "message": "반복 비용 ID"
         },
         "app.Wm9ob0ludm9pY2U.action.Z2V0LXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyaW5nX2V4cGVuc2VfaWQ.short_desc": {
@@ -2460,7 +2460,7 @@
           "message": "결제 금액"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZGF0ZQ.display_name": {
-          "source": "Payment Date",
+          "source": "Payment date",
           "message": "결제일"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZGF0ZQ.short_desc": {
@@ -2472,7 +2472,7 @@
           "message": "결제 수령 날짜 (지정하지 않으면 오늘로 기본 설정됨)"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.display_name": {
-          "source": "Payment Mode",
+          "source": "Payment mode",
           "message": "결제 수단"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.short_desc": {
@@ -2520,7 +2520,7 @@
           "message": "이 결제에 대한 설명 또는 메모"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "참조 번호"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -2532,7 +2532,7 @@
           "message": "수표 번호, 거래 ID 또는 기타 참조 번호"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.YmFua19jaGFyZ2Vz.display_name": {
-          "source": "Bank Charges",
+          "source": "Bank charges",
           "message": "은행 수수료"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.YmFua19jaGFyZ2Vz.short_desc": {
@@ -2544,7 +2544,7 @@
           "message": "결제 금액에서 차감된 은행 수수료"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZXhjaGFuZ2VfcmF0ZQ.display_name": {
-          "source": "Exchange Rate",
+          "source": "Exchange rate",
           "message": "환율"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZXhjaGFuZ2VfcmF0ZQ.short_desc": {
@@ -2584,7 +2584,7 @@
           "message": "업데이트할 결제"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZGF0ZQ.display_name": {
-          "source": "Payment Date",
+          "source": "Payment date",
           "message": "결제일"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZGF0ZQ.short_desc": {
@@ -2596,7 +2596,7 @@
           "message": "결제 수령 날짜 (지정하지 않으면 오늘로 기본 설정됨)"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.display_name": {
-          "source": "Payment Mode",
+          "source": "Payment mode",
           "message": "결제 수단"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.short_desc": {
@@ -2644,7 +2644,7 @@
           "message": "이 결제에 대한 설명 또는 메모"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "참조 번호"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -2656,7 +2656,7 @@
           "message": "수표 번호, 거래 ID 또는 기타 참조 번호"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.YmFua19jaGFyZ2Vz.display_name": {
-          "source": "Bank Charges",
+          "source": "Bank charges",
           "message": "은행 수수료"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.YmFua19jaGFyZ2Vz.short_desc": {
@@ -2668,7 +2668,7 @@
           "message": "결제 금액에서 차감된 은행 수수료"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZXhjaGFuZ2VfcmF0ZQ.display_name": {
-          "source": "Exchange Rate",
+          "source": "Exchange rate",
           "message": "환율"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZXhjaGFuZ2VfcmF0ZQ.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "고객별 필터링"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.ZGF0ZV9zdGFydA.display_name": {
-          "source": "Date Start",
+          "source": "Date start",
           "message": "시작 날짜"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.ZGF0ZV9zdGFydA.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "이 날짜(`YYYY-MM-DD`) 또는 그 이후에 발생한 결제 필터링"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.ZGF0ZV9lbmQ.display_name": {
-          "source": "Date End",
+          "source": "Date end",
           "message": "종료 날짜"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.ZGF0ZV9lbmQ.short_desc": {
@@ -2788,7 +2788,7 @@
           "message": "이 날짜(`YYYY-MM-DD`) 또는 그 이전에 발생한 결제 필터링"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.cGF5bWVudF9tb2Rl.display_name": {
-          "source": "Payment Mode",
+          "source": "Payment mode",
           "message": "결제 수단"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.cGF5bWVudF9tb2Rl.short_desc": {
@@ -2820,7 +2820,7 @@
           "message": "기타 결제 수단"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "참조 번호"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -2896,7 +2896,7 @@
           "message": "견적서 대상 고객"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "참조 번호"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -2908,7 +2908,7 @@
           "message": "구매 주문 번호 또는 계약 번호와 같은 외부 참조"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGF0ZQ.display_name": {
-          "source": "Estimate Date",
+          "source": "Estimate date",
           "message": "견적서 날짜"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGF0ZQ.short_desc": {
@@ -2920,7 +2920,7 @@
           "message": "견적서 날짜 (지정하지 않으면 오늘로 기본 설정됨)"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.display_name": {
-          "source": "Expiry Date",
+          "source": "Expiry date",
           "message": "만료일"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.short_desc": {
@@ -2932,7 +2932,7 @@
           "message": "이 견적서가 만료되어 더 이상 유효하지 않은 날짜"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "결제 조건"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -2956,7 +2956,7 @@
           "message": "견적서에 적용할 할인 금액 또는 백분율"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "할인 유형"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -2988,7 +2988,7 @@
           "message": "견적서에서 고객에게 표시될 메모"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
+          "source": "Terms & conditions",
           "message": "이용 약관"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.dGVybXM.short_desc": {
@@ -3052,7 +3052,7 @@
           "message": "업데이트할 견적서"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "참조 번호"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -3064,7 +3064,7 @@
           "message": "구매 주문 번호 또는 계약 번호와 같은 외부 참조"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGF0ZQ.display_name": {
-          "source": "Estimate Date",
+          "source": "Estimate date",
           "message": "견적서 날짜"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGF0ZQ.short_desc": {
@@ -3076,7 +3076,7 @@
           "message": "견적서 날짜 (지정하지 않으면 오늘로 기본 설정됨)"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.display_name": {
-          "source": "Expiry Date",
+          "source": "Expiry date",
           "message": "만료일"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.short_desc": {
@@ -3088,7 +3088,7 @@
           "message": "이 견적서가 만료되어 더 이상 유효하지 않은 날짜"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "결제 조건"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -3112,7 +3112,7 @@
           "message": "견적서에 적용할 할인 금액 또는 백분율"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "할인 유형"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -3144,7 +3144,7 @@
           "message": "견적서에서 고객에게 표시될 메모"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
+          "source": "Terms & conditions",
           "message": "이용 약관"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.dGVybXM.short_desc": {
@@ -3360,7 +3360,7 @@
           "message": "Zoho Invoice 조직"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.cHJvamVjdF9uYW1l.display_name": {
-          "source": "Project Name",
+          "source": "Project name",
           "message": "프로젝트 이름"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.cHJvamVjdF9uYW1l.short_desc": {
@@ -3388,7 +3388,7 @@
           "message": "프로젝트에 대한 상세 설명"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YmlsbGluZ190eXBl.display_name": {
-          "source": "Billing Type",
+          "source": "Billing type",
           "message": "청구 유형"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YmlsbGluZ190eXBl.short_desc": {
@@ -3428,7 +3428,7 @@
           "message": "시간당 청구 요율 또는 고정 프로젝트 비용 (청구 유형에 따름)"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X3R5cGU.display_name": {
-          "source": "Budget Type",
+          "source": "Budget type",
           "message": "예산 유형"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X3R5cGU.short_desc": {
@@ -3456,7 +3456,7 @@
           "message": "직원별 시간 예산"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X3ZhbHVl.display_name": {
-          "source": "Budget Value",
+          "source": "Budget value",
           "message": "예산 값"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X3ZhbHVl.short_desc": {
@@ -3508,7 +3508,7 @@
           "message": "프로젝트에 대한 상세 설명"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YmlsbGluZ190eXBl.display_name": {
-          "source": "Billing Type",
+          "source": "Billing type",
           "message": "청구 유형"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YmlsbGluZ190eXBl.short_desc": {
@@ -3548,7 +3548,7 @@
           "message": "시간당 청구 요율 또는 고정 프로젝트 비용 (청구 유형에 따름)"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X3R5cGU.display_name": {
-          "source": "Budget Type",
+          "source": "Budget type",
           "message": "예산 유형"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X3R5cGU.short_desc": {
@@ -3576,7 +3576,7 @@
           "message": "직원별 시간 예산"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X3ZhbHVl.display_name": {
-          "source": "Budget Value",
+          "source": "Budget value",
           "message": "예산 값"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X3ZhbHVl.short_desc": {
@@ -3660,7 +3660,7 @@
           "message": "비활성 프로젝트"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wcm9qZWN0cw.option.cHJvamVjdF9uYW1l.display_name": {
-          "source": "Project Name",
+          "source": "Project name",
           "message": "프로젝트 이름"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wcm9qZWN0cw.option.cHJvamVjdF9uYW1l.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "Zoho Invoice 조직"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.bmFtZQ.display_name": {
-          "source": "Item Name",
+          "source": "Item name",
           "message": "품목 이름"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.bmFtZQ.short_desc": {
@@ -3800,7 +3800,7 @@
           "message": "이 품목에 적용할 기본 세율"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.aXRlbV90eXBl.display_name": {
-          "source": "Item Type",
+          "source": "Item type",
           "message": "항목 유형"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.aXRlbV90eXBl.short_desc": {
@@ -3896,7 +3896,7 @@
           "message": "이 품목에 적용할 기본 세율"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.aXRlbV90eXBl.display_name": {
-          "source": "Item Type",
+          "source": "Item type",
           "message": "항목 유형"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.aXRlbV90eXBl.short_desc": {
@@ -4012,7 +4012,7 @@
           "message": "Zoho Invoice 조직"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -4040,7 +4040,7 @@
           "message": "Zoho Invoice 조직"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -4068,7 +4068,7 @@
           "message": "Zoho Invoice 조직"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWVzdGltYXRl.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWVzdGltYXRl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -4096,7 +4096,7 @@
           "message": "Zoho Invoice 조직"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWV4cGVuc2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWV4cGVuc2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -4124,7 +4124,7 @@
           "message": "Zoho Invoice 조직"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWl0ZW0.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWl0ZW0.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -4152,7 +4152,7 @@
           "message": "Zoho Invoice 조직"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LXByb2plY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LXByb2plY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {

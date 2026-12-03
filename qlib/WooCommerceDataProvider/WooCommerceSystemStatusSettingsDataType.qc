@@ -31,7 +31,7 @@ public class WooCommerceSystemStatusSettingsDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "api_enabled": {
-                "display_name": "API Enabled",
+                "display_name": "API enabled",
                 "short_desc": "REST API enabled",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, the WooCommerce REST API is enabled",
@@ -49,37 +49,37 @@ public class WooCommerceSystemStatusSettingsDataType inherits HashDataType {
                 "desc": "The store currency code (e.g., `USD`, `EUR`)",
             },
             "currency_symbol": {
-                "display_name": "Currency Symbol",
+                "display_name": "Currency symbol",
                 "short_desc": "Store currency symbol",
                 "type": StringOrNothingType,
                 "desc": "The store currency symbol (e.g., `$`, `€`)",
             },
             "currency_position": {
-                "display_name": "Currency Position",
+                "display_name": "Currency position",
                 "short_desc": "Currency symbol position",
                 "type": StringOrNothingType,
                 "desc": "The position of the currency symbol (`left`, `right`, `left_space`, `right_space`)",
             },
             "thousand_separator": {
-                "display_name": "Thousand Separator",
+                "display_name": "Thousand separator",
                 "short_desc": "Thousand separator character",
                 "type": StringOrNothingType,
                 "desc": "The character used as the thousand separator (e.g., `,`)",
             },
             "decimal_separator": {
-                "display_name": "Decimal Separator",
+                "display_name": "Decimal separator",
                 "short_desc": "Decimal separator character",
                 "type": StringOrNothingType,
                 "desc": "The character used as the decimal separator (e.g., `.`)",
             },
             "number_of_decimals": {
-                "display_name": "Number of Decimals",
+                "display_name": "Number of decimals",
                 "short_desc": "Number of decimal places",
                 "type": IntOrNothingType,
                 "desc": "The number of decimal places used for prices",
             },
             "geolocation_enabled": {
-                "display_name": "Geolocation Enabled",
+                "display_name": "Geolocation enabled",
                 "short_desc": "Geolocation enabled",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, customer geolocation is enabled",

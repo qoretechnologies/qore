@@ -78,7 +78,7 @@ public class AsyncApiDataProvider inherits AsyncApiDataProviderCommon {
                 "required_groups": ("schema",),
             },
             "schema_location": <DataProviderOptionInfo>{
-                "display_name": "Schema Location",
+                "display_name": "Schema location",
                 "short_desc": "The AsyncAPI schema source URL",
                 "type": (
                     AbstractDataProviderType::get(StringType, NOTHING, {

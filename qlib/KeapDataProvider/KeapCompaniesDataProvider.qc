@@ -53,13 +53,13 @@ public class KeapCompaniesDataProvider inherits KeapDataProviderBase {
                 "desc": "Filter by company ID for single record lookup",
             },
             "company_name": <DataProviderOptionInfo>{
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "Filter by company name",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter companies by name",
             },
             "order_by": <DataProviderOptionInfo>{
-                "display_name": "Order By",
+                "display_name": "Order by",
                 "short_desc": "Field to order results by",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Field to order results by",

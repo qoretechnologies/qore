@@ -103,7 +103,7 @@ public class UnstructuredJobWatchDataProvider inherits DataProvider::AbstractDat
                     "the account.",
             },
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "How often to check for finished jobs, in seconds",
                 "type": AbstractDataProviderTypeMap."*softint",
                 "desc": "How often to check for finished jobs, in seconds; the minimum is `"
@@ -111,7 +111,7 @@ public class UnstructuredJobWatchDataProvider inherits DataProvider::AbstractDat
                 "default_value": DefaultPollInterval,
             },
             "start_date": <DataProviderOptionInfo>{
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "Only fire for jobs created after this date",
                 "type": AbstractDataProviderTypeMap."*date",
                 "desc": "Only fire for jobs created on or after this date.",
@@ -297,7 +297,7 @@ public class UnstructuredJobEventDataTypeImpl inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "job_type": {
-                "display_name": "Job Type",
+                "display_name": "Job type",
                 "short_desc": "Whether the run was scheduled or explicit",
                 "desc": "Whether the run was scheduled or started explicitly.",
                 "type": AbstractDataProviderTypeMap."*string",

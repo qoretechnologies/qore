@@ -110,7 +110,7 @@ public class FireworksRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("fireworks");
-        assertEq("Fireworks AI REST Connection", info.display_name);
+        assertEq("Fireworks AI REST connection", info.display_name);
         assertTrue(info.schemes.fireworks);
         assertEq("apikey", info.required_options);
     }

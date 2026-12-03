@@ -8,7 +8,7 @@
           "message": "Połączenie z [Google Document AI](https://cloud.google.com/document-ai) — zarządzaną usługą wyodrębniania dokumentów. Uwierzytelnianie odbywa się za pomocą GcpAuth przy użyciu domyślnych poświadczeń aplikacji lub jawnego pliku poświadczeń konta usługi lub użytkownika autoryzowanego."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Google Document AI Connection",
+          "source": "Google Document AI connection",
           "message": "Połączenie z Google Document AI"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.desc": {

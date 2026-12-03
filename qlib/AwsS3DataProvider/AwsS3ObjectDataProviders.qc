@@ -66,14 +66,14 @@ public class AwsS3ListObjectsDataProvider inherits AwsS3DataProviderBase {
                 "example_value": "/",
             },
             "start_after": <DataProviderOptionInfo>{
-                "display_name": "Start After",
+                "display_name": "Start after",
                 "short_desc": "Begin reading after this key",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Begin reading after this key; Amazon S3 returns keys in lexical order, so this "
                     "resumes a walk from where an earlier one stopped",
             },
             "page_size": <DataProviderOptionInfo>{
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "How many keys to fetch per request",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "How many keys to fetch per request; Amazon S3 caps this at `1000`.\n\n"

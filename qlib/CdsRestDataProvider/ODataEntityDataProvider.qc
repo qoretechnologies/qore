@@ -60,7 +60,7 @@ public class ODataEntityDataProvider inherits AbstractODataEntityDataProvider {
             "children_can_support_observers": False,
             "search_options": ODataSearchOptions + {
                 "groupby": <DataProviderOptionInfo>{
-                    "display_name": "Group By",
+                    "display_name": "Group by",
                     "short_desc": "Field(s) to group results by",
                     "type": new QoreListDataType(new Type("softlist<auto>")),
                     "desc": "Field(s) to group results by in case there are aggregate expressions in the query; "

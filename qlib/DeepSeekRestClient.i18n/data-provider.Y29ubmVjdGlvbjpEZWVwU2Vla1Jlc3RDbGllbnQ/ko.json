@@ -8,7 +8,7 @@
           "message": "[DeepSeek](https://platform.deepseek.com) REST API에 대한 연결입니다.\n\nBearer 인증을 위해 API 키가 필요합니다. [DeepSeek 플랫폼](https://platform.deepseek.com/api_keys)에서 API 키를 가져오세요."
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "DeepSeek REST Connection",
+          "source": "DeepSeek REST connection",
           "message": "DeepSeek REST 연결"
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.allowed_values.c3RyaW5nOmRlZXBzZWVrLWZsYXNo.display_name": {
