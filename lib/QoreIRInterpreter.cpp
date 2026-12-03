@@ -1719,6 +1719,17 @@ public:
         }
     }
 
+    //! As releaseAll(), releasing only the values that hold a reference (see clearSlot())
+    /** For IRCallFrame::resetInPlace(), whose slots the end of the frame's last call released (releaseReferences()):
+        a slot left NOTHING costs only its test, not a call of QoreValue::discard() (qore#8295).  releaseAll(), which
+        QoreIRInterpreter::execute() inlines, is not changed, so that the code of execute() is not
+    */
+    DLLLOCAL void clearAll(ExceptionSink* xsink) {
+        for (size_t i = slots.size(); i; --i) {
+            clearSlot(i - 1, xsink);
+        }
+    }
+
     //! Returns the vector of the stored values, for the frames and the native code that share the slots
     /** The slots of object locals are never shared: their locals are not referenced by any other frame
     */
@@ -2283,7 +2294,7 @@ struct IRCallFrame {
         }
         if (local_slot_count > 0) {
             // the slots are NOTHING after the release and keep their number
-            locals_slot_cache.releaseAll(nullptr);
+            locals_slot_cache.clearAll(nullptr);
             locals_slot_cache.clearRealSlots();
             std::fill(locals_lvar_cache.begin(), locals_lvar_cache.end(), nullptr);
             std::fill(locals_ir_only.begin(), locals_ir_only.end(), false);
@@ -5679,7 +5690,22 @@ static const QoreIRFunction* getInterpreterDirectCallEffectCallee(
     return uvb ? uvb->getCachedIR() : nullptr;
 }
 
-static bool refineInterpreterEffectSummary(const QoreIRFunction& root, ExceptionSink* xsink) {
+static QORE_INTERN_NOINLINE bool refineInterpreterEffectSummaryIntern(const QoreIRFunction& root,
+        ExceptionSink* xsink);
+
+//! Refines the effect summary of \a root and its callees, once (see refineInterpreterEffectSummaryIntern())
+/** The summary is ready on every call but the first ones, and the test is made here, out of line as the refinement
+    was (so that QoreIRInterpreter::execute(), which calls it on every call, is not changed), without the frame of the
+    refinement, which costs a call about 20 Ir (qore#8295)
+*/
+static QORE_INTERN_NOINLINE bool refineInterpreterEffectSummary(const QoreIRFunction& root, ExceptionSink* xsink) {
+    if (root.interpreter_effect_summary_ready.load(std::memory_order_acquire)) {
+        return true;
+    }
+    return refineInterpreterEffectSummaryIntern(root, xsink);
+}
+
+static bool refineInterpreterEffectSummaryIntern(const QoreIRFunction& root, ExceptionSink* xsink) {
     if (root.interpreter_effect_summary_ready.load(std::memory_order_acquire)) {
         return true;
     }
@@ -7422,7 +7448,24 @@ bool qore_ir_get_aot_scalar_leaf(const QoreIRFunction* ir, const UserVariantBase
     return true;
 }
 
-bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
+static QORE_INTERN_NOINLINE bool qore_ir_try_execute_native_leaf_intern(QoreIRCallDirectInstruction* inst,
+        uint64_t* args, int nargs, QoreValue& result, const QoreClosureBase* closure);
+
+//! Returns false at once for a callee whose cached state is not a native leaf (qore#8295)
+/** A negative state is final (-1: not a leaf) or another thread is computing it (-2), and
+    ensureInterpreterNativeLeafState() returns false for both, as every other check of the probe can only add a refusal;
+    the test here spares a call of a function that is not a leaf the frame of the probe (its locals take ~1.4 KB and a
+    stack protector), which costs it about 45 Ir per call
+*/
+QORE_INTERN_NOINLINE bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
+        uint64_t* args, int nargs, QoreValue& result, const QoreClosureBase* closure) {
+    if (inst->native_leaf_state.load(std::memory_order_acquire) < 0) {
+        return false;
+    }
+    return qore_ir_try_execute_native_leaf_intern(inst, args, nargs, result, closure);
+}
+
+static bool qore_ir_try_execute_native_leaf_intern(QoreIRCallDirectInstruction* inst,
         uint64_t* args, int nargs, QoreValue& result, const QoreClosureBase* closure) {
     // no code runs in an entry refused for the isolation of a trusted build (qore#6536)
     if (qore_sandbox_isolation_refused()) {
