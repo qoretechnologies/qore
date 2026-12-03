@@ -184,14 +184,15 @@ was destroyed.
   before and after the count, so the registry is left out of the count only when both loads give the same state with
   the flag set; otherwise the record is made, which no other Program may need), so that the writes of the Program that
   a debugger debugs alone add no records, which could make the ring overflow.  A watch counts from when it is added
-  until it is removed (its references to the variable or object are released then), also after it ended; a Program
-  with ended watches of members that are not removed is counted, and its writes add records.  The test is made when
-  the write is noted, while the thread runs the code of its Program, also for a record that is made after the store,
-  which reads nothing of the Program then (the lvalue can have left the Program of a reference that it was reached
-  through, which can be deleted then); a Program that adds its first such watch between the test and the store gets the record when
-  the thread records its writes again at its next event of the writing Program, if the thread has one (it does not
-  when it ends first, the debugger is detached, or the Program's watches are removed or disabled first; then the change
-  is seen only with a later write).  A write that the set cannot hold is recorded with the writer's Program whether or
+  until it is removed or the Program's watches are cleared (its references to the variable or object are released
+  then), also after it ended: a Program with ended watches of members that are not removed is counted, and the writes
+  of the other Programs with watches add records for it.  The test is made when the write is noted, while the thread
+  runs the code of its Program, also for a record that is made after the store, which reads nothing of the Program
+  then (the lvalue can have left the Program of a reference that it was reached through, which can be deleted then); a
+  Program that adds its first such watch between the test and the store gets the record when the thread records its
+  writes again at its next event of the writing Program, if the thread has one (it does not when it ends first, the
+  debugger is detached, or the Program's watches are removed or disabled first; then the change is seen only with a
+  later write).  A write that the set cannot hold is recorded with the writer's Program whether or
   not another Program watches, as it is not recorded again.  A record stores the address of its Program, compared
   only: a record of a deleted Program whose address a new Program got is taken by that Program as its own, and left to
   a thread that never compares it.  Each registry keeps the last sequence number it processed

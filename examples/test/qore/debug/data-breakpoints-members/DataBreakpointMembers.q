@@ -437,7 +437,9 @@ sub two_closure_watches() {
 }
 
 #! code to which the language's member access applies (here code whose parse options restrict a functional domain)
-#! watches the members that it can read through reflection: the public ones; other code watches any member
+#! watches the members that it can read through reflection: the public ones; the code of a tenant whose sandbox trusts
+#! it with uncontrolled APIs, to which it does not apply, watches the private members of the objects that its sandbox
+#! owns, and other code any member
 sub restricted_debugger() {
     Program rp(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_NO_PROCESS_CONTROL | PO_NO_INHERIT_USER_CLASSES
         | PO_NO_INHERIT_USER_FUNC_VARIANTS);
@@ -477,10 +479,6 @@ string sub chk(object d, string m) {
     # the code of a tenant whose sandbox trusts it with uncontrolled APIs, to which the language's member access does
     # not apply: it may watch a private member only of an object that its sandbox owns
     Program tp(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS);
-    SandboxManager sm();
-    sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
-    sm.setUncontrolledApiPolicy(True);
-    tp.setSandboxManager(sm);
     tp.parse("class T {
     private {
         int priv = 3;
@@ -488,6 +486,10 @@ string sub chk(object d, string m) {
 }
 our object own;
 our object other;
+our object unowned;
+sub pre() {
+    unowned = new T();
+}
 sub init(object o) {
     own = new T();
     other = o;
@@ -501,11 +503,19 @@ string sub chk(object d, string var) {
         return ex.err;
     }
 }", "tenant");
+    # an object of the tenant's Program that its code created before the Program had a sandbox: no sandbox owns it
+    tp.callFunction("pre");
+    SandboxManager sm();
+    sm.setUncontrolledApiPolicy(True);
+    tp.setSandboxManager(sm);
     tp.callFunction("init", rp.getGlobalVariable("ro"));
     dbg.addProgram(tp.getProgram());
     on_exit dbg.removeProgram(tp.getProgram());
     printf("trusted tenant, private member of its object: %s\n", tp.callFunction("chk", dbg, "own"));
-    printf("trusted tenant, private member of another object: %s\n", tp.callFunction("chk", dbg, "other"));
+    printf("trusted tenant, private member of an object of another program: %s\n", tp.callFunction("chk", dbg,
+        "other"));
+    printf("trusted tenant, private member of an object that its sandbox does not own: %s\n", tp.callFunction("chk",
+        dbg, "unowned"));
 }
 
 sub limits() {
