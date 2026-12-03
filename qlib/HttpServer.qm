@@ -474,6 +474,12 @@ log("started listener on %s", lh.desc);
 
 
     @section http1_7 HttpServer 1.7
+    - fixed a race where deleting an @ref HttpServer::HttpServer "HttpServer", @ref HttpServer::HttpListener "HttpListener",
+      or internal helper object while another thread held a member lock or waited on a member \c Condition or \c WaitGroup
+      raised \c LOCK-ERROR or \c WAITGROUP-ERROR in the deleting thread; member synchronization primitives are now pinned
+      in local variables for the duration of each lock or wait so the deleting thread succeeds cleanly and a thread still
+      using the deleted object gets \c OBJECT-ALREADY-DELETED on its next member access
+      (<a href="https://github.com/qoretechnologies/qore/issues/8244">issue 8244</a>)
     - the state of a server that only the class uses (its listeners' routing, Alt-Svc and stop state, its handler
       lists, its log mask) and its internal helper methods are \c private:internal, so a subclass, which sandboxed code
       can declare, no longer reaches them (see @ref sandbox_privileged_class_members;
@@ -1578,14 +1584,14 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         # map of listener names to listener IDs
         hash<string, int> nmap;
 
-        # listener Gate
         #! Gate protecting listener map and listener lifecycle operations
         /** @anchor httpserver_lock_pin
             Every method of \c HttpServer, \c HttpListener, \c DynamicHttpHandlerList, \c ResponseAfterSendNotifier,
             \c SseEventSourceRun, \c DedicatedConnectionHolder, and \c ExternalConnectionKeeper that takes a member
             lock (\c lm, \c fast_routes_lock, \c stop_m, \c m, \c dhl) or waits/broadcasts on a member \c Condition
-            (\c stop_cond, \c cond) pins the lock (and condition) in a local variable first and releases through a
-            scope guard (\c AutoGate, \c AutoLock, \c AutoReadLock, \c AutoWriteLock) or through the local pin:
+            (\c stop_cond, \c cond) or \c WaitGroup (\c c, \c cThreads, \c dThreads) pins the synchronization object
+            in a local variable first and releases through a scope guard (\c AutoGate, \c AutoLock, \c AutoReadLock,
+            \c AutoWriteLock) or through the local pin:
             @code
             Gate lm_pin = lm;
             AutoGate ag(lm_pin);
@@ -1593,9 +1599,10 @@ public class HttpServer inherits HttpServer::AbstractLogger {
 
             %Qore frees an object's members only @b after its destructor returns, and lock guards reference only the
             lock's private data, not the lock object. Without a local pin, another thread that holds a member lock
-            when \c delete frees the object's members causes member cleanup to delete the lock while held
-            (\c LOCK-ERROR, qore#8244; follow-up to qore#8166). With the pin, the lock object stays alive until the
-            holding thread releases it and returns.
+            or blocks on a member \c WaitGroup when \c delete frees the object's members causes member cleanup to
+            delete the primitive while held or waited on (\c LOCK-ERROR / \c WAITGROUP-ERROR, qore#8244; follow-up to
+            qore#8166). With the pin, the synchronization object stays alive until the thread finishes its lock/wait
+            and returns.
         */
         Gate lm();
 
@@ -2590,9 +2597,11 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         http_listener.setQuicListener();
         # Increment listener counter; decremented by HttpListener::listenerStopped()
         # when the listener is stopped/deleted (on_error handles setup failures)
-        c.add();
-        on_error c.done();
-        http_listener.setServerStopWaitGroup(c);
+        # pinned for the scope: see @ref httpserver_lock_pin
+        WaitGroup c_pin = c;
+        c_pin.add();
+        on_error c_pin.done();
+        http_listener.setServerStopWaitGroup(c_pin);
 
         # the fast routes of the server, if any, are answered for the HTTP/3 requests of the listener's sessions; the
         # socket is kept so that routes created later are attached to it as well; a listener that serves only its
@@ -2846,7 +2855,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         - stopNoWait()
     */
     int waitStop(timeout timeout_ms = 0) {
-        return c.wait(timeout_ms);
+        # pinned for the wait: see @ref httpserver_lock_pin
+        WaitGroup c_pin = c;
+        return c_pin.wait(timeout_ms);
     }
 
     #! returns the number of listeners that have not stopped yet
@@ -2967,10 +2978,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
     # only called from the listeners - do not call externally
     listenerStopped(HttpListener l) {
+        # pinned for the on_exit: see @ref httpserver_lock_pin
+        WaitGroup c_pin = c;
         # decrement listener count (guard against double-call from async cleanup + stop)
         on_exit {
             try {
-                c.done();
+                c_pin.done();
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err != "WAITGROUP-ERROR") {
                     rethrow;
@@ -3148,21 +3161,22 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     private:internal bool beginStop(bool wait_in_progress) {
         # pinned: a caller in another thread that waits for the lock while the destructor finishes takes it after the
-        # destructor's stop released it, before the members are freed (qore#8166)
+        # destructor's stop released it, before the members are freed (qore#8166, qore#8244)
         Mutex stop_m_pin = stop_m;
-        stop_m_pin.lock();
-        on_exit stop_m_pin.unlock();
-        while (stopping && wait_in_progress) {
+        while (True) {
+            {
+                AutoLock al(stop_m_pin);
+                if (!stopping || !wait_in_progress) {
+                    if (stopped || stopping) {
+                        return False;
+                    }
+                    stopping = True;
+                    return True;
+                }
+            }
             # the stop in progress is waited for without the lock, which it takes when it ends
-            stop_m_pin.unlock();
-            on_exit stop_m_pin.lock();
             waitForStopInProgress();
         }
-        if (stopped || stopping) {
-            return False;
-        }
-        stopping = True;
-        return True;
     }
 
     #! Waits for a stop of the server that is in progress in another thread (see beginStop())
@@ -3324,7 +3338,11 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # Wait for all listener stopped callbacks outside of lm scope to avoid deadlock
         # with background listener stop threads from stopNoWait() that need lm to call
         # listenerStopped() -> c.done()
-        c.wait();
+        {
+            # pinned for the wait: see @ref httpserver_lock_pin
+            WaitGroup c_pin = c;
+            c_pin.wait();
+        }
 
         # Flush any remaining async callbacks (from listener stops)
         ctrl.flushCallbacks();
@@ -5335,20 +5353,22 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         list<string> h3_failures = ();
         for (int attempt = 1; attempt <= max_attempts; ++attempt) {
 
-            c.add();
-            #printf("HttpServer::addListenerIntern() %y c=%y\n", sock, c.getCount());
+            # pinned for the scope: see @ref httpserver_lock_pin
+            WaitGroup c_pin = c;
+            c_pin.add();
+            #printf("HttpServer::addListenerIntern() %y c=%y\n", sock, c_pin.getCount());
 
             HttpListener l;
             try {
                 l = getListener(self, id, info);
             } catch (hash<ExceptionInfo> ex) {
-                c.done();
+                c_pin.done();
                 rethrow;
             }
             # the requests read from the sockets accepted from the listener give their fields as the server's option
             # says (qore#6851)
             l.setHttpFieldsAtTopLevel(http_fields_at_top_level);
-            l.setServerStopWaitGroup(c);
+            l.setServerStopWaitGroup(c_pin);
 
             # Register listener in maps BEFORE adding to async I/O controller
             # This prevents a race where an accept could arrive before registration is complete
@@ -9986,7 +10006,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         }
 
         # wait for all connection threads to terminate
-        cThreads.wait();
+        {
+            # pinned for the wait: see @ref httpserver_lock_pin
+            WaitGroup cThreads_pin = cThreads;
+            cThreads_pin.wait();
+        }
 
         # Cancel async accept operations BEFORE closing the listener socket.
         #
@@ -10049,7 +10073,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         }
 
         # wait for all dedicated connection threads to terminate
-        dThreads.wait();
+        {
+            # pinned for the wait: see @ref httpserver_lock_pin
+            WaitGroup dThreads_pin = dThreads;
+            dThreads_pin.wait();
+        }
     }
 
     #! Ends the stop of the listener: marks it as stopped and notifies the server and the stop notification closure
