@@ -329,8 +329,11 @@ object sub mk() {
 
         # Cross-Program caller: typed-receiver call (cross -> def) and inherited self-method call (ChildBox in cross ->
         # HostBox::val in def). Refused before qore_get_method_pgm_context() by pgm != uvb->pgm (and class-identity /
-        # compile-time eligibility); owner != pgm in qore_rt_try_enter_native_method_object_jit() is a defensive guard
-        # because every Qore user method's uvb->pgm equals its defining class's spgm.
+        # compile-time eligibility). In qore_rt_try_enter_native_method_object_jit(), owner != pgm is a defensive guard
+        # for both call kinds: self-method sites pass method->getClass() as qc (lib/QoreIRToLLVM.cpp:32879, 33173), and
+        # typed-receiver sites (arg_start != 0) are only emitted when method->getClass() == qc (lib/QoreIRToLLVM.cpp:17354),
+        # so an inherited call on an imported-back subclass (e.g. ChildBox cb; cb.val()) never emits a fast entry and
+        # every emitted fast entry has qc->spgm == uvb->pgm.
         Program cross = def.callFunction("make_cross_caller");
         object child_box = cross.callFunction("mk_child");
         cross.callFunction("warm_box", own_box, child_box);
@@ -345,8 +348,10 @@ object sub mk() {
 
     # 3e. Deleted-source Program: class imported from a child Program that is then deleted (refused -> delta == 0,
     # runtime path raises PROGRAM-ERROR). In qore_rt_try_enter_native_method_object_jit(), pgm != uvb->pgm (and
-    # class-identity) refuses this before holder.sourceDeleted(); holder.sourceDeleted() is a defensive guard because
-    # pgm == uvb->pgm implies spgm == current, which hits getSourceProgramForCallImpl()'s fast path directly.
+    # class-identity) refuses this before holder.sourceDeleted(); holder.sourceDeleted() is a defensive guard for both
+    # self-method and typed-receiver fast entries because qc == method->getClass() at every emitted fast-entry site
+    # (lib/QoreIRToLLVM.cpp:17354, 32879, 33173), so pgm == uvb->pgm implies qc->spgm == current, which returns current
+    # directly on getSourceProgramForCallImpl()'s fast path (include/qore/intern/QoreClassIntern.h:6435).
     {
         Program src(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
         src.parse("%modern
