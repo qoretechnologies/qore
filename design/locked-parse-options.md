@@ -62,7 +62,22 @@ the options that the restricted code has are kept: those that every Program whos
 restriction that comes from code that is not one Program (a record, the provenance of an object or call reference, a
 caller that a parse hid, the restrictions that module code runs with) keeps none, as the options of its code are not
 known (fails closed).  A caller whose restrictions do not count (a Program with `PO_NO_CHILD_PO_RESTRICTIONS` whose code is
-not restricted sandboxed code) leaves the module the options of its loader.
+not restricted sandboxed code) leaves the module the options of its loader.  Only the Programs whose restrictions
+count take part in the intersection: a Program on the call stack without restrictions, or an exempt one, does not, as
+`restrictForCreator()` looks only at the options of the restricted code that creates a Program.
+
+`PO_ALLOW_REPARSE` is a capability for such a module (it is not in `moduleLockMaySet()`: its directive is refused and
+it is removed from the options that the module's Program takes), although `restrictForCreator()` keeps it for an
+independent or evaluation Program of restricted code: it allows more code to be parsed into a Program whose
+restrictions are locked for the restricted code, and only the Program that `QoreRepl` creates for itself needs it; no
+holder parses more code into the Program of a module (qore#7860, qore#8122).
+
+The Program of a compiled module that is not library code is made as that of its source module
+(`qore_aot_module_init_v3()`): when the code on the call stack has restrictions, they are added to the options that it
+inherits (`aot_inherited_po`), so that a module whose code uses what they forbid is refused (`AOT-MODULE-RESTRICTED`)
+and its compiled code runs with them, and they are locked with the lock of a module of restricted code
+(`lockModuleCallerRestrictions()`), which allows the module's code `PO_ALLOW_WEAK_REFERENCES` and refuses the
+capabilities and the removal of a restriction (qore#8122).
 
 The restrictions of the code on the call stack count for a Program created by any code there
 (`qore_caller_program_creation_restrictions()` in `lib/thread.cpp`), except those of a Program with

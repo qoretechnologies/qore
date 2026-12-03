@@ -31,6 +31,9 @@
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/StreamPipe.h"
+#ifdef DEBUG
+#include "qore/intern/ql_debug.h"
+#endif
 
 #include <chrono>
 
@@ -106,7 +109,14 @@ int64 PipeInputStream::read(void *ptr, int64 limit, ExceptionSink *xsink) {
         printd(1, "read - buffer empty, before wait\n");
         // a single wait for the pipe's timeout (none if negative): a cancellation request or program
         // interrupt wakes it at once, and the check at the top of the loop then raises it
+#ifdef DEBUG
+        // test hook: the reader waits for data (dbg_stream_pipe_wait_readers(), qore#8159)
+        qore_dbg_stream_pipe_reader_waits(true);
+#endif
         int rc = pipe->readCondVar.waitWithInterrupt(pipe->mutex, pipe->timeout);
+#ifdef DEBUG
+        qore_dbg_stream_pipe_reader_waits(false);
+#endif
         printd(1, "read - buffer empty, after wait, rc: %d\n", rc);
         if (rc == QORE_COND_RESULT_TIMEOUT) {
             xsink->raiseException("TIMEOUT-ERROR", "operation timed out");
@@ -188,7 +198,14 @@ int64 PipeInputStream::readWithTimeout(void *ptr, int64 limit, int64 timeout_ms,
 
         // a cancellation request or program interrupt wakes the wait at once, and the check at the top of the loop
         // then raises it; a wake-up without data, and the end of the wait, are checked there too
+#ifdef DEBUG
+        // test hook: the reader waits for data (dbg_stream_pipe_wait_readers(), qore#8159)
+        qore_dbg_stream_pipe_reader_waits(true);
+#endif
         pipe->readCondVar.waitWithInterrupt(pipe->mutex, remaining);
+#ifdef DEBUG
+        qore_dbg_stream_pipe_reader_waits(false);
+#endif
     }
 }
 

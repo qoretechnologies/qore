@@ -46,6 +46,7 @@ public class ShipStationOrdersDataProvider inherits ShipStationDataProviderBase 
         #! Search options
         const SearchOptions = {
             "orderStatus": <DataProviderOptionInfo>{
+                "preselected": True,
                 "display_name": "Order Status",
                 "short_desc": "Filter by order status",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
@@ -72,6 +73,7 @@ public class ShipStationOrdersDataProvider inherits ShipStationDataProviderBase 
                 "desc": "Filter orders by order number (starts with search)",
             },
             "storeId": <DataProviderOptionInfo>{
+                "preselected": True,
                 "display_name": "Store",
                 "short_desc": "Filter by store",
                 "type": AbstractDataProviderType::get(IntOrNothingType),

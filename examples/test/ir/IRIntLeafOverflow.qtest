@@ -1,0 +1,94 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+
+%exec-class IRIntLeafOverflowTest
+
+#! integer arithmetic wraps in the functions and closures that the IR interpreter evaluates as native leaves (#5578)
+/** A call to a small function of integer operations is evaluated as a native leaf
+    (qore_ir_try_execute_native_leaf() in lib/QoreIRInterpreter.cpp), without entering the function:
+    - by the IR interpreter, for a call of a function by name: a single operation on \c int parameters (the
+      \c IntBinary leaf) or on untyped parameters (\c DynamicBinary), or a small forward control-flow graph of integer
+      operations with \c int parameters, locals and return value (\c IntProgram, for a body of more than one block,
+      so each such function in the fixture has a branch)
+    - for a call of a closure through a variable: a single operation on a parameter and an \c int that the closure
+      captured (\c ClosureIntBinary), which only native code runs as a leaf (tryExecClosureNativeLeaf() in
+      lib/JITRuntime.cpp), or the increment of a captured \c int (tryExecuteSimpleClosureIncrement()), which native
+      code and the IR interpreter's inline closure call run
+
+    Integer arithmetic wraps (see the operators' documentation), so a result that overflows is the result modulo 2^64,
+    as in every execution mode.  The leaves computed it with signed C++ arithmetic, whose overflow is undefined
+    behaviour: the results were the wrapped ones in the usual builds, but -fsanitize=undefined reported each leaf.
+
+    IRIntLeafOverflow.qr calls every function and closure directly, several times, with arguments that the parser
+    cannot fold, and prints the result of each case.  Its output must be the wrapped results in every execution mode
+    and on the IR tier: the IR interpreter runs the IR leaves with \c --exec-mode=ir and on the IR tier, and native
+    code, which ExecModeHarness compiles at the first call, runs the closure leaves with \c --exec-mode=jit and
+    \c --exec-mode=tiered.
+*/
+class IRIntLeafOverflowTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string fixture = get_script_dir() + "/IRIntLeafOverflow.qr";
+
+        #! the output of the fixture: the results of the cases, computed modulo 2^64
+        const Expected = "leafAdd(MaxInt, 1): -9223372036854775808\n"
+            "leafAdd(MaxInt, MaxInt): -2\n"
+            "leafAdd(MinInt, 1): 9223372036854775807\n"
+            "leafMul(MaxInt, 2): -2\n"
+            "leafMul(MinInt, -1): -9223372036854775808\n"
+            "leafMul(3037000500, 3037000500): -9223372036709301616\n"
+            "leafNeg(MinInt): -9223372036854775808\n"
+            "leafInc(MaxInt): -9223372036854775808\n"
+            "leafDec(MinInt): 9223372036854775807\n"
+            "leafMulAssign(MaxInt, 2): -2\n"
+            "leafChain(MaxInt, MaxInt): -1\n"
+            "leafChain(3, 4): 11\n"
+            "binAdd(MaxInt, 1): -9223372036854775808\n"
+            "binSub(MinInt, 1): 9223372036854775807\n"
+            "binSub(0, MinInt): -9223372036854775808\n"
+            "binMul(MaxInt, 2): -2\n"
+            "binMulConst(MaxInt): 9223372036854775805\n"
+            "binAddConst(MaxInt): -9223372036854775808\n"
+            "binAdd(2, 3): 5\n"
+            "dynAdd(MaxInt, 1): -9223372036854775808\n"
+            "dynSub(MinInt, 1): 9223372036854775807\n"
+            "dynMul(MinInt, -1): -9223372036854775808\n"
+            "dynMul(2, -3): -6\n"
+            "closureAdd(MaxInt, 1): -9223372036854775808\n"
+            "closureSub(MaxInt, -1): -9223372036854775808\n"
+            "closureMul(MaxInt, 2): -2\n"
+            "closureSub(MinInt, 1): 9223372036854775807\n"
+            "closureInc(MaxInt): -9223372036854775808\n";
+    }
+
+    constructor() : QUnit::Test("IRIntLeafOverflowTest", "1.0", \ARGV) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("results, " + mode, sub () {
+                assertEq(Expected, ExecModeHarness::run(command(execution_mode)), execution_mode);
+            });
+        }
+        addTestCase("results, IR tier", sub () {
+            assertEq(Expected, ExecModeHarness::run_ir_tier(command("tiered")), "IR tier");
+        });
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string command(string mode) {
+        return sprintf("%s --enable-debug --exec-mode=%s %s", quote(qore_bin), mode, quote(fixture));
+    }
+}

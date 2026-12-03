@@ -33,9 +33,12 @@
 
 #define _QORE_QORECOUNTER_H
 
-#include <qore/Qore.h>
+#include <qore/common.h>
+#include <qore/QoreThreadLock.h>
 #include <qore/QoreCondition.h>
 #include <qore/AbstractPrivateData.h>
+
+class ExceptionSink;
 
 //! a simple thread-safe counter object; objects can block on it until the counter reaches zero
 class QoreCounter {

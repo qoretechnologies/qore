@@ -232,6 +232,11 @@ public class UrlDownloader {
     #! Cancels a download in progress, and all further downloads
     /** Can be called from any thread, for example from a signal handler; the download in progress fails with
         \c DOWNLOAD-CANCELLED, and so do all further calls to @ref download()
+
+        @note This method needs no functional domain: also code that may not control threads (see
+        @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL") can call it, as it cancels only the downloads of this
+        object, through the @ref cancel_scopes "cancellation scope" that each download creates for itself; any other
+        cancellation request of the downloading thread stays pending
     */
     cancel() {
         AutoLock al(m);

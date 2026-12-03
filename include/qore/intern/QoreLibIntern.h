@@ -60,10 +60,6 @@ class Datasource;
 
 #include <openssl/crypto.h>
 
-#if defined(OPENSSL_VERSION_MAJOR) && OPENSSL_VERSION_MAJOR >= 3
-#define OPENSSL_3_PLUS
-#endif
-
 #ifdef HAVE_SYS_STATVFS_H
 #define Q_HAVE_STATVFS
 #include <sys/statvfs.h>
@@ -1288,18 +1284,6 @@ static inline long long atoll(const char* str) {
 #include <umem.h>
 #endif
 
-#ifdef HAVE_OPENSSL_CONST
-#define OPENSSL_CONST const
-#else
-#define OPENSSL_CONST
-#endif
-
-#ifdef HAVE_X509_GET0_SIGNATURE_CONST
-#define OPENSSL_X509_GET0_SIGNATURE_CONST const
-#else
-#define OPENSSL_X509_GET0_SIGNATURE_CONST
-#endif
-
 typedef std::set<const AbstractQoreNode*> const_node_set_t;
 //! Orders local variables by declaration: the order in which they were created at parse time
 /** Closures capture and release their variables in this order, whatever the addresses of the variables are (a set of
@@ -1828,8 +1812,11 @@ DLLLOCAL int qore_check_caller_terminal_io(const char* what, ExceptionSink* xsin
     resolved.
 
     @param what the method that changes the object, such as \c "File::open"
+    @param shared_descriptor true if the call is made with a File whose descriptor is, or shares the open file
+    description of, a standard stream rather than with the object of the stream (qore#8338, qore#8347); only changes
+    the message of the exception
 */
-DLLLOCAL int qore_check_system_object_change(const char* what, ExceptionSink* xsink);
+DLLLOCAL int qore_check_system_object_change(const char* what, ExceptionSink* xsink, bool shared_descriptor = false);
 
 //! The most bytes read or written with one read(2) or write(2) call of a File, a file stream, or the standard streams
 /** macOS refuses a read or write of more than \c INT_MAX bytes with \c EINVAL, and Linux reads or writes at most
@@ -1995,19 +1982,29 @@ public:
     }
 
     //! returns true if the variable is set (even to an empty value)
-    DLLLOCAL bool get() const {
+    /** The read of the stored state is inlined explicitly, and the first read of the variable is out of line: GCC's
+        decision to inline the whole function at its call sites (in the IR interpreter's loop among them) depended on
+        the size of the libqore unit (qore#8024)
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool get() const {
         int v = state.load(std::memory_order_acquire);
         if (v < 0) {
-            v = q_env_is_set(name) ? 1 : 0;
-            int expected = -1;
-            if (!state.compare_exchange_strong(expected, v, std::memory_order_acq_rel, std::memory_order_acquire)) {
-                v = expected;
-            }
+            v = readFirst();
         }
         return v != 0;
     }
 
 private:
+    //! reads the variable the first time and stores the result; returns the state stored (0 or 1)
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD int readFirst() const {
+        int v = q_env_is_set(name) ? 1 : 0;
+        int expected = -1;
+        if (!state.compare_exchange_strong(expected, v, std::memory_order_acq_rel, std::memory_order_acquire)) {
+            v = expected;
+        }
+        return v;
+    }
+
     const char* name;
     //! -1 = not read yet, 0 = not set, 1 = set
     mutable std::atomic<int> state{-1};
@@ -3128,16 +3125,19 @@ DLLLOCAL int q_get_mode(const QoreString& path);
 
 class QoreSandboxManager;
 
-//! gets the canonical path of an open file and verifies that the path names that file now
+//! gets an absolute path of an open file and verifies that the path reaches that file now
 /** The path is taken from the descriptor (F_GETPATH on macOS, /proc/self/fd on Linux), not from the name it was
     opened with: a name can reach a file other than the one it appears to name (ex: a descriptor alias such as
-    /dev/fd/N on macOS, which realpath() does not resolve).  The name is resolved with realpath() only where the
-    descriptor cannot be asked (no F_GETPATH and no procfs).
+    /dev/fd/N on macOS, which realpath() does not resolve).  The name is resolved with realpath() where the
+    descriptor cannot be asked (no F_GETPATH and no procfs), and for a linked unnamed file, whose /proc/self/fd
+    target is the name of its creation, marked as deleted.  The path reaches the file (device and inode) when it is
+    followed; its last component can be a symbolic link to it, so callers that apply a policy to the path resolve it
+    again.
 
     @param fd the descriptor of the open file
     @param sbuf the status of the open file (fstat())
     @param opened_path the path the file was opened with, or nullptr
-    @param canon the canonical path of the file
+    @param canon the path of the file
 
     @return 0 for OK, -1 if the file has no path (a pipe, a socket, a removed file), the path cannot be determined
     or it does not name the open file (it was replaced or moved)

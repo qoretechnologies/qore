@@ -366,7 +366,14 @@ class ThreadLifecycleEventsTest inherits QUnit::Test {
         # requests stay pending
         Program pgm = makeProgram("int sub run() { return background sub () { defer_thread_cancel(sub () { "
             "entered.dec(); gate.waitForZero(); }); clear_thread_cancel(); }(); }", 1, 1);
+        # the sandboxed requester sees the thread only if it belongs to its tenant (qore#6750): the thread's Program
+        # is governed by a sandbox of the same isolation domain that allows uncontrolled APIs
+        SandboxManager pgm_sm();
+        pgm_sm.setUncontrolledApiPolicy(True);
+        pgm_sm.setIsolationDomain("thread-lifecycle-other-program");
+        pgm.setSandboxManager(pgm_sm);
         SandboxManager sm();
+        sm.setIsolationDomain("thread-lifecycle-other-program");
         Program sandboxed(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
         sandboxed.setSandboxManager(sm);
         sandboxed.parse("bool sub do_cancel(int tid, string reason) { return cancel_thread(tid, reason); }",

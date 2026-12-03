@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - DataStream requests over HTTP/2 (TLS) and HTTP/3 (QUIC) connections
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 /*  qoretechnologies/qore#7891: DataStreamClient::sendDataStream() with DataStream v1 over HTTP/1.1 got a chunked

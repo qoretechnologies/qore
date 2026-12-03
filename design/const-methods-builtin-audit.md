@@ -44,9 +44,9 @@ These methods remain non-const in v1 after alias review:
 
 | Method group | Decision | Rationale |
 | --- | --- | --- |
-| `<list>::first()`, `<list>::last()` | `non-const-alias-risk` | Return an element value that can be an object/container alias. Readonly propagation does not follow method-return values. |
+| `<list>::first()`, `<list>::last()`, `<list>::at()`, `<list>::get()` | `non-const-alias-risk` | Return an element value that can be an object/container alias. Readonly propagation does not follow method-return values. |
 | `<list>::iterator()`, `<list>::rangeIterator()` | `non-const-alias-risk` | Return iterator objects tied to receiver contents or iteration state. |
-| `<hash>::values()`, `<hash>::firstValue()`, `<hash>::lastValue()` | `non-const-alias-risk` | Return values that can contain object/container aliases from the receiver. |
+| `<hash>::values()`, `<hash>::firstValue()`, `<hash>::lastValue()`, `<hash>::at()`, `<hash>::get()` | `non-const-alias-risk` | Return values that can contain object/container aliases from the receiver. |
 | `<hash>::iterator()`, `<hash>::keyIterator()`, `<hash>::pairIterator()`, `<hash>::contextIterator()` | `non-const-alias-risk` | Return iterator/view objects over receiver keys or values. |
 | `<object>::iterator()`, `<object>::keyIterator()`, `<object>::pairIterator()` | `non-const-alias-risk` | Return iterator objects over object members. |
 | `<object>::getCallReference()` | `non-const-alias-risk` | Can expose a callable reference bound to receiver behavior. |

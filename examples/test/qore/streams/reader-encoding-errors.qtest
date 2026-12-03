@@ -595,7 +595,8 @@ class ReaderEncodingErrorsTest inherits QUnit::Test {
     gbk() {
         # "中文"
         binary gbk = <d6d0cec4>;
-        *string reason = encoding_cannot_decode("GBK", gbk, "中文") ?? encoding_characters_unknown("GBK", "中");
+        # the characters of GBK are known also where iconv can only decode it (issue #6812)
+        *string reason = encoding_cannot_decode("GBK", gbk, "中文");
         if (reason) {
             testSkip(reason);
         }

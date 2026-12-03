@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - WebSocket connections of the Discord gateway client to a local stub gateway
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

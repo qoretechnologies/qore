@@ -40,8 +40,45 @@ class OverflowSseConnection inherits ServerSentEventHandler::ServerSentEventConn
     }
 }
 
-class OverflowSseHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+#! reports the registration and the deregistration of its connections, so that tests wait for them instead of polling
+class NotifyingSseHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        #! receives the ID of each connection once it has been registered
+        Queue registered();
+        #! receives the ID of each connection once it has been deregistered
+        Queue deregistered();
+    }
+
     constructor(*hash<auto> opts) : ServerSentEventHandler::ServerSentEventHandler(opts) {
+    }
+
+    connectionRegisteredImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
+        registered.push(conn.cid);
+    }
+
+    deregisterConnectionImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
+        deregistered.push(conn.cid);
+    }
+
+    #! waits for the registration of the given number of connections; the timeout is only a hang guard
+    waitRegistered(int count = 1) {
+        for (int i = 0; i < count; ++i) {
+            if (!exists registered.get(60s)) {
+                throw "TEST-ERROR", "connection did not register";
+            }
+        }
+    }
+
+    #! waits for the deregistration of a connection; the timeout is only a hang guard
+    waitDeregistered() {
+        if (!exists deregistered.get(60s)) {
+            throw "TEST-ERROR", "connection did not deregister";
+        }
+    }
+}
+
+class OverflowSseHandler inherits NotifyingSseHandler {
+    constructor(*hash<auto> opts) : NotifyingSseHandler(opts) {
     }
 
     ServerSentEventHandler::ServerSentEventConnection getConnectionImpl(Socket sock, hash<auto> cx, hash<auto> hdr,
@@ -94,8 +131,15 @@ public class Main inherits QUnit::Test {
     mainTest() {
         checkModule();
 
+        NotifyingSseHandler test_sse({"logger": logger});
+        HttpServer test_http(<HttpServerOptionInfo>{"logger": logger, "debug": True});
+        on_exit test_http.stop();
+        test_http.setHandler("sse-handler", "", NOTHING, test_sse);
+        test_http.setDefaultHandler("sse-handler", test_sse);
+        int test_port = test_http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+
         ServerSentEventClient client({
-            "url": "sse://localhost:" + port,
+            "url": "sse://localhost:" + test_port,
         });
 
         MyObserver observer();
@@ -104,33 +148,20 @@ public class Main inherits QUnit::Test {
 
         # Wait for the server to register the connection before sending
         # (the client may report connected before the server has registered it)
-        # Use more retries for slow CI environments
-        int retries = 0;
-        while (!sse.getConnectionIds() && retries < 100) {
-            usleep(100ms);
-            ++retries;
-        }
-        if (!sse.getConnectionIds()) {
-            throw "TEST-ERROR", "Server did not register connection in time";
-        }
+        test_sse.waitRegistered();
 
         # Wait for the connected event to ensure the client is fully ready to receive events
         observer.waitForConnected();
 
-        # Brief delay to ensure the server's I/O loop has started polling the queue.
-        # The connection is registered in doNewConnection() BEFORE the I/O loop starts,
-        # so getConnectionIds() becoming non-empty doesn't guarantee the loop is running.
-        # NOTE: A more deterministic approach would require modifying the handler to send
-        # a signal when the I/O loop starts, but this adds unnecessary complexity for tests.
-        usleep(100ms);
-
+        # an event sent before the stream's poll operation runs waits in the connection's queue, which the
+        # operation drains when it starts
         string str = get_random_string(50);
         hash<SseMessageInfo> event = <SseMessageInfo>{
             "event": "event",
             "data": str,
             "id": 1,
         };
-        sse.sendAll(event);
+        test_sse.sendAll(event);
 
         hash<SseMessageInfo> event0 = observer.wait();
         assertEq(event, event0);
@@ -152,7 +183,7 @@ public class Main inherits QUnit::Test {
     sseClientDisconnectDeregistersTest() {
         checkModule();
 
-        ServerSentEventHandler test_sse({"logger": logger});
+        NotifyingSseHandler test_sse({"logger": logger});
         hash<HttpServerOptionInfo> test_opts = <HttpServerOptionInfo>{
             "logger": logger,
             "debug": True,
@@ -168,21 +199,13 @@ public class Main inherits QUnit::Test {
         client.registerObserver(observer);
         client.observersReady();
 
-        int retries = 0;
-        while (!test_sse.getConnectionIds() && retries < 100) {
-            usleep(50ms);
-            ++retries;
-        }
+        test_sse.waitRegistered();
         assertEq(1, test_sse.getConnectionIds().size(), "SSE connection should be registered");
         observer.waitForConnected();
 
         client.disconnect();
 
-        retries = 0;
-        while (test_sse.getConnectionIds().size() > 0 && retries < 100) {
-            usleep(50ms);
-            ++retries;
-        }
+        test_sse.waitDeregistered();
         assertEq(0, test_sse.getConnectionIds().size(),
             "SSE connection should be deregistered after client disconnect");
     }
@@ -194,7 +217,7 @@ public class Main inherits QUnit::Test {
         checkModule();
 
         # Create a dedicated server for this test (separate from the shared one)
-        ServerSentEventHandler test_sse({"logger": logger});
+        NotifyingSseHandler test_sse({"logger": logger});
         hash<HttpServerOptionInfo> test_opts = <HttpServerOptionInfo>{
             "logger": logger,
             "debug": True,
@@ -213,16 +236,12 @@ public class Main inherits QUnit::Test {
         client.observersReady();
 
         # Wait for the server to register the connection
-        int retries = 0;
-        while (!test_sse.getConnectionIds() && retries < 100) {
-            usleep(100ms);
-            ++retries;
-        }
+        test_sse.waitRegistered();
         assertTrue(test_sse.getConnectionIds().size() > 0, "SSE connection should be registered");
         observer.waitForConnected();
 
-        # Brief delay so the handler's polling loop is running
-        usleep(250ms);
+        test_sse.sendAll(<SseMessageInfo>{"data": "ready"});
+        assertEq("ready", observer.wait().data);
 
         # Stop the server in a background thread with a timeout guard;
         # before the fix this would hang indefinitely
@@ -239,7 +258,7 @@ public class Main inherits QUnit::Test {
     sseMultipleConnectionsShutdownTest() {
         checkModule();
 
-        ServerSentEventHandler test_sse({"logger": logger});
+        NotifyingSseHandler test_sse({"logger": logger});
         hash<HttpServerOptionInfo> test_opts = <HttpServerOptionInfo>{
             "logger": logger,
             "debug": True,
@@ -265,11 +284,7 @@ public class Main inherits QUnit::Test {
         }
 
         # Wait for all connections to be registered
-        int retries = 0;
-        while (test_sse.getConnectionIds().size() < num_clients && retries < 100) {
-            usleep(100ms);
-            ++retries;
-        }
+        test_sse.waitRegistered(num_clients);
         assertEq(num_clients, test_sse.getConnectionIds().size(),
             "all SSE connections should be registered");
 
@@ -277,7 +292,11 @@ public class Main inherits QUnit::Test {
         foreach MyObserver obs in (observers) {
             obs.waitForConnected();
         }
-        usleep(250ms);
+
+        test_sse.sendAll(<SseMessageInfo>{"data": "ready"});
+        foreach MyObserver obs in (observers) {
+            assertEq("ready", obs.wait().data);
+        }
 
         # Stop the server — all SSE handlers must exit deterministically
         Queue stopped();
@@ -293,7 +312,7 @@ public class Main inherits QUnit::Test {
     sseShutdownDuringDataTest() {
         checkModule();
 
-        ServerSentEventHandler test_sse({"logger": logger});
+        NotifyingSseHandler test_sse({"logger": logger});
         hash<HttpServerOptionInfo> test_opts = <HttpServerOptionInfo>{
             "logger": logger,
             "debug": True,
@@ -312,14 +331,9 @@ public class Main inherits QUnit::Test {
         client.observersReady();
 
         # Wait for connection registration
-        int retries = 0;
-        while (!test_sse.getConnectionIds() && retries < 100) {
-            usleep(100ms);
-            ++retries;
-        }
+        test_sse.waitRegistered();
         assertTrue(test_sse.getConnectionIds().size() > 0, "SSE connection should be registered");
         observer.waitForConnected();
-        usleep(250ms);
 
         # Start sending data in a background thread while stopping the server
         bool stop_sender = False;
@@ -340,12 +354,12 @@ public class Main inherits QUnit::Test {
                 } catch () {
                     break;
                 }
+                # the pace of the events; no result depends on it
                 usleep(50ms);
             }
         }();
 
-        # Give the sender a moment to start
-        usleep(100ms);
+        assertEq("tick", observer.wait().event, "the client received data before shutdown");
 
         # Stop the server while data is being sent
         Queue stopped();
@@ -383,14 +397,7 @@ public class Main inherits QUnit::Test {
         s.send("GET / HTTP/1.1\r\nHost: localhost\r\nAccept: " + MimeTypeSse + "\r\n\r\n");
         assertEq(200, s.readHTTPHeader().status_code);
 
-        int retries = 0;
-        while (!h.getConnectionIds() && retries < 100) {
-            usleep(100ms);
-            ++retries;
-        }
-        if (!h.getConnectionIds()) {
-            throw "TEST-ERROR", "connection not registered in time";
-        }
+        h.waitRegistered();
 
         # one send: the connection reports an over-limit queue, so a configured limit drops it here
         h.sendAll(<SseMessageInfo>{"data": "x"});
@@ -400,12 +407,7 @@ public class Main inherits QUnit::Test {
             return !h.getConnectionIds();
         }
         # limit set: the dropped connection's stream is aborted and the async I/O controller deregisters it
-        # (bounded wait, matching this test's registration-wait pattern)
-        retries = 0;
-        while (h.getConnectionIds() && retries < 100) {
-            usleep(100ms);
-            ++retries;
-        }
+        h.waitDeregistered();
         return !h.getConnectionIds();
     }
 }
@@ -442,18 +444,18 @@ class MyObserver inherits Observer {
         on_exit m.unlock();
 
         while (True) {
-            ++waiting;
-            cond.wait(m, 1s);
-            --waiting;
-            date d = microseconds(clock_get_monotonic_us()) - start;
-            if (d > 10s) {
-                throw "ERROR", sprintf("no matching data received in timeout; l: %y", l);
-            }
             foreach hash<auto> h in (l) {
                 if (h.id == EVENT_SSE_DATA) {
                     return h."data";
                 }
             }
+            date d = microseconds(clock_get_monotonic_us()) - start;
+            if (d > 10s) {
+                throw "ERROR", sprintf("no matching data received in timeout; l: %y", l);
+            }
+            ++waiting;
+            cond.wait(m, 1s);
+            --waiting;
         }
     }
 

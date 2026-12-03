@@ -38,7 +38,10 @@ CI = ROOT / ".gitlab-ci.yml"
 SUITE_SCRIPTS = {
     DOCKER / "test-ubuntu.sh": ["./run_tests.sh"],
     DOCKER / "test-alpine.sh": ["./run_tests.sh"],
-    DOCKER / "test-macos.sh": ["-s examples/test/cmake", "-s examples/test/runner", "./run_tests.sh"],
+    DOCKER / "test-macos.sh": [
+        "test_aot_link_config.AotLinkConfigTest.test_pkgconfig_interfaces_and_configuration_specific_imports_link",
+        "test_loaded_libqore.LoadedLibqoreTest", "./run_tests.sh",
+    ],
     DOCKER / "test-cmake.sh": ["-s examples/test/cmake", "-s examples/test/runner"],
     DOCKER / "test-perf.sh": ["./run_tests.sh -P"],
     DOCKER / "test-tsan.sh": ["./run_tests.sh ${TSAN_TESTS}", 'test -z "${REPORTS}"'],

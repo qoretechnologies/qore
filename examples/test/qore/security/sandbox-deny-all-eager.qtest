@@ -1,0 +1,203 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class SandboxDenyAllEagerTest
+
+#! The manager that denies every policy access is created before the gate of sandboxed code opens (qore#8286)
+/** The policy lookup of the code of a Program that a policy governs and whose policy cannot be resolved gives a
+    manager that denies every access (issue #6942); it was allocated by the first such lookup, inside a policy check,
+    so an allocation failure left the check with std::bad_alloc.  It is created now before the gate of sandboxed code
+    opens, which fails the operation that sandboxes the first Program if the manager cannot be created.  The checks
+    use debug builtins, which only debug builds have, and run in new processes, in which no code was sandboxed before.
+*/
+class SandboxDenyAllEagerTest inherits QUnit::Test {
+    private {
+        const Modes = ("ast", "ir", "jit", "tiered");
+
+        #! the code of the sandboxed Program
+        const SandboxedSource = "%modern
+string sub read(string path) {
+    try {
+        ReadOnlyFile::readTextFile(path);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+        #! the script of a process that sandboxes its first Program; args: <mode> <file> <source of the Program>
+        const FirstSandboxScript = "%modern
+const Modes = {\"ast\": EM_AST, \"ir\": EM_IR, \"jit\": EM_JIT, \"tiered\": EM_TIERED};
+hash<auto> sub state() {
+    return call_function(\"dbg_sandbox_deny_all_state\");
+}
+printf(\"start: %y\\n\", state());
+# Program::setSandboxManager() while the creation of the deny-all manager fails: the Program gets no manager
+{
+    Program p0(PO_NEW_STYLE);
+    string err = \"none\";
+    try {
+        call_function(\"dbg_sandbox_deny_all_fail\", sub () {
+            p0.setSandboxManager(new SandboxManager());
+        });
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    printf(\"qore api: %y, manager: %y, %y\\n\", err, exists p0.getSandboxManager(), state());
+}
+# the C++ API sets the manager of a new Program while the creation of the deny-all manager fails, then again
+hash<auto> set = call_function(\"dbg_sandbox_deny_all_fail_set_manager\");
+printf(\"before: %y\\n\", set.before);
+printf(\"failed: %y\\n\", set.failed);
+printf(\"retried: %y\\n\", set.retried);
+# a Program governed by a policy that allows the file system
+SandboxManager sm();
+sm.setFilesystemDefaultPolicy(True);
+Program p(PO_NEW_STYLE);
+p.setExecMode(Modes{ARGV[0]});
+p.setSandboxManager(sm);
+p.parse(ReadOnlyFile::readTextFile(ARGV[2]), \"sandboxed\");
+printf(\"allowed: %y\\n\", p.callFunction(\"read\", ARGV[1]));
+# a policy that cannot be resolved denies the access while the creation of the deny-all manager would fail: the
+# lookup takes the manager created before and allocates nothing (a lookup that found no manager would fail the
+# assertion in the lookup of the debug build, and with the creation it made before qore#8286 it would fail here)
+string rv;
+try {
+    rv = call_function(\"dbg_sandbox_deny_all_fail\", auto sub () {
+        return call_function(\"dbg_sandbox_drop_policy\", auto sub () {
+            return p.callFunction(\"read\", ARGV[1]);
+        });
+    });
+} catch (hash<ExceptionInfo> ex) {
+    rv = ex.err;
+}
+printf(\"unresolved: %y\\n\", rv);
+printf(\"end: %y\\n\", state());
+";
+
+        #! the script of a process whose first Programs are sandboxed by several threads at once; args: <mode>
+        const ConcurrentScript = "%modern
+const Modes = {\"ast\": EM_AST, \"ir\": EM_IR, \"jit\": EM_JIT, \"tiered\": EM_TIERED};
+const Threads = 8;
+Counter ready(Threads);
+Counter go(1);
+Counter done(Threads);
+list<Program> pgms;
+Mutex m();
+for (int i = 0; i < Threads; ++i) {
+    background sub () {
+        on_exit done.dec();
+        Program p(PO_NEW_STYLE);
+        p.setExecMode(Modes{ARGV[0]});
+        ready.dec();
+        go.waitForZero();
+        p.setSandboxManager(new SandboxManager());
+        m.lock();
+        on_exit m.unlock();
+        pgms += p;
+    }();
+}
+ready.waitForZero();
+printf(\"start: %y\\n\", call_function(\"dbg_sandbox_deny_all_state\"));
+go.dec();
+done.waitForZero();
+printf(\"sandboxed: %y\\n\", (map exists $1.getSandboxManager(), pgms));
+printf(\"end: %y\\n\", call_function(\"dbg_sandbox_deny_all_state\"));
+";
+    }
+
+    private {
+        #! the directory of the test
+        TmpDir tmp("qore-8286-");
+    }
+
+    constructor() : QUnit::Test("SandboxDenyAllEager", "1.0", \ARGV) {
+        addTestCase("deny-all manager with the gate open", \gateTest());
+        foreach string mode in (Modes) {
+            string m = mode;
+            addTestCase("first sandboxed Program, " + m, sub () { firstSandboxTest(m); });
+            addTestCase("concurrent first sandboxed Programs, " + m, sub () { concurrentTest(m); });
+        }
+        set_return_value(main());
+    }
+
+    #! writes a file in the directory of the test and returns its path
+    private string writeFile(string name, string text) {
+        string path = tmp.path + DirSep + name;
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(text);
+        f.close();
+        return path;
+    }
+
+    #! runs a script in a new interpreter process and returns its output; the process must succeed
+    private string runScript(string script, string mode, *list<string> args) {
+        string cmd = sprintf("%s --exec-mode=%s %s %s", TestInterpreter::qore_interpreter(), mode, script, mode);
+        foreach string arg in (args) {
+            cmd += " " + arg;
+        }
+        int rc;
+        string output = backquote(cmd + " 2>&1", \rc);
+        assertEq(0, rc, sprintf("%s: exit code; output: %s", mode, output));
+        return output;
+    }
+
+    #! Once the gate of sandboxed code is open, the deny-all manager exists
+    gateTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(new SandboxManager());
+        assertEq({"deny_all": True, "gate_open": True}, call_function("dbg_sandbox_deny_all_state"));
+    }
+
+    #! A failure to create the deny-all manager fails the first sandboxing before the gate opens; the policy lookup of
+    #! code whose policy cannot be resolved allocates nothing and fails closed
+    firstSandboxTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        string file = writeFile("file-" + mode + ".txt", "text");
+        string script = writeFile("first-" + mode + ".q", FirstSandboxScript);
+        string src = writeFile("sandboxed-" + mode + ".q", SandboxedSource);
+        string output = runScript(script, mode, (file, src));
+        string closed = "{deny_all: False, gate_open: False}";
+        string open = "{deny_all: True, gate_open: True}";
+        string expected = "start: " + closed + "\n"
+            + "qore api: \"MEMORY-ALLOCATION-ERROR\", manager: False, " + closed + "\n"
+            + "before: " + closed + "\n"
+            # nothing is changed: the Program has no manager, and the gate is closed
+            + "failed: {threw: True, deny_all: False, gate_open: False, sandboxed: False, policy: False}\n"
+            + "retried: {threw: False, deny_all: True, gate_open: True, sandboxed: True, policy: True}\n"
+            + "allowed: \"ok\"\n"
+            + "unresolved: \"FILESYSTEM-ACCESS-DENIED\"\n"
+            + "end: " + open + "\n";
+        assertEq(expected, output, mode);
+    }
+
+    #! Programs that several threads sandbox at the same time as the first ones in the process share one deny-all
+    #! manager
+    concurrentTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        string script = writeFile("concurrent-" + mode + ".q", ConcurrentScript);
+        string output = runScript(script, mode);
+        string expected = "start: {deny_all: False, gate_open: False}\n"
+            + "sandboxed: [True, True, True, True, True, True, True, True]\n"
+            + "end: {deny_all: True, gate_open: True}\n";
+        assertEq(expected, output, mode);
+    }
+}

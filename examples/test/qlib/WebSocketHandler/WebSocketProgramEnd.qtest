@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - the server runs in a child process of the qore binary started without an execution mode
-# test-platform: macos - the end of a process whose WebSocket connection is open, and the async I/O controller's sockets
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved

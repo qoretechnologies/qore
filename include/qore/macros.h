@@ -30,6 +30,8 @@
 #ifndef _QORE_MACROS_H
 #define _QORE_MACROS_H
 
+#include <cstddef>
+
 // include the right assembly macro file for the current architecture
 
 #ifdef __x86_64

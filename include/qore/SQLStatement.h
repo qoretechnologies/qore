@@ -32,6 +32,10 @@
 #ifndef _QORE_SQLSTATEMENT_H
 #define _QORE_SQLSTATEMENT_H
 
+#include <qore/common.h>
+
+class Datasource;
+
 //! This is the public class for DBI drivers supporting Qore's new prepared statement API
 /** @see DBIDriver
  */

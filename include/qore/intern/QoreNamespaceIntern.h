@@ -1888,11 +1888,6 @@ protected:
         return 0;
     }
 
-    DLLLOCAL bool runtimeExistsFunctionIntern(const char* name) {
-        RuntimeNamespaceReadLocker rnl(*this);
-        return fmap.find(name) != fmap.end();
-    }
-
     DLLLOCAL const QoreClass* runtimeFindClassIntern(const char* name, const qore_ns_private*& ns) const {
         return runtimeFindClassIntern(name, ns, qore_get_native_semantic_policy());
     }
@@ -3400,8 +3395,10 @@ public:
         return rns.rpriv->runtimeFindFunctionEntryIntern(name, policy);
     }
 
-    DLLLOCAL static bool runtimeExistsFunction(RootQoreNamespace& rns, const char* name) {
-        return rns.rpriv->runtimeExistsFunctionIntern(name);
+    //! Returns true if runtimeFindFunctionEntry() finds a function: the lookup of the call methods (qore#8293)
+    DLLLOCAL static bool runtimeExistsFunction(RootQoreNamespace& rns, const char* name,
+            LexicalSemanticPolicy policy) {
+        return runtimeFindFunctionEntry(rns, name, policy) != nullptr;
     }
 
     DLLLOCAL static void addConstant(qore_root_ns_private& rns, qore_ns_private& ns, const char* cname,

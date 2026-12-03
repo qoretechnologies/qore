@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - sandbox file-system policy, interrupts and call budgets of a Program's code in threads
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # A Program that sandboxed code creates, or adds code to, keeps the sandbox of that code: its code is governed by it

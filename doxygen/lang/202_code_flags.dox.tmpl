@@ -118,4 +118,16 @@ binary frame = ws_encode_frame(message: payload, opcode: WSOP_Text, masked: Fals
 
     @note Only fixed parameters are part of the named-argument surface. Varargs-only builtin variants should not use
     this flag, and public parameter names should be reviewed before enabling it.
+
+    @section NO_PARTIAL_ARGS
+    A builtin function or method with this flag is not a candidate for a call that gives some, but not all, of its
+    parameters without a default value: a call with no arguments, or with all of them, still matches it.  Without the
+    flag, a parameter after the last argument is given no value, so a call with fewer arguments can match a variant
+    whose missing parameters accept no value, and win over a variant with as many parameters as the call has
+    arguments.  Modules that map methods of another language, whose parameters accept no value to pass a null, use it
+    so that a call with fewer arguments does not take an overload with more parameters (issue #7990).  An argument
+    given explicitly as @ref NOTHING counts as given, but a call whose only argument is the literal @ref NOTHING is
+    parsed as a call without arguments.  The parse-time and run-time variant searches check the
+    flag, as do the calls of a variant chosen explicitly (reflection, the explicit-variant calls of the C++ API); an AOT
+    module compiled before a variant had the flag keeps the variants its calls were bound to, and is to be compiled again.
 */

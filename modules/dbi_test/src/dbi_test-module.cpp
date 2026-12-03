@@ -173,6 +173,21 @@ private:
 //! for that thread when it destroys the condition at its exit
 static DbiTestOpenGate& dbitest_open_gate = *new DbiTestOpenGate;
 
+//! the opens of the driver in the process left before one fails, as a server that refuses a connection does; 0: none
+//! fails; see f_dbitest_fail_open()
+static std::atomic<int64> dbitest_open_fail_countdown(0);
+
+//! true if this open is the one that f_dbitest_fail_open() armed to fail; disarms it then
+static bool dbitest_open_fails() {
+    int64 n = dbitest_open_fail_countdown.load();
+    while (n > 0) {
+        if (dbitest_open_fail_countdown.compare_exchange_weak(n, n - 1)) {
+            return n == 1;
+        }
+    }
+    return false;
+}
+
 //! the statistics written by the module's delete function; see dbitest_report_at_exit()
 static int dbitest_report_fd = -1;
 static int64 dbitest_report_base[6];
@@ -373,9 +388,20 @@ static int dbitest_run_copy(Datasource* ds, int64 total_bytes, int64 chunk, Exce
 
 /* ------------------------------------------------------------------------- connection methods */
 
+//! set by Qore::DbiTest::fail_next_open(): the next open fails once, as when the database cannot be reached
+static std::atomic<bool> dbitest_fail_next_open{false};
+
 static int dbitest_open(Datasource* ds, ExceptionSink* xsink) {
     dbitest_open_gate.pass();
+    if (dbitest_fail_next_open.exchange(false)) {
+        xsink->raiseException("DBI-TEST-OPEN-ERROR", "injected failure opening the connection");
+        return -1;
+    }
     assert(!ds->getPrivateData());
+    if (dbitest_open_fails()) {
+        xsink->raiseException("DBI-TEST-OPEN-ERROR", "injected failure opening the connection");
+        return -1;
+    }
     ds->setPrivateData(new DbiTestConn);
     ++dbitest_calls.opens;
     return 0;
@@ -1073,6 +1099,21 @@ static QoreValue f_dbitest_release_open(const QoreListNode* args, RuntimeConfig&
     return QoreValue();
 }
 
+//! Qore::DbiTest::fail_next_open(bool fail = True): the next connection opened by the driver fails with
+//! DBI-TEST-OPEN-ERROR; False clears the request
+static QoreValue f_dbitest_fail_next_open(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    dbitest_fail_next_open = get_param_value(args, 0).getAsBool();
+    return QoreValue();
+}
+
+//! Qore::DbiTest::fail_open(int n): the nth connection that the driver opens from now on in the process fails with
+//! DBI-TEST-OPEN-ERROR (1 = the next one), as a server that refuses a connection does; 0 disarms it
+static QoreValue f_dbitest_fail_open(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 n = get_param_value(args, 0).getAsBigInt();
+    dbitest_open_fail_countdown.store(n > 0 ? n : 0);
+    return QoreValue();
+}
+
 static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     DbiTestNS.addBuiltinVariant("get_call_stats", f_dbitest_get_call_stats, QCF_NO_FLAGS, QDOM_DATABASE,
         hashTypeInfo);
@@ -1084,6 +1125,10 @@ static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
         nothingTypeInfo);
     DbiTestNS.addBuiltinVariant("release_open", f_dbitest_release_open, QCF_NO_FLAGS, QDOM_DATABASE,
         nothingTypeInfo);
+    DbiTestNS.addBuiltinVariant("fail_next_open", f_dbitest_fail_next_open, QCF_NO_FLAGS, QDOM_DATABASE,
+        nothingTypeInfo, 1, boolTypeInfo, QoreValue(true), "fail");
+    DbiTestNS.addBuiltinVariant("fail_open", f_dbitest_fail_open, QCF_NO_FLAGS, QDOM_DATABASE,
+        nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
 
     qore_dbi_method_list methods;
     dbitest_add_methods(methods, true, true);

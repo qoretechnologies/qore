@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - SSE streams over HTTP/1.1, 2 and 3, the async I/O controller's handler pool and socket closes
 
 /*  SseEventSourcePool.qtest Copyright 2026 Qore Technologies, s.r.o.
 

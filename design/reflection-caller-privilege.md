@@ -259,7 +259,8 @@ constructors, nor to an unrelated application Program merely because it contains
 
 #### Modules act for their application
 
-A user module's Program inherits the parse options of the Program that loads it first
+A user module's Program inherited the parse options of the Program that loads it first (since qore#6874, only a module
+that is not library code does)
 (`QoreModuleManager::loadSeparatedModule()`, and for an AOT module `qore_aot_module_init`), including explicitly-allowed
 options such as `PO_ALLOW_INJECTION`, so whether one module had full access to another depended on load order: Qorus
 loads `DataProvider` before its core Program enables injection and a provider module afterwards, so

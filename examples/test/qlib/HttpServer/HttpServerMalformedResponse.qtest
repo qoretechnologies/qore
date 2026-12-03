@@ -8,7 +8,6 @@
 # second response after the one that the handler submitted itself, trailers before the response, or a status that
 # does not fit; each case runs with another handler's request held on the same connection, which must complete
 # (qoretechnologies/qore#7212)
-# test-platform: macos - HTTP/2 and HTTP/3 (QUIC) server streams over TLS and the client connections that share them
 
 %modern
 

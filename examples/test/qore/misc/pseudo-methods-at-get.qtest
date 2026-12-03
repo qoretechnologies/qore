@@ -1,0 +1,351 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class PseudoMethodsAtGet
+
+#! a hashdecl with a member with an initializer, a nullable member without one and a member without one
+hashdecl AtGetConfig {
+    string host = "localhost";
+    *int port;
+    int timeout;
+}
+
+#! <list>::at(), <list>::get(), <hash>::at() and <hash>::get() (qore#2703)
+class PseudoMethodsAtGet inherits QUnit::Test {
+    constructor() : QUnit::Test("PseudoMethodsAtGet", "1.0") {
+        addTestCase("list at", \listAt());
+        addTestCase("list get", \listGet());
+        addTestCase("list negative offsets", \listNegativeOffsets());
+        addTestCase("hash at", \hashAt());
+        addTestCase("hash get", \hashGet());
+        addTestCase("hashdecl", \hashDecl());
+        addTestCase("closure keys", \closureKeys());
+        addTestCase("named arguments", \namedArgs());
+        addTestCase("get requires both arguments", \getRequiresBothArgs());
+        addTestCase("dynamic calls", \dynamicCalls());
+        addTestCase("nothing receivers", \nothingReceivers());
+        set_return_value(main());
+    }
+
+    #! returns the exception that the call raises; fails the test if it raises none
+    private hash<ExceptionInfo> getException(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        fail("no exception raised");
+        # not reached
+        return <ExceptionInfo>{};
+    }
+
+    #! checks the code and the description of the exception that the call raises
+    private checkException(string err, string desc, code c) {
+        hash<ExceptionInfo> ex = getException(c);
+        assertEq(err, ex.err);
+        assertEq(desc, ex.desc);
+    }
+
+    listAt() {
+        # a typed receiver: resolved at parse time
+        list<int> l = (10, 20, 30);
+        assertEq(10, l.at(0));
+        assertEq(30, l.at(2));
+        assertEq(30, l.at(-1));
+        assertEq(10, l.at(-3));
+        checkException("LIST-INDEX-ERROR", "list index 3 is out of range for a list of size 3 (normalized index: 3)",
+            sub () { l.at(3); });
+        checkException("LIST-INDEX-ERROR", "list index -4 is out of range for a list of size 3 "
+            "(normalized index: -1)", sub () { l.at(-4); });
+        checkException("LIST-INDEX-ERROR", "list index 9223372036854775807 is out of range for a list of size 3 "
+            "(normalized index: 9223372036854775807)", sub () { l.at(MAXINT); });
+        checkException("LIST-INDEX-ERROR", "list index -9223372036854775808 is out of range for a list of size 3 "
+            "(normalized index: -9223372036854775805)", sub () { l.at(MININT); });
+
+        # an untyped receiver: resolved at run time
+        auto a = ("a", NOTHING, "c");
+        assertEq("a", a.at(0));
+        assertEq("c", a.at(-1));
+        # a present element whose value is NOTHING is returned
+        assertNothing(a.at(1));
+        assertNothing(a.at(-2));
+        checkException("LIST-INDEX-ERROR", "list index 3 is out of range for a list of size 3 (normalized index: 3)",
+            sub () { a.at(3); });
+
+        # a softlist receiver and a list of another element type
+        softlist<string> sl = "x";
+        assertEq("x", sl.at(0));
+        list<hash<auto>> lh = ({"a": 1},);
+        assertEq({"a": 1}, lh.at(-1));
+
+        # an empty list
+        list<auto> empty = ();
+        checkException("LIST-INDEX-ERROR", "list index 0 is out of range for a list of size 0 (normalized index: 0)",
+            sub () { empty.at(0); });
+        checkException("LIST-INDEX-ERROR", "list index -1 is out of range for a list of size 0 "
+            "(normalized index: -1)", sub () { empty.at(-1); });
+        auto ae = ();
+        checkException("LIST-INDEX-ERROR", "list index 0 is out of range for a list of size 0 (normalized index: 0)",
+            sub () { ae.at(0); });
+
+        # the returned value is a copy that the list does not share
+        list<auto> nested = ((1, 2),);
+        list<auto> inner = nested.at(0);
+        inner += 3;
+        assertEq((1, 2), nested[0]);
+
+        # a literal receiver
+        assertEq(3, (1, 2, 3).at(-1));
+    }
+
+    listGet() {
+        list<int> l = (10, 20, 30);
+        assertEq(10, l.get(0, -1));
+        assertEq(30, l.get(-1, -1));
+        assertEq(10, l.get(-3, -1));
+        assertEq(-1, l.get(3, -1));
+        assertEq(-1, l.get(-4, -1));
+        assertEq("none", l.get(MAXINT, "none"));
+        assertEq("none", l.get(MININT, "none"));
+        assertNothing(l.get(5, NOTHING));
+
+        auto a = ("a", NOTHING);
+        assertEq("a", a.get(0, "default"));
+        # a present element whose value is NOTHING is returned, not the default value
+        assertNothing(a.get(1, "default"));
+        assertNothing(a.get(-1, "default"));
+        assertEq("default", a.get(2, "default"));
+        assertEq("default", a.get(-3, "default"));
+
+        list<auto> empty = ();
+        assertEq({"k": "v"}, empty.get(0, {"k": "v"}));
+        assertEq(1, empty.get(-1, 1));
+        auto ae = ();
+        assertEq(2, ae.get(0, 2));
+
+        # the default value can be any value, including a container
+        list<auto> dl = (1, 2);
+        assertEq(dl, l.get(10, dl));
+    }
+
+    #! a negative index counts from the end also in code without %negative-offsets
+    listNegativeOffsets() {
+        # an independent Program, which does not inherit the %modern options of this one
+        Program p(PO_NEW_STYLE | PO_NO_TOP_LEVEL_STATEMENTS, True);
+        p.parse("auto sub idx(list<auto> l) { return l[-1]; }
+auto sub at(list<auto> l, int i) { return l.at(i); }
+auto sub get(list<auto> l, int i) { return l.get(i, \"default\"); }
+auto sub untyped_at(auto l, int i) { return l.at(i); }", "no-negative-offsets");
+        list<auto> l = (1, 2, 3);
+        # the [] operator does not count from the end in this Program
+        assertNothing(p.callFunction("idx", l));
+        assertEq(3, p.callFunction("at", l, -1));
+        assertEq(1, p.callFunction("at", l, -3));
+        assertEq(2, p.callFunction("untyped_at", l, -2));
+        assertEq(3, p.callFunction("get", l, -1));
+        assertEq("default", p.callFunction("get", l, -4));
+        checkException("LIST-INDEX-ERROR", "list index -4 is out of range for a list of size 3 "
+            "(normalized index: -1)", sub () { p.callFunction("at", l, -4); });
+    }
+
+    hashAt() {
+        # a typed receiver
+        hash<string, *int> h = {"a": 1, "n": NOTHING};
+        assertEq(1, h.at("a"));
+        # a present key whose value is NOTHING is returned
+        assertNothing(h.at("n"));
+        checkException("HASH-KEY-ERROR", "key 'x' is not in the hash", sub () { h.at("x"); });
+
+        # an untyped receiver
+        auto a = {"a": 1, "n": NOTHING, "1": "one"};
+        assertEq(1, a.at("a"));
+        assertNothing(a.at("n"));
+        checkException("HASH-KEY-ERROR", "key 'missing' is not in the hash", sub () { a.at("missing"); });
+        # the key is a softstring
+        assertEq("one", a.at(1));
+        checkException("HASH-KEY-ERROR", "key '2' is not in the hash", sub () { a.at(2); });
+
+        # an empty hash
+        hash<auto> empty = {};
+        checkException("HASH-KEY-ERROR", "key '' is not in the hash", sub () { empty.at(""); });
+
+        # a key with a NUL character
+        hash<auto> ex = getException(sub () { a.at("a\x00b"); });
+        assertEq("HASH-KEY-ERROR", ex.err);
+        assertRegex("NUL", ex.desc);
+
+        # a literal receiver
+        assertEq(2, {"b": 2}.at("b"));
+    }
+
+    hashGet() {
+        hash<string, *int> h = {"a": 1, "n": NOTHING};
+        assertEq(1, h.get("a", 2));
+        # a present key whose value is NOTHING is returned, not the default value
+        assertNothing(h.get("n", 2));
+        assertEq(2, h.get("x", 2));
+        assertNothing(h.get("x", NOTHING));
+
+        auto a = {"a": 1, "n": NOTHING, "1": "one"};
+        assertEq(1, a.get("a", "default"));
+        assertNothing(a.get("n", "default"));
+        assertEq("default", a.get("x", "default"));
+        assertEq("one", a.get(1, "default"));
+        assertEq((1, 2), a.get(2, (1, 2)));
+
+        hash<auto> empty = {};
+        assertEq("default", empty.get("a", "default"));
+
+        hash<auto> ex = getException(sub () { a.get("a\x00b", 1); });
+        assertEq("HASH-KEY-ERROR", ex.err);
+        assertRegex("NUL", ex.desc);
+    }
+
+    hashDecl() {
+        hash<AtGetConfig> c();
+        # a member with an initializer is in the hash
+        assertEq("localhost", c.at("host"));
+        assertEq("localhost", c.get("host", "default"));
+        # a member without an initializer that has not been assigned is not in the hash
+        assertFalse(c.hasKey("port"));
+        assertFalse(c.hasKey("timeout"));
+        checkException("HASH-KEY-ERROR", "key 'port' is not in the hash", sub () { c.at("port"); });
+        checkException("HASH-KEY-ERROR", "key 'timeout' is not in the hash", sub () { c.at("timeout"); });
+        assertEq(8080, c.get("port", 8080));
+        assertEq(30, c.get("timeout", 30));
+        # a key that the hashdecl does not declare is not in the hash
+        string undeclared = "user";
+        checkException("HASH-KEY-ERROR", "key 'user' is not in the hash", sub () { c.at(undeclared); });
+        assertEq("default", c.get(undeclared, "default"));
+
+        # assigned members are in the hash, also when the value assigned is NOTHING
+        c.port = NOTHING;
+        c.timeout = 10;
+        assertTrue(c.hasKey("port"));
+        assertNothing(c.at("port"));
+        assertNothing(c.get("port", 8080));
+        assertEq(10, c.at("timeout"));
+        assertEq(10, c.get("timeout", 30));
+
+        # a hashdecl hash with an untyped receiver
+        auto ac = <AtGetConfig>{"port": 443};
+        assertEq(443, ac.at("port"));
+        assertEq("localhost", ac.at("host"));
+        checkException("HASH-KEY-ERROR", "key 'timeout' is not in the hash", sub () { ac.at("timeout"); });
+        assertEq(5, ac.get("timeout", 5));
+    }
+
+    #! a closure or call reference at the key of the method's name is called instead of the method (documented)
+    closureKeys() {
+        hash<auto> h = {
+            "at": string sub (string k) { return "closure at " + k; },
+            "get": string sub (string k, auto v) { return sprintf("closure get %s %y", k, v); },
+            "x": 1,
+        };
+        assertEq("closure at x", h.at("x"));
+        assertEq("closure get x 2", h.get("x", 2));
+        # hasKey() and the [] / {} operators read the keys
+        assertTrue(h.hasKey("x"));
+        assertEq(1, h{"x"});
+        assertEq(1, h."x");
+
+        auto a = h;
+        assertEq("closure at y", a.at("y"));
+        assertEq("closure get y 3", a.get("y", 3));
+
+        # a call reference
+        hash<auto> r = {"at": \strlen(), "abc": 1};
+        assertEq(3, r.at("abc"));
+
+        # a key of the method's name that holds another value does not change the method
+        hash<auto> v = {"at": 5, "get": "value"};
+        assertEq(5, v.at("at"));
+        assertEq("value", v.get("get", "default"));
+        assertEq("default", v.get("x", "default"));
+        checkException("HASH-KEY-ERROR", "key 'x' is not in the hash", sub () { v.at("x"); });
+    }
+
+    namedArgs() {
+        list<int> l = (1, 2, 3);
+        assertEq(2, l.at(index: 1));
+        assertEq(3, l.get(index: -1, default_value: 0));
+        assertEq(0, l.get(default_value: 0, index: 5));
+        hash<auto> h = {"a": 1};
+        assertEq(1, h.at(key: "a"));
+        assertEq(2, h.get(key: "b", default_value: 2));
+    }
+
+    #! get() with only one argument raises RUNTIME-TYPE-ERROR; an explicit NOTHING is a default value
+    getRequiresBothArgs() {
+        string list_desc = "argument 'default_value' to '<list>::get(int index, auto default_value)' is required, "
+            "but the call supplies no value for it; pass NOTHING explicitly for no default value";
+        string hash_desc = "argument 'default_value' to '<hash>::get(softstring key, auto default_value)' is "
+            "required, but the call supplies no value for it; pass NOTHING explicitly for no default value";
+
+        # typed receivers
+        list<int> l = (1,);
+        checkException("RUNTIME-TYPE-ERROR", list_desc, sub () { l.get(0); });
+        checkException("RUNTIME-TYPE-ERROR", list_desc, sub () { l.get(5); });
+        hash<auto> h = {"a": 1};
+        checkException("RUNTIME-TYPE-ERROR", hash_desc, sub () { h.get("a"); });
+        checkException("RUNTIME-TYPE-ERROR", hash_desc, sub () { h.get("x"); });
+        # a named call without the default value
+        checkException("RUNTIME-TYPE-ERROR", list_desc, sub () { l.get(index: 5); });
+        checkException("RUNTIME-TYPE-ERROR", hash_desc, sub () { h.get(key: "x"); });
+        # a literal receiver
+        checkException("RUNTIME-TYPE-ERROR", list_desc, sub () { (1, 2).get(9); });
+
+        # untyped receivers
+        auto al = (1,);
+        checkException("RUNTIME-TYPE-ERROR", list_desc, sub () { al.get(0); });
+        auto ah = {"a": 1};
+        checkException("RUNTIME-TYPE-ERROR", hash_desc, sub () { ah.get("x"); });
+
+        # an explicit NOTHING is a default value
+        assertNothing(l.get(5, NOTHING));
+        assertNothing(al.get(5, NOTHING));
+        assertNothing(h.get("x", NOTHING));
+        assertNothing(ah.get("x", NOTHING));
+        *int none;
+        assertNothing(l.get(5, none));
+        assertNothing(h.get("x", none));
+    }
+
+    #! calls with argument lists built at run time
+    dynamicCalls() {
+        assertEq(2, call_pseudo_args((1, 2), "at", (-1,)));
+        assertEq(9, call_pseudo_args((1, 2), "get", (5, 9)));
+        assertEq(1, call_pseudo_args({"a": 1}, "at", ("a",)));
+        assertEq(9, call_pseudo_args({"a": 1}, "get", ("b", 9)));
+        checkException("LIST-INDEX-ERROR", "list index 2 is out of range for a list of size 2 (normalized index: 2)",
+            sub () { call_pseudo_args((1, 2), "at", (2,)); });
+        checkException("HASH-KEY-ERROR", "key 'b' is not in the hash",
+            sub () { call_pseudo_args({"a": 1}, "at", ("b",)); });
+        # get() without the default value
+        assertEq("RUNTIME-TYPE-ERROR", getException(sub () { call_pseudo_args((1, 2), "get", (5,)); }).err);
+        assertEq("RUNTIME-TYPE-ERROR", getException(sub () { call_pseudo_args({"a": 1}, "get", ("a",)); }).err);
+        # at() without an argument has no matching variant
+        assertEq("RUNTIME-OVERLOAD-ERROR", getException(sub () { call_pseudo_args((1, 2), "at", ()); }).err);
+        assertEq("RUNTIME-OVERLOAD-ERROR", getException(sub () { call_pseudo_args({"a": 1}, "at", ()); }).err);
+    }
+
+    #! the methods are not implemented for NOTHING (only list and hash have them)
+    nothingReceivers() {
+        *list<int> nl;
+        *hash<auto> nh;
+        checkException("PSEUDO-METHOD-DOES-NOT-EXIST", "no pseudo method <nothing>::at() has been defined",
+            sub () { nl.at(0); });
+        checkException("PSEUDO-METHOD-DOES-NOT-EXIST", "no pseudo method <nothing>::get() has been defined",
+            sub () { nl.get(0, 1); });
+        checkException("PSEUDO-METHOD-DOES-NOT-EXIST", "no pseudo method <nothing>::at() has been defined",
+            sub () { nh.at("k"); });
+        checkException("PSEUDO-METHOD-DOES-NOT-EXIST", "no pseudo method <nothing>::get() has been defined",
+            sub () { nh.get("k", 1); });
+    }
+}

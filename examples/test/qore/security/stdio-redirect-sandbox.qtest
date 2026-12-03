@@ -1,0 +1,234 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - descriptors shared with the standard streams through dup2(), fcntl() locks, fchown() and terminal attributes of shared descriptors, in child processes
+# test-exec-mode: children - the checks run in child processes that set their own --exec-mode
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class StdioRedirectSandboxTest
+
+#! The standard-stream guard covers File objects that share a standard stream's descriptor (qore#8338)
+/** The methods of File that change the state of the process-wide standard I/O objects refuse code that a restricting
+    sandbox or a sandbox with an isolation domain governs (qore#7670).  The rule is applied to the descriptor, not only
+    to the object: such code cannot redirect a File onto a standard I/O object, or onto a File that shares the open
+    file description of one, and the methods that act on the open file description, the file or the terminal of the
+    descriptor (setPos(), lock(), lockBlocking(), chown(), setTerminalAttributes()) refuse a File that shares a
+    standard stream's open file description, whoever made it.  The methods that act only on the object or on its own
+    descriptor stay allowed on such a File, and the methods that reopen a File (startPollRead() and the
+    FilePollOperation constructor) refuse the standard I/O objects as open() does, also to code restricted from
+    terminal I/O.  Every context keeps the rights that
+    it has with the standard I/O objects themselves: code that no sandbox governs and code that a trusted manager
+    governs are allowed, and a system-policy capability that serves restricted code is refused as with the objects.
+    The cases run in child processes whose standard streams are /dev/null, in each execution mode.
+*/
+class StdioRedirectSandboxTest inherits QUnit::Test {
+    public {
+        #! the methods that act on the open file description, the file or the terminal of the descriptor
+        const DescriptionMethods = ("setPos", "lock", "lockBlocking", "chown", "setTerminalAttributes");
+
+        #! the methods that act only on the object or its own descriptor
+        const LocalMethods = ("setCharset", "setEncoding", "setEncodingErrors", "setEventQueue", "open", "open2",
+            "close", "redirect", "startPollRead");
+
+        #! the standard I/O objects
+        const StdObjects = ("stdin", "stdout", "stderr");
+
+        #! the execution modes of the child processes
+        const Modes = ("ast", "ir", "jit", "tiered");
+
+        #! the contexts that the guard restricts: a restricting manager, an isolation domain without a filesystem
+        #! restriction, and a system-policy capability that serves code that a restricting manager governs (code that
+        #! acts for restricted code is restricted, as with the standard I/O objects themselves)
+        const Restricted = ("restricting", "isolation", "policy");
+
+        #! the contexts that the guard allows: no manager and a trusted (allow-all) manager
+        const Allowed = ("none", "trusted");
+
+        #! the Files of the child made by redirects that share stdin's description when it is used (see joined_file()
+        #! in the child): a redirect chain, a redirect back, and both Files of a pair when stdin joins one of them
+        const JoinedShared = ("chain1", "chainh", "back", "pairA", "pairB", "splitA");
+
+        #! the Files of the child made by redirects that no longer share, or never shared, stdin's description
+        const JoinedNotShared = ("left", "splitB");
+    }
+
+    private {
+        #! the results of the children by ctx and mode
+        hash<string, hash<string, hash<string, string>>> results;
+    }
+
+    constructor() : QUnit::Test("StdioRedirectSandboxTest", "1.0") {
+        addTestCase("restricted code: redirect onto a standard stream", \restrictedRedirectTest());
+        addTestCase("restricted code: Files that share a standard stream", \restrictedSharedTest());
+        addTestCase("restricted code: reopening the standard I/O objects", \restrictedReopenTest());
+        addTestCase("restricted code: Files that joined a description before or after a standard stream",
+            \restrictedJoinedTest());
+        addTestCase("code that the guard allows", \allowedTest());
+        addTestCase("code restricted from terminal I/O: reopening the standard I/O objects", \noTerminalIoTest());
+        set_return_value(main());
+    }
+
+    #! returns the results of the child in the given mode and ctx by "<kind> <object> <method>"
+    private hash<string, string> runChild(string mode, string ctx) {
+        if (!results{ctx}{mode}) {
+            results{ctx}{mode} = runChildIntern(mode, ctx);
+        }
+        return results{ctx}{mode};
+    }
+
+    #! runs the child in the given mode and ctx and returns its results
+    private hash<string, string> runChildIntern(string mode, string ctx) {
+        TmpDir dir();
+        string out = dir.path + "/result.txt";
+        # the standard streams of the child are /dev/null: no case can reach a terminal
+        string cmd = sprintf("'%s' -b --exec-mode=%s '%s/stdio-redirect-sandbox-child.q' '%s' %s </dev/null "
+            ">/dev/null 2>&1", TestInterpreter::qore_interpreter(), mode, get_script_dir(), out, ctx);
+        assertEq(0, system(cmd), sprintf("the %s child in mode %s ended", ctx, mode));
+        hash<string, string> rv;
+        if (is_file(out)) {
+            foreach string line in (ReadOnlyFile::readTextFile(out).split("\n")) {
+                if (line) {
+                    list<string> w = line.split(" ");
+                    rv{w[0] + " " + w[1] + " " + w[2]} = w[3];
+                }
+            }
+        }
+        assertGt(0, rv.size(), sprintf("%s/%s: the child reported", ctx, mode));
+        return rv;
+    }
+
+    #! asserts that a case was refused by the guard
+    private refused(hash<string, string> r, string ctx, string mode, string key) {
+        assertEq("SHARED-OBJECT-ERROR", r{key}, sprintf("%s/%s: %s is refused", ctx, mode, key));
+    }
+
+    #! asserts that a case was not refused by the guard (the call may fail for another reason, as with a descriptor
+    #! that is not a terminal)
+    private notRefused(hash<string, string> r, string ctx, string mode, string key) {
+        assertTrue(r.hasKey(key), sprintf("%s/%s: %s ran", ctx, mode, key));
+        assertNeq("SHARED-OBJECT-ERROR", r{key}, sprintf("%s/%s: %s is not refused", ctx, mode, key));
+    }
+
+    restrictedRedirectTest() {
+        foreach string ctx in (Restricted) {
+            foreach string mode in (Modes) {
+                hash<string, string> r = runChild(mode, ctx);
+                foreach string o in (StdObjects) {
+                    refused(r, ctx, mode, "redirect " + o + " -");
+                    foreach string m in (DescriptionMethods) {
+                        refused(r, ctx, mode, "route " + o + " " + m);
+                        # the standard I/O objects themselves
+                        refused(r, ctx, mode, "direct " + o + " " + m);
+                    }
+                }
+            }
+        }
+    }
+
+    restrictedSharedTest() {
+        foreach string ctx in (Restricted) {
+            foreach string mode in (Modes) {
+                hash<string, string> r = runChild(mode, ctx);
+                foreach string m in (DescriptionMethods) {
+                    # a File that the host redirected onto stdin
+                    refused(r, ctx, mode, "given stdin " + m);
+                    # a File that shares a description that stdin was later redirected onto
+                    refused(r, ctx, mode, "joined stdin " + m);
+                    # a File that was redirected onto stdin and then reopened shares nothing
+                    notRefused(r, ctx, mode, "reopened stdin " + m);
+                }
+                # the methods that act only on the object or its own descriptor
+                foreach string m in (LocalMethods) {
+                    notRefused(r, ctx, mode, "given stdin " + m);
+                }
+                # a File of the caller cannot be redirected onto a File that shares stdin
+                refused(r, ctx, mode, "target stdin -");
+            }
+        }
+    }
+
+    restrictedJoinedTest() {
+        foreach string ctx in (Restricted) {
+            foreach string mode in (Modes) {
+                hash<string, string> r = runChild(mode, ctx);
+                foreach string m in (DescriptionMethods) {
+                    foreach string label in (JoinedShared) {
+                        refused(r, ctx, mode, "given " + label + " " + m);
+                    }
+                    foreach string label in (JoinedNotShared) {
+                        notRefused(r, ctx, mode, "given " + label + " " + m);
+                    }
+                }
+            }
+        }
+    }
+
+    restrictedReopenTest() {
+        foreach string ctx in (Restricted) {
+            foreach string mode in (Modes) {
+                hash<string, string> r = runChild(mode, ctx);
+                foreach string o in (StdObjects) {
+                    refused(r, ctx, mode, "direct " + o + " startPollRead");
+                    refused(r, ctx, mode, "direct " + o + " FilePollOperation");
+                }
+            }
+        }
+    }
+
+    noTerminalIoTest() {
+        foreach string ctx in (Restricted + Allowed) {
+            foreach string mode in (Modes) {
+                hash<string, string> r = runChild(mode, ctx);
+                foreach string o in (StdObjects) {
+                    # open() is the existing refusal that the methods that reopen a File follow
+                    foreach string m in (("open", "startPollRead", "FilePollOperation")) {
+                        assertEq("ILLEGAL-EXPRESSION", r{"noterm " + o + " " + m}, sprintf("%s/%s: code restricted "
+                            "from terminal I/O cannot reopen %s with %s", ctx, mode, o, m));
+                    }
+                }
+            }
+        }
+    }
+
+    allowedTest() {
+        foreach string ctx in (Allowed) {
+            foreach string mode in (Modes) {
+                hash<string, string> r = runChild(mode, ctx);
+                foreach string o in (StdObjects) {
+                    assertEq("done", r{"redirect " + o + " -"}, sprintf("%s/%s: redirect onto %s", ctx, mode, o));
+                    foreach string m in (DescriptionMethods) {
+                        notRefused(r, ctx, mode, "route " + o + " " + m);
+                        notRefused(r, ctx, mode, "direct " + o + " " + m);
+                    }
+                    notRefused(r, ctx, mode, "direct " + o + " startPollRead");
+                    notRefused(r, ctx, mode, "direct " + o + " FilePollOperation");
+                }
+                foreach string m in (DescriptionMethods) {
+                    notRefused(r, ctx, mode, "given stdin " + m);
+                    notRefused(r, ctx, mode, "joined stdin " + m);
+                }
+                foreach string m in (LocalMethods) {
+                    notRefused(r, ctx, mode, "given stdin " + m);
+                }
+                # the guard allows it; the File that shares stdin is the host's, which code that a trusted manager
+                # governs (at the enforcement level of tenant isolation) does not own, so that its sandbox cannot
+                # redirect a File of its own onto it (qore#8356)
+                assertEq(ctx == "trusted" ? "SANDBOX-OBJECT-ACCESS-ERROR" : "done", r."target stdin -",
+                    sprintf("%s/%s: redirect onto a File that shares stdin", ctx, mode));
+                foreach string m in (DescriptionMethods) {
+                    foreach string label in (JoinedShared + JoinedNotShared) {
+                        notRefused(r, ctx, mode, "given " + label + " " + m);
+                    }
+                }
+            }
+        }
+    }
+}

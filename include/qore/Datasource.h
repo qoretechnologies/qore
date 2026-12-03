@@ -35,6 +35,9 @@
 
 #define _QORE_DATASOURCE_H
 
+#include <qore/QoreParseOptions.h>
+#include <qore/QoreEncoding.h>
+
 #include <qore/QoreThreadLock.h>
 #include <qore/QoreQueue.h>
 
@@ -869,7 +872,9 @@ public:
           the stored values that the connection is given, also while another value of an option is being set
         - a driver must not call setOption() on the datasource from its own open or option-setting functions
         - a driver that judges the destination of a connection by the code that chose it reads
-          getConnectChoosers() and adds the options that choose the destination with addOptionChooser()
+          getConnectChoosers(), which includes the setters of the options that choose the destination (the options
+          that the driver registers with @ref QDBI_OPT_DESTINATION when it declares @ref DBI_CAP_DESTINATION_OPTIONS;
+          every option otherwise); addOptionChooser() adds an option by a rule of the driver's own
     */
     DLLEXPORT const QoreHashNode* getConnectOptions() const;
 
@@ -974,8 +979,14 @@ public:
           that the connection is opened with, each recorded when it was set and copied to the values in use when the
           connection is opened (so a value that was set since then judges the next open, not a reconnect with the
           values in use); the last setter of a value replaces the previous one.  The encoding is not one of them
+        - the setters of the options that choose the destination (qore#8343): for a driver that declares
+          @ref DBI_CAP_DESTINATION_OPTIONS, the setters of the options that it registers with
+          @ref QDBI_OPT_DESTINATION; for a driver that does not, the setter of every option (fail-closed); an option
+          that the driver does not register would count in both cases, as a defensive backstop (the library refuses
+          to set such an option)
 
-        Add the options that choose the destination with addOptionChooser().
+        A driver that judges an option by a rule of its own can add it with addOptionChooser(); the setters that are
+        entries already are not added again.
 
         Call it as getConnectOptions() is called: from the driver's open function, or while the calling thread holds
         the connection (also for a driver's own reconnect).

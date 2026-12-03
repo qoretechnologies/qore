@@ -93,17 +93,34 @@ public class ThreadCancelTest inherits QUnit::Test {
     # Helper: run code in a background thread, cancel it, and return
     # the exception info (or NOTHING if no exception was thrown)
     #------------------------------------------------------------------
-    private hash<ExceptionInfo> cancelBackgroundThread(code task, int delay_ms = 100) {
+    /** The task blocks in a wait. The helper observes that wait in debug builds and gives it time to start in release
+        builds.
+    */
+    private hash<ExceptionInfo> cancelBackgroundThread(code task) {
+        return cancelThreadWhen(task, NOTHING);
+    }
+
+    #! runs a spinning task in a background thread, cancels it once it spins, and returns the exception info
+    /** The task is called with a Counter that it decrements once inside its loop (in its first iteration only, so
+        the loop has no call after that), and the request is made then
+    */
+    private hash<ExceptionInfo> cancelSpinningThread(code task) {
+        return cancelThreadWhen(task, new Counter(1));
+    }
+
+    private hash<ExceptionInfo> cancelThreadWhen(code task, *Counter in_loop) {
         Counter ready(1);
         Counter done(1);
         *hash<ExceptionInfo> ex_info;
-        int child_tid;
 
-        background sub() {
-            child_tid = gettid();
+        int child_tid = background sub() {
             ready.dec();
             try {
-                task();
+                if (in_loop) {
+                    task(in_loop);
+                } else {
+                    task();
+                }
             } catch (hash<ExceptionInfo> ex) {
                 ex_info = ex;
             }
@@ -111,11 +128,27 @@ public class ThreadCancelTest inherits QUnit::Test {
         }();
 
         ready.waitForZero();
-        usleep(delay_ms * 1000);  # Give the thread time to enter blocking state
+        if (in_loop) {
+            in_loop.waitForZero();
+        } else {
+            waitBlocked(child_tid);
+        }
         cancel_thread(child_tid);
-        done.waitForZero(5000);
+        # the timeout is only a hang guard
+        done.waitForZero(60000);
         @assert(done.getCount() == 0);
         return ex_info;
+    }
+
+    #! waits until the thread is blocked in a cancellable wait, with a timed fallback in release builds
+    private static waitBlocked(int tid) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            usleep(100ms);
+        } else {
+            if (!call_function("dbg_wait_for_cancellable_wait", tid, 30000)) {
+                throw "TEST-ERROR", sprintf("thread %d did not block", tid);
+            }
+        }
     }
 
     #------------------------------------------------------------------
@@ -130,11 +163,15 @@ public class ThreadCancelTest inherits QUnit::Test {
 
         background sub() {
             child_tid = gettid();
-            ready.dec();
             # Spin until cancelled - the loop check point will detect it
             try {
+                bool entered;
                 while (True) {
-                    # Loop body - cancel check happens at loop boundary
+                    # Loop body - cancel check happens at loop boundary; the request is made once the loop runs
+                    if (!entered) {
+                        entered = True;
+                        ready.dec();
+                    }
                 }
             } catch (hash<ExceptionInfo> ex) {
                 was_cancelled = (ex.err == "THREAD-CANCELLED");
@@ -143,7 +180,6 @@ public class ThreadCancelTest inherits QUnit::Test {
         }();
 
         ready.waitForZero();
-        usleep(100ms);
         cancel_thread(child_tid);
         done.waitForZero(5000);
         assertTrue(was_cancelled, "thread should have been cancelled");
@@ -178,18 +214,27 @@ public class ThreadCancelTest inherits QUnit::Test {
         }();
 
         ready.waitForZero();
-        usleep(100ms);
+        # The thread reports its initial state before it blocks in get().
+        bool initial = results.get();
+        waitBlocked(child_tid);
         cancel_thread(child_tid);
-        done.waitForZero(5000);
+        # the timeout is only a hang guard
+        done.waitForZero(60000);
 
-        assertFalse(results.get(), "thread_cancelled() should be False initially");
+        assertFalse(initial, "thread_cancelled() should be False initially");
         assertTrue(results.get(), "thread_cancelled() should be True after cancel (even after catching exception)");
         assertFalse(results.get(), "thread_cancelled() should be False after clear_thread_cancel()");
     }
 
     testCancelThreadWithReason() {
-        hash<ExceptionInfo> ex = cancelBackgroundThread(sub() {
-            while (True) {}
+        hash<ExceptionInfo> ex = cancelSpinningThread(sub(Counter in_loop) {
+            bool entered;
+            while (True) {
+                if (!entered) {
+                    entered = True;
+                    in_loop.dec();
+                }
+            }
         });
         assertEq("THREAD-CANCELLED", ex.err, "exception should be THREAD-CANCELLED");
     }
@@ -281,37 +326,53 @@ public class ThreadCancelTest inherits QUnit::Test {
     }
 
     testCancelWhileLoop() {
-        hash<ExceptionInfo> ex = cancelBackgroundThread(sub() {
+        hash<ExceptionInfo> ex = cancelSpinningThread(sub(Counter in_loop) {
+            bool entered;
             while (True) {
-                # Intentionally empty - cancel check at loop boundary
+                # Intentionally empty after the first iteration - cancel check at loop boundary
+                if (!entered) {
+                    entered = True;
+                    in_loop.dec();
+                }
             }
         });
         assertEq("THREAD-CANCELLED", ex.err, "while loop should throw THREAD-CANCELLED");
     }
 
     testCancelForLoop() {
-        hash<ExceptionInfo> ex = cancelBackgroundThread(sub() {
+        hash<ExceptionInfo> ex = cancelSpinningThread(sub(Counter in_loop) {
             for (int i = 0; i < 999999999; i++) {
-                # Intentionally empty
+                # Intentionally empty after the first iteration
+                if (!i) {
+                    in_loop.dec();
+                }
             }
         });
         assertEq("THREAD-CANCELLED", ex.err, "for loop should throw THREAD-CANCELLED");
     }
 
     testCancelDoWhileLoop() {
-        hash<ExceptionInfo> ex = cancelBackgroundThread(sub() {
+        hash<ExceptionInfo> ex = cancelSpinningThread(sub(Counter in_loop) {
+            bool entered;
             do {
-                # Intentionally empty
+                # Intentionally empty after the first iteration
+                if (!entered) {
+                    entered = True;
+                    in_loop.dec();
+                }
             } while (True);
         });
         assertEq("THREAD-CANCELLED", ex.err, "do-while loop should throw THREAD-CANCELLED");
     }
 
     testCancelForeachLoop() {
-        hash<ExceptionInfo> ex = cancelBackgroundThread(sub() {
+        hash<ExceptionInfo> ex = cancelSpinningThread(sub(Counter in_loop) {
             list<int> l = ();
             for (int i = 0; i < 999999999; i++) {
                 l += i;
+                if (!i) {
+                    in_loop.dec();
+                }
             }
             foreach int i in (l) {
                 # Should not get here since the for loop above should be cancelled first
@@ -609,6 +670,23 @@ sub block_forever(Counter ready, Mutex m, Condition c, Counter release) {
     }
 
     #! blocks the current thread until the release Counter is decremented
+    #! Returns a Program governed by the given sandbox, which starts a thread for the code given to it
+    /** A thread that it starts belongs to its tenant (the sandbox), so another Program of the sandbox sees it, but
+        does not run that Program's code
+    */
+    private Program getPeer(SandboxManager sm) {
+        Program peer(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        peer.setSandboxManager(sm);
+        peer.parse("
+%modern
+
+int sub start(code c) {
+    return background c();
+}
+", "peer_program");
+        return peer;
+    }
+
     private blockUntilReleased(Counter ready, Mutex m, Condition c, Counter release) {
         AutoLock al(m);
         ready.dec();
@@ -763,7 +841,8 @@ bool sub do_cancel(int tid) {
     }
 
     testSandboxedProgramCannotCancelUnrelatedThread() {
-        # the target never entered the requesting program, so the request must be dropped
+        # the target never entered the requesting program, and code of its tenant did not start it: it does not
+        # exist for the requesting program, which delivers no request (qore#6750)
         SandboxManager sm();
         Program sandboxed(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
         sandboxed.setSandboxManager(sm);
@@ -794,7 +873,6 @@ bool sub do_cancel(int tid) {
         }();
 
         ready.waitForZero();
-        # delivery succeeds; the scope is evaluated by the target, which drops the request
         bool delivered = sandboxed.callFunction("do_cancel", child_tid);
 
         # the target must still be running normal code: release it and check that it returned
@@ -802,7 +880,7 @@ bool sub do_cancel(int tid) {
         # before or immediately after this release.
         releaseBlocker(m, c, release);
         int rc = done.waitForZero(20s);
-        assertTrue(delivered, "the request is delivered");
+        assertFalse(delivered, "no request is delivered to a thread that the program may not see");
         assertEq(0, rc, "the thread must exit normally");
         assertNothing(ex_info, "an out-of-scope request must not cancel the thread");
     }
@@ -863,10 +941,11 @@ bool sub call_cancel(Program p, int tid) {
         ready.waitForZero();
         bool delivered = sandboxed.callFunction("call_cancel", shared, child_tid);
 
-        # delivery succeeds; the target must drop the request and return normally
+        # the target does not exist for the sandboxed caller, for which the request is made (qore#6750): no request
+        # is delivered, and the target returns normally
         releaseBlocker(m, c, release);
         int rc = done.waitForZero(20s);
-        assertTrue(delivered, "the request is delivered");
+        assertFalse(delivered, "no request is delivered");
         assertEq(0, rc, "the thread must exit normally");
         assertNothing(ex_info, "a request issued by unrestricted code called from a sandboxed "
             "program must be scoped to the sandboxed caller");
@@ -874,7 +953,8 @@ bool sub call_cancel(Program p, int tid) {
 
     testCancelAfterDroppedRequest() {
         # a dropped out-of-scope request must not leave stale state that swallows a later,
-        # legitimate request
+        # legitimate request; the target is a thread that a peer program of the requester's tenant started, which
+        # the requester sees but whose code is not its own
         SandboxManager sm();
         Program sandboxed(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
         sandboxed.setSandboxManager(sm);
@@ -885,6 +965,7 @@ bool sub do_cancel(int tid) {
     return cancel_thread(tid, \"out of scope\");
 }
 ", "dropped_request_cancel_test");
+        Program peer = getPeer(sm);
 
         Counter ready(1);
         Counter done(1);
@@ -892,17 +973,15 @@ bool sub do_cancel(int tid) {
         Mutex m();
         Condition c();
         *hash<ExceptionInfo> ex_info;
-        int child_tid;
 
-        background sub() {
-            child_tid = gettid();
+        int child_tid = peer.callFunction("start", sub() {
             try {
                 blockUntilReleased(ready, m, c, release);
             } catch (hash<ExceptionInfo> ex) {
                 ex_info = ex;
             }
             done.dec();
-        }();
+        });
 
         ready.waitForZero();
         bool dropped_delivered = sandboxed.callFunction("do_cancel", child_tid);
@@ -928,19 +1007,21 @@ bool sub do_cancel(int tid) {
 }
 ", "thread_cancelled_scope_test");
 
+        # the target is a thread that a peer program of the requester's tenant started, which the requester sees but
+        # whose code is not its own
+        Program peer = getPeer(sm);
+
         Counter ready(1);
         Counter cancelled(1);
         Counter done(1);
         bool reported_cancelled = True;
-        int child_tid;
 
-        background sub() {
-            child_tid = gettid();
+        int child_tid = peer.callFunction("start", sub() {
             ready.dec();
             cancelled.waitForZero();
             reported_cancelled = thread_cancelled();
             done.dec();
-        }();
+        });
 
         ready.waitForZero();
         bool delivered = sandboxed.callFunction("do_cancel", child_tid);
@@ -993,10 +1074,11 @@ bool sub do_cancel(int tid) {
             done.dec();
         }();
 
+        # a request made before the loop starts is kept and ends it at its first check point, with the same reason
         ready.waitForZero();
-        usleep(100ms);
         cancel_thread(child_tid, "test reason message");
-        done.waitForZero(5000);
+        # the timeout is only a hang guard
+        done.waitForZero(60000);
 
         assertEq("THREAD-CANCELLED", ex_info.err, "should get THREAD-CANCELLED");
         assertRegex("test reason message", ex_info.desc, "reason string should appear in exception description");
@@ -1031,11 +1113,12 @@ bool sub do_cancel(int tid) {
             done.dec();
         }();
 
+        # the thread is running: a request made before the loop starts is kept and ends it at its first check point
         ready.waitForZero();
-        usleep(100ms);
         bool rv = cancel_thread(child_tid);
         assertTrue(rv, "cancel_thread should return True on success");
-        done.waitForZero(5000);
+        # the timeout is only a hang guard
+        done.waitForZero(60000);
     }
 
     testCancelThreadBeforeItRuns() {
@@ -1101,25 +1184,26 @@ bool sub do_cancel(int tid) {
             done.dec();
         }();
 
+        # The thread pushes to the queue after clearing the first request. The sync queue timeouts are hang guards.
         ready.waitForZero();
-        usleep(100ms);
+        waitBlocked(child_tid);
 
         # First cancel
         bool rv1 = cancel_thread(child_tid);
         assertTrue(rv1, "first cancel should succeed");
 
         # Wait for thread to catch and clear
-        auto caught = sync.get(5000);
+        auto caught = sync.get(60000);
         assertTrue(caught, "thread should have caught first cancel");
 
         # Second cancel
-        usleep(100ms);
+        waitBlocked(child_tid);
         bool rv2 = cancel_thread(child_tid);
         assertTrue(rv2, "second cancel should succeed");
 
-        auto err = sync.get(5000);
+        auto err = sync.get(60000);
         assertEq("THREAD-CANCELLED", err, "second cancel should also produce THREAD-CANCELLED");
-        done.waitForZero(5000);
+        done.waitForZero(60000);
     }
 
     testClearWhenNotCancelled() {
@@ -1186,9 +1270,10 @@ bool sub do_cancel(int tid) {
         }();
 
         ready.waitForZero();
-        usleep(100ms);
+        waitBlocked(child_tid);
         cancel_thread(child_tid);
-        done.waitForZero(5000);
+        # the timeout is only a hang guard
+        done.waitForZero(60000);
         unlink(path);
 
         assertEq("THREAD-CANCELLED", ex_info.err, "File::lockBlocking should throw THREAD-CANCELLED when cancel is set");
@@ -1196,17 +1281,11 @@ bool sub do_cancel(int tid) {
 
     testCancelAfterThreadExits() {
         # Cancel a thread that has already exited - should return False
-        Counter done(1);
-        int child_tid;
-
-        background sub() {
-            child_tid = gettid();
-            done.dec();
+        int child_tid = background sub() {
             # Thread exits immediately
         }();
 
-        done.waitForZero(5000);
-        usleep(100ms);  # Give the thread time to fully exit
+        assertTrue(thread_join(child_tid, 30s), "the thread exits");
 
         bool rv = cancel_thread(child_tid);
         assertFalse(rv, "cancel_thread on exited thread should return False");

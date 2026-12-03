@@ -325,52 +325,32 @@ const qore_option_s qore_option_list_l[] = {
    { QORE_OPT_SHA,
      "HAVE_SHA",
      QO_ALGORITHM,
-#ifdef HAVE_OPENSSL_SHA
-     true
-#else
      false
-#endif
    },
    { QORE_OPT_SHA224,
      "HAVE_SSH224",
      QO_ALGORITHM,
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
      true
-#else
-     false
-#endif
    },
    { QORE_OPT_SHA256,
      "HAVE_SSH256",
      QO_ALGORITHM,
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
      true
-#else
-     false
-#endif
    },
    { QORE_OPT_SHA384,
      "HAVE_SSH384",
      QO_ALGORITHM,
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
      true
-#else
-     false
-#endif
    },
    { QORE_OPT_SHA512,
      "HAVE_SSH512",
      QO_ALGORITHM,
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
      true
-#else
-     false
-#endif
    },
    { QORE_OPT_MDC2,
      "HAVE_MDC2",
      QO_ALGORITHM,
-#ifdef OPENSSL_HAVE_MDC2
+#ifndef OPENSSL_NO_MDC2
      true
 #else
      false
@@ -397,11 +377,7 @@ const qore_option_s qore_option_list_l[] = {
    { QORE_OPT_DSS,
     "HAVE_DSS",
     QO_ALGORITHM,
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-    true
-#else
     false
-#endif
   },
   { QORE_OPT_FUNC_ROUND,
      "HAVE_ROUND",
@@ -6128,6 +6104,8 @@ static thread_local int64 qore_dbg_alloc_fail_countdown = 0;
 //! the size from which an allocation counts for qore_dbg_alloc_fail_countdown
 static thread_local size_t qore_dbg_alloc_fail_min_size = 0;
 
+std::atomic<int64> qore_aot_stack_bound_calls{0};
+
 void qore_dbg_fail_allocation(int64 n, size_t min_size) {
     qore_dbg_alloc_fail_countdown = n > 0 ? n : 0;
     qore_dbg_alloc_fail_min_size = min_size;
@@ -6157,6 +6135,17 @@ void qore_dbg_fail_lvalue_temp_save(int64 n) {
 
 bool qore_dbg_lvalue_temp_save_fails() {
     return qore_dbg_lvalue_temp_save_fail_countdown && !--qore_dbg_lvalue_temp_save_fail_countdown;
+}
+
+//! the allocations of the setup of calls left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_call_setup_fail_countdown = 0;
+
+void qore_dbg_fail_call_setup(int64 n) {
+    qore_dbg_call_setup_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_call_setup_fails() {
+    return qore_dbg_call_setup_fail_countdown && !--qore_dbg_call_setup_fail_countdown;
 }
 
 //! the allocations of blocks of the thread's local and closure variable stacks left before one fails; 0: none fails
@@ -6189,5 +6178,16 @@ void qore_dbg_take_stack_block_failures(int64& all, int64& local_frame_boundary,
     closure_frame_boundary = qore_dbg_stack_block_failure_sites[QDSBF_CLOSURE_FRAME_BOUNDARY];
     qore_dbg_stack_block_failures = 0;
     qore_dbg_stack_block_failure_sites[0] = qore_dbg_stack_block_failure_sites[1] = 0;
+}
+
+//! the AOT PARSE_REF allocations left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_aot_parse_ref_alloc_fail_countdown = 0;
+
+void qore_dbg_fail_aot_parse_ref_alloc(int64 n) {
+    qore_dbg_aot_parse_ref_alloc_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_aot_parse_ref_alloc_fails() {
+    return qore_dbg_aot_parse_ref_alloc_fail_countdown && !--qore_dbg_aot_parse_ref_alloc_fail_countdown;
 }
 #endif

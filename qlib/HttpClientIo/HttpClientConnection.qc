@@ -420,8 +420,11 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
     /** Returns True if a reservation was made, False if the connection is at
         capacity or not in a usable state.
 
-        @note The caller MUST call \c releaseStreamReservation() when the
-        stream is submitted (converted to an active stream) or abandoned.
+        @note The caller owns the reservation and releases it exactly once with \c releaseStreamReservation():
+        after the submit of its request returns, whether the submit succeeded or failed (a submitted request is
+        counted as an active stream before the submit returns), or when it abandons the request without submitting
+        it.  No submit of the connection releases a reservation (qore#7309); a stream handle releases the reservation
+        that the connection manager took for it (see @ref HttpClientStreamHandle::markReservationHeld()).
 
         @par Thread Safety
         The check and reservation happen under \c lock in one critical section,
@@ -453,8 +456,8 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
     }
 
     #! Releases a pending stream reservation
-    /** Called when a reserved stream is submitted (reservation converts to
-        active stream) or when the request is abandoned before submission.
+    /** Called once for each reservation (see @ref tryReserveStream()), by the code that took it: after the submit of
+        its request returns, on success or failure, or when the request is abandoned before submission (qore#7309)
     */
     releaseStreamReservation() {
         HttpClientConnectionBase::releaseStreamReservation();
@@ -631,6 +634,9 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
 
         @throw HTTPCLIENT-STATE-ERROR if the connection is not ready
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+
+        @note No stream reservation is released: the code that reserved the stream of the request (see
+        @ref tryReserveStream()) releases it after this call returns, on success or failure (qore#7309)
     */
     hash<auto> submitRequest(string method, string path, *hash<auto> headers, *data body,
             bool suppress_wake = False) {
@@ -660,10 +666,8 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         }
         @assert(stream_id >= 0);
 
-        # Release the pending reservation AFTER successful submit —
-        # active_stream_count was incremented inside submitRequestImpl().
-        # If submitRequestImpl() throws, the caller releases the reservation.
-        HttpClientConnectionBase::releaseStreamReservation();
+        # the active stream of the request was counted by submitRequestImpl(); the caller releases its reservation
+        # after this call, whatever its result (qore#7309)
 
         if (!suppress_wake && ctl) {
             ctl.wakeSocket(sock: HttpClientIoSocketAccess::socketOf(getPollOperation()));
@@ -692,6 +696,8 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
 
         @return a hash with "stream_id" (int), "future" (Future), and "promise" (Promise)
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+
+        @note No stream reservation is released, as by @ref submitRequest() (qore#7309)
     */
     hash<auto> submitRequestWithNotifier(string method, string path, *hash<auto> headers,
             *data body, EventNotifier notifier) {
@@ -718,8 +724,6 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             rethrow;
         }
         @assert(stream_id >= 0);
-
-        HttpClientConnectionBase::releaseStreamReservation();
 
         if (ctl) {
             ctl.wakeSocket(sock: HttpClientIoSocketAccess::socketOf(getPollOperation()));

@@ -45,10 +45,6 @@
 #include <openssl/des.h>
 #include <openssl/hmac.h>
 
-// no need for the crypto or digest maps with openssl 3+
-#ifdef OPENSSL_3_PLUS
-#include <string>
-
 typedef std::map<std::string, std::string> strmap_t;
 
 // thread-safe cache for fetched ciphers to avoid memory leaks
@@ -74,76 +70,6 @@ static strmap_t cipher_compat_aliases = {
     {"aes192", "id-aes192-gcm"},
     {"aes256", "id-aes256-gcm"},
 };
-#else
-crypto_map_t crypto_map = {
-    {"blowfish", {0, EVP_bf_cbc(), 8, false, false, false, false, false}},
-    {"blowfish-cfb", {0, EVP_bf_cfb(), 8, false, false, false, false, false}},
-    {"blowfish-ofb", {0, EVP_bf_ofb(), 8, false, false, false, false, false}},
-    {"des", {8, EVP_des_cbc(), 8, false, false, false, false, false}},
-    {"des-cfb", {8, EVP_des_cfb(), 8, false, false, false, false, false}},
-    {"des-ofb", {8, EVP_des_ofb(), 8, false, false, false, false, false}},
-    {"desede", {16, EVP_des_ede_cbc(), 8, false, false, false, false, false}},
-    {"desede-cfb", {16, EVP_des_ede_cfb(), 8, false, false, false, false, false}},
-    {"desede-ofb", {16, EVP_des_ede_ofb(), 8, false, false, false, false, false}},
-    {"desede3", {24, EVP_des_ede3_cbc(), 8, false, false, false, false, false}},
-    {"desede3-cfb", {24, EVP_des_ede3_cfb(), 8, false, false, false, false, false}},
-    {"desede3-ofb", {24, EVP_des_ede3_ofb(), 8, false, false, false, false, false}},
-    {"desx", {24, EVP_desx_cbc(), 8, false, false, false, false, false}},
-    {"rc2", {0, EVP_rc2_cbc(), 8, false, false, false, false, false}},
-    {"rc2-cfb", {0, EVP_rc2_cfb(), 8, false, false, false, false, false}},
-    {"rc2-ofb", {0, EVP_rc2_ofb(), 8, false, false, false, false, false}},
-    {"rc4", {0, EVP_rc4(), -1, false, false, false, false, false}},
-#ifndef OPENSSL_NO_RC5
-    {"rc5", {0, EVP_rc5_32_12_16_cbc(), 8, false, false, false, false, false}},
-    {"rc5-cfb", {0, EVP_rc5_32_12_16_cfb(), 8, false, false, false, false, false}},
-    {"rc5-ofb", {0, EVP_rc5_32_12_16_ofb(), 8, false, false, false, false, false}},
-#endif
-    {"cast5", {0, EVP_cast5_cbc(), 8, false, false, false, false, false}},
-    {"cast5-cfb", {0, EVP_cast5_cfb(), 8, false, false, false, false, false}},
-    {"cast5-ofb", {0, EVP_cast5_ofb(), 8, false, false, false, false, false}},
-
-    // AES ciphers
-    {"aes128", {16, EVP_aes_128_gcm(), 0, true, false, false, false, false}},
-    {"aes192", {24, EVP_aes_192_gcm(), 0, true, false, false, false, false}},
-    {"aes256", {32, EVP_aes_256_gcm(), 0, true, false, false, false, false}},
-};
-
-digest_map_t digest_map = {
-#if !defined(OPENSSL_NO_MD2) && !defined(NO_MD2)
-    {"md2", EVP_md2()},
-#endif
-    {"md4", EVP_md4()},
-    {"md5", EVP_md5()},
-#ifdef HAVE_OPENSSL_SHA
-    {"sha", EVP_sha()},
-#endif
-    {"sha1", EVP_sha1()},
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
-    {"sha224", EVP_sha224()},
-    {"sha256", EVP_sha256()},
-    {"sha384", EVP_sha384()},
-    {"sha512", EVP_sha512()},
-#endif
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-    {"dss", EVP_dss()},
-    {"dss1", EVP_dss1()},
-#endif
-#ifdef OPENSSL_HAVE_MDC2
-    {"mdc2", EVP_mdc2()},
-#endif
-    {"ripemd160", EVP_ripemd160()}
-};
-
-QoreHashNode* CryptoEntry::getInfo() const {
-    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
-
-    rv->setKeyValue("key_len", key_len, nullptr);
-    rv->setKeyValue("iv_len", iv_len, nullptr);
-    rv->setKeyValue("type", new QoreStringNode(gcm ? "GCM" : "CBC"), nullptr);
-
-    return rv.release();
-}
-#endif
 
 class CryptoTransform : public Transform {
 public:
@@ -176,6 +102,7 @@ public:
         }
 
         state = STATE_OK;
+        QoreOpenSSLErrorScope err_scope;
 
         EVP_CipherInit_ex(*ctx, ce.cipher_type, nullptr, nullptr, nullptr, do_crypt);
 
@@ -256,6 +183,7 @@ public:
             return std::make_pair(0, 0);
         }
 
+        QoreOpenSSLErrorScope err_scope;
         if (!src) {
             // if the input is done
             int tmplen;
@@ -341,7 +269,6 @@ private:
     bool do_crypt;
 
     DLLLOCAL int findCipher(const char* cipher, bool do_crypt, ExceptionSink* xsink) {
-#ifdef OPENSSL_3_PLUS
         ce.cipher_type = q_lookup_cipher(cipher);
         if (!ce.cipher_type) {
             xsink->raiseException(err, "unknown %scryption algorithm '%s'", do_crypt ? "en" : "de", cipher);
@@ -363,15 +290,6 @@ private:
 
         ce.key_len = EVP_CIPHER_get_key_length(ce.cipher_type);
         return 0;
-#else
-        crypto_map_t::iterator i = crypto_map.find(cipher);
-        if (i == crypto_map.end()) {
-            xsink->raiseException(err, "unknown %scryption algorithm '%s'", do_crypt ? "en" : "de", cipher);
-            return -1;
-        }
-        ce = i->second;
-        return 0;
-#endif
     }
 };
 
@@ -383,7 +301,6 @@ Transform* EncryptionTransforms::getCryptoTransform(const char* cipher, bool do_
     return *xsink ? nullptr : rv.release();
 }
 
-#ifdef OPENSSL_3_PLUS
 #include <openssl/provider.h>
 #include <openssl/kdf.h>
 #include <openssl/encoder.h>
@@ -472,6 +389,7 @@ const EVP_CIPHER* q_lookup_cipher(const char* cipher) {
     }
 
     // fetch and cache
+    QoreOpenSSLErrorScope err_scope;
     EVP_CIPHER* c = EVP_CIPHER_fetch(nullptr, cipher, nullptr);
     if (c) {
         cipher_cache[cipher] = c;
@@ -528,13 +446,11 @@ QoreHashNode* q_get_cipher_hash(const EVP_CIPHER* c) {
 
     return rv.release();
 }
-#endif
 
 QoreHashNode* init_digest_map_hash() {
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
     qore_hash_private* priv = qore_hash_private::get(**rv);
 
-#ifdef OPENSSL_3_PLUS
     // get all digests
     STACK_OF(EVP_MD)* digests = sk_EVP_MD_new(md_cmp);
     if (digests) {
@@ -561,11 +477,6 @@ QoreHashNode* init_digest_map_hash() {
         }
         sk_EVP_MD_pop_free(digests, EVP_MD_free);
     }
-#else
-    for (auto& i : digest_map) {
-        priv->setKeyValueIntern(i.first.c_str(), true);
-    }
-#endif
 
     return rv.release();
 }
@@ -575,7 +486,6 @@ QoreHashNode* init_cipher_map_hash() {
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoHashTypeInfo), nullptr);
     qore_hash_private* priv = qore_hash_private::get(**rv);
 
-#ifdef OPENSSL_3_PLUS
     STACK_OF(EVP_CIPHER)* ciphers = sk_EVP_CIPHER_new(cipher_cmp);
     if (ciphers) {
         EVP_CIPHER_do_all_provided(nullptr, collect_ciphers, ciphers);
@@ -601,16 +511,9 @@ QoreHashNode* init_cipher_map_hash() {
         sk_EVP_CIPHER_pop_free(ciphers, EVP_CIPHER_free);
     }
 
-#else
-    for (auto& i : crypto_map) {
-        priv->setKeyValueIntern(i.first.c_str(), i.second.getInfo());
-    }
-#endif
-
     return rv.release();
 }
 
-#ifdef OPENSSL_3_PLUS
 void crypto_cache_cleanup() {
     // refs #4910: free all cached cipher references
     {
@@ -623,4 +526,3 @@ void crypto_cache_cleanup() {
     // also clean up digest cache
     digest_cache_cleanup();
 }
-#endif

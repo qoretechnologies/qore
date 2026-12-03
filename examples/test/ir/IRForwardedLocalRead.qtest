@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - qcc native code generation and the release of boxed values by native code
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

@@ -45,6 +45,9 @@ class SemaphoreTest inherits QUnit::Test {
         int current = 0;
         int max_seen = 0;
         Counter done(5);
+        # the first holders keep their permits until all permits are held, so the semaphore is full for certain;
+        # the later holders find the counter at zero
+        Counter all_held(max_concurrent);
 
         for (int i = 0; i < 5; ++i) {
             background sub() {
@@ -55,8 +58,11 @@ class SemaphoreTest inherits QUnit::Test {
                     if (current > max_seen) {
                         max_seen = current;
                     }
+                    if (all_held.getCount()) {
+                        all_held.dec();
+                    }
                 }
-                usleep(50ms);
+                all_held.waitForZero();
                 {
                     AutoLock al(m);
                     --current;
@@ -66,8 +72,7 @@ class SemaphoreTest inherits QUnit::Test {
             }();
         }
         done.waitForZero();
-        assertTrue(max_seen <= max_concurrent);
-        assertTrue(max_seen > 0);
+        assertEq(max_concurrent, max_seen, "the semaphore admits up to its permits at once, and no more");
     }
 
     testTryAcquireAvailable() {
@@ -105,8 +110,9 @@ class SemaphoreTest inherits QUnit::Test {
         Mutex m();
         int acquired_count = 0;
 
+        list<int> tids = ();
         for (int i = 0; i < 3; ++i) {
-            background sub() {
+            push tids, background sub() {
                 sem.acquire();
                 {
                     AutoLock al(m);
@@ -116,7 +122,13 @@ class SemaphoreTest inherits QUnit::Test {
             }();
         }
 
-        usleep(50ms);
+        # Observe each blocked acquire in a debug build. Give the waiters time to block in a release build.
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            map assertTrue(call_function("dbg_wait_for_cancellable_wait", $1, 30000), "acquire() waits"), tids;
+            assertEq(3, sem.getWaiting(), "all threads wait for a permit");
+        } else {
+            usleep(50ms);
+        }
         # Release 3 permits at once - should wake all 3 waiters
         sem.release(3);
         done.waitForZero();
@@ -168,7 +180,8 @@ class SemaphoreTest inherits QUnit::Test {
         sem.acquire();  # exhaust the permit
 
         bool acquired = False;
-        # Release the permit after 1 second from a background thread
+        # Release the permit after 1 second from a background thread: the duration is what is tested, since the wait
+        # must last longer than the 500ms after which it used to end too early, so this sleep stays
         background sub() {
             sleep(1s);
             sem.release();

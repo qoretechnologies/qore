@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - fast-route responses sent by the async I/O threads without a hand-off to a callback worker
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

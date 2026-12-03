@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-platform: macos - asynchronous I/O operations on sockets and the controller's logging and trace on stderr
 
 %modern
 %no-child-restrictions

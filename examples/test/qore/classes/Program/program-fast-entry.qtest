@@ -1,0 +1,512 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread records of Program entries, the teardown waits for them, fork(), AOT code linked by qcc
+# test-exec-mode: parent - most of its checks run in Programs of its own process; it runs one qcc executable
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ProgramFastEntryTest
+
+#! A call into another Program enters it without its lock (a fast entry)
+/** A call of a function, a call reference, a closure, a method or a static method of another Program enters that
+    Program with its context (ProgramThreadCountContextHelper), which counted the thread in the Program under its lock;
+    the thread now publishes a record in its own data instead (qore_program_private::fastEnter()), and the switch to
+    the Program's context, its entry handler, sandbox budgets and refusals are unchanged.  A parse or commit in progress
+    in the Program, a closed Program, a foreign thread, a full array of records and a subscription to the Program's
+    ACTIVITY events make the entry take the locked path, which decides as before.
+
+    The debug build counts the entries of a thread that take the locked path (dbg_program_locked_entries()) and holds a
+    thread right after it published its record (dbg_hold_fast_program_entry()); dbg_hold_program_teardown() holds the
+    teardown.  See "Fast entries" in design/program-teardown-lifetime.md.
+*/
+#! holds a reference in a member: its use enters the Program of the reference without switching to it
+class Holder {
+    public {
+        reference<int> r;
+    }
+}
+
+class ProgramFastEntryTest inherits QUnit::Test {
+    public {
+        #! milliseconds to wait for each step
+        const StepTimeout = 60000;
+
+        #! the number of calls of the loops
+        const Calls = 50;
+
+        #! the code of the Program called
+        const Code = "%new-style
+our int calls;
+int sub add(int a) { ++calls; return a + 1; }
+code sub get_closure() { return int sub (int a) { return a + 1; }; }
+class C {
+    int m(int a) { return a + 1; }
+    static int sm(int a) { return a + 1; }
+}
+object sub get_object() { return new C(); }
+code sub get_static() { return \\C::sm(); }
+sub export_to(Program q) { q.importFunction(\"add\"); q.importClass(\"C\"); }
+# holds the caller in the Program until it gets a value from in
+auto sub block(Queue qin, Queue qout, *code cb) { qout.push(gettid()); qin.get(); return cb ? cb() : 1; }
+# calls code of the caller while the caller is in the Program
+auto sub call_back(code cb) { return cb(); }
+# a link of a chain of calls through Programs
+int sub chain(list<code> l, int i) { return i < l.size() ? l[i](l, i + 1) + 1 : 0; }
+";
+
+        #! the code of a Program that calls the imported function and class of the Program called
+        const CallerCode = "%new-style
+int sub loop_f(int n) { int t = 0; for (int i = 0; i < n; ++i) { t += add(i); } return t; }
+int sub loop_s(int n) { int t = 0; for (int i = 0; i < n; ++i) { t += C::sm(i); } return t; }
+int sub loop_m(int n) { C c(); int t = 0; for (int i = 0; i < n; ++i) { t += c.m(i); } return t; }
+";
+
+        #! the sum of a + 1 for a in 0 .. Calls - 1
+        const Sum = Calls * (Calls + 1) / 2;
+    }
+
+    constructor() : QUnit::Test("ProgramFastEntryTest", "1.0", \ARGV) {
+        addTestCase("calls into another Program take no locked entry", \callsTest());
+        addTestCase("a nested call takes no locked entry", \nestedTest());
+        addTestCase("a chain through more Programs than records takes one locked entry", \fullTest());
+        addTestCase("a foreign thread takes the locked entry", \foreignTest());
+        addTestCase("a subscription to ACTIVITY events makes the calls locked", \activityTest());
+        addTestCase("a parse in progress refuses the call", \parseTest());
+        addTestCase("the teardown waits for a call that published its record before it", \teardownWaitsTest());
+        addTestCase("a call after the teardown has marked the Program is refused, a nested one is not",
+            \teardownRefusesTest());
+        addTestCase("a thread that deletes the Program in a call into it defers the deletion", \selfDeleteTest());
+        addTestCase("the readers of the threads of a Program see a thread in a call", \readersTest());
+        addTestCase("a child process deletes a Program that another thread calls", \forkTest());
+        addTestCase("threads call into a Program and use its lvalues while it is deleted", \hammerTest());
+        addTestCase("the calls of code compiled ahead of time take no locked entry", \aotTest());
+        set_return_value(main());
+    }
+
+    #! skips a test that needs the hooks of the debug build
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the fast entry hooks require a debug build");
+        }
+    }
+
+    #! returns a new Program with the code given
+    private static Program makeProgram(string code = Code) {
+        Program p(PO_NEW_STYLE);
+        p.parse(code, "program-fast-entry");
+        return p;
+    }
+
+    #! returns the entries of the current thread that took the locked path
+    private static int lockedEntries() {
+        return call_function("dbg_program_locked_entries");
+    }
+
+    #! runs the code and returns the locked entries that it took
+    private static int lockedBy(code c) {
+        int before = ProgramFastEntryTest::lockedEntries();
+        c();
+        return ProgramFastEntryTest::lockedEntries() - before;
+    }
+
+    #! calls the code with the values 0 .. Calls - 1 and returns the sum of the results
+    private static int loop(code c) {
+        int t = 0;
+        for (int i = 0; i < Calls; ++i) {
+            t += c(i);
+        }
+        return t;
+    }
+
+    callsTest() {
+        checkDebug();
+        Program p = makeProgram();
+        # the Program q gets the function and the class of p before its code is parsed
+        Program q(PO_NEW_STYLE);
+        p.callFunction("export_to", q);
+        q.parse(CallerCode, "program-fast-entry-caller");
+        # the warm-up call of each kind compiles the code in the jit mode
+        code f = p.getCallReference("add");
+        code cl = p.callFunction("get_closure");
+        object o = p.callFunction("get_object");
+        code sm = p.callFunction("get_static");
+        hash<string, code> kinds = {
+            "call reference": f,
+            "closure": cl,
+            "method": int sub (int a) { return o.m(a); },
+            "static method reference": sm,
+        };
+        foreach hash<auto> i in (kinds.pairIterator()) {
+            loop(i.value);
+            int sum;
+            assertEq(0, lockedBy(sub () { sum = loop(i.value); }), i.key + ": the calls take no locked entry");
+            assertEq(Sum, sum, i.key + ": the calls return their results");
+        }
+        # the Program q calls the imported function and class (its entry from this thread is a call as well)
+        foreach string func in ("loop_f", "loop_s", "loop_m") {
+            q.callFunction(func, 1);
+            int sum;
+            assertEq(0, lockedBy(sub () { sum = q.callFunction(func, Calls); }), func + ": the calls take no locked "
+                "entry");
+            assertEq(Sum, sum, func + ": the calls return their results");
+        }
+        # the thread's locked entry, for the comparison
+        call_function("dbg_fast_program_entries", False);
+        on_exit call_function("dbg_fast_program_entries", True);
+        assertEq(Calls, lockedBy(sub () { loop(f); }), "without fast entries, each call takes a locked entry");
+        call_function("dbg_fast_program_entries", True);
+        assertEq((), p.getThreadList(), "no thread is left in the Program");
+        assertEq(0, p.getThreadCount(), "no entry is left in the Program");
+    }
+
+    nestedTest() {
+        checkDebug();
+        Program p = makeProgram();
+        code f = p.getCallReference("add");
+        code cb = p.getCallReference("call_back");
+        # the closure runs in this Program while the thread is in p, and calls into p again
+        code nested = int sub () { return f(41); };
+        cb(nested);
+        int rv;
+        assertEq(0, lockedBy(sub () { rv = cb(nested); }), "the nested call takes no locked entry");
+        assertEq(42, rv);
+        assertEq(0, p.getThreadCount(), "no entry is left in the Program");
+    }
+
+    fullTest() {
+        checkDebug();
+        # the thread enters the Programs of the chain one after the other: one Program more than it has records
+        list<Program> pgms;
+        list<code> chain;
+        for (int i = 0; i < 9; ++i) {
+            pgms += makeProgram();
+            chain += pgms.last().getCallReference("chain");
+        }
+        int rv;
+        # in a new thread, which has no fast entry of its own yet (this one has: the call of the test method from the
+        # Program of the QUnit module is one)
+        int locked;
+        int tid = background sub () { locked = lockedBy(sub () { rv = chain[0](chain, 1); }); }();
+        assertTrue(thread_join(tid, StepTimeout));
+        assertEq(1, locked, "the last entry takes the locked path");
+        assertEq(8, rv, "the chain returned");
+    }
+
+    foreignTest() {
+        checkDebug();
+        Program p = makeProgram();
+        code f = p.getCallReference("add");
+        int locked;
+        int sum;
+        *string err = call_function("dbg_run_in_foreign_thread", sub () {
+            locked = lockedBy(sub () { sum = loop(f); });
+        });
+        assertEq(NOTHING, err, "the foreign thread made the calls");
+        assertEq(Calls, locked, "a foreign thread takes the locked entry");
+        assertEq(Sum, sum);
+    }
+
+    activityTest() {
+        checkDebug();
+        Program p = makeProgram();
+        code f = p.getCallReference("add");
+        Queue q();
+        hash<ProgramThreadSubscription> s = p.subscribeThreadEvents(q,
+            <ProgramThreadEventOptions>{"events": PTE_ACTIVITY});
+        assertTrue(s.idle);
+        assertEq(Calls, lockedBy(sub () { loop(f); }), "the calls are locked while ACTIVITY events are taken");
+        assertEq(Calls * 2, q.size(), "the activity of each call is published");
+        p.unsubscribeThreadEvents(s.id);
+        assertEq(0, lockedBy(sub () { loop(f); }), "the calls are fast again");
+    }
+
+    parseTest() {
+        checkDebug();
+        Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        p.parse(Code, "program-fast-entry");
+        code f = p.getCallReference("add");
+        f(1);
+        p.parsePending("int sub later() { return 1; }", "pending");
+        assertThrows("PROGRAM-ERROR", "undergoing parsing", f, 1);
+        p.parseCommit();
+        assertEq(0, lockedBy(sub () { f(1); }), "the calls are fast again");
+        assertEq(1, p.callFunction("later"));
+    }
+
+    #! the thread publishes the record of its call and is held before it checks whether new fast entries are closed;
+    #! the Program is deleted meanwhile: the teardown waits for the record, and the call completes
+    teardownWaitsTest() {
+        checkDebug();
+        Program p = makeProgram();
+        code f = p.getCallReference("add");
+        f(1);
+        call_function("dbg_hold_fast_program_entry", p);
+        on_exit {
+            call_function("dbg_continue_program_entry", StepTimeout);
+        }
+        Queue result();
+        background sub () {
+            try {
+                result.push(f(41));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_wait_program_entry_held", StepTimeout), "the thread published its record");
+        call_function("dbg_hold_program_teardown", p);
+        Counter deleted(1);
+        background sub () {
+            on_exit deleted.dec();
+            delete p;
+        }();
+        assertTrue(call_function("dbg_wait_program_teardown_waiting", StepTimeout),
+            "the teardown waits for the thread with the record");
+        assertTrue(call_function("dbg_continue_program_entry", StepTimeout), "the thread continued");
+        assertEq(42, result.get(StepTimeout), "the call completed");
+        assertTrue(call_function("dbg_wait_program_teardown_held", StepTimeout), "the teardown went on");
+        assertTrue(call_function("dbg_continue_program_teardown", StepTimeout), "the teardown continued");
+        assertEq(0, deleted.waitForZero(StepTimeout), "the deletion completed");
+    }
+
+    #! a thread calls into the Program while its teardown runs the cleanup callback, and waits there; the teardown
+    #! marks the Program and waits for it: another thread's call is refused, and the waiting thread's calls into the
+    #! Program, also on the locked path, are allowed until it leaves
+    teardownRefusesTest() {
+        checkDebug();
+        Program p = makeProgram();
+        code f = p.getCallReference("add");
+        code block = p.getCallReference("block");
+        f(1);
+        call_function("dbg_hold_program_teardown", p);
+        Counter deleted(1);
+        background sub () {
+            on_exit deleted.dec();
+            delete p;
+        }();
+        assertTrue(call_function("dbg_wait_program_teardown_held", StepTimeout), "the teardown is held");
+        Queue qin();
+        Queue qout();
+        Queue result();
+        background sub () {
+            try {
+                result.push(block(qin, qout, int sub () {
+                    int rv = f(40);
+                    # a nested entry on the locked path
+                    call_function("dbg_fast_program_entries", False);
+                    on_exit call_function("dbg_fast_program_entries", True);
+                    return rv + f(0);
+                }));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        qout.get(StepTimeout);
+        assertTrue(call_function("dbg_continue_program_teardown", StepTimeout), "the teardown marked the Program");
+        assertTrue(call_function("dbg_wait_program_teardown_final_waiting", StepTimeout),
+            "the teardown waits for the thread in the Program");
+        assertThrows("PROGRAM-ERROR", "deleted", f, 1);
+        qin.push(True);
+        assertEq(42, result.get(StepTimeout), "the thread's nested calls into the Program completed");
+        assertEq(0, deleted.waitForZero(StepTimeout), "the deletion completed");
+    }
+
+    #! a thread in a call into the Program deletes it: the deletion completes once the thread has left the Program
+    selfDeleteTest() {
+        checkDebug();
+        Program p = makeProgram();
+        code cb = p.getCallReference("call_back");
+        code f = p.getCallReference("add");
+        f(1);
+        int locked;
+        auto rv = cb(int sub () {
+            delete p;
+            # the thread is still in the Program, whose data is kept until it leaves it
+            locked = lockedEntries();
+            int r = f(41);
+            locked = lockedEntries() - locked;
+            return r;
+        });
+        assertEq(42, rv, "the call completed");
+        assertEq(0, locked, "the nested call into the Program is made while the deletion is deferred");
+        assertEq(NOTHING, p, "the Program object is deleted");
+        assertThrows("PROGRAM-ERROR", f, 1);
+    }
+
+    readersTest() {
+        checkDebug();
+        Program p = makeProgram();
+        code block = p.getCallReference("block");
+        Queue qin();
+        Queue qout();
+        Queue result();
+        int tid = background sub () {
+            result.push(block(qin, qout));
+        }();
+        on_error qin.push(True);
+        assertEq(tid, qout.get(StepTimeout), "the thread is in the Program");
+        assertEq((tid,), p.getThreadList(), "the thread list names the thread in the call");
+        assertEq(1, p.getThreadCount(), "the thread count counts the call");
+        assertFalse(p.waitForThreads(-1), "waitForThreads() does not return while the thread is in the Program");
+        Queue q();
+        hash<ProgramThreadSubscription> s = p.subscribeThreadEvents(q,
+            <ProgramThreadEventOptions>{"events": PTE_ACTIVITY});
+        assertFalse(s.idle, "the subscription sees the Program active");
+        qin.push(True);
+        assertEq(1, result.get(StepTimeout));
+        hash<ProgramThreadEvent> ev = q.get(StepTimeout);
+        assertEq("ACTIVITY", ev.event);
+        assertTrue(ev.idle, "the end of the call is published");
+        p.unsubscribeThreadEvents(s.id);
+        assertTrue(thread_join(tid, StepTimeout));
+        assertTrue(p.waitForThreads(StepTimeout));
+        assertEq((), p.getThreadList());
+        assertEq(0, p.getThreadCount());
+    }
+
+    forkTest() {
+        checkDebug();
+        if (!Option::HAVE_FORK) {
+            testSkip("no fork()");
+        }
+        Program p = makeProgram();
+        code block = p.getCallReference("block");
+        Queue qin();
+        Queue qout();
+        Queue result();
+        int tid = background sub () {
+            result.push(block(qin, qout));
+        }();
+        on_exit qin.push(True);
+        assertEq(tid, qout.get(StepTimeout), "the thread is in the Program");
+        int status = call_function("dbg_fork_child_bounded", int sub () {
+            # the thread in the call does not exist in the child: the deletion does not wait for it
+            if (p.getThreadList()) {
+                return 1;
+            }
+            delete p;
+            return 0;
+        });
+        assertEq(0, status, "the child deleted the Program");
+        qin.push(True);
+        assertEq(1, result.get(StepTimeout), "the call completed in the parent");
+    }
+
+    #! threads call into the Program and use its global variable through a reference while the Program is deleted:
+    #! each thread makes all of its uses or is refused with PROGRAM-ERROR, and the deletion completes
+    /** The uses of each thread are bounded: the teardown waits for the threads in the Program before it marks it,
+        and threads that enter it without end would keep it waiting
+    */
+    hammerTest() {
+        for (int round = 0; round < 20; ++round) {
+            Program p = makeProgram(Code + "our int gv;\nreference<int> sub get_gv() { return \\gv; }\n");
+            code f = p.getCallReference("add");
+            code cl = p.callFunction("get_closure");
+            object o = p.callFunction("get_object");
+            Holder h();
+            h.r = p.callFunction("get_gv");
+            Counter started(4);
+            Counter done(4);
+            list<string> results = ();
+            Mutex m();
+            for (int t = 0; t < 4; ++t) {
+                background sub () {
+                    on_exit done.dec();
+                    started.dec();
+                    string result = "done";
+                    try {
+                        for (int i = 0; i < 2000; ++i) {
+                            switch (i % 4) {
+                                case 0: f(i); break;
+                                case 1: cl(i); break;
+                                case 2: o.m(i); break;
+                                case 3: h.r = i; break;
+                            }
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        result = ex.err;
+                    }
+                    m.lock();
+                    on_exit m.unlock();
+                    results += result;
+                }();
+            }
+            started.waitForZero();
+            delete p;
+            assertEq(0, done.waitForZero(StepTimeout), "the threads stopped");
+            assertEq(4, results.size());
+            foreach string r in (results) {
+                assertTrue(r == "done" || r == "PROGRAM-ERROR", "each thread made its uses or was refused: " + r);
+            }
+        }
+    }
+
+    #! runs the calls of callsTest() and a race of teardownWaitsTest() in an executable compiled by qcc
+    aotTest() {
+        checkDebug();
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-program-fast-entry-");
+        string src = tmp.path + "/aot-calls.q";
+        File f();
+        f.open2(src, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(sprintf("%%modern
+%%no-child-restrictions
+const Code = %y;
+const Calls = %d;
+int sub locked() { return call_function(\"dbg_program_locked_entries\"); }
+int sub loop(code c) { int t = 0; for (int i = 0; i < Calls; ++i) { t += c(i); } return t; }
+Program p(PO_NEW_STYLE);
+p.parse(Code, \"aot-fast-entry\");
+code f = p.getCallReference(\"add\");
+code cl = p.callFunction(\"get_closure\");
+object o = p.callFunction(\"get_object\");
+code sm = p.callFunction(\"get_static\");
+foreach code c in ((f, cl, int sub (int a) { return o.m(a); }, sm)) {
+    loop(c);
+    int before = locked();
+    int sum = loop(c);
+    printf(\"%%d %%d\\n\", locked() - before, sum);
+}
+# the teardown waits for a call that published its record before it
+call_function(\"dbg_hold_fast_program_entry\", p);
+Queue result();
+background sub () { result.push(f(41)); }();
+call_function(\"dbg_wait_program_entry_held\", 60000);
+call_function(\"dbg_hold_program_teardown\", p);
+Counter deleted(1);
+background sub () { on_exit deleted.dec(); delete p; }();
+printf(\"waiting: %%y\\n\", call_function(\"dbg_wait_program_teardown_waiting\", 60000));
+call_function(\"dbg_continue_program_entry\", 60000);
+printf(\"result: %%y\\n\", result.get(60000));
+call_function(\"dbg_wait_program_teardown_held\", 60000);
+call_function(\"dbg_continue_program_teardown\", 60000);
+printf(\"deleted: %%y\\n\", deleted.waitForZero(60000));
+", Code, Calls));
+        f.close();
+        string exe = tmp.path + "/aot-calls";
+        int rc;
+        string out = backquote(sprintf("%s -o %s %s 2>&1", qcc, exe, src), \rc);
+        assertEq(0, rc, "qcc compiles the script: " + out);
+        # the executable runs through the harness, which keeps the loader's warnings out of its output (qore#7805)
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(exe, NOTHING, "QORE_JIT_TIMING=1");
+        out = r.out;
+        assertEq(0, r.rc, "the executable runs: " + out);
+        list<string> expected;
+        for (int i = 0; i < 4; ++i) {
+            expected += sprintf("0 %d", Sum);
+        }
+        expected += ("waiting: True", "result: 42", "deleted: 0");
+        assertEq(expected, out.split("\n"), "the compiled calls take no locked entry, and the teardown waits for "
+            "the call");
+    }
+}

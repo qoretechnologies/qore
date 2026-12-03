@@ -95,7 +95,14 @@ A background compile lowers the IR of the Programs whose code it compiles (the r
 callees) in the compiler thread.  `QoreJIT::enqueueBgCompile()` accepts the work only when the Program of every
 IR function is known (`QoreIRFunction::pgm` and `pgm_id`, or the Program of its variant and the ID recorded with it,
 `UserVariantBase::pgm_id`, for IR built by AOT code), still has a reference, and does not wait for its compiles (`qore_program_private::bg_compile_closed`, set by
-`QoreJIT::waitForBgCompileQueue(QoreProgram*)` under the queue lock before the Program's data is deleted).
+`QoreJIT::waitForBgCompileQueue(QoreProgram*)` under the queue lock before the Program's data is deleted).  The
+drain comes before the first of the Program's data is deleted, its constants: in
+`qore_program_private::waitForTerminationAndClear()` once its threads have ended, without `plock` (a compile does not
+take it; the threads that enter the Program meanwhile are waited for again before the constants are cleared), and
+again at the start of `del()`, which then normally finds nothing to wait for.  The lowering reads the Program's data,
+such as its constants and global variables, so they are deleted only after the drain
+(`constant-teardown-bg-compile.qtest` stops a compile at the start of its lowering, deletes the Program, and checks
+that its constant and global variable are alive while the teardown waits).
 `qore_program_private::runWithRegisteredPrograms()` looks the Programs up by ID (`QoreIRFunction::pgm_id`) in
 `programid_to_program_map` under its read lock, so a Program is told from a later one at the same address.  The
 Programs found are stored in the work (`BgCompileWork::pgms`) and decide which work the deletion of a Program
@@ -338,6 +345,140 @@ global lock of the Program registry and made a loop using references across Prog
 `examples/test/qore/vars/reference-deleted-program.qtest` uses references to a thread_local, a global and a
 closure-bound local variable of a deleted Program through local, closure-bound and global variables, and writes through
 a global variable holding a reference into a Program with a parse pending, in every execution mode.
+
+## Fast entries
+
+A thread that enters a Program other than its current one, to use one of its lvalues through a reference or to run its
+code, must make the Program's teardown wait until it has left, and must be refused once the teardown has marked the
+Program.  The locked entry counts the thread in the Program: `plock`, the stripe lock for the `tidmap` insertion, the
+count, and the same again to leave.  Every use of a reference to a lvalue of another Program and every call into
+another Program paid that, and the threads that did it at the same time serialized on the Program's lock (qore#5702,
+qore#8277).  A fast entry replaces the count with a record in the thread's own data that no lock protects; everything
+else that the entry does is unchanged.
+
+### The records
+
+Each thread that is not a foreign thread has 8 records (`QoreFastProgramEntries`, `ThreadData::fast_entries` in
+`lib/thread.cpp`), each a Program (`std::atomic<qore_program_private*>`) and a depth.  Only the owner writes them.
+They are in a registry (`qore_fast_entry_registry()`) whose lock is a leaf lock: a thread that checks the records of a
+Program takes it with the Program's `plock` held and takes no other lock while it holds it.  The registry's fork handler
+(`fast_program_entries`, rank `QFLR_LEAF`) keeps only the forking thread's records in the child: the other threads do
+not exist there, and their records would make the teardown of a Program that they were in wait forever.
+
+Each Program has `fast_closed` (written under `plock` by `updateFastClosedIntern()` with a sequentially consistent
+store, read without the lock), the bit mask of the reasons why new fast entries take the locked path:
+
+|!Bit|!Set while
+|`FAST_CLOSED_TORN_DOWN`|the teardown has closed the Program for good: set right before it sets `ptid`
+|`FAST_CLOSED_WATCHED`|a thread checks the records and must learn when they are left (`fast_watchers`, `FastEntryWatch`): the waits for the Program's threads, an adoption, the check of the threads before a reparse
+|`FAST_CLOSED_ADOPTED`|a fast entry is also counted in `tidmap` (`fast_adopted`, see below)
+|`FAST_CLOSED_CANCEL`|a cancellation of the Program's threads lasts (`cancel_new_threads`)
+|`FAST_CLOSED_DEFERRED`|a thread that deleted the Program while in it has not left it (`deferred_derefs`)
+
+### The protocol
+
+Entry (`qore_program_private::fastEnter()`): if the thread has a record of the Program already, the entry is nested and
+adds to its depth.  Otherwise the thread publishes a free record with a sequentially consistent store, and then loads
+`fast_closed`, also sequentially consistent.  A thread that sets `fast_closed` (with `plock` held) and then checks the
+records finds every record published before the store; a thread whose record it does not find loads `fast_closed` after
+the store and sees it (the two pairs of a store followed by a load form a Dekker pairing).  If `fast_closed` is set, the
+entry takes the locked path, and the record is cleared under `plock` before the locked checks
+(`fastWithdrawIntern()`), so that a thread that waits for the records sees the record and the counted entry as one step.
+
+Exit: `qore_program_private::decThreadCount(QoreProgram&, int, ExceptionSink*)`, the exit of every entry, leaves the
+thread's fast entry into the Program first, if it has one (`fastLeave()`): the thread is in the Program while it has
+either kind, so which one an exit leaves does not matter, and a counted exit happens only once the thread has no record
+of the Program left.  The depth is decremented; at 0 the record is cleared (sequentially consistent) and `fast_closed`
+is loaded; if it is set, the thread takes `plock` (`fastExitSlow()`): an adopted entry is left as a counted one
+(`decFastThreadCount()`), which wakes the waiters, and otherwise the waiters are woken.  A waiter holds `plock` between
+its check of the records and its wait on `pcond`, so the wakeup is not lost.
+
+Two kinds of entries take the fast entry:
+
+- the entries without the Program's context (`enterWithoutContext()`): the use of a lvalue through a reference held by
+  a global variable or a member, the release of a thread's thread_local values, the declaring Program of a member
+  initializer, and the hold of a native call of a closure (`QoreNativeCallProgramPin`);
+- the counted entries with the context (`incThreadCount()`, `enterForNativeCode()`): every call into another Program
+  (a function, a call reference, a closure, a method or a static method, the dynamic method lookup that hands its entry
+  over to the call, `ProgramThreadCountContextHelper::setOtherProgram()`) and the resolution of a reference held by a
+  local or closure-bound variable or a parameter.  Only the count is replaced: the switch to the Program's context, its
+  entry handler, sandbox budgets and isolation refusal, the deferral suspension of restricted code and the #7860 module
+  capability frames are unchanged (`enterSwitched()`).  A parse or commit in progress (`parsing_in_progress`,
+  `commit_entry_restricted`), loaded after the record is published as `fast_closed` is, makes the entry take the
+  locked path, which refuses it as before; this holds for a nested entry as well.  The commit sets
+  `commit_entry_restricted` before it clears `parsing_in_progress`, and the entry loads them in the other order, so it
+  sees one of them.
+
+A call that holds the Program with `QoreNativeCallProgramPin` (qore#8239) holds it with a fast entry of the first kind,
+which lasts for the whole call; its context entry (`ProgramThreadCountContextHelper::setHeld()`, qore#8250) takes no
+count of its own, as before, so the deletion of the Program waits for the pin's record, and while code is parsed in the
+Program the context entry takes the locked path although it is nested on the pin's record, which refuses it.
+
+Fast entries and exits allocate nothing and cannot throw; an entry is left by the destructor of the object that made it
+(`QoreReferenceProgramHelper`, `QoreLValueReferencePrograms`, `QoreNativeCallProgramPin`, ...), as before, also when a
+C++ exception or a cancellation unwinds the thread.  A thread whose data is deleted has no record left (an assertion;
+a release build clears one without calling its Program, which nothing keeps allocated any more,
+`QoreFastProgramEntries::unregisterThread()`).  A thread that deletes a Program while it holds a fast entry into it and
+cannot count the entry (out of memory, `deferDerefIfRunning()`) keeps its reference: the Program is leaked, not cleared
+under the thread.
+
+The locked path is taken by a foreign thread (which `foreign_tids` records), for a Program with module lifetime (the
+module cleanup closes it to new entries, and its run-time entries take no count already, see
+`qore_module_uncounted_entry()`), when the thread's 8 records are in use, when `fast_closed` is set, while a
+subscription takes the Program's ACTIVITY events (`ProgramThreadHub::hasActivityInterest()`), and for the promotion
+of an uncounted entry into a module's Program (`takeModuleThreadCount()`).  The debug build counts the entries of a
+thread that take it (`dbg_program_locked_entries()`, also those refused) and can make a thread take it always
+(`dbg_fast_program_entries()`).
+
+### Who checks the records
+
+- The teardown: `waitForAllThreadsToTerminateIntern()` closes new fast entries while it waits (`FastEntryWatch`) and
+  also waits while another thread's record names the Program; `waitForTerminationAndClear()` sets
+  `FAST_CLOSED_TORN_DOWN` before it sets `ptid`.  The first wait, before the cleanup callback, does not mark the
+  Program: a thread whose record the teardown found and that then sees `fast_closed` takes the locked path, which
+  counts it, and the teardown waits for it.  After the mark the locked path refuses the entry (`PROGRAM-ERROR`).  The
+  teardown does not wait for its own records, as it does not wait for its own counted entries.
+- A thread in the Program with a fast entry is in it for `canEnterIntern()` (a nested entry that takes the locked path
+  while the teardown waits), `findThreadVarDataIfEntered()`, `Program::waitForThreads()` and `Program::cancelThreads()`
+  (which refuse the calling thread's own activity).
+- `deferDerefIfRunning()`: a thread that deletes the Program while it holds a fast entry into it adopts the entry first,
+  so that it is in `tidmap` and leaves it as a counted entry, which completes the deletion; `FAST_CLOSED_DEFERRED` keeps
+  its later entries counted until then.
+- An adopter keeps new fast entries closed from before its adoption until the reason that keeps them closed afterwards is
+  published: a subscription records its ACTIVITY interest before it adopts (`fastEnter()` checks the interest after it
+  publishes its record), and `Program::cancelThreads()` holds a `FastEntryWatch` until it has set
+  `cancel_new_threads`; otherwise a thread entering in between would be neither adopted nor counted, and the
+  cancellation would end while it ran (the debug build records `fast_closed` at that point:
+  `dbg_last_cancel_fast_closed()`).
+- Adoption (`adoptFastEntriesIntern()`): the readers that follow the Program's activity over time count the fast entries
+  in `tidmap` and `thread_count` until they are left (`fast_adopted`): a subscription to ACTIVITY events (so its first
+  state and the end of the entry are published as for a counted entry) and `Program::cancelThreads()` (so the
+  cancellation lasts until the Program is idle).  The owner leaves an adopted entry as a counted one.
+- The readers of the Program's threads include the records: `Program::getThreadList()` (the same threads, in an
+  unspecified order: those with a fast entry come first, as the order of their entries relative to the counted ones is
+  not recorded),
+  `Program::getThreadCount()` (the depth of each record, an adopted record counted once), `Program::waitForThreads()`,
+  `Program::cancelThread()`, the threads that the debugger sees (`getThreadsInProgram()`), and the check of a reparse
+  with `PO_ALLOW_REPARSE` (`checkParseIntern()`, under a `FastEntryWatch` that lasts until the parse is marked).
+
+The checks of the records (`qore_fast_entry_scan()`) take the registry's lock, one process-wide mutex that thread start
+and end take as well, and walk the 8 records of every registered thread: the teardown on each wakeup of its waits, the
+adoptions, `Program::getThreadList()`, `getThreadCount()`, `waitForThreads()` on each wakeup, `cancelThread()` and the
+check of a reparse.  None of them is on the path of an entry; with 64 idle threads, `getThreadList()` takes about 3600
+more instructions and the deletion of a Program about 4000 more (of 6.35 million).
+
+`examples/test/qore/vars/reference-fast-entry.qtest` checks the uses through references held by members (no locked
+entry for repeated, nested and chained uses, one for the entry beyond 8 records, one per use for a foreign thread and
+while ACTIVITY events are taken), the races with the teardown (`dbg_hold_fast_program_entry()` holds a thread after it
+published its record; the teardown waits for it, and the use completes; an entry after the mark is refused while the
+teardown waits for a thread that entered before), the readers above while a thread is held in a fast entry, and a child
+created with `fork()` that deletes a Program another thread of the parent is in.
+`examples/test/qore/classes/Program/program-fast-entry.qtest` checks the calls (call references, closures, methods,
+static methods, and imported functions and classes called by another Program: no locked entry; the nested call, the
+chain through 9 Programs, a foreign thread, ACTIVITY events and a parse in progress), the same races for a call, the
+re-entry of a thread in the Program while the teardown waits for it (also on the locked path), a thread that deletes
+the Program while in a call into it, the readers while a thread is in a call, `fork()`, threads that call into a
+Program and use its lvalues while it is deleted, and the calls of code compiled by qcc.
 
 ## Where the teardown can wait for ever
 

@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # HttpServerH3StreamRecords.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# test-platform: macos - HTTP/3 (QUIC) WebSocket streams, their stream limit and the drain of their session
 #
 # qoretechnologies/qore#7786: the HTTP/3 server ends its half of the stream of a WebSocket connection (RFC 9220) when
 # the connection has closed; a stream that the client then did not end stayed open for the life of the QUIC session,
@@ -152,10 +151,14 @@ class HttpServerH3StreamRecordsTest inherits QUnit::Test {
         # client frames are masked
         stream.sendData(ws_encode_message("hello", WSOP_Text, True));
         stream.sendData(ws_encode_message(WSCC_NormalClosure.encodeMsb(2), WSOP_Close, True));
-        # the echo and the server's close frame, then the end of the server's half of the stream
+        # the echo and the server's close frame, then the end of the server's half of the stream, where the reads
+        # stop: a read after the end raises HTTPCLIENT-STREAM-CLOSED (qore#8145)
         while (True) {
             auto d = stream.readData(HangGuard);
-            if (!exists d || (d.typeCode() == NT_HASH && (d.error || d.err))) {
+            if (!exists d) {
+                fail(sprintf("the server's half of the stream did not end within %y", HangGuard));
+            }
+            if (d.typeCode() == NT_HASH && (d.end_stream || d.error || d.err)) {
                 break;
             }
         }

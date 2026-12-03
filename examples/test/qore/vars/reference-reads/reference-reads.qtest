@@ -26,6 +26,17 @@
     recursions that reach the stack limit, and from several threads that read and increment one variable at once;
     every execution mode and executables compiled with qcc -O0 and -O3 must give the output of the AST interpreter,
     which is checked here as well.
+
+    A read through a reference to a global of the Program that the thread runs that is neither imported nor
+    thread_local and holds neither a reference nor a weak reference reads the variable without the reference's
+    contexts too (issue #8263): the global cases read globals changed after the reference was created (also by
+    another thread), enforce the type of the parameter, read unset, deleted and namespace-qualified globals, globals
+    holding references (also to themselves, or only from a read after the first through the same reference) and weak
+    references, a reference to a declaration with a constructor call (evaluated at each read), a recursion that
+    reaches the stack limit, thread_local variables, globals imported into a child Program (also under another name
+    and read-only), references to a child Program's global (also after it was deleted) and to the parent's globals in
+    a child, and a global that threads read and increment through references while another thread assigns another
+    global that they read.
 */
 class ReferenceReadsTest inherits QUnit::Test {
     public {
@@ -113,7 +124,60 @@ class ReferenceReadsTest inherits QUnit::Test {
             "destructor-delete-int => integer 2",
             "destructor-exception => hash<string, int> {d: 1}",
             "destructor-exception-int => integer 2",
-            "destructor-exception-caught => REF-READ-TEST"
+            "destructor-exception-caught => REF-READ-TEST",
+            "global-int-loop => integer 1225",
+            "global-read-after-change => integer 9",
+            "global-read-after-change-auto => integer 10",
+            "global-read-after-thread-write => integer 11",
+            "global-in-method => integer 59",
+            "global-namespace => hash<string, int> {ns: 1}",
+            "global-root-namespace => integer 10",
+            "global-wrong-type => RUNTIME-TYPE-ERROR: <reference> expects type 'int', but got type 'string' instead",
+            "global-wrong-type-after-change => RUNTIME-TYPE-ERROR: <return statement> expects type 'int', but got type 'string' instead",
+            "global-unset => nothing null",
+            "global-unset-or-nothing => nothing null",
+            "global-int-unset => nothing null",
+            "global-int-unset-int-param => RUNTIME-TYPE-ERROR: <return statement> expects type 'int', but got no value instead",
+            "global-deleted => nothing null",
+            "global-null => NULL <NULL>",
+            "global-holds-reference => hash<string, int> {t: 1}",
+            "global-holds-reference-changed => hash<string, int> {t: 1, u: 2}",
+            "global-holds-local-reference => hash<string, int> {lr: 1}",
+            "global-value-then-reference => list<auto> [1, {s: 1}]",
+            "global-weak-hash => hash<string, int> {w: 1}",
+            "global-weak-object-same => bool True",
+            "global-weak-object-deleted => nothing null",
+            "global-decl-new-object => string \"object,object\"",
+            "global-decl-new-object-count => integer 2",
+            "global-plain-object => string \"object,object\"",
+            "global-plain-object-count => integer 3",
+            "global-decl-new-object-again => string \"object,object\"",
+            "global-plain-object-after-decl => string \"object,object\"",
+            "global-decl-new-object-again-count => integer 5",
+            "global-self-reference => STACK-LIMIT-EXCEEDED",
+            "global-self-reference-after => integer 10",
+            "global-stack-limit => STACK-LIMIT-EXCEEDED",
+            "global-stack-limit-after => hash<string, int> {gs: 1}",
+            "thread-local => integer 1",
+            "thread-local-other-thread => integer 5",
+            "thread-local-unchanged => integer 1",
+            "imported-global => hash<string, int> {e: 1}",
+            "imported-global-changed => hash<string, int> {e: 1, f: 2}",
+            "imported-global-alias => hash<string, int> {a: 1}",
+            "imported-global-alias-changed => hash<string, int> {a: 1, b: 2}",
+            "imported-global-read-only => hash<string, int> {ro: 1}",
+            "child-global => hash<string, int> {c: 1}",
+            "child-global-reference => hash<string, int> {c: 1}",
+            "child-global-reference-direct => hash<string, int> {c: 1}",
+            "child-global-reference-changed => hash<string, int> {c: 1, v: 3}",
+            "parent-global-in-child => integer 10",
+            "parent-imported-global-in-child => hash<string, int> {e: 1, f: 2}",
+            "deleted-program-global-reference => PROGRAM-ERROR: the Program accessed has already been deleted and therefore cannot be accessed at runtime",
+            "imported-global-after-delete => hash<string, int> {e: 1, f: 2}",
+            "threads-global-sum => integer 8000",
+            "threads-global-reads-monotonic => bool True",
+            "threads-global-count => integer 4",
+            "threads-global-assigned => integer 1999"
         );
     }
 

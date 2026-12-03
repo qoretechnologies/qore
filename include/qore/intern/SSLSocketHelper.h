@@ -39,12 +39,6 @@
 #include <string>
 #include <vector>
 
-#ifdef NEED_SSL_CTX_NEW_CONST
-#define SSL_METHOD_CONST const
-#else
-#define SSL_METHOD_CONST
-#endif
-
 struct qore_socket_private;
 
 typedef enum {
@@ -276,7 +270,7 @@ public:
 
 private:
     qore_socket_private& qs;
-    SSL_METHOD_CONST SSL_METHOD* meth = nullptr;
+    const SSL_METHOD* meth = nullptr;
     SSL_CTX* ctx = nullptr;
     SSL* ssl = nullptr;
     //! the references to this object: the socket's own and those of the calls using it; see qore_socket_private::getSsl()
@@ -333,7 +327,6 @@ private:
     DLLLOCAL int setIntern(ExceptionSink* xsink, const char* meth, int sd, QoreSSLCertificate* cert = nullptr,
             QoreSSLPrivateKey* pkey = nullptr);
 
-#ifdef HAVE_BIO_METH_NEW
     //! Returns the BIO method that reads and writes through the outer connection of a layered connection
     DLLLOCAL static BIO_METHOD* getLayeredBioMethod();
     DLLLOCAL static int layeredBioWrite(BIO* bio, const char* data, size_t len, size_t* written);
@@ -344,7 +337,6 @@ private:
     /** @return true if the call can be retried
     */
     DLLLOCAL static bool setLayeredBioRetry(BIO* bio, SSL* outer_ssl, int rc);
-#endif
 
     //! Advances the TLS state generation of the socket when a handshake starts or completes
     /** A handshake can change the cipher of the connection; see qore_socket_private::tls_state_gen.

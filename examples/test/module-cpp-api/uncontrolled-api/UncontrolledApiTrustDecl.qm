@@ -1,0 +1,22 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A library module whose header declares the uncontrolled-API functional domain and whose code uses none (qore#7916),
+# so that it can be applied to a container that keeps restrictions; see uncontrolled-api-library-trust-lock.qtest
+
+%modern
+
+module UncontrolledApiTrustDecl {
+    version = "1.0";
+    desc = "test library module that declares the uncontrolled-API domain";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    domains = "UNCONTROLLED_API";
+}
+
+#! does nothing of the domain
+public int sub uncontrolled_api_trust_decl_one() {
+    return 1;
+}

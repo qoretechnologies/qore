@@ -1,0 +1,118 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# The debugger fixture of ComparedMemberReads.qtest (qore#8233): a debugger attached to the program gets the
+# statements of the trust checks, whose member reads compiled code makes for the comparisons, as the AST interpreter
+# gives them
+
+%modern
+%allow-debugger
+
+hashdecl CmdTrust {
+    CmdExecutor executor;
+    int epoch;
+}
+
+class CmdExecutor {
+}
+
+#! the first line of the top-level code
+const MainLine = 105;
+
+class StepRecorder inherits DebugProgram {
+    public {
+        list<string> seen = ();
+    }
+
+    onAttach(ProgramControl pgm, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+
+    onDetach(ProgramControl pgm, reference rs, reference rts) {
+    }
+
+    onStep(ProgramControl pgm, int blockStatementId, *int statementId, *int breakpointId, reference flow,
+            reference rs, reference rts) {
+        if (statementId) {
+            hash<auto> i = pgm.getStatementIdInfo(statementId);
+            # only the statements of the methods of CmdHandler: AOT top-level code is native code without step
+            # events
+            if (basename(i.file) == "ComparedMemberReadsDebug.qr" && i.start_line + i.offset < MainLine) {
+                seen += sprintf("step %s:%d", basename(i.file), i.start_line + i.offset);
+            }
+        }
+        rs = DebugStep;
+    }
+
+    onFunctionEnter(ProgramControl pgm, int statementId, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+
+    onFunctionExit(ProgramControl pgm, int statementId, reference result, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+
+    onException(ProgramControl pgm, int statementId, hash<auto> ex, reference dismiss, reference rs,
+            reference rts) {
+        rs = DebugStep;
+    }
+
+    onExit(ProgramControl pgm, int statementId, reference result, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+}
+
+class CmdHandler {
+    private {
+        CmdExecutor executor();
+    }
+
+    private:internal {
+        *hash<CmdTrust> trust;
+    }
+
+    constructor() {
+        trust = <CmdTrust>{"executor": executor, "epoch": SandboxManager::getRestrictionEpoch()};
+    }
+
+    bool kept() {
+        *hash<CmdTrust> t = trust;
+        return exists t && t.executor === executor
+            && t.epoch == SandboxManager::getRestrictionEpoch();
+    }
+
+    bool notKept() {
+        *hash<CmdTrust> t = trust;
+        return !exists t || t.executor !== executor
+            || t.epoch != SandboxManager::getRestrictionEpoch();
+    }
+
+    private:internal hash<auto> getContext(hash<auto> cx) {
+        *hash<CmdTrust> t = trust;
+        if (exists t && t.executor === executor && t.epoch == SandboxManager::getRestrictionEpoch()) {
+            return cx;
+        }
+        return {};
+    }
+
+    hash<auto> callContext(hash<auto> cx) {
+        return getContext(cx);
+    }
+}
+
+CmdHandler h();
+StepRecorder r();
+ProgramControl pc = ProgramControl::getProgram();
+list<auto> result;
+Counter cnt(1);
+background sub () {
+    on_exit cnt.dec();
+    r.addProgram(pc);
+    on_exit r.removeProgram(pc);
+    result = (h.kept(), h.notKept(), h.callContext({"a": 1}));
+}();
+cnt.waitForZero();
+map printf("%s\n", $1), r.seen;
+printf("result: %y\n", result);

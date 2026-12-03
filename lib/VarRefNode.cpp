@@ -264,7 +264,7 @@ QoreValue VarRefNode::evalRaw(bool& needs_deref, ExceptionSink* xsink) const {
     if (type == VT_LOCAL) {
         //printd(5, "VarRefNode::evalImpl() this: %p lvar %p (%s) v: '%s' pgm: %p\n", this, ref.id, ref.id->getName(),
         //    v.getTypeName(), getProgram());
-        v = ref.id->eval(needs_deref, xsink);
+        v = ref.id->evalInline(needs_deref, xsink);
     } else if (type == VT_CLOSURE) {
         ClosureVarValue* val = thread_get_runtime_closure_var(ref.id);
         v = val->eval(needs_deref, xsink);
@@ -870,6 +870,50 @@ QoreValue VarRefNewObjectNode::evalImpl(bool& needs_deref, ExceptionSink* xsink)
 
 QoreValue VarRefNewObjectNode::evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const {
     return evalImplInternal<false>(rc, needs_deref, xsink);
+}
+
+QoreValue AOTGlobalVarRefInitNode::evalCallArg(ExceptionSink* xsink) const {
+    bool needs_deref = true;
+    QoreValue v = evalImpl(needs_deref, xsink);
+    if (*xsink) {
+        if (needs_deref) {
+            v.discard(xsink);
+        }
+        return QoreValue();
+    }
+    return needs_deref ? v : v.refSelf();
+}
+
+QoreValue AOTGlobalVarRefInitNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
+    RuntimeConfig& rc = rc_get_current_ref();
+    return evalImpl(rc, needs_deref, xsink);
+}
+
+QoreValue AOTGlobalVarRefInitNode::evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const {
+    ValueEvalRefHolder value(rc, init_expr, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+
+    LValueHelper lv(QoreValue(const_cast<AOTGlobalVarRefInitNode*>(this)), rc, xsink);
+    if (!lv) {
+        return QoreValue();
+    }
+    lv.enableBindRetry();
+    int arc = lv.assign(value.takeReferencedValue());
+    if (arc && lv.isBindPending()) [[unlikely]] {
+        auto op = [&](LValueHelper& h, QoreValue v) -> int {
+            return h.assign(v);
+        };
+        if (qore_ast_store_bind_retry(lv, QoreValue(const_cast<AOTGlobalVarRefInitNode*>(this)), rc, nullptr, op)) {
+            return QoreValue();
+        }
+    }
+    if (*xsink) {
+        return QoreValue();
+    }
+    needs_deref = true;
+    return lv.getReferencedValue();
 }
 
 template <bool Lexical>
