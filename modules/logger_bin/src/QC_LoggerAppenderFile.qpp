@@ -130,6 +130,11 @@ string LoggerAppenderFile::getFileName() {
         <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
 */
 private LoggerAppenderFile::setFileName(string filename) [dom=FILESYSTEM] {
+    // a data change of an appender that a process-wide registration accepted (qore#7882)
+    QoreValue fv(filename);
+    if (qore_check_registered_object_change(self, QRCK_DATA, &fv, 1, "change the file name of", xsink)) {
+        return QoreValue();
+    }
     a->setFileName(filename, xsink);
 }
 
@@ -146,6 +151,10 @@ LoggerAppenderFile::processEventImpl(int type, auto params) {
 /**
 */
 LoggerAppenderFile::openFile() {
+    // a data change of an appender that a process-wide registration accepted (qore#7882)
+    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "open the file of", xsink)) {
+        return QoreValue();
+    }
     a->openFile(xsink);
 }
 
@@ -153,6 +162,10 @@ LoggerAppenderFile::openFile() {
 /**
 */
 LoggerAppenderFile::closeFile() {
+    // a data change of an appender that a process-wide registration accepted (qore#7882)
+    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "close the file of", xsink)) {
+        return QoreValue();
+    }
     a->closeFile(xsink);
 }
 
@@ -160,6 +173,10 @@ LoggerAppenderFile::closeFile() {
 /**
 */
 static LoggerAppenderFile::closeFileStatic(File[File] file) {
+    // a data change of a file that a process-wide registration accepted (qore#7882)
+    if (qore_check_registered_object_change(obj_file, QRCK_DATA, nullptr, 0, "close", xsink)) {
+        return QoreValue();
+    }
     QoreLoggerAppenderFile::closeFileStatic(*file, xsink);
 }
 
@@ -167,6 +184,10 @@ static LoggerAppenderFile::closeFileStatic(File[File] file) {
 /**
 */
 LoggerAppenderFile::reopen() {
+    // a data change of an appender that a process-wide registration accepted (qore#7882)
+    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "reopen the file of", xsink)) {
+        return QoreValue();
+    }
     a->reopen(xsink);
 }
 
@@ -194,6 +215,11 @@ bool LoggerAppenderFile::lifecycleMarkersEnabled() [flags=CONSTANT] {
     @since %Qore 3.0
 */
 LoggerAppenderFile::setLifecycleMarkers(bool enable) {
+    // a data change of an appender that a process-wide registration accepted (qore#7882)
+    QoreValue ev(enable);
+    if (qore_check_registered_object_change(self, QRCK_DATA, &ev, 1, "change the lifecycle markers of", xsink)) {
+        return QoreValue();
+    }
     a->setLifecycleMarkers(enable);
 }
 
@@ -208,5 +234,9 @@ LoggerAppenderFile::setLifecycleMarkers(bool enable) {
     @since %Qore 3.0
 */
 LoggerAppenderFile::writeLifecycleMarker(string action, *string detail) {
+    // writes to the file of an appender that a process-wide registration accepted (qore#7882)
+    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "write a lifecycle marker to", xsink)) {
+        return QoreValue();
+    }
     a->writeLifecycleMarker(xsink, action->c_str(), detail);
 }

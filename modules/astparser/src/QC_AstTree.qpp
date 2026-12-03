@@ -75,7 +75,7 @@ hashdecl AstErrorRange {
 
     @since %Qore 0.8.13
  */
-qclass AstTree [arg=AstTreeHolder* ath; ns=astparser; flags=final];
+qclass AstTree [arg=AstTreeHolder* ath; ns=astparser; flags=final,noQoreValues];
 
 //! Creates the AstTree.
 /**
