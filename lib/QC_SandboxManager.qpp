@@ -3037,7 +3037,7 @@ static nothing SandboxManager::freezePublishedObjects(auto value, list<string> c
     if (qore_resolve_publication_classes(class_paths, cids, xsink)) {
         return QoreValue();
     }
-    qore_freeze_published_objects_intern(value, cids.data(), cids.size(), false, xsink);
+    qore_freeze_published_objects_intern(value, cids.data(), cids.size(), false, false, xsink);
     return QoreValue();
 }
 
