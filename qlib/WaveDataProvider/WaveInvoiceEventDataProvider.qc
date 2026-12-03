@@ -47,7 +47,7 @@ public class WaveInvoiceEventDataProvider inherits WaveDataProviderBase, DataPro
                 "desc": "Only watch for events from this business (optional)",
             },
             "event_type": <DataProviderOptionInfo>{
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "Which events to watch for",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The type of events to watch for",

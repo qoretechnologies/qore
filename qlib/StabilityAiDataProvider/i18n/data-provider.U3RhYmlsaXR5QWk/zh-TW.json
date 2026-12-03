@@ -9112,7 +9112,7 @@
           "message": "包括状态请求在内的总等待时间。"
         },
         "app.U3RhYmlsaXR5QWk.action.d2FpdC1mb3ItaW1hZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.U3RhYmlsaXR5QWk.action.d2FpdC1mb3ItaW1hZ2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -9160,7 +9160,7 @@
           "message": "包括状态请求在内的总等待时间。"
         },
         "app.U3RhYmlsaXR5QWk.action.d2FpdC1mb3ItdXBzY2FsZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.U3RhYmlsaXR5QWk.action.d2FpdC1mb3ItdXBzY2FsZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -9208,7 +9208,7 @@
           "message": "包括状态请求在内的总等待时间。"
         },
         "app.U3RhYmlsaXR5QWk.action.d2FpdC1mb3ItYXVkaW8.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.U3RhYmlsaXR5QWk.action.d2FpdC1mb3ItYXVkaW8.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -9268,7 +9268,7 @@
           "message": "Core（較快、較便宜）"
         },
         "app.U3RhYmlsaXR5QWk.action.Z2VuZXJhdGUtaW1hZ2U.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "輸出格式"
         },
         "app.U3RhYmlsaXR5QWk.action.Z2VuZXJhdGUtaW1hZ2U.option.b3V0cHV0X2Zvcm1hdA.short_desc": {

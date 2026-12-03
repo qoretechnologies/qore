@@ -46,7 +46,7 @@ public class UnleashedCustomersDataProvider inherits UnleashedDataProviderBase {
         #! Search options for customers
         const SearchOptions = {
             "customerCode": <DataProviderOptionInfo>{
-                "display_name": "Customer Code",
+                "display_name": "Customer code",
                 "short_desc": "Filter by customer code",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter customers by their unique code",
@@ -60,13 +60,13 @@ public class UnleashedCustomersDataProvider inherits UnleashedDataProviderBase {
                 "preselected": True,
             },
             "contactEmail": <DataProviderOptionInfo>{
-                "display_name": "Contact Email",
+                "display_name": "Contact email",
                 "short_desc": "Filter by contact email",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter by contact email address",
             },
             "customerType": <DataProviderOptionInfo>{
-                "display_name": "Customer Type",
+                "display_name": "Customer type",
                 "short_desc": "Filter by customer type",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter by customer type name",

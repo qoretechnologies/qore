@@ -412,7 +412,7 @@
           "message": "要轉換為嵌入的文字內容。可以是單一字串，或用於批次處理的字串列表。\n\n**範例**：\n- 單一文字：`\"How do I reset my password?\"`\n- 批次：`[\"Product A description\", \"Product B description\", \"Product C description\"]`\n\n每個請求最多 **1,000** 個項目。總權杖限制因模型而異"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXRfdHlwZQ.display_name": {
-          "source": "Input Type",
+          "source": "Input type",
           "message": "輸入類型"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXRfdHlwZQ.short_desc": {
@@ -504,7 +504,7 @@
           "message": "Unsigned Binary - 最小儲存空間（縮減 32 倍）"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.display_name": {
-          "source": "Encoding Format",
+          "source": "Encoding format",
           "message": "編碼格式"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.short_desc": {

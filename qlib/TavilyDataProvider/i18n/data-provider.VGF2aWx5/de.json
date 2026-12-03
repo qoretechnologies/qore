@@ -480,7 +480,7 @@
           "message": "Wie viele einzeln bewertete Inhaltsabschnitte aus jeder Quelle behalten werden, von 1 bis 5 oder `auto`.  Wirkt sich nur bei der Suchtiefe `advanced` aus.  Standardwert ist 3."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.display_name": {
-          "source": "Time Range",
+          "source": "Time range",
           "message": "Zeitraum"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "Lang"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.b3V0cHV0X3NjaGVtYQ.display_name": {
-          "source": "Output Schema",
+          "source": "Output schema",
           "message": "Ausgabeschema"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.b3V0cHV0X3NjaGVtYQ.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "Der Dateiinhalt, base64-kodiert."
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.ZmlsZXM.field.bmFtZQ.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "Dateiname"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.ZmlsZXM.field.bmFtZQ.short_desc": {

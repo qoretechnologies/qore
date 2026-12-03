@@ -364,7 +364,7 @@
           "message": "在 Unleashed 中建立包含聯絡資訊與設定的新客戶。"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q3VzdG9tZXJDb2Rl.display_name": {
-          "source": "Customer Code",
+          "source": "Customer code",
           "message": "客戶代碼"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q3VzdG9tZXJDb2Rl.short_desc": {
@@ -388,7 +388,7 @@
           "message": "客戶的顯示名稱（必填）"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdEZpcnN0TmFtZQ.display_name": {
-          "source": "Contact First Name",
+          "source": "Contact first name",
           "message": "聯絡人名字"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdEZpcnN0TmFtZQ.short_desc": {
@@ -400,7 +400,7 @@
           "message": "主要聯絡人的名字"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdExhc3ROYW1l.display_name": {
-          "source": "Contact Last Name",
+          "source": "Contact last name",
           "message": "聯絡人姓氏"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdExhc3ROYW1l.short_desc": {
@@ -424,7 +424,7 @@
           "message": "客戶的主要電子郵件地址"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.UGhvbmVOdW1iZXI.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "電話號碼"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.UGhvbmVOdW1iZXI.short_desc": {
@@ -448,7 +448,7 @@
           "message": "客戶的手機號碼"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q3JlZGl0TGltaXQ.display_name": {
-          "source": "Credit Limit",
+          "source": "Credit limit",
           "message": "信用額度"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q3JlZGl0TGltaXQ.short_desc": {
@@ -520,7 +520,7 @@
           "message": "此客戶的地址清單"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.QWRkcmVzc05hbWU.display_name": {
-          "source": "Address Name",
+          "source": "Address name",
           "message": "地址名稱"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.QWRkcmVzc05hbWU.short_desc": {
@@ -532,7 +532,7 @@
           "message": "此地址的描述性名稱（例如：『主要辦公室』、『倉庫』）"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.QWRkcmVzc1R5cGU.display_name": {
-          "source": "Address Type",
+          "source": "Address type",
           "message": "地址類型"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.QWRkcmVzc1R5cGU.short_desc": {
@@ -592,7 +592,7 @@
           "message": "郵遞區號"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.U3RyZWV0QWRkcmVzcw.display_name": {
-          "source": "Street Address",
+          "source": "Street address",
           "message": "街道地址"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.U3RyZWV0QWRkcmVzcw.short_desc": {
@@ -652,7 +652,7 @@
           "message": "要更新之客戶的唯一識別碼 (GUID)"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q3VzdG9tZXJDb2Rl.display_name": {
-          "source": "Customer Code",
+          "source": "Customer code",
           "message": "客戶代碼"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q3VzdG9tZXJDb2Rl.short_desc": {
@@ -676,7 +676,7 @@
           "message": "客戶的顯示名稱"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdEZpcnN0TmFtZQ.display_name": {
-          "source": "Contact First Name",
+          "source": "Contact first name",
           "message": "聯絡人名字"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdEZpcnN0TmFtZQ.short_desc": {
@@ -688,7 +688,7 @@
           "message": "主要聯絡人的名字"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdExhc3ROYW1l.display_name": {
-          "source": "Contact Last Name",
+          "source": "Contact last name",
           "message": "聯絡人姓氏"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdExhc3ROYW1l.short_desc": {
@@ -712,7 +712,7 @@
           "message": "客戶的主要電子郵件地址"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWN1c3RvbWVy.option.UGhvbmVOdW1iZXI.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "電話號碼"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWN1c3RvbWVy.option.UGhvbmVOdW1iZXI.short_desc": {
@@ -736,7 +736,7 @@
           "message": "客戶的手機號碼"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q3JlZGl0TGltaXQ.display_name": {
-          "source": "Credit Limit",
+          "source": "Credit limit",
           "message": "信用額度"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q3JlZGl0TGltaXQ.short_desc": {
@@ -808,7 +808,7 @@
           "message": "在 Unleashed 中建立包含產品代碼、描述和定價的新產品。"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXByb2R1Y3Q.option.UHJvZHVjdENvZGU.display_name": {
-          "source": "Product Code",
+          "source": "Product code",
           "message": "產品代碼"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXByb2R1Y3Q.option.UHJvZHVjdENvZGU.short_desc": {
@@ -820,7 +820,7 @@
           "message": "唯一的產品代碼（必填，建立後無法修改）"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXByb2R1Y3Q.option.UHJvZHVjdERlc2NyaXB0aW9u.display_name": {
-          "source": "Product Description",
+          "source": "Product description",
           "message": "產品描述"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXByb2R1Y3Q.option.UHJvZHVjdERlc2NyaXB0aW9u.short_desc": {
@@ -964,7 +964,7 @@
           "message": "要更新之產品的唯一識別碼 (GUID)"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXByb2R1Y3Q.option.UHJvZHVjdERlc2NyaXB0aW9u.display_name": {
-          "source": "Product Description",
+          "source": "Product description",
           "message": "產品描述"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXByb2R1Y3Q.option.UHJvZHVjdERlc2NyaXB0aW9u.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "訂單日期"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.UmVxdWlyZWREYXRl.display_name": {
-          "source": "Required Date",
+          "source": "Required date",
           "message": "要求日期"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.UmVxdWlyZWREYXRl.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "訂單明細的唯一 GUID 識別碼"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.field.TGluZU51bWJlcg.display_name": {
-          "source": "Line Number",
+          "source": "Line number",
           "message": "行號"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.field.TGluZU51bWJlcg.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "此明細行的稅額"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.field.TGluZVRvdGFs.display_name": {
-          "source": "Line Total",
+          "source": "Line total",
           "message": "明細總金額"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.field.TGluZVRvdGFs.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "此明細行在稅前的總金額"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.field.T3JkZXJRdWFudGl0eQ.display_name": {
-          "source": "Order Quantity",
+          "source": "Order quantity",
           "message": "訂購數量"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.field.T3JkZXJRdWFudGl0eQ.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "此訂單的評註或備註"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.RGVsaXZlcnlOYW1l.display_name": {
-          "source": "Delivery Name",
+          "source": "Delivery name",
           "message": "收貨人姓名"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.RGVsaXZlcnlOYW1l.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "收貨人姓名"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.RGVsaXZlcnlTdHJlZXRBZGRyZXNz.display_name": {
-          "source": "Delivery Street Address",
+          "source": "Delivery street address",
           "message": "交付街道地址"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.RGVsaXZlcnlTdHJlZXRBZGRyZXNz.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "交付城市"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.RGVsaXZlcnlSZWdpb24.display_name": {
-          "source": "Delivery Region",
+          "source": "Delivery region",
           "message": "交付地區"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLXNhbGVzLW9yZGVy.option.RGVsaXZlcnlSZWdpb24.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "已刪除訂單"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.UmVxdWlyZWREYXRl.display_name": {
-          "source": "Required Date",
+          "source": "Required date",
           "message": "要求日期"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.UmVxdWlyZWREYXRl.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "訂單明細的唯一 GUID 識別碼"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.field.TGluZU51bWJlcg.display_name": {
-          "source": "Line Number",
+          "source": "Line number",
           "message": "行號"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.field.TGluZU51bWJlcg.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "此明細行的稅額"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.field.TGluZVRvdGFs.display_name": {
-          "source": "Line Total",
+          "source": "Line total",
           "message": "明細總金額"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.field.TGluZVRvdGFs.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "此明細行在稅前的總金額"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.field.T3JkZXJRdWFudGl0eQ.display_name": {
-          "source": "Order Quantity",
+          "source": "Order quantity",
           "message": "訂購數量"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLXNhbGVzLW9yZGVy.option.U2FsZXNPcmRlckxpbmVz.field.T3JkZXJRdWFudGl0eQ.short_desc": {
@@ -1744,7 +1744,7 @@
           "message": "此貸項憑單的明細項目清單"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.field.QmF0Y2hOdW1iZXJz.display_name": {
-          "source": "Batch Numbers",
+          "source": "Batch numbers",
           "message": "批次編號"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.field.QmF0Y2hOdW1iZXJz.short_desc": {
@@ -1780,7 +1780,7 @@
           "message": "此信用額的每單位價格"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.field.Q3JlZGl0UXVhbnRpdHk.display_name": {
-          "source": "Credit Quantity",
+          "source": "Credit quantity",
           "message": "信用數量"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.field.Q3JlZGl0UXVhbnRpdHk.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "此是否為貨物退貨"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.field.U2VyaWFsTnVtYmVycw.display_name": {
-          "source": "Serial Numbers",
+          "source": "Serial numbers",
           "message": "序列號"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.Y3JlYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.field.U2VyaWFsTnVtYmVycw.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "此貸項憑單的明細項目清單"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.field.QmF0Y2hOdW1iZXJz.display_name": {
-          "source": "Batch Numbers",
+          "source": "Batch numbers",
           "message": "批次編號"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.field.QmF0Y2hOdW1iZXJz.short_desc": {
@@ -1960,7 +1960,7 @@
           "message": "此信用額的每單位價格"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.field.Q3JlZGl0UXVhbnRpdHk.display_name": {
-          "source": "Credit Quantity",
+          "source": "Credit quantity",
           "message": "信用數量"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.field.Q3JlZGl0UXVhbnRpdHk.short_desc": {
@@ -2020,7 +2020,7 @@
           "message": "此是否為貨物退貨"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.field.U2VyaWFsTnVtYmVycw.display_name": {
-          "source": "Serial Numbers",
+          "source": "Serial numbers",
           "message": "序列號"
         },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.dXBkYXRlLWNyZWRpdC1ub3Rl.option.Q3JlZGl0Tm90ZUxpbmVz.field.U2VyaWFsTnVtYmVycw.short_desc": {

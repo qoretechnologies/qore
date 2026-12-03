@@ -919,7 +919,7 @@
           "message": "Azure `eastus2`, w Wirginii."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bW9kZWw.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Model osadzania"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bW9kZWw.short_desc": {
@@ -1519,7 +1519,7 @@
           "message": "Wyświetla wszystkie kopie zapasowe w projekcie, ze wszystkich indeksów.  Dla kopii jednego indeksu użyj akcji **Wyświetl kopie zapasowe indeksu**."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.bGltaXQ.short_desc": {
@@ -1567,7 +1567,7 @@
           "message": "Indeks, którego to dotyczy, według nazwy."
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Uwzględnij usunięte"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -1579,7 +1579,7 @@
           "message": "Wyświetl także kopie zapasowe z każdego indeksu, który kiedykolwiek używał tej nazwy, w tym usuniętych.  Bez tego nazwa bez aktywnego indeksu zwraca 404."
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.bGltaXQ.short_desc": {
@@ -1939,7 +1939,7 @@
           "message": "Indeks, którego to dotyczy, według nazwy."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.bGltaXQ.short_desc": {
@@ -2259,7 +2259,7 @@
           "message": "Identyfikator harmonogramu kopii zapasowych zwracany przez akcję **Wyświetl harmonogramy kopii zapasowych** dla indeksu, do którego należy."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.bGltaXQ.short_desc": {
@@ -2295,7 +2295,7 @@
           "message": "Wyświetla zadania przywracania w projekcie wraz z postępem każdego z nich."
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.bGltaXQ.short_desc": {
@@ -3063,7 +3063,7 @@
           "message": "Filtr metadanych wybierający, których rekordów to dotyczy, zapisany we własnym języku filtrów Pinecone — skrót odwzorowujący nazwy pól na warunki:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nOperatory to `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` oraz `$and` / `$or`.  Zobacz [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.bGltaXQ.short_desc": {
@@ -3135,7 +3135,7 @@
           "message": "Prefiks identyfikatora do dopasowania. Zwracane są tylko rekordy, których identyfikator zaczyna się od tej wartości."
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.bGltaXQ.short_desc": {
@@ -3195,7 +3195,7 @@
           "message": "Prefiks przestrzeni nazw do wyświetlenia. Działa jako filtr zwracający tylko przestrzenie nazw zaczynające się od tego prefiksu.\n\nMusi być w ASCII i nie może zawierać znaku NUL, tak jak filtrowane przez niego nazwy przestrzeni nazw. Pusty prefiks pasuje do każdej przestrzeni nazw."
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.bGltaXQ.short_desc": {
@@ -4015,7 +4015,7 @@
           "message": "Które pola dokumentu zwrócić.  Puste zwraca wszystkie pola, podobnie jak `[\"*\"]`."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.bGltaXQ.short_desc": {
@@ -4267,7 +4267,7 @@
           "message": "Prefiks do filtrowania identyfikatorów dokumentów. Zwracane są tylko dokumenty, których identyfikatory zaczynają się od tego prefiksu."
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.bGltaXQ.short_desc": {
@@ -4315,7 +4315,7 @@
           "message": "Indeks, którego dane odczytuje lub zapisuje to żądanie.\n\nPinecone udostępnia dane każdego indeksu z **jego własnego hosta**, znanego wyłącznie płaszczyźnie sterowania, więc wartość ta nie jest wysyłana z żądaniem: decyduje, dokąd żądanie trafi.  Host jest ustalany raz na indeks i używany ponownie."
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.bGltaXQ.short_desc": {
@@ -4607,7 +4607,7 @@
           "message": "Dokumenty do uporządkowania; każdy to skrót zawierający co najmniej pole wskazane w polu **Pola do rankingu**."
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmFua19maWVsZHM.display_name": {
-          "source": "Rank Fields",
+          "source": "Rank fields",
           "message": "Pola do rankingu"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmFua19maWVsZHM.short_desc": {
@@ -4631,7 +4631,7 @@
           "message": "Ile z uporządkowanych dokumentów zwrócić.  Domyślnie wszystkie."
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.display_name": {
-          "source": "Return Documents",
+          "source": "Return documents",
           "message": "Zwróć dokumenty"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.short_desc": {
@@ -4667,7 +4667,7 @@
           "message": "Wyświetla modele hostowane przez Pinecone wraz z typem wektorów, wymiarami i parametrami obsługiwanymi przez każdy z nich.\n\nTo również zasila listy rozwijane modeli w akcjach osadzania, zmiany kolejności oraz tworzenia indeksów ze zintegrowanym osadzaniem, więc oferowane opcje odpowiadają temu, co Pinecone obecnie udostępnia, a nie liście ustalonej w chwili powstania tego modułu."
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dHlwZQ.display_name": {
-          "source": "Model Type",
+          "source": "Model type",
           "message": "Typ modelu"
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dHlwZQ.short_desc": {

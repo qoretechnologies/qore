@@ -480,7 +480,7 @@
           "message": "Cuántos fragmentos de contenido puntuados por separado conservar de cada fuente, de 1 a 5, o `auto`.  Solo tiene efecto con la profundidad de búsqueda `advanced`.  El valor predeterminado es 3."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.display_name": {
-          "source": "Time Range",
+          "source": "Time range",
           "message": "Periodo"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "Largo"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.b3V0cHV0X3NjaGVtYQ.display_name": {
-          "source": "Output Schema",
+          "source": "Output schema",
           "message": "Esquema de salida"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.b3V0cHV0X3NjaGVtYQ.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "El contenido del archivo, codificado en base64."
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.ZmlsZXM.field.bmFtZQ.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "Nombre del archivo"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.ZmlsZXM.field.bmFtZQ.short_desc": {

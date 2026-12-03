@@ -496,7 +496,7 @@
           "message": "Wenn `true` (Standardwert `false`), werden detaillierte Informationen über die Score-Berechnung als Teil eines Treffers zurückgegeben"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZnJvbV9xdWVyeQ.display_name": {
-          "source": "From Query",
+          "source": "From query",
           "message": "From-Abfrage"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZnJvbV9xdWVyeQ.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Dauer, für die der Suchkontext für das Scrolling beibehalten wird.\n\nStandardmäßig darf dieser Wert `1d` (24 Stunden) nicht überschreiten. Sie können diese Grenze über die Cluster-Einstellung `search.max_keep_alive` ändern"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2VhcmNoX3R5cGU.display_name": {
-          "source": "Search Type",
+          "source": "Search type",
           "message": "Suchtyp"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2VhcmNoX3R5cGU.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Wenn `true`, werden Sequenznummer und primärer Term der letzten Änderung jedes Treffers zurückgegeben"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2l6ZV9xdWVyeQ.display_name": {
-          "source": "Size Query",
+          "source": "Size query",
           "message": "Size Query"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2l6ZV9xdWVyeQ.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Eine kommagetrennte Liste von `<field>:<direction>`-Paaren"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.X3NvdXJjZV9xdWVyeQ.display_name": {
-          "source": "Source Query",
+          "source": "Source query",
           "message": "Quellabfrage"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.X3NvdXJjZV9xdWVyeQ.short_desc": {
@@ -1776,7 +1776,7 @@
           "message": "L-Unendlich"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWV0aG9kX25hbWU.display_name": {
-          "source": "Method Name",
+          "source": "Method name",
           "message": "Methodenname"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWV0aG9kX25hbWU.short_desc": {
@@ -2064,7 +2064,7 @@
           "message": "Explizite Versionsnummer für die Nebenläufigkeitssteuerung. Die angegebene Version muss mit der aktuellen Version des Dokuments übereinstimmen, damit die Anfrage erfolgreich ist"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.dmVyc2lvbl90eXBl.display_name": {
-          "source": "Version Type",
+          "source": "Version type",
           "message": "Versionstyp"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.dmVyc2lvbl90eXBl.short_desc": {
@@ -2376,7 +2376,7 @@
           "message": "Die Scroll-ID aus einer vorherigen Scroll-Antwort. Falls angegeben, wird der Scroll fortgesetzt. Falls nicht angegeben, wird ein neuer Scroll gestartet."
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.c2l6ZQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.c2l6ZQ.short_desc": {

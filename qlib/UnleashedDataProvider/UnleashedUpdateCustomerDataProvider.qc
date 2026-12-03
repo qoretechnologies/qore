@@ -129,7 +129,7 @@ public class UnleashedUpdateCustomerRequestDataType inherits HashDataType {
             },
             "CustomerCode": {
                 "type": SoftStringType,
-                "display_name": "Customer Code",
+                "display_name": "Customer code",
                 "short_desc": "Customer code",
                 "desc": "The customer code (must match the existing code)",
                 "required": True,
@@ -143,13 +143,13 @@ public class UnleashedUpdateCustomerRequestDataType inherits HashDataType {
             },
             "ContactFirstName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Contact First Name",
+                "display_name": "Contact first name",
                 "short_desc": "Primary contact first name",
                 "desc": "First name of the primary contact",
             },
             "ContactLastName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Contact Last Name",
+                "display_name": "Contact last name",
                 "short_desc": "Primary contact last name",
                 "desc": "Last name of the primary contact",
             },
@@ -161,7 +161,7 @@ public class UnleashedUpdateCustomerRequestDataType inherits HashDataType {
             },
             "PhoneNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "Phone number",
                 "desc": "Customer's phone number",
             },
@@ -173,7 +173,7 @@ public class UnleashedUpdateCustomerRequestDataType inherits HashDataType {
             },
             "CreditLimit": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Credit Limit",
+                "display_name": "Credit limit",
                 "short_desc": "Customer credit limit",
                 "desc": "The customer's credit limit",
             },

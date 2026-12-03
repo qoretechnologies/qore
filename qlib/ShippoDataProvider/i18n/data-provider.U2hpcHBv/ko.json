@@ -1232,7 +1232,7 @@
           "message": "이 패키지에 알코올이 포함되어 있음( FedEx 및 UPS 전용)"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0FsY29ob2xEYXRhVHlwZTpTaGlwcG9BbGNvaG9sRGF0YVR5cGUjNzRlNmVhYmI5ZmEwN2EwMTI3M2JhMzQ0MTAxYTBiMmJkOGQ2N2M2YzIzZGM0MzFlMzBiY2I4Y2NiNTlkMDgwZA.field.cmVjaXBpZW50X3R5cGU.display_name": {
-          "source": "Recipient Type",
+          "source": "Recipient type",
           "message": "수신자 유형"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0FsY29ob2xEYXRhVHlwZTpTaGlwcG9BbGNvaG9sRGF0YVR5cGUjNzRlNmVhYmI5ZmEwN2EwMTI3M2JhMzQ0MTAxYTBiMmJkOGQ2N2M2YzIzZGM0MzFlMzBiY2I4Y2NiNTlkMDgwZA.field.cmVjaXBpZW50X3R5cGU.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "이것이 스캔 기반 반품 운송임을 지정합니다"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.cG9fbnVtYmVy.display_name": {
-          "source": "PO Number",
+          "source": "PO number",
           "message": "PO 번호"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.cG9fbnVtYmVy.short_desc": {
@@ -2488,7 +2488,7 @@
           "message": "항목의 무게"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.d2VpZ2h0X3VuaXQ.display_name": {
-          "source": "Weight Unit",
+          "source": "Weight unit",
           "message": "중량 단위"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.d2VpZ2h0X3VuaXQ.short_desc": {
@@ -2596,7 +2596,7 @@
           "message": "주문의 총 중량"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.d2VpZ2h0X3VuaXQ.display_name": {
-          "source": "Weight Unit",
+          "source": "Weight unit",
           "message": "중량 단위"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.d2VpZ2h0X3VuaXQ.short_desc": {

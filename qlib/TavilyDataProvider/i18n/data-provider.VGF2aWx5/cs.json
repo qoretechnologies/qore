@@ -480,7 +480,7 @@
           "message": "Kolik samostatně hodnocených částí obsahu se z každého zdroje ponechá, od 1 do 5, nebo `auto`.  Má vliv jen při hloubce hledání `advanced`.  Výchozí hodnota je 3."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.display_name": {
-          "source": "Time Range",
+          "source": "Time range",
           "message": "Časové rozmezí"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "Dlouhá"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.b3V0cHV0X3NjaGVtYQ.display_name": {
-          "source": "Output Schema",
+          "source": "Output schema",
           "message": "Schéma výstupu"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.b3V0cHV0X3NjaGVtYQ.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "Obsah souboru, zakódovaný v base64."
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.ZmlsZXM.field.bmFtZQ.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "Název souboru"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.ZmlsZXM.field.bmFtZQ.short_desc": {

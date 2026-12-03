@@ -552,7 +552,7 @@
           "message": "L'identificatore univoco dell'origine dati a cui aggiungere un tag"
         },
         "app.VGFibGVhdQ.action.YWRkLXRhZy10by1kYXRhc291cmNl.option.dGFnX25hbWU.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "Nome tag"
         },
         "app.VGFibGVhdQ.action.YWRkLXRhZy10by1kYXRhc291cmNl.option.dGFnX25hbWU.short_desc": {
@@ -588,7 +588,7 @@
           "message": "L'identificativo univoco dell'origine dati da cui rimuovere un tag"
         },
         "app.VGFibGVhdQ.action.ZGVsZXRlLXRhZy1mcm9tLWRhdGFzb3VyY2U.option.dGFnX25hbWU.display_name": {
-          "source": "Tag Name",
+          "source": "Tag name",
           "message": "Nome tag"
         },
         "app.VGFibGVhdQ.action.ZGVsZXRlLXRhZy1mcm9tLWRhdGFzb3VyY2U.option.dGFnX25hbWU.short_desc": {
@@ -704,7 +704,7 @@
           "message": "Una descrizione del progetto"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.cGFyZW50X3Byb2plY3RfaWQ.display_name": {
-          "source": "Parent Project ID",
+          "source": "Parent project ID",
           "message": "ID progetto padre"
         },
         "app.VGFibGVhdQ.action.Y3JlYXRlLXByb2plY3Q.option.cGFyZW50X3Byb2plY3RfaWQ.short_desc": {
@@ -788,7 +788,7 @@
           "message": "La nuova descrizione del progetto"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.cGFyZW50X3Byb2plY3RfaWQ.display_name": {
-          "source": "Parent Project ID",
+          "source": "Parent project ID",
           "message": "ID progetto padre"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXByb2plY3Q.option.cGFyZW50X3Byb2plY3RfaWQ.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "L'identificatore univoco dell'utente da aggiornare"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.ZnVsbF9uYW1l.display_name": {
-          "source": "Full Name",
+          "source": "Full name",
           "message": "Nome completo"
         },
         "app.VGFibGVhdQ.action.dXBkYXRlLXVzZXI.option.ZnVsbF9uYW1l.short_desc": {
@@ -1280,7 +1280,7 @@
           "message": "Si attiva quando viene creata una nuova origine dati in Tableau. Utilizza i webhook per rilevare gli eventi."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervallo di polling"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1304,7 +1304,7 @@
           "message": "Si attiva quando un'origine dati viene eliminata in Tableau. Utilizza i webhook per rilevare gli eventi."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervallo di polling"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1328,7 +1328,7 @@
           "message": "Si attiva quando un'origine dati viene aggiornata in Tableau. Utilizza i webhook per rilevare gli eventi."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervallo di polling"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "Si attiva quando viene avviato l'aggiornamento dell'estratto di un'origine dati in Tableau. Utilizza i webhook per rilevare gli eventi."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervallo di polling"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1376,7 +1376,7 @@
           "message": "Si attiva quando l'aggiornamento dell'estratto di un'origine dati ha esito positivo in Tableau. Utilizza i webhook per rilevare gli eventi."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervallo di polling"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1400,7 +1400,7 @@
           "message": "Si attiva quando l'aggiornamento dell'estratto di un'origine dati non riesce in Tableau. Utilizza i webhook per rilevare gli eventi."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervallo di polling"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1424,7 +1424,7 @@
           "message": "Si attiva quando vengono rilevate nuove origini dati in Tableau. Utilizza il polling per rilevare nuovi record."
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervallo di polling"
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1448,7 +1448,7 @@
           "message": "Si attiva quando vengono rilevati nuovi progetti in Tableau. Utilizza il polling per rilevare nuovi record."
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtcHJvamVjdHM.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervallo di polling"
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtcHJvamVjdHM.option.cG9sbF9pbnRlcnZhbA.short_desc": {

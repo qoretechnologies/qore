@@ -919,7 +919,7 @@
           "message": "Azure `eastus2`, ve Virginii."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bW9kZWw.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Model embeddingů"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bW9kZWw.short_desc": {
@@ -1519,7 +1519,7 @@
           "message": "Vypíše všechny zálohy v projektu napříč všemi indexy.  Pro zálohy jednoho indexu použijte akci **Vypsat zálohy indexu**."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.bGltaXQ.short_desc": {
@@ -1567,7 +1567,7 @@
           "message": "Index, kterého se to týká, podle názvu."
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Zahrnout odstraněné"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -1579,7 +1579,7 @@
           "message": "Vypsat i zálohy ze všech indexů, které kdy tento název použily, včetně odstraněných.  Bez toho název bez aktivního indexu odpoví chybou 404."
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.bGltaXQ.short_desc": {
@@ -1939,7 +1939,7 @@
           "message": "Index, kterého se to týká, podle názvu."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.bGltaXQ.short_desc": {
@@ -2259,7 +2259,7 @@
           "message": "ID plánu zálohování, jak jej vrací akce **Vypsat plány zálohování** pro index, ke kterému patří."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.bGltaXQ.short_desc": {
@@ -2295,7 +2295,7 @@
           "message": "Vypíše úlohy obnovení v projektu spolu s průběhem každé z nich."
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.bGltaXQ.short_desc": {
@@ -3063,7 +3063,7 @@
           "message": "Filtr metadat určující, kterých záznamů se to týká, zapsaný ve vlastním filtrovacím jazyce Pinecone — hash názvů polí a podmínek:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nOperátory jsou `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` a `$and` / `$or`.  Viz [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.bGltaXQ.short_desc": {
@@ -3135,7 +3135,7 @@
           "message": "Předpona ID, která se má porovnat. Vrátí se pouze záznamy, jejichž ID začíná touto hodnotou."
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.bGltaXQ.short_desc": {
@@ -3195,7 +3195,7 @@
           "message": "Předpona namespaces, které se mají vypsat. Funguje jako filtr, který vrátí pouze namespaces začínající touto předponou.\n\nMusí být v ASCII a nesmí obsahovat znak NUL, stejně jako názvy namespaces, které filtruje. Prázdná předpona odpovídá každému namespace."
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.bGltaXQ.short_desc": {
@@ -4015,7 +4015,7 @@
           "message": "Která pole dokumentu vrátit.  Prázdná hodnota vrátí všechna pole, stejně jako `[\"*\"]`."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.bGltaXQ.short_desc": {
@@ -4267,7 +4267,7 @@
           "message": "Předpona pro filtrování ID dokumentů. Vrátí se pouze dokumenty, jejichž ID začíná touto předponou."
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.bGltaXQ.short_desc": {
@@ -4315,7 +4315,7 @@
           "message": "Index, jehož data tento požadavek čte nebo zapisuje.\n\nPinecone obsluhuje data každého indexu z **jeho vlastního hostitele**, kterého zná pouze řídicí rovina, takže se toto s požadavkem neodesílá: určuje to, kam požadavek půjde.  Hostitel se vyhledá jednou pro každý index a poté se používá opakovaně."
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.bGltaXQ.short_desc": {
@@ -4607,7 +4607,7 @@
           "message": "Dokumenty, které se mají přeřadit; každý je hash obsahující alespoň pole uvedené v poli **Pole pro řazení**."
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmFua19maWVsZHM.display_name": {
-          "source": "Rank Fields",
+          "source": "Rank fields",
           "message": "Pole pro řazení"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmFua19maWVsZHM.short_desc": {
@@ -4631,7 +4631,7 @@
           "message": "Kolik přeřazených dokumentů vrátit.  Výchozí je všechny."
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.display_name": {
-          "source": "Return Documents",
+          "source": "Return documents",
           "message": "Vrátit dokumenty"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.short_desc": {
@@ -4667,7 +4667,7 @@
           "message": "Vypíše modely hostované službou Pinecone spolu s typem vektorů, dimenzemi a parametry, které každý z nich podporuje.\n\nToto zároveň naplňuje rozevírací seznamy modelů u akcí pro embeddingy, přeřazení a indexy s integrovaným embeddingem, takže nabízené volby odpovídají tomu, co Pinecone aktuálně poskytuje, a nikoli seznamu pevně danému v době vzniku tohoto modulu."
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dHlwZQ.display_name": {
-          "source": "Model Type",
+          "source": "Model type",
           "message": "Typ modelu"
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dHlwZQ.short_desc": {

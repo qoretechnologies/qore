@@ -376,7 +376,7 @@
           "message": "Текстовий вміст повідомлення. Може бути `NOTHING` на повідомленнях асистента, які містять лише `tool_calls`."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.bmFtZQ.display_name": {
-          "source": "Author Name",
+          "source": "Author name",
           "message": "Ім'я автора"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.bmFtZQ.short_desc": {
@@ -464,7 +464,7 @@
           "message": "Унікальний ідентифікатор для цього виклику інструменту. Той самий `id` має бути повернений у відповідному повідомленні ролі `tool` з результатом інструменту."
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.dHlwZQ.display_name": {
-          "source": "Tool Type",
+          "source": "Tool type",
           "message": "Тип інструменту"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.dHlwZQ.short_desc": {
@@ -500,7 +500,7 @@
           "message": "Керує випадковістю виводу. Діапазон від `0.0` до `2.0`.\n\n- `0.0` — детермінований (жадібне декодування)\n- `0.7` — збалансована креативність (типове значення за замовчуванням для чату)\n- `1.5`+ — висока варіативність / креативність\n\nЗа замовчуванням має значення `1.0` у більшості розгортань SGLang."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
+          "source": "Max tokens",
           "message": "Максимум токенів"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.short_desc": {
@@ -620,7 +620,7 @@
           "message": "Required — обов'язково викликати інструмент"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Формат відповіді"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -692,7 +692,7 @@
           "message": "Назва моделі ембеддингів для використання. Необов'язково; за замовчуванням використовується модель, налаштована в підключенні SGLang через `getModel()`.\n\n**Примітка**: SGLang обслуговує рівно одну модель на сервер, тому перевизначення `model` має сенс лише під час маршрутизації до мультимодельного шлюзу."
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.display_name": {
-          "source": "Encoding Format",
+          "source": "Encoding format",
           "message": "Формат кодування"
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.short_desc": {

@@ -69,7 +69,7 @@ public class ShippoTransactionDataType inherits HashDataType {
             },
             "object_state": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Object State",
+                "display_name": "Object state",
                 "short_desc": "Validity state",
                 "desc": "Indicates whether the transaction is valid (VALID or INVALID)",
             },
@@ -87,7 +87,7 @@ public class ShippoTransactionDataType inherits HashDataType {
             },
             "tracking_status": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tracking Status",
+                "display_name": "Tracking status",
                 "short_desc": "Current tracking status",
                 "desc": "The current tracking status of the shipment",
             },

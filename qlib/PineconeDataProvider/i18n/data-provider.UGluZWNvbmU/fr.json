@@ -919,7 +919,7 @@
           "message": "Azure `eastus2`, en Virginie."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bW9kZWw.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Modèle de plongement"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bW9kZWw.short_desc": {
@@ -1519,7 +1519,7 @@
           "message": "Liste toutes les sauvegardes du projet, tous index confondus.  Utilisez **Lister les sauvegardes de l'index** pour les sauvegardes d'un seul index."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Taille de page"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.bGltaXQ.short_desc": {
@@ -1567,7 +1567,7 @@
           "message": "L'index auquel cela s'applique, par son nom."
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Inclure les supprimés"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -1579,7 +1579,7 @@
           "message": "Lister également les sauvegardes de tous les index ayant déjà porté ce nom, y compris ceux supprimés.  Sans cela, un nom sans index actif renvoie 404."
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Taille de page"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.bGltaXQ.short_desc": {
@@ -1939,7 +1939,7 @@
           "message": "L'index auquel cela s'applique, par son nom."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Taille de page"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.bGltaXQ.short_desc": {
@@ -2259,7 +2259,7 @@
           "message": "L'ID de la planification de sauvegarde, tel que renvoyé par **Lister les planifications de sauvegarde** pour l'index auquel elle appartient."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Taille de page"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.bGltaXQ.short_desc": {
@@ -2295,7 +2295,7 @@
           "message": "Liste les tâches de restauration du projet, avec la progression de chacune."
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Taille de page"
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.bGltaXQ.short_desc": {
@@ -3063,7 +3063,7 @@
           "message": "Un filtre de métadonnées sélectionnant les enregistrements concernés, écrit dans le langage de filtres propre à Pinecone — un hachage de noms de champs vers des conditions :\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\nLes opérateurs sont `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists` ainsi que `$and` / `$or`.  Voir [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata)."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Taille de page"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.bGltaXQ.short_desc": {
@@ -3135,7 +3135,7 @@
           "message": "Le préfixe d'ID à faire correspondre. Seuls les enregistrements dont l'ID commence par cette valeur sont renvoyés."
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Taille de page"
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.bGltaXQ.short_desc": {
@@ -3195,7 +3195,7 @@
           "message": "Préfixe des espaces de noms à lister. Agit comme un filtre qui ne renvoie que les espaces de noms commençant par ce préfixe.\n\nDoit être en ASCII et ne doit pas contenir le caractère NUL, comme les noms d'espaces de noms qu'il filtre. Un préfixe vide correspond à tous les espaces de noms."
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Taille de page"
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.bGltaXQ.short_desc": {
@@ -4015,7 +4015,7 @@
           "message": "Quels champs du document renvoyer.  Vide renvoie tous les champs, tout comme `[\"*\"]`."
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Taille de page"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.bGltaXQ.short_desc": {
@@ -4267,7 +4267,7 @@
           "message": "Un préfixe pour filtrer les ID de documents. Seuls les documents dont les ID commencent par ce préfixe sont renvoyés."
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Taille de page"
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.bGltaXQ.short_desc": {
@@ -4315,7 +4315,7 @@
           "message": "L'index dont cette requête lit ou écrit les données.\n\nPinecone sert les données de chaque index depuis **son propre hôte**, connu du seul plan de contrôle ; cette valeur n'est donc pas envoyée avec la requête : elle détermine où celle-ci est adressée.  L'hôte est résolu une fois par index puis réutilisé."
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Taille de page"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.bGltaXQ.short_desc": {
@@ -4607,7 +4607,7 @@
           "message": "Les documents à reclasser, chacun étant un hachage contenant au moins le champ indiqué dans **Champs de classement**."
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmFua19maWVsZHM.display_name": {
-          "source": "Rank Fields",
+          "source": "Rank fields",
           "message": "Champs de classement"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmFua19maWVsZHM.short_desc": {
@@ -4631,7 +4631,7 @@
           "message": "Combien de documents reclassés renvoyer.  Par défaut, tous."
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.display_name": {
-          "source": "Return Documents",
+          "source": "Return documents",
           "message": "Renvoyer les documents"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.short_desc": {
@@ -4667,7 +4667,7 @@
           "message": "Liste les modèles hébergés par Pinecone, avec le type de vecteur, les dimensions et les paramètres pris en charge par chacun.\n\nC'est également ce qui alimente les listes déroulantes de modèles des actions de vectorisation, de reclassement et de création d'index à vectorisation intégrée : les choix proposés correspondent donc à ce que Pinecone propose actuellement, et non à une liste figée lors de l'écriture de ce module."
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dHlwZQ.display_name": {
-          "source": "Model Type",
+          "source": "Model type",
           "message": "Type de modèle"
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dHlwZQ.short_desc": {

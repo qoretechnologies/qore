@@ -712,7 +712,7 @@
           "message": "API キーの構成と役割を読んで、そのアクセスを確認します。応答にはシークレットが含まれません。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LWFwaS1rZXk.option.YXBpX2tleV9pZA.display_name": {
-          "source": "API Key ID",
+          "source": "API key ID",
           "message": "APIキーID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LWFwaS1rZXk.option.YXBpX2tleV9pZA.short_desc": {
@@ -736,7 +736,7 @@
           "message": "統合が廃止されるか、その認証情報を置き換える必要がある場合は、プロジェクト API キーを取り消します。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLWFwaS1rZXk.option.YXBpX2tleV9pZA.display_name": {
-          "source": "API Key ID",
+          "source": "API key ID",
           "message": "APIキーID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLWFwaS1rZXk.option.YXBpX2tleV9pZA.short_desc": {
@@ -760,7 +760,7 @@
           "message": "API キーの名前またはロールを変更して、そのアクセスをそれが提供する統合に合わせて維持します。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.YXBpX2tleV9pZA.display_name": {
-          "source": "API Key ID",
+          "source": "API key ID",
           "message": "APIキーID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.YXBpX2tleV9pZA.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "プロジェクトの UUID。 `resource_type` が `project` の場合は必須です。 `organization` スコープの場合は省略します。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "リソースタイプ"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "プロジェクトの UUID。 `resource_type` が `project` の場合は必須です。 `organization` スコープの場合は省略します。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "リソースタイプ"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -1336,7 +1336,7 @@
           "message": "サービス アカウントの詳細を読んで、統合の ID を確認します。そのシークレットは、作成またはローテーションされた場合にのみ使用できます。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.display_name": {
-          "source": "Service Account ID",
+          "source": "Service account ID",
           "message": "サービスアカウントID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "サービス アカウントとそのロール バインディングを削除します。作成されたトークンは数秒以内に取り消されます。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.display_name": {
-          "source": "Service Account ID",
+          "source": "Service account ID",
           "message": "サービスアカウントID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "サービス アカウントの名前を変更して、サービス アカウントが提供する統合を識別します。ロール バインディング アクションを使用して権限を管理します。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.display_name": {
-          "source": "Service Account ID",
+          "source": "Service account ID",
           "message": "サービスアカウントID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "サービス アカウントの OAuth クライアント シークレットをローテーションします。以前のシークレットとそのトークンは数秒以内に取り消され、新しいシークレットは 1 回だけ返されます。\n\n**シークレットを保存:** `client_secret` が返されたときに安全に保管します。再度読むことはできません。ローテーション後に、このサービス アカウントを使用する接続を更新します。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.cm90YXRlLXNlcnZpY2UtYWNjb3VudC1zZWNyZXQ.option.c2VydmljZV9hY2NvdW50X2lk.display_name": {
-          "source": "Service Account ID",
+          "source": "Service account ID",
           "message": "サービスアカウントID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.cm90YXRlLXNlcnZpY2UtYWNjb3VudC1zZWNyZXQ.option.c2VydmljZV9hY2NvdW50X2lk.short_desc": {
@@ -1484,7 +1484,7 @@
           "message": "**ユーザーのリスト**、**サービス アカウントのリスト**、**プロジェクト API キーのリスト**、または **招待のリスト** から選択した `principal_type` のリソース ID。サービス アカウントの場合は、OAuth2 `client_id` ではなく、`id` を使用します。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "リソースタイプ"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -1656,7 +1656,7 @@
           "message": "**ユーザーのリスト**、**サービス アカウントのリスト**、**プロジェクト API キーのリスト**、または **招待のリスト** から選択した `principal_type` のリソース ID。サービス アカウントの場合は、OAuth2 `client_id` ではなく、`id` を使用します。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "リソースタイプ"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cmVzb3VyY2VfdHlwZQ.short_desc": {

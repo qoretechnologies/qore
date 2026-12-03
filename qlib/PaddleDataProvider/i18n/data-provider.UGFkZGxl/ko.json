@@ -388,7 +388,7 @@
           "message": "지정된 상태와 일치하는 엔티티를 반환합니다. 여러 상태 값을 지정하려면 쉼표로 구분된 목록을 사용하세요."
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "페이지당 항목 수"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.cGVyX3BhZ2U.short_desc": {
@@ -424,7 +424,7 @@
           "message": "지정된 ID만 반환합니다. 여러 엔티티를 가져오려면 쉼표로 구분된 목록을 사용하세요."
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "정렬 기준"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcnM.option.b3JkZXJfYnk.short_desc": {
@@ -768,7 +768,7 @@
           "message": "작업할 고객 엔터티의 Paddle ID.: `ctm_` 접두사가 붙은, 이 고객 엔터티의 고유한 Paddle ID입니다."
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcl9jcmVkaXRfYmFsYW5jZXM.option.Y3VycmVuY3lfY29kZQ.display_name": {
-          "source": "Currency Code",
+          "source": "Currency code",
           "message": "통화 코드"
         },
         "app.UGFkZGxl.action.bGlzdF9jdXN0b21lcl9jcmVkaXRfYmFsYW5jZXM.option.Y3VycmVuY3lfY29kZQ.short_desc": {
@@ -816,7 +816,7 @@
           "message": "응답에 관련 엔터티를 포함합니다. 여러 엔터티를 지정하려면 쉼표로 구분된 목록을 사용하세요."
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "페이지당 항목 수"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.cGVyX3BhZ2U.short_desc": {
@@ -884,7 +884,7 @@
           "message": "표준"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "정렬 기준"
         },
         "app.UGFkZGxl.action.bGlzdF9wcm9kdWN0cw.option.b3JkZXJfYnk.short_desc": {
@@ -1380,7 +1380,7 @@
           "message": "응답에 관련 엔티티를 포함합니다."
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "페이지당 항목 수"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.cGVyX3BhZ2U.short_desc": {
@@ -1436,7 +1436,7 @@
           "message": "표준"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "정렬 기준"
         },
         "app.UGFkZGxl.action.bGlzdF9wcmljZXM.option.b3JkZXJfYnk.short_desc": {
@@ -2988,7 +2988,7 @@
           "message": "지정된 가격과 관련된 엔티티를 반환합니다. 여러 가격 ID를 지정하려면 쉼표로 구분된 목록을 사용하세요."
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "페이지당 항목 수"
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.cGVyX3BhZ2U.short_desc": {
@@ -3080,7 +3080,7 @@
           "message": "지정된 주소와 관련된 엔티티를 반환합니다. 여러 주소 ID를 지정하려면 쉼표로 구분된 목록을 사용하세요."
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "정렬 기준"
         },
         "app.UGFkZGxl.action.bGlzdF9zdWJzY3JpcHRpb25z.option.b3JkZXJfYnk.short_desc": {
@@ -3236,7 +3236,7 @@
           "message": "응답에 관련 엔터티를 포함합니다. 여러 엔터티를 지정하려면 쉼표로 구분된 목록을 사용하세요."
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "페이지당 항목 수"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.cGVyX3BhZ2U.short_desc": {
@@ -3316,7 +3316,7 @@
           "message": "수동"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "정렬 기준"
         },
         "app.UGFkZGxl.action.bGlzdF90cmFuc2FjdGlvbnM.option.b3JkZXJfYnk.short_desc": {
@@ -3980,7 +3980,7 @@
           "message": "지정된 상태와 일치하는 엔티티를 반환합니다. 여러 상태 값을 지정하려면 쉼표로 구분된 목록을 사용하세요."
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "페이지당 항목 수"
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.cGVyX3BhZ2U.short_desc": {
@@ -4004,7 +4004,7 @@
           "message": "페이지 매김 커서: 이 Paddle ID 뒤에 오는 레코드를 반환합니다.\n\n이전 응답의 `meta.pagination.next` URL에 있는 `after` 쿼리 인자에서 가져옵니다. Paddle은 마지막 페이지에서도 항상 해당 URL을 반환하므로, URL 존재 여부가 아닌 `meta.pagination.has_more`을(를) 기준으로 페이지 매김을 처리하세요."
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "정렬 기준"
         },
         "app.UGFkZGxl.action.bGlzdF9yZXBvcnRz.option.b3JkZXJfYnk.short_desc": {

@@ -400,7 +400,7 @@
           "message": "Número máximo de elementos que se devolverán por página (predeterminado: `200`, máx.: `1000`)"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Ordenar por"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.b3JkZXJieQ.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Crea una sesión de carga reanudable para cargar archivos grandes (>4 MB) en fragmentos. Devuelve una URL de carga que acepta solicitudes PUT con rangos de bytes"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZmlsZW5hbWU.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "Nombre del archivo"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZmlsZW5hbWU.short_desc": {
@@ -1064,7 +1064,7 @@
           "message": "La contraseña para el enlace para compartir (opcional)"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZXhwaXJhdGlvbkRhdGVUaW1l.display_name": {
-          "source": "Expiration Date",
+          "source": "Expiration date",
           "message": "Fecha de vencimiento"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZXhwaXJhdGlvbkRhdGVUaW1l.short_desc": {

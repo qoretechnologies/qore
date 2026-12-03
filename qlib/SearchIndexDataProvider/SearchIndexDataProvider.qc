@@ -31,7 +31,7 @@ public namespace SearchIndexDataProvider {
 public hash<auto> sub getRestConstructorOptions(string backend_name) {
     return {
         "restclient": <DataProviderOptionInfo>{
-            "display_name": "REST Client",
+            "display_name": "REST client",
             "short_desc": sprintf("The REST client for accessing the %s server", backend_name),
             "type": AbstractDataProviderType::get(new Type("AbstractRestClient")),
             "desc": sprintf("The REST client for accessing the %s server; must be an `AbstractRestClient` subclass. "
@@ -46,7 +46,7 @@ public hash<auto> sub getRestConstructorOptions(string backend_name) {
                 "an option", backend_name),
         },
         "restclient_options": <DataProviderOptionInfo>{
-            "display_name": "REST Client Options",
+            "display_name": "REST client options",
             "short_desc": "Options to any REST client created",
             "type": AbstractDataProviderTypeMap."*hash",
             "desc": "Options to the `RestClientIo` constructor; only used if a `RestClientIo` object is created "

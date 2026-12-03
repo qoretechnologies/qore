@@ -505,6 +505,9 @@ public class ZohoBooksDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Item name",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("ZohoBooks", "create-item")
+                .options{"name"}.display_name);
         checkJson();
         # Test invoice data type
         ZohoBooksDataProvider::ZohoBooksInvoiceDataType invoiceType();

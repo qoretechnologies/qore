@@ -496,7 +496,7 @@
           "message": "Se `true` (valore predefinito `false`), restituisce informazioni dettagliate sul calcolo del punteggio come parte di un riscontro"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZnJvbV9xdWVyeQ.display_name": {
-          "source": "From Query",
+          "source": "From query",
           "message": "From Query"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZnJvbV9xdWVyeQ.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Periodo di conservazione del contesto di ricerca per lo scrolling.\n\nPer impostazione predefinita, questo valore non può superare `1d` (24 ore). È possibile modificare questo limite utilizzando l'impostazione a livello di cluster `search.max_keep_alive`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2VhcmNoX3R5cGU.display_name": {
-          "source": "Search Type",
+          "source": "Search type",
           "message": "Tipo di ricerca"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2VhcmNoX3R5cGU.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Se `true`, restituisce il numero di sequenza e il termine primario dell'ultima modifica di ciascun hit"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2l6ZV9xdWVyeQ.display_name": {
-          "source": "Size Query",
+          "source": "Size query",
           "message": "Size Query"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2l6ZV9xdWVyeQ.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Un elenco separato da virgole di coppie `<field>:<direction>`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.X3NvdXJjZV9xdWVyeQ.display_name": {
-          "source": "Source Query",
+          "source": "Source query",
           "message": "Query source"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.X3NvdXJjZV9xdWVyeQ.short_desc": {
@@ -1776,7 +1776,7 @@
           "message": "L-Infinito"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWV0aG9kX25hbWU.display_name": {
-          "source": "Method Name",
+          "source": "Method name",
           "message": "Nome metodo"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWV0aG9kX25hbWU.short_desc": {
@@ -2064,7 +2064,7 @@
           "message": "Numero di versione esplicito per il controllo della concorrenza. La versione specificata deve corrispondere alla versione corrente del documento affinché la richiesta abbia esito positivo"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.dmVyc2lvbl90eXBl.display_name": {
-          "source": "Version Type",
+          "source": "Version type",
           "message": "Tipo di versione"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.dmVyc2lvbl90eXBl.short_desc": {
@@ -2376,7 +2376,7 @@
           "message": "Lo scroll ID da una precedente risposta di scroll. Se fornito, continua lo scroll. Se non fornito, avvia un nuovo scroll."
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.c2l6ZQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.c2l6ZQ.short_desc": {

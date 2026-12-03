@@ -31,21 +31,21 @@ public class SquareCreateCustomerRequestDataType inherits HashDataType {
         const Fields = {
             "given_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The customer's first name",
                 "desc": "The given (first) name of the customer",
                 "example_value": "John",
             },
             "family_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The customer's last name",
                 "desc": "The family (last) name of the customer",
                 "example_value": "Doe",
             },
             "company_name": {
                 "type": StringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "The customer's company name",
                 "desc": "The company name associated with the customer",
             },
@@ -58,7 +58,7 @@ public class SquareCreateCustomerRequestDataType inherits HashDataType {
             },
             "phone_number": {
                 "type": StringOrNothingType,
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "The customer's phone number",
                 "desc": "The phone number of the customer",
             },

@@ -162,6 +162,9 @@ public class TallyDataProviderTest inherits QUnit::Test {
     }
 
     actionCatalogTest() {
+        assertEq("End date",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Tally", "search-submissions")
+                .options{"endDate"}.display_name);
         # these actions only make GET requests: they declare that they are read-only, which the catalogue reports
         # as such (qore#7454)
         list<string> read_only = ("get-current-user", "get-form", "get-submission", "get-workspace");

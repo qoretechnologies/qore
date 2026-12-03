@@ -480,8 +480,8 @@
           "message": "How many separately-scored content chunks to keep from each source, from 1 to 5, or `auto`.  Only has an effect at `advanced` search depth.  Defaults to 3."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.display_name": {
-          "source": "Time Range",
-          "message": "Time Range"
+          "source": "Time range",
+          "message": "Time range"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.short_desc": {
           "source": "How far back the search reaches",
@@ -1972,8 +1972,8 @@
           "message": "Long"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.b3V0cHV0X3NjaGVtYQ.display_name": {
-          "source": "Output Schema",
-          "message": "Output Schema"
+          "source": "Output schema",
+          "message": "Output schema"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.b3V0cHV0X3NjaGVtYQ.short_desc": {
           "source": "A JSON Schema describing the answer you want back",
@@ -2060,8 +2060,8 @@
           "message": "The file contents, base64-encoded."
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.ZmlsZXM.field.bmFtZQ.display_name": {
-          "source": "File Name",
-          "message": "File Name"
+          "source": "File name",
+          "message": "File name"
         },
         "app.VGF2aWx5.action.cmVzZWFyY2g.option.ZmlsZXM.field.bmFtZQ.short_desc": {
           "source": "The file name, including its extension",

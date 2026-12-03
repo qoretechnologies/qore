@@ -31,7 +31,7 @@ public class PdfCoAddressDataType inherits HashDataType {
         const Fields = {
             "streetAddress": {
                 "type": StringOrNothingType,
-                "display_name": "Street Address",
+                "display_name": "Street address",
                 "short_desc": "Street address",
                 "desc": "Street address",
             },
@@ -49,7 +49,7 @@ public class PdfCoAddressDataType inherits HashDataType {
             },
             "postalCode": {
                 "type": StringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "Postal or ZIP code",
                 "desc": "Postal or ZIP code",
             },
@@ -199,13 +199,13 @@ public class PdfCoInvoiceHeaderDataType inherits HashDataType {
         const Fields = {
             "invoiceNo": {
                 "type": StringOrNothingType,
-                "display_name": "Invoice Number",
+                "display_name": "Invoice number",
                 "short_desc": "Invoice number",
                 "desc": "Invoice number",
             },
             "invoiceDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Invoice Date",
+                "display_name": "Invoice date",
                 "short_desc": "Invoice date",
                 "desc": "Invoice date as parsed from the document (ISO 8601 string in the API response, "
                     "coerced to a `date` value)",
@@ -218,7 +218,7 @@ public class PdfCoInvoiceHeaderDataType inherits HashDataType {
             },
             "orderNo": {
                 "type": StringOrNothingType,
-                "display_name": "Order Number",
+                "display_name": "Order number",
                 "short_desc": "Order number",
                 "desc": "Order number",
             },
@@ -248,7 +248,7 @@ public class PdfCoBankingInformationDataType inherits HashDataType {
             },
             "accountNumber": {
                 "type": StringOrNothingType,
-                "display_name": "Account Number",
+                "display_name": "Account number",
                 "short_desc": "Account number",
                 "desc": "Account number",
             },
@@ -320,7 +320,7 @@ public class PdfCoPaymentDetailsDataType inherits HashDataType {
             },
             "dueDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Due Date",
+                "display_name": "Due date",
                 "short_desc": "Payment due date",
                 "desc": "Payment due date as parsed from the document (ISO 8601 string in the API response, "
                     "coerced to a `date` value)",
@@ -417,7 +417,7 @@ public class PdfCoInvoiceParserBodyDataType inherits HashDataType {
             },
             "lineItems": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Invoice line items",
                 "desc": "Invoice line items. Schema depends on the `lineItemStructure` request "
                     "parameter (typically includes `quantity`, `description`, `unit_price`, `total`).",
@@ -450,7 +450,7 @@ public class PdfCoInvoiceParserResponseDataType inherits HashDataType {
             },
             "pageCount": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Page Count",
+                "display_name": "Page count",
                 "short_desc": "Number of pages processed",
                 "desc": "The number of pages processed by the invoice parser",
             },

@@ -37,19 +37,19 @@ public class UnleashedCreditNoteDataType inherits HashDataType {
             },
             "CreditNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Credit Number",
+                "display_name": "Credit number",
                 "short_desc": "Credit note number",
                 "desc": "The credit note number",
             },
             "CreditDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Credit Date",
+                "display_name": "Credit date",
                 "short_desc": "Credit note date",
                 "desc": "The date of the credit note",
             },
             "CreditStatus": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Credit Status",
+                "display_name": "Credit status",
                 "short_desc": "Status of the credit note",
                 "desc": "The current status of the credit note (Parked, Completed)",
                 "allowed_values": (
@@ -125,7 +125,7 @@ public class UnleashedCreditNoteDataType inherits HashDataType {
             },
             "LastModifiedBy": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Last Modified By",
+                "display_name": "Last modified by",
                 "short_desc": "Modifier username",
                 "desc": "Username of the person who last modified this credit note",
             },
@@ -168,7 +168,7 @@ public class UnleashedCreditNoteLineDataType inherits HashDataType {
             },
             "CreditQuantity": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Credit Quantity",
+                "display_name": "Credit quantity",
                 "short_desc": "Quantity credited",
                 "desc": "The quantity being credited",
             },
@@ -198,13 +198,13 @@ public class UnleashedCreditNoteLineDataType inherits HashDataType {
             },
             "BatchNumbers": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Batch Numbers",
+                "display_name": "Batch numbers",
                 "short_desc": "Batch tracking numbers",
                 "desc": "Batch numbers for this line (if batch tracked)",
             },
             "SerialNumbers": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Serial Numbers",
+                "display_name": "Serial numbers",
                 "short_desc": "Serial tracking numbers",
                 "desc": "Serial numbers for this line (if serialized)",
             },

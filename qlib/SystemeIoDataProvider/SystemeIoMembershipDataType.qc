@@ -49,7 +49,7 @@ public class SystemeIoMembershipDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "The date and time when the membership was created",
             },

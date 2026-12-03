@@ -134,7 +134,7 @@ public class UnleashedUpdateSalesOrderRequestDataType inherits HashDataType {
             },
             "RequiredDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Required Date",
+                "display_name": "Required date",
                 "short_desc": "Required delivery date",
                 "desc": "The required delivery date",
             },

@@ -59,7 +59,7 @@ public const UnstructuredPartitionOptionFields = {
         "preselected": True,
     },
     "content_type": {
-        "display_name": "Content Type",
+        "display_name": "Content type",
         "short_desc": "MIME type hint for the document",
         "desc": "MIME type of the document content, in `type/subtype` form.\n\n"
             "Unstructured uses this to decide how to parse the input, so setting it matters "
@@ -277,7 +277,7 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
     public {
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "Unstructured.io API key",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Unstructured.io API key (sent as `unstructured-api-key` header).",
@@ -292,7 +292,7 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
                 "default_value": UnstructuredRestClient::UnstructuredRestClientBase::DefaultUrl,
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("UnstructuredRestClient::UnstructuredRestClientIo"),
@@ -500,7 +500,7 @@ public class UnstructuredPartitionFileRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*binary",
             },
             "file_path": {
-                "display_name": "File Path",
+                "display_name": "File path",
                 "short_desc": "Local path of the document to partition",
                 "desc": "Local path of the document to read and partition.\n\n"
                     "Mutually exclusive with `file_data`; exactly one of the two is required.",
@@ -508,7 +508,7 @@ public class UnstructuredPartitionFileRequestDataType inherits HashDataType {
                 "example_value": "/tmp/report.pdf",
             },
             "filename": {
-                "display_name": "File Name",
+                "display_name": "File name",
                 "short_desc": "Name to report for the document",
                 "desc": "Name reported to Unstructured for the document and returned in "
                     "`metadata.filename`.  Defaults to the base name of `file_path`, or to "
@@ -528,13 +528,13 @@ public class UnstructuredElementMetadataDataType inherits HashDataType {
     private {
         const Fields = {
             "filename": {
-                "display_name": "File Name",
+                "display_name": "File name",
                 "short_desc": "Name of the source document",
                 "desc": "Name of the source document the element came from.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "filetype": {
-                "display_name": "File Type",
+                "display_name": "File type",
                 "short_desc": "MIME type of the source document",
                 "desc": "MIME type Unstructured detected for the source document, "
                     "for example `application/pdf`.",
@@ -547,7 +547,7 @@ public class UnstructuredElementMetadataDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "page_number": {
-                "display_name": "Page Number",
+                "display_name": "Page number",
                 "short_desc": "1-based page the element appears on",
                 "desc": "1-based page the element appears on; present for paginated formats "
                     "such as PDF, DOCX and PPTX.",
@@ -584,7 +584,7 @@ public class UnstructuredElementMetadataDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "image_mime_type": {
-                "display_name": "Image MIME Type",
+                "display_name": "Image MIME type",
                 "short_desc": "MIME type of the extracted image",
                 "desc": "MIME type of the data in `image_base64`.",
                 "type": AbstractDataProviderTypeMap."*string",

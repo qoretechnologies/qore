@@ -64,13 +64,13 @@ public class SmartSheetSheetDataType inherits DataProvider::HashDataType {
                 "desc": "URL that represents a direct link to the sheet in Smartsheet",
             },
             "createdAt": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "type": SoftDateOrNothingType,
                 "short_desc": "Creation date",
                 "desc": "The date and time the sheet was created",
             },
             "modifiedAt": {
-                "display_name": "Modified At",
+                "display_name": "Modified at",
                 "type": SoftDateOrNothingType,
                 "short_desc": "Last modified date",
                 "desc": "The date and time the sheet was last modified",
@@ -82,7 +82,7 @@ public class SmartSheetSheetDataType inherits DataProvider::HashDataType {
                 "desc": "The version number of the sheet, incremented on each change",
             },
             "totalRowCount": {
-                "display_name": "Total Row Count",
+                "display_name": "Total row count",
                 "type": SoftIntOrNothingType,
                 "short_desc": "Number of rows",
                 "desc": "The total number of rows in the sheet",

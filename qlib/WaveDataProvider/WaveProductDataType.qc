@@ -52,7 +52,7 @@ public class WaveProductDataType inherits HashDataType {
             },
             "unitPrice": {
                 "type": FloatOrNothingType,
-                "display_name": "Unit Price",
+                "display_name": "Unit price",
                 "short_desc": "The unit price",
                 "desc": "The default unit price of the product or service",
                 "example_value": 150.0,
@@ -87,13 +87,13 @@ public class WaveProductDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the product was created",
                 "desc": "The date and time when the product was created",
             },
             "modifiedAt": {
                 "type": DateOrNothingType,
-                "display_name": "Modified At",
+                "display_name": "Modified at",
                 "short_desc": "When the product was last modified",
                 "desc": "The date and time when the product was last modified",
             },
@@ -135,7 +135,7 @@ public class WaveProductCreateDataType inherits HashDataType {
             },
             "unitPrice": {
                 "type": FloatOrNothingType,
-                "display_name": "Unit Price",
+                "display_name": "Unit price",
                 "short_desc": "The unit price",
                 "desc": "The default unit price of the product or service",
                 "example_value": 150.0,
@@ -191,7 +191,7 @@ public class WaveProductUpdateDataType inherits HashDataType {
             },
             "unitPrice": {
                 "type": FloatOrNothingType,
-                "display_name": "Unit Price",
+                "display_name": "Unit price",
                 "short_desc": "The unit price",
                 "desc": "The new default unit price of the product or service",
                 "example_value": 175.0,

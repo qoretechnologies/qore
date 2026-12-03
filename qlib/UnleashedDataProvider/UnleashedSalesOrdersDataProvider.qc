@@ -46,7 +46,7 @@ public class UnleashedSalesOrdersDataProvider inherits UnleashedDataProviderBase
         #! Search options for sales orders
         const SearchOptions = {
             "customerCode": <DataProviderOptionInfo>{
-                "display_name": "Customer Code",
+                "display_name": "Customer code",
                 "short_desc": "Filter by customer code",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter sales orders by customer code",
@@ -98,7 +98,7 @@ public class UnleashedSalesOrdersDataProvider inherits UnleashedDataProviderBase
                 "desc": "Return orders modified after this date/time (UTC)",
             },
             "warehouseCode": <DataProviderOptionInfo>{
-                "display_name": "Warehouse Code",
+                "display_name": "Warehouse code",
                 "short_desc": "Filter by warehouse",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter by warehouse code",

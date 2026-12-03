@@ -376,7 +376,7 @@
           "message": "메시지의 텍스트 내용. `tool_calls`만 포함하는 보조 메시지의 경우 `NOTHING`일 수 있습니다."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.bmFtZQ.display_name": {
-          "source": "Author Name",
+          "source": "Author name",
           "message": "작성자 이름"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.bmFtZQ.short_desc": {
@@ -464,7 +464,7 @@
           "message": "이 도구 호출의 고유 식별자. 도구 결과를 반환하는 해당 `tool` 역할 메시지에서 동일한 `id`를 반영해야 합니다."
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.dHlwZQ.display_name": {
-          "source": "Tool Type",
+          "source": "Tool type",
           "message": "도구 유형"
         },
         "app.U0dMYW5n.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OlNHTGFuZ0NoYXRUb29sQ2FsbERhdGFUeXBlOmhhc2g8YXV0bz4jNjFhODM3YWJkNTZhMWQzMjMyMDU3NTJhNGM2ZGY3MzRkNGU4Y2ZkYWYyMmRjMDBkZWM5MDQ3Y2ViMTQ4YWUwYg.field.dHlwZQ.short_desc": {
@@ -500,7 +500,7 @@
           "message": "출력의 무작위성을 제어합니다. 범위는 `0.0`부터 `2.0`까지입니다.\n\n- `0.0` — 결정론적(탐욕적 디코딩)\n- `0.7` — 균형 잡힌 창의성(채팅의 일반적인 기본값)\n- `1.5`+ — 매우 다양함 / 창의적임\n\n대부분의 SGLang 배포에서 기본값은 `1.0`입니다."
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
+          "source": "Max tokens",
           "message": "최대 토큰 수"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.short_desc": {
@@ -620,7 +620,7 @@
           "message": "Required - must call a tool"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "응답 형식"
         },
         "app.U0dMYW5n.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -692,7 +692,7 @@
           "message": "사용할 임베딩 모델의 이름입니다. 선택 사항이며, `getModel()`을(를) 통해 SGLang 연결에 구성된 모델이 기본값으로 사용됩니다.\n\n**참고**: SGLang은 서버당 정확히 하나의 모델만 서빙하므로, `model` 재정의는 다중 모델 게이트웨이로 라우팅할 때만 의미가 있습니다."
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.display_name": {
-          "source": "Encoding Format",
+          "source": "Encoding format",
           "message": "인코딩 형식"
         },
         "app.U0dMYW5n.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.short_desc": {

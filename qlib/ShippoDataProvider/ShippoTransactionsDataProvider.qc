@@ -80,7 +80,7 @@ public class ShippoTransactionsDataProvider inherits ShippoDataProviderBase {
                 "desc": "Filter transactions by the rate object ID used to create the label",
             },
             "tracking_status": <DataProviderOptionInfo>{
-                "display_name": "Tracking Status",
+                "display_name": "Tracking status",
                 "short_desc": "Filter by tracking status",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter by tracking status",

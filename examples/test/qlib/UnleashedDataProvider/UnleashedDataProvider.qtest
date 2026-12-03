@@ -318,6 +318,8 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Fax number",
+            (new UnleashedCustomerDataType()).getFields(){"FaxNumber"}.getDisplayName());
         checkJson();
         # Test customer data type
         UnleashedDataProvider::UnleashedCustomerDataType customerType();

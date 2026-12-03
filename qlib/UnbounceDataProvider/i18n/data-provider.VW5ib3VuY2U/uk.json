@@ -360,7 +360,7 @@
           "message": "Фільтрувати за ID акаунта"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1hY2NvdW50cw.option.c29ydF9vcmRlcg.display_name": {
-          "source": "Sort Order",
+          "source": "Sort order",
           "message": "Порядок сортування"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1hY2NvdW50cw.option.c29ydF9vcmRlcg.short_desc": {
@@ -464,7 +464,7 @@
           "message": "Фільтрувати за ID субакаунта"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1zdWItYWNjb3VudHM.option.c29ydF9vcmRlcg.display_name": {
-          "source": "Sort Order",
+          "source": "Sort order",
           "message": "Порядок сортування"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1zdWItYWNjb3VudHM.option.c29ydF9vcmRlcg.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Фільтрувати за ID домену"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1kb21haW5z.option.c29ydF9vcmRlcg.display_name": {
-          "source": "Sort Order",
+          "source": "Sort order",
           "message": "Порядок сортування"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1kb21haW5z.option.c29ydF9vcmRlcg.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Субакаунт, для якого потрібно отримати список груп сторінок"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1wYWdlLWdyb3Vwcw.option.c29ydF9vcmRlcg.display_name": {
-          "source": "Sort Order",
+          "source": "Sort order",
           "message": "Порядок сортування"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1wYWdlLWdyb3Vwcw.option.c29ydF9vcmRlcg.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Сторінки, де користувач є автором"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1wYWdlcw.option.c29ydF9vcmRlcg.display_name": {
-          "source": "Sort Order",
+          "source": "Sort order",
           "message": "Порядок сортування"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1wYWdlcw.option.c29ydF9vcmRlcg.short_desc": {
@@ -912,7 +912,7 @@
           "message": "Фільтрувати за ID ліда"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1sZWFkcw.option.c29ydF9vcmRlcg.display_name": {
-          "source": "Sort Order",
+          "source": "Sort order",
           "message": "Порядок сортування"
         },
         "app.VW5ib3VuY2U.action.bGlzdC1sZWFkcw.option.c29ydF9vcmRlcg.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Дані надісланої форми, зокрема ID варіанта, IP-адреса відправника та значення полів форми"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQ.option.Zm9ybV9zdWJtaXNzaW9u.field.Zm9ybV9kYXRh.display_name": {
-          "source": "Form Data",
+          "source": "Form data",
           "message": "Дані форми"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQ.option.Zm9ybV9zdWJtaXNzaW9u.field.Zm9ybV9kYXRh.short_desc": {

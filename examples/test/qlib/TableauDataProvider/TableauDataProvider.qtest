@@ -412,6 +412,8 @@ public class TableauDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Full name",
+            (new TableauUserDataType()).getFields(){"fullName"}.getDisplayName());
         checkJson();
         # Test datasource data type
         TableauDataProvider::TableauDatasourceDataType dsType();

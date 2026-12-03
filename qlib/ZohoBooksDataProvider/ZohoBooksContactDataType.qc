@@ -37,19 +37,19 @@ public class ZohoBooksContactDataType inherits HashDataType {
                 "type": SoftStringType,
             },
             "contact_name": {
-                "display_name": "Contact Name",
+                "display_name": "Contact name",
                 "short_desc": "Contact name",
                 "desc": "The name of the contact",
                 "type": SoftStringType,
             },
             "company_name": {
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "Company name",
                 "desc": "The company name of the contact",
                 "type": SoftStringOrNothingType,
             },
             "contact_type": {
-                "display_name": "Contact Type",
+                "display_name": "Contact type",
                 "short_desc": "Type of contact",
                 "desc": "The type of contact",
                 "type": SoftStringOrNothingType,
@@ -99,7 +99,7 @@ public class ZohoBooksContactDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "currency_code": {
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Currency code",
                 "desc": "The default currency code (e.g., USD, EUR)",
                 "type": SoftStringOrNothingType,
@@ -117,13 +117,13 @@ public class ZohoBooksContactDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "billing_address": {
-                "display_name": "Billing Address",
+                "display_name": "Billing address",
                 "short_desc": "Billing address",
                 "desc": "The billing address of the contact",
                 "type": AutoHashOrNothingType,
             },
             "shipping_address": {
-                "display_name": "Shipping Address",
+                "display_name": "Shipping address",
                 "short_desc": "Shipping address",
                 "desc": "The shipping address of the contact",
                 "type": AutoHashOrNothingType,
@@ -147,13 +147,13 @@ public class ZohoBooksContactDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "created_time": {
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "When the contact was created",
                 "desc": "The timestamp when the contact was created",
                 "type": SoftStringOrNothingType,
             },
             "last_modified_time": {
-                "display_name": "Last Modified Time",
+                "display_name": "Last modified time",
                 "short_desc": "When the contact was last modified",
                 "desc": "The timestamp when the contact was last modified",
                 "type": SoftStringOrNothingType,

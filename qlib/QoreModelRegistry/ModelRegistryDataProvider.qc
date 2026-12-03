@@ -432,14 +432,14 @@ public class ModelRegistryDataProvider inherits AbstractDataProvider {
                     "only used with backend_type 'database'",
             },
             "rest_client": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "REST client object for REST backend",
                 "type": AbstractDataProviderTypeMap."any",
                 "desc": "A REST client object with get/post/put/del methods; "
                     "required when backend_type is 'rest'",
             },
             "rest_base_path": <DataProviderOptionInfo>{
-                "display_name": "REST Base Path",
+                "display_name": "REST base path",
                 "short_desc": "Base path for REST API endpoints",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Base URL path for model registry REST endpoints (e.g., '/models'); "

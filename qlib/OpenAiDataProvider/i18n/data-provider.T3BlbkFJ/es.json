@@ -592,7 +592,7 @@
           "message": "Número entre -2.0 y 2.0. Los valores positivos penalizan los nuevos tokens en función de si aparecen en el texto hasta el momento, lo que aumenta la probabilidad de que el modelo hable sobre nuevos temas"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Formato de respuesta"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -1052,7 +1052,7 @@
           "message": "Número entre -2.0 y 2.0. Los valores positivos penalizan los nuevos tokens en función de si aparecen en el texto hasta el momento, lo que aumenta la probabilidad de que el modelo hable sobre nuevos temas"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Formato de respuesta"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -1844,7 +1844,7 @@
           "message": "Una alternativa al muestreo con temperatura, llamada muestreo de núcleo (nucleus sampling), donde el modelo considera los resultados de los tokens con una masa de probabilidad `top_p`. Por lo tanto, `0.1` significa que solo se consideran los tokens que componen el 10% superior de la masa de probabilidad.\n\nGeneralmente recomendamos modificar este valor o `temperature`, pero no ambos"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWFzc2lzdGFudA.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Formato de respuesta"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWFzc2lzdGFudA.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "Una alternativa al muestreo con temperatura, llamada muestreo de núcleo (nucleus sampling), donde el modelo considera los resultados de los tokens con una masa de probabilidad `top_p`. Por lo tanto, `0.1` significa que solo se consideran los tokens que componen el 10% superior de la masa de probabilidad.\n\nGeneralmente recomendamos modificar este valor o `temperature`, pero no ambos"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLWFzc2lzdGFudA.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Formato de respuesta"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLWFzc2lzdGFudA.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -3384,7 +3384,7 @@
           "message": "Conjunto de 16 pares clave-valor que se pueden adjuntar a un objeto. Esto puede resultar útil para almacenar información adicional sobre el objeto en un formato estructurado. Las claves pueden tener un máximo de 64 caracteres de longitud y los valores un máximo de 512 caracteres de longitud"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.Y29udmVyc2F0aW9uX2NvbnRleHQ.field.cHJldmlvdXNfcmVzcG9uc2VfaWQ.display_name": {
-          "source": "Previous Response ID",
+          "source": "Previous response ID",
           "message": "ID de respuesta anterior"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.Y29udmVyc2F0aW9uX2NvbnRleHQ.field.cHJldmlvdXNfcmVzcG9uc2VfaWQ.short_desc": {
@@ -3456,7 +3456,7 @@
           "message": "Indica si se permite que el modelo ejecute llamadas a herramientas en paralelo"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.display_name": {
-          "source": "Previous Response ID",
+          "source": "Previous response ID",
           "message": "ID de respuesta anterior"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.short_desc": {
@@ -4200,7 +4200,7 @@
           "message": "Nivel de compresión para la imagen generada"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "Formato de salida"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -5212,7 +5212,7 @@
           "message": "Conjunto de 16 pares clave-valor que se pueden adjuntar a un objeto. Esto puede resultar útil para almacenar información adicional sobre el objeto en un formato estructurado. Las claves pueden tener un máximo de 64 caracteres de longitud y los valores un máximo de 512 caracteres de longitud"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.Y29udmVyc2F0aW9uX2NvbnRleHQ.field.cHJldmlvdXNfcmVzcG9uc2VfaWQ.display_name": {
-          "source": "Previous Response ID",
+          "source": "Previous response ID",
           "message": "ID de respuesta anterior"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.Y29udmVyc2F0aW9uX2NvbnRleHQ.field.cHJldmlvdXNfcmVzcG9uc2VfaWQ.short_desc": {
@@ -5284,7 +5284,7 @@
           "message": "Indica si se permite que el modelo ejecute llamadas a herramientas en paralelo"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.display_name": {
-          "source": "Previous Response ID",
+          "source": "Previous response ID",
           "message": "ID de respuesta anterior"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.short_desc": {
@@ -6028,7 +6028,7 @@
           "message": "Nivel de compresión para la imagen generada"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "Formato de salida"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -7736,7 +7736,7 @@
           "message": "Filtrado menos restrictivo"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.bg.display_name": {
-          "source": "Number of Images",
+          "source": "Number of images",
           "message": "Número de imágenes"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.bg.short_desc": {
@@ -7760,7 +7760,7 @@
           "message": "El nivel de compresión (0-100%) para las imágenes generadas. Este parámetro solo se admite para `gpt-image-1` con los formatos de salida `webp` o `jpeg`, y su valor predeterminado es `100`"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "Formato de salida"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -8164,7 +8164,7 @@
           "message": "El idioma del audio de entrada en formato [ISO-639-1](https://en.wikipedia.org/wiki/List_of_ISO_639-1_codes) (por ejemplo, `en`); indicar el idioma de entrada mejora la precisión y la latencia"
         },
         "app.T3BlbkFJ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Formato de respuesta"
         },
         "app.T3BlbkFJ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -8240,7 +8240,7 @@
           "message": "La temperatura de muestreo, entre `0` y `1`; los valores más altos como `0.8` hacen que la salida sea más aleatoria, mientras que los valores más bajos como `0.2` la hacen más centrada y determinista. Si se establece en `0`, el modelo utiliza la probabilidad logarítmica para aumentar automáticamente la temperatura hasta alcanzar ciertos umbrales"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sIzFkZDFjNjY2YWNhYjQ5MGIyOTAyMTQ4YmFlODkyMThiMjlhMGYwNjBmMDFiMmRkYjYxNDQzMjI1ZWJjZjYyODE.field.ZGlzcGxheV9oZWlnaHQ.display_name": {
-          "source": "Display Height",
+          "source": "Display height",
           "message": "Altura de visualización"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sIzFkZDFjNjY2YWNhYjQ5MGIyOTAyMTQ4YmFlODkyMThiMjlhMGYwNjBmMDFiMmRkYjYxNDQzMjI1ZWJjZjYyODE.field.ZGlzcGxheV9oZWlnaHQ.short_desc": {
@@ -8252,7 +8252,7 @@
           "message": "La altura de la pantalla del ordenador"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sIzFkZDFjNjY2YWNhYjQ5MGIyOTAyMTQ4YmFlODkyMThiMjlhMGYwNjBmMDFiMmRkYjYxNDQzMjI1ZWJjZjYyODE.field.ZGlzcGxheV93aWR0aA.display_name": {
-          "source": "Display Width",
+          "source": "Display width",
           "message": "Anchura de visualización"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sIzFkZDFjNjY2YWNhYjQ5MGIyOTAyMTQ4YmFlODkyMThiMjlhMGYwNjBmMDFiMmRkYjYxNDQzMjI1ZWJjZjYyODE.field.ZGlzcGxheV93aWR0aA.short_desc": {
@@ -8584,7 +8584,7 @@
           "message": "La ubicación del usuario que realiza la solicitud"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sIzFkZDFjNjY2YWNhYjQ5MGIyOTAyMTQ4YmFlODkyMThiMjlhMGYwNjBmMDFiMmRkYjYxNDQzMjI1ZWJjZjYyODE.field.ZGlzcGxheV9oZWlnaHQ.display_name": {
-          "source": "Display Height",
+          "source": "Display height",
           "message": "Altura de visualización"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sIzFkZDFjNjY2YWNhYjQ5MGIyOTAyMTQ4YmFlODkyMThiMjlhMGYwNjBmMDFiMmRkYjYxNDQzMjI1ZWJjZjYyODE.field.ZGlzcGxheV9oZWlnaHQ.short_desc": {
@@ -8596,7 +8596,7 @@
           "message": "La altura de la pantalla del ordenador"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sIzFkZDFjNjY2YWNhYjQ5MGIyOTAyMTQ4YmFlODkyMThiMjlhMGYwNjBmMDFiMmRkYjYxNDQzMjI1ZWJjZjYyODE.field.ZGlzcGxheV93aWR0aA.display_name": {
-          "source": "Display Width",
+          "source": "Display width",
           "message": "Anchura de visualización"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sIzFkZDFjNjY2YWNhYjQ5MGIyOTAyMTQ4YmFlODkyMThiMjlhMGYwNjBmMDFiMmRkYjYxNDQzMjI1ZWJjZjYyODE.field.ZGlzcGxheV93aWR0aA.short_desc": {

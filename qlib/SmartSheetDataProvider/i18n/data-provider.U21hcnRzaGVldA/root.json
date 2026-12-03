@@ -1128,8 +1128,8 @@
           "message": "The unique identifier of the user to delete"
         },
         "app.U21hcnRzaGVldA.action.ZGVsZXRlLXVzZXI.option.dHJhbnNmZXJUbw.display_name": {
-          "source": "Transfer To",
-          "message": "Transfer To"
+          "source": "Transfer to",
+          "message": "Transfer to"
         },
         "app.U21hcnRzaGVldA.action.ZGVsZXRlLXVzZXI.option.dHJhbnNmZXJUbw.short_desc": {
           "source": "User ID to transfer ownership to",

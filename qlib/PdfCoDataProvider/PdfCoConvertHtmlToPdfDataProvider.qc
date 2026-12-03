@@ -54,7 +54,7 @@ public class PdfCoConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "source_type": {
                 "type": StringOrNothingType,
-                "display_name": "Source Type",
+                "display_name": "Source type",
                 "short_desc": "Source type for conversion",
                 "desc": "Source type for conversion. Not required when a file is provided.",
                 "preselected": True,
@@ -200,7 +200,7 @@ public class PdfCoConvertHtmlToPdfRequestDataType inherits HashDataType {
             },
             "outputDataFormat": {
                 "type": StringOrNothingType,
-                "display_name": "Output Data Format",
+                "display_name": "Output data format",
                 "short_desc": "Set to base64 to receive base64-encoded output content",
                 "desc": "Set to `base64` to receive the converted file as base64-encoded "
                     "content in the response instead of as a URL",

@@ -71,13 +71,13 @@ public class TallyQuestionDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "createdAt": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "Timestamp when the question was created",
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "updatedAt": {
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "Timestamp when the question was last updated",
                 "type": AbstractDataProviderTypeMap."*date",

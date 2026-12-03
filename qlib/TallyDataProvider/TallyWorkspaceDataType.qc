@@ -84,19 +84,19 @@ public class TallyWorkspaceDataType inherits HashDataType {
                     new TallyWorkspaceInviteDataType(), True),
             },
             "createdByUserId": {
-                "display_name": "Created By User ID",
+                "display_name": "Created by user ID",
                 "short_desc": "ID of the creating user",
                 "desc": "The ID of the user that created the workspace",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "createdAt": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "Timestamp when the workspace was created",
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "updatedAt": {
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "Timestamp when the workspace was last updated",
                 "type": AbstractDataProviderTypeMap."*date",

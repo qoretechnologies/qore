@@ -484,7 +484,7 @@
           "message": "Název souboru"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "Výstupní formát"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -740,7 +740,7 @@
           "message": "Pokročilé seskupování řádků"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.b3V0cHV0RGF0YUZvcm1hdA.display_name": {
-          "source": "Output Data Format",
+          "source": "Output data format",
           "message": "Formát výstupních dat"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.b3V0cHV0RGF0YUZvcm1hdA.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Název souboru"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "Výstupní formát"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -1244,7 +1244,7 @@
           "message": "Název souboru"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.c291cmNlX3R5cGU.display_name": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "Typ zdroje"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.c291cmNlX3R5cGU.short_desc": {
@@ -1572,7 +1572,7 @@
           "message": "Nastavte na `True` pro vynucení vykreslování pomocí starší verze Chromia pro obejití problémů specifických pro konkrétní verzi"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.b3V0cHV0RGF0YUZvcm1hdA.display_name": {
-          "source": "Output Data Format",
+          "source": "Output data format",
           "message": "Formát výstupních dat"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.b3V0cHV0RGF0YUZvcm1hdA.short_desc": {
@@ -2900,7 +2900,7 @@
           "message": "Doba platnosti výstupního odkazu v minutách (výchozí: `60`)"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.b3V0cHV0RGF0YUZvcm1hdA.display_name": {
-          "source": "Output Data Format",
+          "source": "Output data format",
           "message": "Formát výstupních dat"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.b3V0cHV0RGF0YUZvcm1hdA.short_desc": {
@@ -3896,7 +3896,7 @@
           "message": "Velikost písma v bodech (výchozí: `12`)"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dGV4dA.display_name": {
-          "source": "Default Value",
+          "source": "Default value",
           "message": "Výchozí hodnota"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.YW5ub3RhdGlvbnM.field.dGV4dA.short_desc": {
@@ -4384,7 +4384,7 @@
           "message": "Dvojice název/hodnota pole formuláře k vyplnění ve formuláři PDF"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmllbGRz.field.ZmllbGROYW1l.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "Název pole"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmllbGRz.field.ZmllbGROYW1l.short_desc": {
@@ -4912,7 +4912,7 @@
           "message": "Název souboru"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.c2VhcmNoU3RyaW5n.display_name": {
-          "source": "Search String",
+          "source": "Search string",
           "message": "Hledaný řetězec"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.c2VhcmNoU3RyaW5n.short_desc": {
@@ -5896,7 +5896,7 @@
           "message": "Název souboru"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.c2VhcmNoU3RyaW5n.display_name": {
-          "source": "Search String",
+          "source": "Search string",
           "message": "Hledaný řetězec"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.c2VhcmNoU3RyaW5n.short_desc": {
@@ -6484,7 +6484,7 @@
           "message": "ID šablony parseru dokumentů k použití"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.b3V0cHV0Rm9ybWF0.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "Výstupní formát"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.b3V0cHV0Rm9ybWF0.short_desc": {

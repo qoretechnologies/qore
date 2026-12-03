@@ -412,7 +412,7 @@
           "message": "El contenido de texto que se convertirá en incrustaciones. Puede ser una sola cadena o una lista de cadenas para el procesamiento por lotes.\n\n**Ejemplos**:\n- Texto único: `\"How do I reset my password?\"`\n- Lote: `[\"Product A description\", \"Product B description\", \"Product C description\"]`\n\nMáximo **1000** elementos por solicitud. Los límites totales de tokens varían según el modelo"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXRfdHlwZQ.display_name": {
-          "source": "Input Type",
+          "source": "Input type",
           "message": "Tipo de entrada"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXRfdHlwZQ.short_desc": {
@@ -504,7 +504,7 @@
           "message": "Binario sin signo - Almacenamiento mínimo (32 veces menos)"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.display_name": {
-          "source": "Encoding Format",
+          "source": "Encoding format",
           "message": "Formato de codificación"
         },
         "app.Vm95YWdlQUk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.short_desc": {

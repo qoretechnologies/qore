@@ -137,7 +137,7 @@ public class UnleashedCreateSalesOrderRequestDataType inherits HashDataType {
             },
             "RequiredDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Required Date",
+                "display_name": "Required date",
                 "short_desc": "Required delivery date",
                 "desc": "The required delivery date",
             },
@@ -167,13 +167,13 @@ public class UnleashedCreateSalesOrderRequestDataType inherits HashDataType {
             },
             "DeliveryName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Name",
+                "display_name": "Delivery name",
                 "short_desc": "Delivery recipient name",
                 "desc": "Name of the delivery recipient",
             },
             "DeliveryStreetAddress": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Street Address",
+                "display_name": "Delivery street address",
                 "short_desc": "Delivery street address",
                 "desc": "Street address for delivery",
             },
@@ -191,7 +191,7 @@ public class UnleashedCreateSalesOrderRequestDataType inherits HashDataType {
             },
             "DeliveryRegion": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Region",
+                "display_name": "Delivery region",
                 "short_desc": "Delivery region/state",
                 "desc": "Region or state for delivery",
             },

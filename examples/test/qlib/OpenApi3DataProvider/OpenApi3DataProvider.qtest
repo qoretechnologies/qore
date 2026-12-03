@@ -316,6 +316,8 @@ public class OpenApi3DataProviderTest inherits QUnit::Test {
     }
 
     phase5SchemaCompositionTest() {
+        assertEq("Schema location",
+            OpenApi3DataProvider::OpenApi3DataProvider::ConstructorOptions{"schema_location"}.display_name);
         # allOf merge: build an inline schema that composes two sub-schemas.
         # The merged type should expose all fields from all members, plus any
         # locally declared properties.

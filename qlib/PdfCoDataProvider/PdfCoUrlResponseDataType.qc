@@ -38,7 +38,7 @@ public class PdfCoUrlResponseDataType inherits HashDataType {
             },
             "pageCount": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Page Count",
+                "display_name": "Page count",
                 "short_desc": "Number of pages in the output document",
                 "desc": "The number of pages in the output document",
             },

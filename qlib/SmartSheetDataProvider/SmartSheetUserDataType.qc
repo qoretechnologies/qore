@@ -253,7 +253,7 @@ public class SmartSheetDeleteUserRequestDataType inherits DataProvider::HashData
                 "ref_data": "users",
             },
             "transferTo": {
-                "display_name": "Transfer To",
+                "display_name": "Transfer to",
                 "type": SoftIntOrNothingType,
                 "short_desc": "User ID to transfer ownership to",
                 "desc": "The ID of the user to whom ownership of groups (and optionally "
