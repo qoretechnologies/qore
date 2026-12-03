@@ -3428,6 +3428,9 @@
     - the @ref string_type "string" form of a negative float NaN is \c "-nan.0" on every platform; on macOS, it was
       \c "nan.0" (<a href="https://github.com/qoretechnologies/qore/issues/8391">issue 8391</a>)
 
+    - \c qdbg-remote ends a wait for an answer of its debug server at once when the connection ends, and
+      <tt>-w -1</tt> waits for answers without a time limit (see @ref debugging_remote)
+
     - a @ref Qore::SQL::DatasourcePool "DatasourcePool" allocates memory for its connections as it opens them, not for
       its @ref datasourcepool_min_max "maximum" when it is created, and @ref Qore::SQL::DatasourcePool::copy() "copy()"
       raises the error of a copy whose connections cannot be opened without attaching the copy

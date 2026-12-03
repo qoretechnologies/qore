@@ -429,6 +429,54 @@ public class DebugUtilTest inherits QUnit::Test {
             assertNothing(result);
         }
 
+        # close() ends a wait without a timeout from another thread: before or during the wait, as it is sticky
+        {
+            ResponseSync sync();
+            sync.prepare();
+            background sub() {
+                sync.close();
+            }();
+            *auto result = sync.waitForResponse();
+            assertNothing(result);
+            assertFalse(sync.isPending());
+            assertTrue(sync.isClosed());
+        }
+
+        # close() ends a wait with a timeout at once, not when the time passes
+        {
+            ResponseSync sync();
+            sync.prepare();
+            background sub() {
+                sync.close();
+            }();
+            date start = now_us();
+            *auto result = sync.waitForResponse(1h);
+            assertNothing(result);
+            assertLt(1h, now_us() - start);
+        }
+
+        # after close(), a later wait returns NOTHING at once, also without a timeout
+        {
+            ResponseSync sync();
+            assertFalse(sync.isClosed());
+            sync.close();
+            sync.prepare();
+            assertNothing(sync.waitForResponse());
+            assertFalse(sync.isPending());
+            # a response that arrives after the close is not waited for
+            sync.prepare();
+            assertNothing(sync.waitForResponse(1h));
+        }
+
+        # a response delivered before close() is still returned
+        {
+            ResponseSync sync();
+            sync.prepare();
+            assertTrue(sync.deliver("answer"));
+            sync.close();
+            assertEq("answer", sync.waitForResponse());
+        }
+
         # NOTHING data is a valid delivery
         {
             ResponseSync sync();
