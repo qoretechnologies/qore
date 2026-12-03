@@ -252,21 +252,31 @@ class PendingClassScopedTest inherits QUnit::Test {
             "bool sub takeOther() { return call_static_method(\"PendingLocal::Holder\", \"take\", new Other()); }",
             "importer");
         assertTrue(b.callFunction("take", t));
+        # an object of another class is refused by the variant matching at run time, as with the class bound alive
+        *hash<ExceptionInfo> alive_err;
+        try {
+            b.callFunction("takeOther");
+        } catch (hash<ExceptionInfo> ex) {
+            alive_err = ex;
+        }
+        assertEq("RUNTIME-OVERLOAD-ERROR", alive_err.err);
+        assertRegex("object<::PendingLocal::Target>", alive_err.desc);
         delete a;
         # the last reference to the class bound: it is retired, and freed at the next quiescent point
         remove t;
         if (Option::HAVE_LIBRARY_DEBUGGING) {
             call_function("dbg_type_retirement_free");
         }
-        # the types read the class's tombstone, not the freed class
+        # the types read the class's tombstone, not the freed class: the variant matching at run time refuses the
+        # object as before
         *hash<ExceptionInfo> err;
         try {
             b.callFunction("takeOther");
         } catch (hash<ExceptionInfo> ex) {
             err = ex;
         }
-        assertEq("RUNTIME-TYPE-ERROR", err.err);
-        assertRegex("Target", err.desc);
+        assertEq("RUNTIME-OVERLOAD-ERROR", err.err);
+        assertRegex("object<::PendingLocal::Target>", err.desc);
         delete b;
     }
 
