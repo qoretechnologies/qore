@@ -271,20 +271,68 @@ bool sub creation_allowed() {
     }
 
     testNewPoolOwn() {
-        DatasourcePool pool({"type": "dbitargetprobe", "db": "db", "host": "127.0.0.1", "options": {"min": 1,
-            "max": 1}});
-        on_exit delete pool;
+        # with DbiTargetProbe::setFailOptions(True), an open of a datasource with an option fails and closes the
+        # connection; closing one to the database "close-warning" fails, which is reported as a warning event on the
+        # event queue of the datasource
+        hash<auto> config = {"type": "dbitargetprobe", "db": "close-warning", "host": "127.0.0.1",
+            "options": {"other": "x"}};
         Queue q();
+        Datasource ds(config);
+        ds.setEventQueue(q, "owner");
+        DatasourcePool pool(config + {"options": config.options + {"min": 1, "max": 1}});
         pool.setEventQueue(q, "owner");
         pool.setWarningCallback(1000, sub () {}, "owner");
         assertEq(1000, pool.getUsageInfo().timeout, "the source pool's warning callback");
-        # a pool made from the pool keeps neither the warning callback nor the event queue of its source's owner
-        AbstractDatasource np = pool.newPool(1, 1);
-        on_exit delete np;
-        hash<auto> info = cast<DatasourcePool>(np).getUsageInfo();
+
+        # a pool made from a pool has no warning callback
+        DatasourcePool np = pool.newPool(1, 1);
+        hash<auto> info = np.getUsageInfo();
         assertFalse(exists info.callback, "no warning callback on the new pool");
         assertFalse(exists info.timeout, "no warning timeout on the new pool");
+        # closing its connection fails
+        assertEq("PROBE-CLOSE-WARNING", run(sub () { delete np; }), "the new pool's close error");
         assertEq(1000, pool.getUsageInfo().timeout, "the source pool keeps its warning callback");
+
+        DbiTargetProbe::setFailOptions(True);
+        on_exit DbiTargetProbe::setFailOptions(False);
+        # the datasources and pools that newDatasource() and newPool() make are the caller's own: the events of their
+        # connections do not reach the source's owner
+        failOpen(ds.newDatasource(), "Datasource::newDatasource()");
+        failOpen(pool.newDatasource(), "DatasourcePool::newDatasource()");
+        assertEq("PROBE-OPTION-ERROR", run(sub () { ds.newPool(1, 1); }), "Datasource::newPool()");
+        assertEq("PROBE-OPTION-ERROR", run(sub () { pool.newPool(1, 1); }), "DatasourcePool::newPool()");
+        assertEq(0, q.size(), "no event of the new datasources and pools");
+
+        # a copy keeps them (documented): the positive control of the event
+        failOpen(ds.copy(), "Datasource::copy()");
+        assertEq(1, q.size(), "the event of a copy");
+        hash<auto> ev = q.get();
+        # 1: QDBI_EVENT_WARNING
+        assertEq(1, ev.eventtype, "a warning event");
+        assertEq("PROBE-CLOSE-WARNING", ev.warning, "the close error");
+        assertEq("owner", ev.arg, "the owner's argument");
+        assertEq("PROBE-CLOSE-WARNING", run(sub () { delete pool; }), "the source pool's close error");
+    }
+
+    #! returns the error of the code, or "ok"
+    static string run(code c) {
+        try {
+            c();
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! asserts that opening the datasource fails setting its option
+    failOpen(AbstractDatasource ds, string label) {
+        assertEq("PROBE-OPTION-ERROR", run(sub () {
+            if (ds instanceof Datasource) {
+                cast<Datasource>(ds).open();
+            } else {
+                ds.select("checked");
+            }
+        }), label);
     }
 
     testSnapshot() {
