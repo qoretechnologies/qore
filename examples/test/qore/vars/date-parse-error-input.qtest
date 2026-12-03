@@ -1,0 +1,160 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%exec-class DateParseErrorInputTest
+
+#! The INVALID-DATE message of a date/time or duration string that cannot be read quotes a bounded prefix of the
+#! string (qore#8401)
+/** The message quotes at most the first 64 bytes of the string (not splitting a UTF-8 character), followed by
+    "..." and the length of the string, so that its size does not depend on the size of the input; a quote, a
+    backslash and a control character in the quoted part are escaped.
+*/
+class DateParseErrorInputTest inherits QUnit::Test {
+    public {
+        #! the size of the long strings
+        const Size = 200000;
+
+        #! the most bytes that a message about a long string can have: the quoted prefix (at most 4 bytes per byte
+        #! of the string when escaped) and the text of the longest message
+        const MaxMessage = 64 * 4 + 400;
+    }
+
+    constructor() : QUnit::Test("date parse error input", "1.0") {
+        addTestCase("durations", \durations());
+        addTestCase("dates", \dates());
+        addTestCase("the bound and the escapes", \boundAndEscapes());
+        set_return_value(main());
+    }
+
+    #! returns the message of the INVALID-DATE exception that date(string) raises for a string
+    private string message(string str) {
+        try {
+            date d = date(str);
+            fail(sprintf("no exception for a string of %d bytes: %y", str.size(), d));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("INVALID-DATE", ex.err, "the exception of a string of " + str.size() + " bytes");
+            return ex.desc;
+        }
+        return "";
+    }
+
+    #! asserts that the message of a long string is bounded and quotes its prefix and its length
+    private checkLong(string str, string label) {
+        string msg = message(str);
+        assertLt(MaxMessage, msg.size(), label + ": the message is bounded: " + msg.size() + " bytes");
+        assertRegex("\\.\\.\\. \\(" + str.size() + " bytes\\)", msg, label + ": the message gives the length");
+        assertNeq(-1, msg.find("'" + str.substr(0, 64) + "'... ("), label + ": the message quotes the prefix");
+    }
+
+    durations() {
+        # an unknown designator after the prefix, and at the end
+        checkLong("P1X" + strmul("9", Size), "unknown designator after the prefix");
+        checkLong("P" + strmul("1D", Size / 2) + "X", "unknown designator at the end");
+        # a number without a designator at the end of the string
+        checkLong("P" + strmul("1", Size), "a number at the end");
+        # a time component before the time designator: the hint, which quotes the string with its "T", is bounded
+        # as well
+        string msg = message("P1H" + strmul("x", Size));
+        string str;
+        assertLt(MaxMessage * 2, msg.size(), "the hint is bounded: " + msg.size() + " bytes");
+        assertRegex("\\(ex: 'PT1Hx+'\\.\\.\\. \\(" + (Size + 4) + " bytes\\)\\)$", msg, "the hint gives its length");
+        # the alternative format
+        checkLong("P0001-02-03T04:05:06" + strmul("x", Size), "the alternative format");
+
+        # the hint of a string of 64 bytes has 65 bytes with its "T", and is bounded as well
+        str = "P1H" + strmul("x", 61);
+        assertEq(64, str.size());
+        msg = message(str);
+        assertNeq(-1, msg.find("'" + str + "' at offset 2"), "the string of 64 bytes is quoted whole: " + msg);
+        assertNeq(-1, msg.find("(ex: 'PT1H" + strmul("x", 60) + "'... (65 bytes))"), "the hint of 65 bytes: " + msg);
+    }
+
+    dates() {
+        # an unknown character after a date/time, and after microseconds
+        checkLong("2026-01-01T10:00:00" + strmul("x", Size), "unknown char after the time");
+        checkLong("2026-01-01T10:00:00.5" + strmul("x", Size), "unknown char after microseconds");
+        # an invalid UTC offset
+        checkLong("2026-01-01T10:00:00+" + strmul("x", Size), "unknown char in the UTC offset");
+        # an invalid month and day
+        checkLong("2026-13-01" + strmul("0", Size), "invalid month");
+        checkLong("20260100" + strmul("x", Size), "invalid day");
+        # an invalid year, hour, minute and second
+        checkLong("0000-01-01" + strmul("0", Size), "invalid year");
+        checkLong("2026-01-01T25:00:00" + strmul("0", Size), "invalid hour");
+        checkLong("2026-01-01T10:61:00" + strmul("0", Size), "invalid minute");
+        checkLong("2026-01-01T10:00:61" + strmul("0", Size), "invalid second");
+        # an invalid UTC offset minute
+        checkLong("2026-01-01T10:00:00+01:99" + strmul("x", Size), "invalid UTC offset minutes");
+
+        # TimeZone::date(string) quotes the same bounded prefix
+        string str = "2026-01-01T10:00:00" + strmul("x", Size);
+        try {
+            date d = TimeZone::get().date(str);
+            fail(sprintf("no exception from TimeZone::date(): %y", d));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("INVALID-DATE", ex.err);
+            assertLt(MaxMessage, ex.desc.size(), "TimeZone::date(): the message is bounded");
+            assertNeq(-1, ex.desc.find("'" + str.substr(0, 64) + "'... (" + str.size() + " bytes)"),
+                "TimeZone::date(): the message quotes the prefix and the length: " + ex.desc);
+        }
+    }
+
+    boundAndEscapes() {
+        # a string of at most 64 bytes is quoted whole, without a length
+        string str = "P1X" + strmul("9", 61);
+        assertEq(64, str.size());
+        string msg = message(str);
+        assertNeq(-1, msg.find("'" + str + "' at offset 2"), "a string of 64 bytes is quoted whole: " + msg);
+        assertEq(-1, msg.find("bytes)"), "no length for a string of 64 bytes: " + msg);
+        # one more byte is not
+        msg = message(str + "9");
+        assertNeq(-1, msg.find("'" + str + "'... (65 bytes)"), "a string of 65 bytes: " + msg);
+
+        # the bound does not split a UTF-8 character: "P" and 2-byte characters, so that byte 64 continues the 32nd
+        str = "P" + strmul("é", 100);
+        msg = message(str);
+        assertNeq(-1, msg.find("'P" + strmul("é", 31) + "'... (201 bytes)"), "the bound at a character: " + msg);
+
+        # a control character, a quote and a backslash in the quoted part are escaped, also the character at the
+        # offset
+        msg = message("P1\x01D");
+        assertNeq(-1, msg.find("'P1\\x01D' at offset 2 (char '\\x01')"), "a control character: " + msg);
+        msg = message("P1'D");
+        assertNeq(-1, msg.find("'P1\\'D' at offset 2 (char '\\'')"), "a quote: " + msg);
+        msg = message("P1\\D");
+        assertNeq(-1, msg.find("'P1\\\\D' at offset 2 (char '\\\\')"), "a backslash: " + msg);
+        msg = message("2026-01-01T10:00:00\x7f");
+        assertNeq(-1, msg.find("'2026-01-01T10:00:00\\x7f'"), "DEL: " + msg);
+        msg = message("P1\x7fD");
+        assertNeq(-1, msg.find("(char '\\x7f')"), "DEL at the offset: " + msg);
+        # a byte of a multi-byte character at the offset is escaped, as it is not a character by itself; in the
+        # quoted string the character is kept
+        msg = message("P1éD");
+        assertNeq(-1, msg.find("'P1éD' at offset 2 (char '\\xc3')"), "a non-ASCII byte at the offset: " + msg);
+
+        # the bound does not split a 4-byte character: "PPP" and 4-byte characters, so that byte 64 is the second
+        # byte of the 16th
+        str = "PPP" + strmul("😀", 50);
+        msg = message(str);
+        assertNeq(-1, msg.find("'PPP" + strmul("😀", 15) + "'... (" + str.size() + " bytes)"),
+            "the bound at a 4-byte character: " + msg);
+
+        # a string in another ASCII-compatible encoding is parsed as it is: its bytes that are not ASCII are escaped,
+        # so that the message is valid UTF-8
+        binary bin = binary("P");
+        map bin += <a0>, xrange(100);
+        str = binary_to_string(bin, "ISO-8859-1");
+        assertEq("ISO-8859-1", str.encoding());
+        msg = message(str);
+        assertNeq(-1, msg.find("'P" + strmul("\\xa0", 63) + "'... (101 bytes) at offset 1 (char '\\xa0')"),
+            "an ISO-8859-1 string: " + msg);
+        # as are bytes of a string that are not well-formed UTF-8: a continuation byte without a lead byte, an
+        # overlong form and a lead byte at the end
+        msg = message("P1" + binary_to_string(<80c0af>) + "D\xc3");
+        assertNeq(-1, msg.find("'P1\\x80\\xc0\\xafD\\xc3' at offset 2 (char '\\x80')"), "invalid UTF-8: " + msg);
+    }
+}
