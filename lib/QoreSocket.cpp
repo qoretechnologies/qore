@@ -15048,7 +15048,7 @@ int qore_socket_check_unix_path(const char* path, const char* err, ExceptionSink
 
     @return 0 if allowed, -1 if denied (an exception is raised)
 */
-int qore_socket_check_unix_sandbox_rules(QoreSandboxManager& sm, const char* path, bool bind,
+DLLLOCAL int qore_socket_check_unix_sandbox_rules(QoreSandboxManager& sm, const char* path, bool bind,
         ExceptionSink* xsink, const char* canon) {
     if (qore_socket_check_unix_path(path, bind ? "SOCKET-BIND-ERROR" : "SOCKET-CONNECT-ERROR", xsink)) {
         return -1;

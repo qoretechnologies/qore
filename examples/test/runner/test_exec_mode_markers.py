@@ -327,6 +327,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/ir/JITFinalizeCancellation.qtest",
                                  "examples/test/ir/ir-guard-profile-types/ir-guard-profile-types.qtest",
                                  "examples/test/ir/AOTInstanceOfTypePath.qtest",
+                                 "examples/test/ir/AOTDumpInfoAmbientDate.qtest",
                                  "examples/test/ir/AOTDumpInfoPendingConstants.qtest",
                                  "examples/test/ir/AOTDumpInfoFindCallRef.qtest",
                                  "examples/test/qore/misc/process-end-callbacks/process-end-callbacks.qtest",

@@ -3340,6 +3340,7 @@ static const char* dump_aot_value_tag_name(uint8_t tag) {
         case QoreAOTValueTag::VT_EXPR_NATIVE: return "EXPR_NATIVE";
         case QoreAOTValueTag::VT_PLUGIN_INSTANCE: return "PLUGIN_INSTANCE";
         case QoreAOTValueTag::VT_CHAR: return "CHAR";
+        case QoreAOTValueTag::VT_AMBIENT_DATE: return "AMBIENT_DATE";
     }
     return "UNKNOWN";
 }
@@ -3446,6 +3447,9 @@ static bool dump_skip_serialized_value(const QoreAOTBinaryReader& reader,
         case QoreAOTValueTag::VT_ABS_DATE_REGION:
             return (dump_skip_bytes(p, end, 8) && dump_skip_len_string_ref(reader, p, end))
                 || fail("truncated regional absolute date value");
+
+        case QoreAOTValueTag::VT_AMBIENT_DATE:
+            return dump_skip_bytes(p, end, 11) || fail("truncated ambient date literal");
 
         case QoreAOTValueTag::VT_BINARY: {
             uint32_t size = 0;
@@ -3747,7 +3751,7 @@ static bool dump_scan_class_defaults(const QoreAOTBinaryReader& reader,
                 error = "truncated class constant entry";
                 return false;
             }
-            const bool pending = has_const_pending_flag && *(p - 1);
+            const bool pending = has_const_pending_flag && ((*(p - 1) & QORE_AOT_CONST_FLAG_PENDING) != 0);
             if (!dump_skip_serialized_value(reader, p, end, summary, error, true,
                     "class constant", owner, dump_owner_name(cname, nullptr))) {
                 return false;
@@ -3886,7 +3890,7 @@ static bool dump_scan_constant_defaults(const QoreAOTBinaryReader& reader,
             error = "truncated constant entry";
             return false;
         }
-        const bool pending = *(p - 1) != 0;
+        const bool pending = (*(p - 1) & QORE_AOT_CONST_FLAG_PENDING) != 0;
         if (!dump_skip_serialized_value(reader, p, end, summary, error, true,
                 "constant", "", dump_owner_name(name, nullptr))) {
             return false;
