@@ -511,6 +511,10 @@ DatasourcePool::constructor(string description, *Qore::Thread::Queue[Queue] queu
     |\c "min": 0, \c "max": 2|2|2
     |\c "min": 3, \c "max": 2|error|error
 
+    A pool allocates memory for its minimum number of connections when it is created, and more as it opens more
+    connections, up to its maximum (since %Qore 3.0: before, it allocated memory for its maximum number of connections
+    when it was created, about 24 GB for the maximum of 2147483647).
+
     @par Example:
     @code{.py}
 Datasource db(("type": DSPGSQL, "user": "username", "pass": "password", "db": "database", "charset": "utf8", "host": "localhost", "port": 5432, "options": ("min": 3, "max": 10)));
@@ -556,7 +560,14 @@ DatasourcePool new_dsp = dsp.copy();
     its connections, whatever code later grows the copy (since %Qore 3.0; see @ref sandbox_datasource_connect_choosers)
  */
 DatasourcePool::copy() {
-   self->setPrivate(CID_DATASOURCEPOOL, new DatasourcePool(*ds, xsink));
+   // the copy is attached only once its connections are opened (qore#8328)
+   SimpleRefHolder<DatasourcePool> nds(new DatasourcePool(*ds, xsink));
+   if (*xsink) {
+      // releases the references that the copy took; the connections that it opened are closed with the holder
+      nds->destructor(xsink);
+      return;
+   }
+   self->setPrivate(CID_DATASOURCEPOOL, nds.release());
 }
 
 //! Commits the current transaction and releases the connection to the pool

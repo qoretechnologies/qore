@@ -3395,6 +3395,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a @ref Qore::SQL::DatasourcePool "DatasourcePool" allocates memory for its connections as it opens them, not for
+      its @ref datasourcepool_min_max "maximum" when it is created, and @ref Qore::SQL::DatasourcePool::copy() "copy()"
+      raises the error of a copy whose connections cannot be opened without attaching the copy
+      (<a href="https://github.com/qoretechnologies/qore/issues/8328">issue 8328</a>)
+
     - a @ref Qore::SQL::DatasourcePool "DatasourcePool" given a maximum below 3 and no minimum, or a minimum above 10
       and no maximum, gets a @ref datasourcepool_min_max "default minimum or maximum" that fits the other one in every
       constructor: the hash and string forms opened more connections than the pool had room for, corrupting memory,
