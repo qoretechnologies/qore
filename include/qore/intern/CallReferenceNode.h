@@ -33,6 +33,8 @@
 
 #define _QORE_INTERN_FUNCTIONREFERENCENODE_H
 
+#include "qore/intern/QoreCallTargetCheckCache.h"
+
 #include <atomic>
 #include <memory>
 #include <string>
@@ -759,6 +761,22 @@ public:
     */
     DLLLOCAL int checkObject(ExceptionSink* xsink) const;
 
+    //! Raises the exception that a call with positional arguments raises before it evaluates them (qore#8371)
+    /** That of checkObject(), and that of the lookup of the method by name (an inaccessible or missing method), which
+        evalMethod() makes before it evaluates the arguments of the call; a lookup that found a method is not made
+        again for the reference while the method tables of its object's class do not change
+
+        @return -1 if the exception was raised, 0 if not
+    */
+    DLLLOCAL int checkCallBeforeArgs(ExceptionSink* xsink) const;
+
+    //! Raises the exception of a call whose arguments deleted the object, as the call raises it when it runs the
+    //! method that it looked up before the arguments, naming the class of that method (qore#8371)
+    /** @return -1 if the exception was raised, 0 if not (the object has not been deleted, or the lookup finds no
+        method, whose error the call raises itself)
+    */
+    DLLLOCAL int checkCallAfterArgs(ExceptionSink* xsink) const;
+
     //! creates the reference
     /** @param n_missing true if the class of the object has no method of the name, so that a call runs a member
         holding code or a pseudo-method of objects (issue #995): such a call runs in the class context of the code
@@ -819,6 +837,8 @@ private:
     bool lent_ctx = false;
     //! true if a call can be made in the class context \a qc (see evalInContext()): one test for the usual call
     bool ctx_check = false;
+    //! the lookup of the method made before the arguments of a call (checkCallBeforeArgs()) that found a method
+    mutable QoreCallTargetCheckCache call_check_cache;
 
     //! returns the class context that a call looks the method up with (see lookup_without_ctx)
     DLLLOCAL const qore_class_private* getLookupContext() const {
@@ -1056,11 +1076,20 @@ DLLLOCAL void qore_raise_not_call_reference(ExceptionSink* xsink, const QoreProg
 
 //! Raises the exception that a call through @a rcr raises before it evaluates the arguments, if any (issue #5784)
 /** A reference to a method of an object that has been deleted, or of an object whose class's owning Program has been
-    deleted (qore#8098).
+    deleted (qore#8098); with @a lookup, for a call with positional arguments, also the error of the lookup of the
+    method of a reference to a method of an object by name (RunTimeObjectMethodReferenceNode::checkCallBeforeArgs())
 
     @return -1 if the exception was raised, 0 if not
 */
-DLLLOCAL int qore_call_reference_check_target(const ResolvedCallReferenceNode* rcr, ExceptionSink* xsink);
+DLLLOCAL int qore_call_reference_check_target(const ResolvedCallReferenceNode* rcr, ExceptionSink* xsink,
+        bool lookup = false);
+
+//! Raises the exception that a call with positional arguments through @a rcr raises when its arguments deleted the
+//! object of a reference to a method of an object (qore#8371)
+/** @return -1 if the exception was raised, 0 if not
+*/
+DLLLOCAL int qore_call_reference_check_target_after_args(const ResolvedCallReferenceNode* rcr,
+        ExceptionSink* xsink);
 
 //! Gets the parse options of the Program whose code a call reference runs (see qore_call_reference_code_program())
 /** The Program of a user function is the Program that defined it, which can have been deleted while a Program that

@@ -19654,14 +19654,20 @@ QoreIRValue QoreIRLowering::lowerCallReference(const QoreValue& expr, std::strin
     // the callable is checked before the arguments are evaluated, as in the AST interpreter, when they can show it
     // (issue #5784); a closure created by the call's own expression is always callable and has no object, so it is
     // not checked (and stays an immediate closure whose only use is the call)
-    if (!dynamic_cast<const QoreClosureParseNode*>(call->getExp().getInternalNode())
-            && callArgsMayHaveSideEffects(call->getParseArgs(), call->getArgs())) {
+    const bool check_target = !dynamic_cast<const QoreClosureParseNode*>(call->getExp().getInternalNode())
+        && callArgsMayHaveSideEffects(call->getParseArgs(), call->getArgs());
+    if (check_target) {
         builder.createCheckCallTarget(expr, callee, getCurrentExceptionTarget(), call->loc);
     }
     std::vector<QoreIRValue> operands;
     operands.push_back(callee);
     if (!lowerCallArgs(call->getParseArgs(), call->getArgs(), operands, error)) {
         return QoreIRValue();
+    }
+    if (check_target) {
+        // the arguments can delete the object of a reference to a method of an object, which the AST interpreter
+        // reports when it enters the method that it looked up before them (qore#8371)
+        emitCallTargetCheckAfterArgs(expr, callee, call->loc);
     }
     bool has_ref_args = callArgsMayPassReferences(call->getParseArgs(), call->getArgs());
     // Use CallClosureDirect for fast closure/callref invocation

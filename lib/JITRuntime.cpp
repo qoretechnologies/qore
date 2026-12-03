@@ -2563,7 +2563,11 @@ static int qore_check_call_target_impl(const QoreValue& call, const QoreValue& t
         // a resolved call reference (as qore_rt_call_closure_fast_impl() dispatches it): an unresolved one is a parse
         // node that needs evaluation, never a value
         assert(dynamic_cast<const ResolvedCallReferenceNode*>(target_node));
-        return qore_call_reference_check_target(static_cast<const ResolvedCallReferenceNode*>(target_node), xsink);
+        // a call with positional arguments looks the method of a reference to a method of an object up before it
+        // evaluates the arguments, as CallReferenceCallNode::evalImpl() does; a named call evaluates them first
+        // (CallReferenceCallNode::evalRuntimeNamedWithArgs(), qore#8371)
+        return qore_call_reference_check_target(static_cast<const ResolvedCallReferenceNode*>(target_node), xsink,
+            !static_cast<const CallReferenceCallNode*>(node)->getRuntimeArgNames());
     }
     if (node && node->getType() == NT_SELF_CALL) {
         // an unqualified call to a method: its object is self (issue #5823)
@@ -2733,6 +2737,17 @@ int qore_check_call_target_after_args(const QoreValue& call, const QoreValue& ta
         const QoreCallArgsSource& args, ExceptionSink* xsink) {
     const AbstractQoreNode* node = call.isPointer() ? call.getPtr() : nullptr;
     if (!node) {
+        return 0;
+    }
+    if (node->getType() == NT_FUNCREFCALL) {
+        // a call with positional arguments of a reference to a method of an object: the arguments deleted the object
+        // after the method was looked up (qore#8371)
+        const AbstractQoreNode* target_node = target.hasNode() ? target.getInternalNode() : nullptr;
+        if (target_node && target_node->getType() == NT_FUNCREF
+                && !static_cast<const CallReferenceCallNode*>(node)->getRuntimeArgNames()) {
+            return qore_call_reference_check_target_after_args(
+                static_cast<const ResolvedCallReferenceNode*>(target_node), xsink);
+        }
         return 0;
     }
     if (node->getType() == NT_SELF_CALL) {
@@ -6454,7 +6469,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_self_method_ref_aot(const char* met
             method_name);
         return toBits(QoreValue());
     }
-    return toBits(QoreValue(new RunTimeObjectMethodReferenceNode(&loc_builtin, obj, method_name)));
+    // as ParseSelfMethodReferenceNode::evalImpl() makes the reference without the method resolved at parse time: a
+    // method that the object's class does not have (findMethod()), such as a private:internal method of a class that
+    // the object's class inherits through a private:internal parent, is looked up in the class context of the code
+    // that makes the reference (qore#8371)
+    return toBits(QoreValue(new RunTimeObjectMethodReferenceNode(&loc_builtin, obj, method_name,
+        !obj->getClass()->findMethod(method_name))));
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_create_object_method_ref_aot(uint64_t object_bits,
