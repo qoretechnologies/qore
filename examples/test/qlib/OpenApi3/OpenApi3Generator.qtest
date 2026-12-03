@@ -610,6 +610,7 @@ hash<HttpHandlerResponseInfo> del(hash<auto> cx, *hash<auto> ah) {
 
         string yaml = gen.toYaml();
         assertTrue(yaml.size() > 0);
+        assertTrue(yaml =~ /["']200["']:/, "the response status code must be a YAML string key");
         assertTrue(yaml =~ /openapi:/);
         assertTrue(yaml =~ /title: "YAML Test API"/ || yaml =~ /title: YAML Test API/);
         assertTrue(yaml =~ /\/test:/ || yaml =~ /\/test/);
