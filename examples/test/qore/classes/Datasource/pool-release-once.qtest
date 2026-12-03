@@ -42,6 +42,16 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         string recovery = "rollback";
         #! the exception that the recovery raised, if any
         *hash<ExceptionInfo> recovery_ex;
+        #! if True, the observer runs statements of its own through the pool before each statement is executed, as a
+        #! write fence does (it takes a lock and reads a row on the statement's connection); a lost connection is taken
+        #! by the first of them
+        bool observer_statements = False;
+        #! the number of lost-connection outcomes of executed statements that the observer received
+        int lost_outcomes = 0;
+        #! the number of the observer's own statement runs
+        int observer_statement_runs = 0;
+        #! the exception that the observer's own statements raised, if any
+        *hash<ExceptionInfo> observer_statement_ex;
     }
 
     constructor() : Test("DatasourcePoolReleaseOnceTest", "1.0", \ARGV) {
@@ -60,11 +70,30 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
             \warningCallbackReleasesAndThrowsTest());
         addTestCase("warning callback releasing connection without throwing does not use unowned connection",
             \warningCallbackReleasesWithoutThrowingTest());
+        addTestCase("a lost connection in the observer's own statement of a call that allocates the connection",
+            \observerStatementNewConnectionTest());
+        addTestCase("a lost connection in the observer's own statement of a call in a transaction",
+            \observerStatementInTransactionTest());
         set_return_value(main());
     }
 
     #! the observer: on the outcome of the lost connection, the recovery runs through the pool
     *hash<SqlMutationDecisionInfo> event(hash<SqlMutationEventInfo> ev) {
+        if (ev.event == SQL_MUTATION_EVENT_PRE_EXEC && observer_statements) {
+            ++observer_statement_runs;
+            try {
+                # on the connection of the statement being admitted, as the observer's own statements raise no events
+                dsp.exec("lock table fence in share mode");
+                dsp.selectRow("select epoch from fence where id = 1");
+            } catch (hash<ExceptionInfo> ex) {
+                observer_statement_ex = ex;
+                rethrow;
+            }
+            return NOTHING;
+        }
+        if (ev.event == SQL_MUTATION_EVENT_POST_EXEC && ev.outcome == SQL_MUTATION_OUTCOME_LOST_CONNECTION) {
+            ++lost_outcomes;
+        }
         if (ev.event == SQL_MUTATION_EVENT_POST_EXEC && ev.outcome == SQL_MUTATION_OUTCOME_LOST_CONNECTION
             && recovery != "none") {
             ++recoveries;
@@ -89,6 +118,10 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         recoveries = 0;
         recovery = rec;
         remove recovery_ex;
+        observer_statements = False;
+        observer_statement_runs = 0;
+        remove observer_statement_ex;
+        lost_outcomes = 0;
         # a request that no open consumed does not fail the open of this test
         Qore::DbiTest::fail_next_open(False);
         try {
@@ -138,6 +171,10 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
 
     #! the statement of a pool releases the connection with the same rule
     statementRecoveryOpenFailsTest() {
+        # the statement takes a connection before the abort is armed, so the case is skipped first in a release build
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_ds_arm_connection_abort()");
+        }
         init("rollback-open-fails");
         SQLStatement stmt(dsp);
         stmt.prepare("insert into t values (%v)");
@@ -172,6 +209,60 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         abortedExec();
         assertEq(0, recoveries);
         assertFalse(dsp.inTransaction(), "the interrupted call released the connection");
+    }
+
+    #! the observer's own statement on the call's connection takes the lost connection (here: the abort armed for the
+    #! call's operation, whose declaration its statements run under) and releases the connection; the interrupted call
+    #! must not release it again (qore#8226: the second release erased the end of the pool's thread map)
+    observerStatementNewConnectionTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_ds_arm_connection_abort()");
+        }
+        init("none");
+        observer_statements = True;
+        abortedExec();
+        checkObserverStatementLost();
+    }
+
+    #! as observerStatementNewConnectionTest(), with the call made in a transaction that the thread holds the
+    #! connection for
+    observerStatementInTransactionTest() {
+        # the transaction is started before the abort is armed, so the case is skipped first in a release build
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_ds_arm_connection_abort()");
+        }
+        init("none");
+        observer_statements = True;
+        dsp.beginTransaction();
+        assertTrue(dsp.inTransaction());
+        abortedExec();
+        checkObserverStatementLost();
+    }
+
+    #! checks the pool after a call whose observer's own statement lost the connection
+    private checkObserverStatementLost() {
+        assertEq(1, observer_statement_runs);
+        # the connection was lost in the observer's statement, before the call's statement ran
+        assertEq("DBI:DBG:CONNECTION-ABORTED", observer_statement_ex.err);
+        # the call's own statement did not run: no executed statement lost its connection
+        assertEq(0, lost_outcomes);
+        assertFalse(dsp.inTransaction(), "no connection is allocated to the thread");
+        # the connection was released once: no thread holds a connection, and each connection that the pool opened is
+        # free, once
+        string desc = dsp.toString();
+        assertRegex("thread_map = \\(\\)", desc);
+        *list<*string> cmax = desc.regexExtract("cmax: ([0-9]+),");
+        assertEq(1, cmax.size(), desc);
+        *list<*string> free = desc.regexExtract("free_list = \\(([^)]*)\\)");
+        assertEq(1, free.size(), desc);
+        # (a string "0" is False as a condition)
+        list<string> ids = (free[0] ?? "") != "" ? (map trim($1), free[0].split(",")) : ();
+        assertEq((map $1.toString(), xrange(cmax[0].toInt())), sort(ids), desc);
+        # the pool is usable
+        dsp.beginTransaction();
+        assertTrue(dsp.inTransaction());
+        dsp.rollback();
+        assertFalse(dsp.inTransaction());
     }
 
     poolUsableTest() {
