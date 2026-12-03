@@ -27546,6 +27546,11 @@ static QORE_INTERN_NOINLINE QoreValue evalPlusEquals(const QoreValue& lvalue, co
 }
 
 // The target is either still held by its lvalue lock or explicitly pinned by the native-callback path.
+/** @tparam External true if the members are taken one at a time without the object's lock (a member gate or an
+    accessor can run for each key, or the lvalue holds the object's lock): the removal of a list of keys is then a
+    cancellation point every 10 keys, as for remove (takeExternalMembers())
+*/
+template <bool External>
 static QORE_INTERN_ALWAYS_INLINE void removeObjectMembers(LValueHelper& v, QoreObject* o,
         const QoreValue& right, ExceptionSink* xsink) {
     auto remove_member = [&](const QoreValue& key) {
@@ -27565,8 +27570,14 @@ static QORE_INTERN_ALWAYS_INLINE void removeObjectMembers(LValueHelper& v, QoreO
         ? right.get<const QoreListNode>()
         : nullptr;
     if (nrl && nrl->size()) {
+        [[maybe_unused]] size_t count = 0;
         ConstListIterator li(nrl);
         while (li.next()) {
+            if constexpr (External) {
+                if (++count % 10 == 0 && qore_check_cancel(xsink, "external member removal")) {
+                    return;
+                }
+            }
             remove_member(li.getValue());
             if (*xsink) {
                 return;
@@ -27589,7 +27600,7 @@ static __attribute__((noinline)) QoreValue removeExternalObjectMembers(LValueHel
     }
     {
         LValueHelper object_scan(*o, xsink, LValueHelper::ObjectScan{});
-        removeObjectMembers(object_scan, o, right, xsink);
+        removeObjectMembers<true>(object_scan, o, right, xsink);
     }
     return *xsink ? QoreValue() : target.release();
 }
@@ -27631,14 +27642,14 @@ static __attribute__((noinline, cold)) QoreValue minusEqualsWeakObject(LValueHel
             }
             {
                 LValueHelper object_scan(*o, xsink, LValueHelper::ObjectScan{});
-                removeObjectMembers(object_scan, o, right, xsink);
+                removeObjectMembers<true>(object_scan, o, right, xsink);
             }
             if (*xsink) {
                 return QoreValue();
             }
             return QoreValue(holder.release());
         }
-        removeObjectMembers(v, o, right, xsink);
+        removeObjectMembers<false>(v, o, right, xsink);
         if (*xsink) {
             // released by the lvalue after its locks
             v.saveTemp(QoreValue(holder.release()));
@@ -27816,7 +27827,7 @@ QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, Excepti
                     || qore_auto_vlock_ops(&v.getAutoVLock()).getRWL() == &qore_object_private::get(*o)->rml) {
                 return removeExternalObjectMembers(v, o, right, xsink);
             }
-            removeObjectMembers(v, o, right, xsink);
+            removeObjectMembers<false>(v, o, right, xsink);
         }
     } else if (vtype == NT_WEAKREF) [[unlikely]] {
         // the members of the object of a weak reference that the lvalue holds, which keeps the weak reference

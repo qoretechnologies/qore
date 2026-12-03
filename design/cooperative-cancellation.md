@@ -874,6 +874,15 @@ uses of the same locks are not cancellation points.
 - `ManagedDatasource.cpp` — database operations
 - `StreamPipe.cpp` — stream pipe I/O
 - `BackquoteNode.cpp` — command execution
+- `QoreObject.cpp` — the loops over object members whose length the caller decides, in every execution mode (the
+  code is shared): a scan of a caller's key list or hash checks every 100 keys (`"object slice"`,
+  `"external member merge preparation"`, and `"object merge"` with compatibility semantics only), and a loop that
+  runs user code for each member (the getter or setter of a member held in external storage, a `memberGate()` method
+  or a member write gate) checks every 10 calls (`"external member reads"`, `"member gate reads"`,
+  `"external member merge"`, `"external member removal"`, also for `-=` with a list of keys, `removeObjectMembers()`
+  in `QoreIRInterpreter.cpp`).  A cancelled slice or merge preparation changes nothing (the values taken from the
+  caller's hash are in its copy, which is released); a cancelled setter or removal loop keeps the members written
+  before it, as when a setter raises an exception.
 
 #### Debugger callbacks
 

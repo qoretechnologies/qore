@@ -699,8 +699,13 @@ public:
     //! moves the values of declared members held in external storage from a hash to be merged into \a ext
     /** @param h the hash to merge, which is modified only if it has such members; the caller owns it
         @param ext receives a hash of the values for such members, if there are any
+        @param xsink receives THREAD-CANCELLED or PROGRAM-INTERRUPTED: the scans of \a h are cancellation points
+
+        @return 0 for success, -1 if the scan was cancelled; each value is then in \a h or in \a ext, and the caller
+        abandons the merge and releases both
     */
-    DLLLOCAL void takeAccessorMembersForMerge(QoreHashNode* h, ReferenceHolder<QoreHashNode>& ext) const;
+    DLLLOCAL int takeAccessorMembersForMerge(QoreHashNode* h, ReferenceHolder<QoreHashNode>& ext,
+        ExceptionSink* xsink) const;
 
     //! writes the values of declared members held in external storage that are merged into the object
     /** called without any lock on the object; the lvalue lock in \a vl is released first, since the setters can
