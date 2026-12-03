@@ -1,0 +1,227 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# qore#8368: BinaryNode::splice() must not pass a null pointer to memcpy() when data_len == 0
+# (remove-only splices and range-slice removals), and adjacent splice/prepend paths in BinaryNode
+# and QoreString must guard zero-length memcpy/memmove calls.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class BinarySpliceTest
+
+class BinarySpliceTest inherits QUnit::Test {
+    constructor() : QUnit::Test("BinarySpliceTest", "1.0", \ARGV) {
+        addTestCase("remove-only range-slice and splice/extract", \testRemoveOnly());
+        addTestCase("insert-only at start, middle, end, and empty", \testInsertOnly());
+        addTestCase("replace (shrink, same-size, grow, self-splice)", \testReplace());
+        addTestCase("boundary and negative cases", \testBoundaryAndNegative());
+        addTestCase("adjacent string splice with empty replacement", \testStringSpliceEmpty());
+        set_return_value(main());
+    }
+
+    testRemoveOnly() {
+        # Exact repro from qore#8368: range-slice remove calls BinaryNode::splice(start, n, nullptr, 0, ...)
+        binary b = binary("abcdef");
+        auto r = remove b[1..2];
+        assertEq(binary("bc"), r, "repro: removed middle range");
+        assertEq(binary("adef"), b, "repro: remaining bytes after middle remove");
+
+        # Remove at start
+        b = binary("abcdef");
+        r = remove b[0..1];
+        assertEq(binary("ab"), r, "remove at start");
+        assertEq(binary("cdef"), b, "remaining after start remove");
+
+        # Remove at end
+        b = binary("abcdef");
+        r = remove b[4..5];
+        assertEq(binary("ef"), r, "remove at end");
+        assertEq(binary("abcd"), b, "remaining after end remove");
+
+        # Remove entire binary
+        b = binary("abcdef");
+        r = remove b[0..5];
+        assertEq(binary("abcdef"), r, "remove entire binary");
+        assertEq(binary(), b, "empty binary after full remove");
+
+        # splice with empty binary replacement (data_len == 0) at start, middle, end, whole
+        b = binary("abcdef");
+        splice b, 0, 2, binary();
+        assertEq(binary("cdef"), b, "splice empty replacement at start");
+
+        b = binary("abcdef");
+        splice b, 2, 2, binary();
+        assertEq(binary("abef"), b, "splice empty replacement in middle");
+
+        b = binary("abcdef");
+        splice b, 4, 2, binary();
+        assertEq(binary("abcd"), b, "splice empty replacement at end");
+
+        b = binary("abcdef");
+        splice b, 0, 6, binary();
+        assertEq(binary(), b, "splice empty replacement over whole binary");
+
+        # extract with empty binary replacement
+        b = binary("abcdef");
+        binary ex = extract b, 1, 3, binary();
+        assertEq(binary("bcd"), ex, "extract with empty replacement returned removed bytes");
+        assertEq(binary("aef"), b, "extract with empty replacement left remaining bytes");
+
+        # 3-arg splice/extract (remove only, no replacement)
+        b = binary("abcdef");
+        splice b, 1, 2;
+        assertEq(binary("adef"), b, "3-arg splice middle");
+
+        b = binary("abcdef");
+        ex = extract b, 4, 2;
+        assertEq(binary("ef"), ex, "3-arg extract at end");
+        assertEq(binary("abcd"), b, "3-arg extract remaining");
+    }
+
+    testInsertOnly() {
+        # Insert at start
+        binary b = binary("abcdef");
+        splice b, 0, 0, binary("XY");
+        assertEq(binary("XYabcdef"), b, "insert at start");
+
+        # Insert in middle
+        b = binary("abcdef");
+        splice b, 3, 0, binary("XY");
+        assertEq(binary("abcXYdef"), b, "insert in middle");
+
+        # Insert at end
+        b = binary("abcdef");
+        splice b, 6, 0, binary("XY");
+        assertEq(binary("abcdefXY"), b, "insert at end");
+
+        # Insert into empty binary
+        b = binary();
+        splice b, 0, 0, binary("hello");
+        assertEq(binary("hello"), b, "insert into empty binary");
+
+        # Insert into empty binary via extract (returns empty binary)
+        b = binary();
+        binary ex = extract b, 0, 0, binary("hi");
+        assertEq(binary(), ex, "extract insert-only returns empty");
+        assertEq(binary("hi"), b, "extract insert-only populated binary");
+    }
+
+    testReplace() {
+        # Shrink: at start, middle, end
+        binary b = binary("abcdef");
+        splice b, 0, 3, binary("X");
+        assertEq(binary("Xdef"), b, "replace shrink at start");
+
+        b = binary("abcdef");
+        splice b, 2, 3, binary("X");
+        assertEq(binary("abXf"), b, "replace shrink in middle");
+
+        b = binary("abcdef");
+        splice b, 3, 3, binary("X");
+        assertEq(binary("abcX"), b, "replace shrink at end");
+
+        # Same size: at start, middle, end
+        b = binary("abcdef");
+        splice b, 0, 2, binary("XY");
+        assertEq(binary("XYcdef"), b, "replace same-size at start");
+
+        b = binary("abcdef");
+        splice b, 2, 2, binary("XY");
+        assertEq(binary("abXYef"), b, "replace same-size in middle");
+
+        b = binary("abcdef");
+        splice b, 4, 2, binary("XY");
+        assertEq(binary("abcdXY"), b, "replace same-size at end");
+
+        # Grow: at start, middle, end
+        b = binary("abcdef");
+        splice b, 0, 1, binary("WXYZ");
+        assertEq(binary("WXYZbcdef"), b, "replace grow at start");
+
+        b = binary("abcdef");
+        splice b, 2, 1, binary("WXYZ");
+        assertEq(binary("abWXYZdef"), b, "replace grow in middle");
+
+        b = binary("abcdef");
+        splice b, 5, 1, binary("WXYZ");
+        assertEq(binary("abcdeWXYZ"), b, "replace grow at end");
+
+        # Self-splice (replacement aliases source buffer)
+        b = binary("abcdef");
+        splice b, 1, 2, b;
+        assertEq(binary("aabcdefdef"), b, "self-splice preserves source bytes");
+    }
+
+    testBoundaryAndNegative() {
+        # Remove/splice on empty binary: no-op, must not touch null buffer
+        binary b = binary();
+        auto r = remove b[0..2];
+        assertEq(binary(), r, "range remove on empty binary returns empty");
+        assertEq(binary(), b, "empty binary stays empty");
+
+        splice b, 0, 0, binary();
+        assertEq(binary(), b, "zero-length splice on empty binary");
+
+        splice b, 0, 10, binary();
+        assertEq(binary(), b, "over-length remove splice on empty binary");
+
+        # Out-of-bounds offset and length clamping
+        b = binary("abcdef");
+        splice b, 100, 5, binary();
+        assertEq(binary("abcdef"), b, "offset past end with empty replacement is no-op");
+
+        b = binary("abcdef");
+        splice b, 100, 5, binary("Z");
+        assertEq(binary("abcdefZ"), b, "offset past end appends replacement");
+
+        b = binary("abcdef");
+        splice b, -100, 2, binary();
+        assertEq(binary("cdef"), b, "negative offset clamped to 0");
+
+        b = binary("abcdef");
+        splice b, 2, 100, binary();
+        assertEq(binary("ab"), b, "length past end clamped to end");
+
+        b = binary("abcdef");
+        splice b, 2, -10, binary();
+        assertEq(binary("abcdef"), b, "negative length clamping to 0 is no-op");
+
+        # String replacement on binary splice copies the string's bytes
+        b = binary("abcdef");
+        splice b, 1, 2, "XY";
+        assertEq(binary("aXYdef"), b, "binary splice with string replacement");
+
+        # Negative test: extract on a non-list/string/binary lvalue raises EXTRACT-ERROR
+        auto not_bin = 42;
+        assertThrows("EXTRACT-ERROR", sub () {
+            extract not_bin, 0, 1;
+        });
+        assertEq(42, not_bin, "lvalue unchanged after EXTRACT-ERROR");
+
+        # Negative test: splice on a typed int lvalue fails at parse time with PARSE-TYPE-ERROR
+        Program p(PO_NEW_STYLE);
+        assertThrows("PARSE-TYPE-ERROR", sub () {
+            p.parse("sub f() { int x = 1; splice x, 0, 1; }", "bad-splice");
+        });
+    }
+
+    testStringSpliceEmpty() {
+        # Adjacent QoreString::splice_simple (ISO-8859-1) and splice_complex (UTF-8) with empty replacement
+        string s1 = convert_encoding("abcdef", "ISO-8859-1");
+        splice s1, 1, 2, "";
+        assertEq("adef", s1, "single-byte string splice empty replacement middle");
+        splice s1, 2, 2, "";
+        assertEq("ad", s1, "single-byte string splice empty replacement at end");
+
+        string s2 = "a\u00e9b\u00e9c";
+        splice s2, 1, 2, "";
+        assertEq("a\u00e9c", s2, "UTF-8 string splice empty replacement middle");
+        splice s2, 1, 2, "";
+        assertEq("a", s2, "UTF-8 string splice empty replacement at end");
+    }
+}
