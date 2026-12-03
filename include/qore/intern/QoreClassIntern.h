@@ -6703,6 +6703,12 @@ public:
         if (explicit_pgm_ctx && explicit_pgm_ctx != cur) {
             return true;
         }
+        return mayNeedCrossProgramDispatchEntryFrom(cur, obj_pgm);
+    }
+
+    //! as mayNeedCrossProgramDispatchEntry() without an explicit Program context, for a caller that has read the
+    //! thread's current Program \a cur (getProgram()) already (qore#8163)
+    DLLLOCAL bool mayNeedCrossProgramDispatchEntryFrom(const QoreProgram* cur, const QoreProgram* obj_pgm) const {
         const QoreProgram* s = spgm.load(std::memory_order_relaxed);
         if (s && s != cur) {
             return true;

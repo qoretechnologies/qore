@@ -27560,6 +27560,11 @@ struct QoreAOTMethodDispatchHit {
     bool by_name = false;
     //! the method found by name for the key (see QoreAOTMethodDispatchCacheEntry::found, qore#8162)
     bool found = false;
+
+    //! true if an entry matched (an entry of a call made by name has no method, qore#8163)
+    bool matched() const {
+        return method || by_name;
+    }
 };
 
 //! looks up a cache entry in a read section with @p reader, the calling thread's record
@@ -27578,7 +27583,7 @@ qore_rt_find_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchReclaimer::Rec
             QoreAOTMethodDispatchCacheEntry::MAX_ARGS>& arg_types,
         const std::array<uint8_t,
             QoreAOTMethodDispatchCacheEntry::MAX_ARGS>& arg_states,
-        int nargs) {
+        int nargs, bool* full = nullptr) {
     QoreAOTMethodDispatchHit hit;
     if (!cache) {
         return hit;
@@ -27617,6 +27622,15 @@ qore_rt_find_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchReclaimer::Rec
             }
         }
     }
+    if (full) {
+        // a miss: whether every slot holds an entry of the dispatch epoch, which
+        // qore_rt_add_aot_method_dispatch_cache_entry() does not replace (qore#8163)
+        *full = std::all_of(std::begin(cache->entries), std::end(cache->entries),
+            [dispatch_epoch](const std::atomic<const QoreAOTMethodDispatchCacheEntry*>& slot) {
+                const QoreAOTMethodDispatchCacheEntry* entry = slot.load(std::memory_order_acquire);
+                return entry && entry->dispatch_epoch == dispatch_epoch;
+            });
+    }
     return hit;
 }
 
@@ -27632,13 +27646,14 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
             QoreAOTMethodDispatchCacheEntry::MAX_ARGS>& arg_states,
         int nargs, const QoreMethod* method,
         const AbstractQoreFunctionVariant* variant, bool pseudo = false, bool by_name = false, bool found = false) {
-    if (!cache || !receiver_class || !method || (!variant && !pseudo && !by_name && !found)
+    // only an entry of a call made by name has no method (qore#8163)
+    if (!cache || !receiver_class || (!method && !by_name) || (!variant && !pseudo && !by_name && !found)
             || dispatch_epoch != qore_get_method_dispatch_epoch()) {
         return;
     }
     if (qore_rt_find_aot_method_dispatch_cache_entry(reader, cache, receiver_class,
             receiver_type_info, class_ctx, caller_program_id, object_program_id,
-            parse_options, dispatch_epoch, arg_types, arg_states, nargs).method) {
+            parse_options, dispatch_epoch, arg_types, arg_states, nargs).matched()) {
         return;
     }
     std::unique_ptr<QoreAOTMethodDispatchCacheEntry> entry(
@@ -27667,7 +27682,7 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
         std::lock_guard<std::mutex> lock(cache->write_mutex);
         if (qore_rt_find_aot_method_dispatch_cache_entry(reader, cache, receiver_class,
                 receiver_type_info, class_ctx, caller_program_id, object_program_id,
-                parse_options, dispatch_epoch, arg_types, arg_states, nargs).method) {
+                parse_options, dispatch_epoch, arg_types, arg_states, nargs).matched()) {
             return;
         }
         // owned_entries holds exactly the entries in the slots: a replaced entry is retired, and freed once no reader
@@ -27915,10 +27930,16 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
                 thread_ctx.reader = qore_acquire_aot_dispatch_thread_reader();
             }
             dispatch_epoch = qore_get_method_dispatch_epoch();
+            bool full = false;
             QoreAOTMethodDispatchHit hit = qore_rt_find_aot_method_dispatch_cache_entry(thread_ctx.reader,
                 cache, object->getClass(), receiver_type_info, class_ctx, caller_program_id, object_program_id,
-                parse_options, dispatch_epoch, arg_types, arg_states, nargs);
-            if (hit.pseudo) {
+                parse_options, dispatch_epoch, arg_types, arg_states, nargs, &full);
+            if (hit.by_name || (!hit.matched() && full)) {
+                // a call made by name (the class has no method of the name and no pseudo-method of it that the call
+                // reaches), or a key that the cache, full, cannot record: the call is made as without the cache,
+                // with evalMethod()'s lookup alone (qore#8163)
+                cacheable = false;
+            } else if (hit.pseudo) {
                 // the class has no method of the name: the pseudo-method that the lookups below reached for the same
                 // key is called without them (qore#8144)
                 ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
@@ -28009,6 +28030,11 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
             return toBits(object_class->evalStableMissingMethodPseudoMethod(*pseudo, object, method_name, *arg_list,
                 class_ctx, rc_get_current_ref(), xsink));
         }
+        // a call made by name (a member holding code, methodGate() or the exception): recorded, so that the next
+        // calls of the key make evalMethod()'s lookup alone, not this one first (qore#8163)
+        qore_rt_add_aot_method_dispatch_cache_entry(thread_ctx.reader, cache, object->getClass(),
+            receiver_type_info, class_ctx, caller_program_id, object_program_id, parse_options, dispatch_epoch,
+            arg_types, arg_states, nargs, nullptr, nullptr, false, true);
         if (arg_cleanups && !explicit_type_param_instantiation) {
             return qore_rt_eval_method_given_args(object_class, object, method_name, *arg_list, class_ctx, xsink);
         }
@@ -28033,14 +28059,6 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
             arg_states, nargs, method, resolved_variant);
     }
     return toBits(result);
-}
-
-// documented in QoreJITIncludes.h (qore_rt_object_pseudo_name_site()): the first call of a site; the answer is the
-// same for every thread, as the pseudo-methods are builtin
-bool qore_rt_resolve_object_pseudo_name_site(std::atomic<int8_t>& state, const char* name) {
-    bool rv = pseudo_classes_object_has_method(name);
-    state.store(rv ? 1 : 2, std::memory_order_relaxed);
-    return rv;
 }
 
 void qore_ir_delete_method_dispatch_cache(QoreAOTMethodDispatchCache* cache) {
@@ -28081,8 +28099,11 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_dot_eval_object_pseudo_site_im
     }
     RuntimeConfig& rc = rc_get_current_ref();
     const qore_class_private* priv = qore_class_private::get(*o->getClass());
-    // a deleted object raises its error in evalMethod(), before any lookup
-    if (o->isValid()) {
+    // a deleted object raises its error in evalMethod(), before any lookup; a call of a class or an object of another
+    // Program is made by evalMethod(), whose lookup gives its entry into the Program to the call, which then enters
+    // it once (qore#8207): the context check of a cached call (evalFoundMethod()) would enter it, and the call again
+    // (qore#8163)
+    if (o->isValid() && !priv->mayNeedCrossProgramDispatchEntryFrom(thread_ctx.pgm, o->getProgram())) {
         if (!thread_ctx.reader) {
             thread_ctx.reader = qore_acquire_aot_dispatch_thread_reader();
         }
@@ -28092,11 +28113,12 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_dot_eval_object_pseudo_site_im
         qore_program_id_t caller_program_id = qore_rt_aot_dispatch_program_id(thread_ctx.pgm);
         qore_program_id_t object_program_id = qore_rt_aot_dispatch_program_id(o->getProgram());
         uint64_t dispatch_epoch = qore_get_method_dispatch_epoch();
+        bool full = false;
         QoreAOTMethodDispatchHit hit = qore_rt_find_aot_method_dispatch_cache_entry(thread_ctx.reader, cache,
             o->getClass(), nullptr, class_ctx, caller_program_id, object_program_id, thread_ctx.parse_options,
-            dispatch_epoch, no_arg_types, no_arg_states, 0);
+            dispatch_epoch, no_arg_types, no_arg_states, 0, &full);
         const QoreMethod* pseudo = hit.pseudo ? hit.method : nullptr;
-        if (!hit.method) {
+        if (!hit.matched() && !full) {
             // the lookup of evalMethod(), which raises the same exception
             const QoreMethod* method = priv->getMethodForEval(method_name, o->getProgram(), class_ctx, xsink);
             if (*xsink) {
@@ -28104,19 +28126,13 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_dot_eval_object_pseudo_site_im
             }
             pseudo = method ? nullptr : priv->getStableMissingMethodPseudoMethod(method_name, class_ctx);
             // the method found is recorded, so that the next calls call it without the lookup (qore#8162); else the
-            // pseudo-method that the call reaches, or, for a call dispatched by name (a member, methodGate() or the
-            // exception), the pseudo-method of the call's name, so that the next calls do not look it up here again
-            const QoreMethod* recorded = method ? method : pseudo;
-            if (!recorded) {
-                QoreClass* pqc = nullptr;
-                recorded = pseudo_classes_find_method(NT_OBJECT, method_name, pqc);
-            }
-            if (recorded) {
-                qore_rt_add_aot_method_dispatch_cache_entry(thread_ctx.reader, cache, o->getClass(), nullptr,
-                    class_ctx, caller_program_id, object_program_id, thread_ctx.parse_options, dispatch_epoch,
-                    no_arg_types, no_arg_states, 0, recorded, nullptr, pseudo != nullptr, !method && !pseudo,
-                    method != nullptr);
-            }
+            // pseudo-method that the call reaches, or else that the call is dispatched by name (a member,
+            // methodGate() or the exception), without a method, so that the next calls make it with evalMethod()'s
+            // lookup alone (qore#8163)
+            qore_rt_add_aot_method_dispatch_cache_entry(thread_ctx.reader, cache, o->getClass(), nullptr,
+                class_ctx, caller_program_id, object_program_id, thread_ctx.parse_options, dispatch_epoch,
+                no_arg_types, no_arg_states, 0, method ? method : pseudo, nullptr, pseudo != nullptr,
+                !method && !pseudo, method != nullptr);
         } else if (hit.found) {
             // the method that the lookup found for the key, called as evalMethod() calls it (qore#8162)
             if (arg_cleanups) {
@@ -28158,12 +28174,12 @@ static QORE_INTERN_NOINLINE uint64_t qore_rt_ir_dot_eval_object_pseudo_site(
 // documented in QoreJITIncludes.h
 DLLLOCAL uint64_t qore_rt_ir_dot_eval_by_name(QoreValue base, const char* method_name, uint64_t* args, int nargs,
         ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation,
-        std::atomic<QoreAOTMethodDispatchCache*>& site, std::atomic<int8_t>* name_state) {
+        std::atomic<QoreAOTMethodDispatchCache*>& site) {
     // the test of QoreValue::getType() == NT_OBJECT, inline: an object is a node, held by a pointer or by an opaque
     // reference (an enum value is never one); so no address of base escapes, and both calls are tail calls, whose
     // arguments take no more stack than this function's
     const AbstractQoreNode* n = base.isPointer() ? base.getPtr() : nullptr;
-    if (n && n->getType() == NT_OBJECT && (!name_state || qore_rt_object_pseudo_name_site(*name_state, method_name))) {
+    if (n && n->getType() == NT_OBJECT) {
         return qore_rt_ir_dot_eval_object_pseudo_site(site, base, method_name, args, nullptr, nargs, xsink,
             explicit_type_param_instantiation);
     }

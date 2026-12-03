@@ -4232,9 +4232,10 @@
       interpreters, instead of \c NOTHING (issue #6244)
     - performance: a run-time check of an object against a parameterized class type visits each ancestor once, so
       its cost grows linearly with the depth of a diamond class hierarchy instead of exponentially (issue #6449)
-    - performance: a call of a @ref Qore::zzz8objectzzz9 "pseudo-method of an object" in AOT-compiled code (qcc), in
-      the IR interpreter and in JIT code looks up a method of the name only on the first call for an object's class,
-      not on every call (issues #8144 and #8160)
+    - performance: a call of a @ref Qore::zzz8objectzzz9 "pseudo-method of an object", and any method call of an
+      object whose class is not known when the code is parsed, in AOT-compiled code (qcc), in the IR interpreter and
+      in JIT code looks up a method of the name only on the first call for an object's class, not on every call
+      (issues #8144, #8160, #8162 and #8163)
     - @ref include "%include" resolves quoted relative filenames using the same search order as unquoted filenames
       (issue #6833)
     - the conditional parse directives (<tt>%%ifdef</tt>, <tt>%%ifndef</tt>, <tt>%%if</tt>, <tt>%%elif</tt>) on a line

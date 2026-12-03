@@ -4135,13 +4135,11 @@ public:
     mutable uint64_t cached_object_class_serial = 0;
     //! qore_class_private::getInstanceSerial() of cached_class_ctx, or 0 if there is no class context
     mutable uint64_t cached_class_ctx_serial = 0;
-    //! the dispatch cache of a pseudo-method call of an object (qore#8160): whether the object's class has a method
-    //! of the name, and if not, the pseudo-method that the call reaches (qore_rt_dot_eval_object_pseudo_site());
-    //! allocated at the first such call, and read by the IR interpreter and by the native code of this instruction
+    //! the dispatch cache of a pseudo-method call, or of a call by name, of an object (qore#8160, qore#8163): the
+    //! method that the lookup found for the object's class, or the pseudo-method that the call reaches, or that the
+    //! call is made by name (qore_rt_dot_eval_object_pseudo_site()); allocated at the first such call, and read by the
+    //! IR interpreter and by the native code of this instruction
     mutable std::atomic<QoreAOTMethodDispatchCache*> object_pseudo_cache{nullptr};
-    //! a call dispatched by name: whether its name is that of an <object> pseudo-method, whose calls of an object use
-    //! object_pseudo_cache (qore_rt_object_pseudo_name_site(), qore#8160): 0 not known yet, 1 yes, 2 no
-    mutable std::atomic<int8_t> object_pseudo_name{0};
     //!< operands[0] is the base expression, operands[1..n-1] are arguments
 };
 
@@ -4210,10 +4208,8 @@ public:
     mutable uint64_t cached_object_class_serial = 0;
     //! qore_class_private::getInstanceSerial() of cached_class_ctx, or 0 if there is no class context
     mutable uint64_t cached_class_ctx_serial = 0;
-    //! see QoreIRDotEvalMethodDirectInstruction::object_pseudo_cache (qore#8160)
+    //! see QoreIRDotEvalMethodDirectInstruction::object_pseudo_cache (qore#8160, qore#8163)
     mutable std::atomic<QoreAOTMethodDispatchCache*> object_pseudo_cache{nullptr};
-    //! see QoreIRDotEvalMethodDirectInstruction::object_pseudo_name (qore#8160)
-    mutable std::atomic<int8_t> object_pseudo_name{0};
     //!< operands[0] is the base expression, operands[1..n-1] are arguments
 };
 

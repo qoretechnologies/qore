@@ -287,10 +287,10 @@ struct QoreAOTMethodDispatchCacheEntry {
     //! true if the receiver's class has no method of the call's name and \a method is the pseudo-method that the
     //! call reaches (qore_class_private::getStableMissingMethodPseudoMethod(), qore#8144); \a variant is then nullptr
     bool pseudo = false;
-    //! true if the receiver's class has a method, or a member that can hold code, of the call's name, or no
-    //! pseudo-method of it: the call is dispatched by name as before (an entry of the pseudo-method call site of an IR
-    //! instruction, qore_rt_dot_eval_object_pseudo_site(), qore#8160); \a method is then the method found, or else the
-    //! pseudo-method of the name, and \a variant is nullptr
+    //! true if the receiver's class has no method of the call's name and no pseudo-method of it that the call reaches
+    //! (a member that can hold code, methodGate() or the exception): the call is dispatched by name as before (an
+    //! entry of the call site by name of an IR instruction, qore_rt_dot_eval_object_pseudo_site(), qore#8160,
+    //! qore#8163); \a method and \a variant are then nullptr
     bool by_name = false;
     //! true if \a method is the method that getMethodForEval() found for the key, which the call calls as
     //! evalMethod() calls it, without the lookup (qore_class_private::evalFoundMethod(), an entry of the call site

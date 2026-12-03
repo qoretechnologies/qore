@@ -34684,10 +34684,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 const char* method_name = direct_inst->fallback_method_name
                     ? direct_inst->fallback_method_name : "";
                 llvm::Value* name_ptr = qore_ir_create_global_string_ptr(builder, method_name);
-                // a call by the name of an <object> pseudo-method gives the dispatch cache of its site, which the call
-                // of an object uses (qore#8160); the instruction lives as long as the code
+                // a call by name gives the dispatch cache of its site, which the call of an object uses (qore#8160,
+                // qore#8163); the instruction lives as long as the code
                 llvm::Value* site_ptr = !explicit_inst_ptr && *method_name
-                        && pseudo_classes_object_has_method(method_name)
                     ? builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type,
                         reinterpret_cast<uint64_t>(&direct_inst->object_pseudo_cache)), ptr_type)
                     : nullptr;
@@ -35550,10 +35549,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 const char* method_name = invoke_inst->fallback_method_name
                     ? invoke_inst->fallback_method_name : "";
                 llvm::Value* name_ptr = qore_ir_create_global_string_ptr(builder, method_name);
-                // a call by the name of an <object> pseudo-method gives the dispatch cache of its site, which the call
-                // of an object uses (qore#8160); the instruction lives as long as the code
+                // a call by name gives the dispatch cache of its site, which the call of an object uses (qore#8160,
+                // qore#8163); the instruction lives as long as the code
                 llvm::Value* site_ptr = !explicit_inst_ptr && *method_name
-                        && pseudo_classes_object_has_method(method_name)
                     ? builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type,
                         reinterpret_cast<uint64_t>(&invoke_inst->object_pseudo_cache)), ptr_type)
                     : nullptr;

@@ -8414,6 +8414,10 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
             return false;
         }
         if (!selected) {
+            // the class has no method of the name (a member holding code, methodGate(), a pseudo-method or the
+            // exception): the call is made by the generic path, whose call site records it (qore#8163); without this,
+            // every call of the site looked the name up here and again in the generic path
+            inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
             return false;
         }
         method = selected;
@@ -11932,7 +11936,7 @@ static QORE_IR_INLINE_SITE void irDotEvalMethodDirect(Given& given, QoreIRDotEva
                 // an object's call with the site's dispatch cache (qore#8160), in one call (see
                 // qore_rt_ir_dot_eval_by_name())
                 res = fromBits(qore_rt_ir_dot_eval_by_name(base, method_name, nanboxed_args, nargs, xsink,
-                    explicit_inst, direct_inst->object_pseudo_cache, nullptr));
+                    explicit_inst, direct_inst->object_pseudo_cache));
             }
         } else if (qore_ir_try_common_no_arg_pseudo_fast_path(intrinsic,
                 base, nargs, res)) {
@@ -11982,10 +11986,8 @@ static QORE_IR_INLINE_SITE void irDotEvalMethodDirect(Given& given, QoreIRDotEva
         } else if (mname) {
             called_external = true;
             if constexpr (GIVEN) {
-                if (base.getType() == NT_OBJECT
-                        && qore_rt_object_pseudo_name_site(direct_inst->object_pseudo_name, mname)) {
-                    // a call of an object by the name of an <object> pseudo-method uses the site's dispatch cache
-                    // (qore#8160)
+                if (base.getType() == NT_OBJECT) {
+                    // a call of an object by name uses the site's dispatch cache (qore#8160, qore#8163)
                     res = fromBits(qore_rt_dot_eval_object_pseudo_site(direct_inst->object_pseudo_cache, base, mname,
                         nanboxed_args, given.get(), nargs, xsink, explicit_inst));
                 } else {
@@ -11994,10 +11996,10 @@ static QORE_IR_INLINE_SITE void irDotEvalMethodDirect(Given& given, QoreIRDotEva
                         xsink, explicit_inst));
                 }
             } else {
-                // a call of an object by the name of an <object> pseudo-method with the site's dispatch cache
-                // (qore#8160), in one call (see qore_rt_ir_dot_eval_by_name())
+                // a call of an object by name with the site's dispatch cache (qore#8160, qore#8163), in one call
+                // (see qore_rt_ir_dot_eval_by_name())
                 res = fromBits(qore_rt_ir_dot_eval_by_name(base, mname, nanboxed_args, nargs, xsink, explicit_inst,
-                    direct_inst->object_pseudo_cache, &direct_inst->object_pseudo_name));
+                    direct_inst->object_pseudo_cache));
             }
         } else {
             xsink->raiseException("IR-ERROR",
@@ -12087,7 +12089,7 @@ static QORE_IR_INLINE_SITE void irInvokeDotEvalMethodDirect(Given& given,
                 // an object's call with the site's dispatch cache (qore#8160), in one call (see
                 // qore_rt_ir_dot_eval_by_name())
                 res = fromBits(qore_rt_ir_dot_eval_by_name(base, method_name, nanboxed_args, nargs, xsink,
-                    explicit_inst, de_invoke_inst->object_pseudo_cache, nullptr));
+                    explicit_inst, de_invoke_inst->object_pseudo_cache));
             }
         } else if (qore_ir_try_common_no_arg_pseudo_fast_path(intrinsic,
                 base, nargs, res)) {
@@ -12129,10 +12131,8 @@ static QORE_IR_INLINE_SITE void irInvokeDotEvalMethodDirect(Given& given,
         } else if (mname) {
             called_external = true;
             if constexpr (GIVEN) {
-                if (base.getType() == NT_OBJECT
-                        && qore_rt_object_pseudo_name_site(de_invoke_inst->object_pseudo_name, mname)) {
-                    // a call of an object by the name of an <object> pseudo-method uses the site's dispatch cache
-                    // (qore#8160)
+                if (base.getType() == NT_OBJECT) {
+                    // a call of an object by name uses the site's dispatch cache (qore#8160, qore#8163)
                     res = fromBits(qore_rt_dot_eval_object_pseudo_site(de_invoke_inst->object_pseudo_cache, base, mname,
                         nanboxed_args, given.get(), nargs, xsink, explicit_inst));
                 } else {
@@ -12141,10 +12141,10 @@ static QORE_IR_INLINE_SITE void irInvokeDotEvalMethodDirect(Given& given,
                         xsink, explicit_inst));
                 }
             } else {
-                // a call of an object by the name of an <object> pseudo-method with the site's dispatch cache
-                // (qore#8160), in one call (see qore_rt_ir_dot_eval_by_name())
+                // a call of an object by name with the site's dispatch cache (qore#8160, qore#8163), in one call
+                // (see qore_rt_ir_dot_eval_by_name())
                 res = fromBits(qore_rt_ir_dot_eval_by_name(base, mname, nanboxed_args, nargs, xsink, explicit_inst,
-                    de_invoke_inst->object_pseudo_cache, &de_invoke_inst->object_pseudo_name));
+                    de_invoke_inst->object_pseudo_cache));
             }
         } else {
             xsink->raiseException("IR-ERROR",
