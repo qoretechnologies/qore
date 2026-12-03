@@ -455,7 +455,7 @@ public class ProviderIndexMetadataCacheTest inherits QUnit::Test {
 
         # the declarations are recorded in the routing index; the metadata cache is not needed to find them
         hash<auto> routing = readRouting(dir);
-        assertEq(4, routing.version);
+        assertEq(5, routing.version);
         assertEq({"QoreTestOrders": {"create-order": True}}, routing.altmap);
 %ifndef NoMsgPack
         map unlink($1), getChunks(dir);
@@ -500,7 +500,7 @@ public class ProviderIndexMetadataCacheTest inherits QUnit::Test {
         assertEq(size, info.size, "the size is the total size of the published files");
 
         hash<auto> routing = readRouting(dir);
-        assertEq(4, routing.version);
+        assertEq(5, routing.version);
         assertFalse(routing.canonical_yaml);
         assertFalse(routing.hasKey("data_sha256"));
         assertFalse(routing.hasKey("data_size"));
@@ -545,7 +545,7 @@ public class ProviderIndexMetadataCacheTest inherits QUnit::Test {
         binary data = ReadOnlyFile::readBinaryFile(canonical);
         assertEq(data.size(), info.size);
         hash<auto> routing = readRouting(dir);
-        assertEq(4, routing.version);
+        assertEq(5, routing.version);
         assertTrue(routing.canonical_yaml);
         assertEq(digest("sha256", data).toHex(), routing.data_sha256);
         assertEq(data.size(), routing.data_size);
