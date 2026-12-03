@@ -468,8 +468,8 @@ namespace Priv {
 
         #! returns a snapshot bound to the datasource string that the module resolved, whose datasources are the
         #! host's choice, or nothing (qore#8361)
-        /** Only for a module that the trusted build loads (one that the process configured when the module was
-            initialized, which is library code): the host chose the module and so the targets that it resolves
+        /** Only for a module that the trusted build loads (one named in the environment that the process started
+            with, which is library code): the host chose the module and so the targets that it resolves
         */
         static *DatasourceCreatorSnapshot bind(string mod, string ds) {
             if (!proof || !build || !inlist(mod, modules)) {
