@@ -28369,9 +28369,34 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
                 predicate_phis);
         }
     };
+    // the values of the map stages that can hold an object, in the order of the stages, which the iteration's
+    // exception cleanup releases after the element and before the iterator, as the AST interpreter's functional
+    // iterator of the stage that raised the exception holds its input (the value of the stage before it) while the
+    // exception unwinds it; a map stage releases its input once it has its value (see release_foreach_stage_input),
+    // so only the input of the stage that raised the exception and, after a stage skipped an element or the
+    // iterator's next() raised, a value of an earlier element are in their slots then, each released once (qore#8096,
+    // as for a pipeline in an expression: see lowerLazyPipelineFused()); the value that the loop's variable gets is
+    // left out unless a stage reads it (see stage_value_read)
+    std::vector<QoreIRValue> stage_values;
+    auto add_stage_value = [&](QoreIRValue v, const QoreValue& stage_expr) {
+        if (!foreach_exception_cleanup_block || v.id == next_inst->result.id
+                || !qore_ir_type_may_hold_object(getExprTypeInfo(stage_expr))
+                || std::any_of(stage_values.begin(), stage_values.end(),
+                    [&v](const QoreIRValue& sv) { return sv.id == v.id; })) {
+            return;
+        }
+        stage_values.push_back(v);
+    };
+    // true if a select, takewhile or takeuntil stage reads the value of the last map stage, which the loop's variable
+    // gets (see stage_values below)
+    bool stage_value_read = false;
     FusedForeachState state{stage_indices, foreach_index};
     QoreIRValue one = builder.createConstInt(1, loc)->result;
 
+    // the code of the stages releases nothing on an exception before the iteration's cleanup does, which releases the
+    // stages' values in the AST interpreter's order before the statement's temporaries (see
+    // UnmarkedExceptionTempScope); the loop's variable and body are lowered after its end
+    UnmarkedExceptionTempScope stages_scope(builder, foreach_exception_cleanup_block != nullptr);
     for (size_t i = 0; i < stages.size(); ++i) {
         if (i && !(i % 100) && qore_check_cancel(nullptr, "fused foreach body lowering")) {
             error = "fused foreach body lowering cancelled";
@@ -28420,6 +28445,7 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
                     return false;
                 }
                 add_predicate_phis(pred_block, pred_block_count, element_val);
+                stage_value_read = true;
 
                 QoreIRBasicBlock* include_block = createBlock("foreach.fused.boundary.include");
                 QoreIRBasicBlock* stop_block = createBlock("foreach.fused.boundary.stop");
@@ -28449,6 +28475,7 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
                     return false;
                 }
                 add_predicate_phis(pred_block, pred_block_count, element_val);
+                stage_value_read = true;
 
                 QoreIRValue next_stage_index = builder.createBinaryOp(QoreIROpcode::AddInt,
                     state.stage_indices[i], one, stage.loc)->result;
@@ -28477,6 +28504,8 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
                 if (!map_result.isValid()) {
                     return false;
                 }
+                add_stage_value(map_result, *stage.primary);
+                stage_value_read = false;
                 release_foreach_stage_input(element_val, map_result, stage.loc);
                 foreach_input_type = getExprTypeInfo(*stage.primary);
                 element_val = map_result;
@@ -28526,6 +28555,8 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
                     return false;
                 }
                 releasePredicateValue(pred_value, *stage.secondary, element_val, stage.loc);
+                add_stage_value(map_result, *stage.primary);
+                stage_value_read = false;
                 release_foreach_stage_input(element_val, map_result, stage.loc);
                 foreach_input_type = getExprTypeInfo(*stage.primary);
                 element_val = map_result;
@@ -28534,9 +28565,20 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
             }
         }
     }
+    stages_scope.end();
     // a Phi of the stages that holds the element is released with it, before the next element is taken (qore#8048);
     // the blocks of the foreach statement's body, which follow, are not the stages'
     qore_ir_release_element_phis(*builder.getFunction(), body_block, stage_block_count, header_block, next_inst);
+    // the value that the loop's variable gets is released by the cleanup only if a stage after the one that gave it
+    // reads it, which can raise while it is in its slot: otherwise the code that can raise while it is in its slot is
+    // mostly the loop's body and the next iteration, when the variable holds it, which releases it with the loop's
+    // variables after the iterator, as the AST interpreter's variable does (a value that a drop stage skipped, or the
+    // release of the stage's input when its destructor raises, leaves it to the frame's temporaries, as before);
+    // listing it costs the IR interpreter's loop on the normal path (callgrind)
+    if (!stage_value_read) {
+        stage_values.erase(std::remove_if(stage_values.begin(), stage_values.end(),
+            [&element_val](const QoreIRValue& v) { return v.id == element_val.id; }), stage_values.end());
+    }
 
     QoreValue var_expr = foreach_stmt->getVar();
     if (var_expr && !var_expr.isNothing()) {
@@ -28721,18 +28763,36 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
     if (foreach_exception_cleanup_block) {
         // the cleanup of an iteration continues to the restoration of the enclosing element, if the loop sets it; the
         // Phis of the predicates of the filter stages that give the stages' inputs and the value of a map-select
-        // predicate whose map expression raised the exception are released before the element (see
-        // qore_ir_fused_element_release_values())
+        // predicate whose map expression raised the exception are released before the element, and the values of
+        // the map stages after it, before the iterator (see qore_ir_fused_element_release_values())
         QoreIRValue cleanup_element = next_inst->result;
         std::vector<QoreIRValue> cleanup_values;
-        if (!predicate_values.empty() || !predicate_phis.empty()) {
-            cleanup_values = qore_ir_fused_element_release_values(predicate_phis, predicate_values,
-                {cleanup_element});
+        if (!predicate_values.empty() || !predicate_phis.empty() || !stage_values.empty()) {
+            std::vector<QoreIRValue> inputs{cleanup_element};
+            inputs.insert(inputs.end(), stage_values.begin(), stage_values.end());
+            cleanup_values = qore_ir_fused_element_release_values(predicate_phis, predicate_values, inputs);
             cleanup_element = QoreIRValue();
         }
         emitForeachExceptionCleanup(foreach_exception_cleanup_block, iteration_element_exception_block
                 ? iteration_element_exception_block : foreach_saved_exception_target, iter_val, source,
             cleanup_element, foreach_stmt->getLVList(), loc, QoreIRValue(), cleanup_values, predicate_phis);
+        // the releases of the values of the stages and of the Phis of their predicates only run once the iteration
+        // has ended on an exception: they are not uses that keep a value from being taken over by a Phi or moved
+        // (see qore_ir_is_exception_only_release()), as in the cleanup of a pipeline in an expression
+        // (FunctionalLoopExceptionCleanup::finish()); the releases of the element, the source and the values of
+        // map-select predicates stay as they were
+        for (const auto& inst : foreach_exception_cleanup_block->instructions) {
+            if (inst->opcode != QoreIROpcode::ReleaseOwnedTemp || inst->operands.size() != 1) {
+                continue;
+            }
+            QoreIRValue v = inst->operands[0];
+            if (v.id == next_inst->result.id || (source.isValid() && v.id == source.id)
+                    || std::any_of(predicate_values.begin(), predicate_values.end(),
+                        [&v](const QoreIRValue& pv) { return pv.id == v.id; })) {
+                continue;
+            }
+            inst->exception_cleanup_release = true;
+        }
         emitForeachExceptionCleanup(foreach_pre_element_cleanup_block, foreach_saved_exception_target, iter_val,
             source, QoreIRValue(), foreach_stmt->getLVList(), loc);
     }
