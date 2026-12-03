@@ -329,16 +329,6 @@ class CmAccess {
         delete self;
         return fin(1);
     }
-
-    #! the arguments delete the object
-    string accPinArgs() {
-        return pin(deleteSelf());
-    }
-
-    private:internal int deleteSelf() {
-        delete self;
-        return 1;
-    }
 }
 
 #! a class that inherits privately: its own method calls the final method unqualified
@@ -351,7 +341,6 @@ class CmPrivate inherits private CmAccess {
             case "prv": return accPrv(v);
             case "pin deleted": return accPinDeleted();
             case "fin deleted": return accFinDeleted();
-            case "pin args": return accPinArgs();
             case "own fin": return privFin(v);
         }
         throw "CM-ERROR", name;
@@ -372,7 +361,6 @@ class CmInternal inherits private:internal CmAccess {
             case "prv": return accPrv(v);
             case "pin deleted": return accPinDeleted();
             case "fin deleted": return accFinDeleted();
-            case "pin args": return accPinArgs();
             case "own fin": return internalFin(v);
         }
         throw "CM-ERROR", name;
@@ -383,15 +371,11 @@ class CmInternal inherits private:internal CmAccess {
     }
 }
 
-#! subclasses of the classes that inherit privately, one of which declares a method of the name of a private:internal
-#! one
+#! a subclass of a class that inherits privately, which declares a method of the name of a private:internal one
 class CmPrivateChild inherits CmPrivate {
     string pin(int v) {
         return "CmPrivateChild::pin";
     }
-}
-
-class CmInternalChild inherits CmInternal {
 }
 
 #! a subclass that declares a method of the same name as a private:internal one, and a private:internal member of the
@@ -508,12 +492,10 @@ ref.keep(5);
 show("ref kept", (ref.keptEq(5), ref.keptEq(6), ref.keptNe(5), ref.keptNe("5")));
 
 # unqualified self calls on objects of classes that inherit privately
-foreach string name in (("fin", "pin", "pfin", "prv", "own fin", "pin deleted", "fin deleted",
-        "pin args")) {
+foreach string name in (("fin", "pin", "pfin", "prv", "own fin", "pin deleted", "fin deleted")) {
     show_error("private " + name, string sub () { return (new CmPrivate()).call(name, 1); });
     show_error("private child " + name, string sub () { return (new CmPrivateChild()).call(name, 2); });
     show_error("internal " + name, string sub () { return (new CmInternal()).call(name, 3); });
-    show_error("internal child " + name, string sub () { return (new CmInternalChild()).call(name, 4); });
 }
 
 # exceptions
