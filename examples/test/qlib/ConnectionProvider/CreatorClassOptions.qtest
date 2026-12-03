@@ -418,10 +418,11 @@ hash<auto> sub retarget(FilesystemConnection c, string url) {
                     continue;
                 }
                 rv = p.callFunction("resnap_other", hostConn(), OwnClass);
-                # the class of code that a sandbox governs cannot call a non-public method of an object that its
-                # sandbox did not create at all
+                # the class of code that a sandbox governs, or of code that its parse options restrict from a lent
+                # domain (the file system, the network or external information: qore#8280), cannot call a non-public
+                # method of a lent object at all; code restricted otherwise reaches the connection's own check
                 checkRetake(False, rv, label + " resnap",
-                    kind == "sandbox-trusting" ? "SANDBOX-OBJECT-ACCESS-ERROR" : "PERMISSION-DENIED");
+                    kind == "po-uapi" ? "PERMISSION-DENIED" : "SANDBOX-OBJECT-ACCESS-ERROR");
             }
         }
     }
@@ -437,8 +438,9 @@ hash<auto> sub retarget(FilesystemConnection c, string url) {
             # code restricted from the FILESYSTEM domain uses the connection only with its creator's directory
             hash<auto> rv = p.callFunction("retarget", conn, "file:///tmp");
             assertEq("PERMISSION-DENIED", rv.before, mode);
-            # a class of its own cannot take the snapshot of the lent connection with another directory
-            assertEq("PERMISSION-DENIED", rv.resnap, mode);
+            # a class of its own cannot take the snapshot of the lent connection with another directory: code
+            # restricted from the FILESYSTEM domain cannot call a non-public method of a lent object (qore#8280)
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", rv.resnap, mode);
             assertEq("PERMISSION-DENIED", rv.after, mode);
         }
     }
