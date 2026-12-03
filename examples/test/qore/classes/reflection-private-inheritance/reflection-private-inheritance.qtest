@@ -1,0 +1,118 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
+# test-platform: macos - JIT and AOT code generation of member access in class hierarchies
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ReflectionPrivateInheritanceTest
+
+#! Regression test for qore#6613: reflection uses a method or member of a privately inherited class on an object of
+#! the inheriting class or of its subclass as the language does
+/** A caller that may use every element of a class uses the method and the member on objects of the inheriting class
+    and of its subclass; a caller to which the language's member access applies (a Program whose functional domains
+    are restricted) uses them only from a class context in the object's hierarchy (the inheriting class and its
+    subclass), as the language does (BASE-CLASS-IS-PRIVATE outside it); before, it used them from anywhere.
+
+    ReflectionPrivateInheritance.q checks NormalMethod::call(), NormalMethod::callArgs(), NormalMethodVariant::call(),
+    NormalMember::getValue() and NormalMember::setValue() from outside a class, from the inheriting class, from its
+    subclass and from another class; its output must be the one in ReflectionPrivateInheritance.expected in every
+    execution mode, on the IR tier and in programs compiled with qcc -O0 and -O3.
+
+    ReflectionSandboxPathParity.q compares the same operations natively and through reflection from the class context
+    of a class that sandboxed code declares, which is related to the object's class but reaches the declaring class
+    only through the private inheritance of a class that trusted code declares, and from one with its own private
+    inheritance of the trusted class: reflection refuses exactly what the language refuses (qore#6843); a write returns
+    a constant, so that its refusal is the write's, and the host reads the member of the trusted object afterwards to
+    show that the refused writes left it unchanged; its output must be the one in ReflectionSandboxPathParity.expected
+    in the same runs.
+*/
+class ReflectionPrivateInheritanceTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        #! the fixtures
+        const Fixtures = ("ReflectionPrivateInheritance", "ReflectionSandboxPathParity");
+    }
+
+    constructor() : QUnit::Test("reflection private inheritance", "1.0", \ARGV) {
+        foreach string name in (Fixtures) {
+            string fixture_name = name;
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string execution_mode = mode;
+                addTestCase(fixture_name + ": execution mode " + mode, sub () {
+                    # the operations run once in child Programs: the tiered mode does not compile them to native code
+                    check(fixture_name, ExecModeHarness::run(command(fixture_name, execution_mode),
+                        ExecModeHarness::NativeCheck::Jit));
+                });
+            }
+            addTestCase(fixture_name + ": IR tier", sub () {
+                check(fixture_name, ExecModeHarness::run_ir_tier(command(fixture_name, "tiered")));
+            });
+            addTestCase(fixture_name + ": qcc -O0", sub () { checkQcc(fixture_name, 0); });
+            addTestCase(fixture_name + ": qcc -O3", sub () { checkQcc(fixture_name, 3); });
+        }
+
+        set_return_value(main());
+    }
+
+    private static string fixture(string name) {
+        return get_script_dir() + "/" + name + ".q";
+    }
+
+    private string command(string name, string mode) {
+        return sprintf("%s --enable-debug --exec-mode=%s %s", shellQuote(qore_bin), mode, shellQuote(fixture(name)));
+    }
+
+    #! compares the output of a fixture with its expected output; for the parity fixture, each operation is refused
+    #! natively exactly when it is refused through reflection
+    private check(string name, string out) {
+        assertEq(ReadOnlyFile::readTextFile(get_script_dir() + "/" + name + ".expected"), out, name);
+        if (name == "ReflectionSandboxPathParity") {
+            foreach string line in (out.split("\n")) {
+                # the host's read of the member after the refused writes is checked with the expected output
+                if (line =~ /^host: /) {
+                    continue;
+                }
+                *list<*string> r = (line =~ x/: native (.*) \| reflected (.*)$/);
+                assertTrue(exists r, "a comparison line: " + line);
+                if (r) {
+                    bool native_refused = r[0] !~ /^"/;
+                    bool reflected_refused = r[1] !~ /^"/;
+                    assertEq(native_refused, reflected_refused, "parity: " + line);
+                }
+            }
+        }
+    }
+
+    #! compiles the fixture with qcc and compares the output of the program
+    private checkQcc(string name, int opt) {
+        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
+        if (!is_file(qcc_bin)) {
+            qcc_bin = "qcc";
+        }
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string program = dir + "/" + name;
+        string output = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qcc_bin), opt, shellQuote(program),
+            shellQuote(fixture(name))));
+        assertTrue(is_file(program), "the fixture compiled: " + output);
+        # the program runs in its default environment; a warning of the module loader on stderr is not its output
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program), NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, "exit status: " + r.out);
+        check(name, r.stdout);
+        assertEq("", r.stderr, "stderr");
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}
