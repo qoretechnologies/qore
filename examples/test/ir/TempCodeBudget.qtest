@@ -1,0 +1,344 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class TempCodeBudgetTest
+
+#! The per-function budget of the code that releases the temporaries of a native function (qore#8411)
+/** The release sequences of the statements and the exception edges of a JIT or AOT function release the first
+    QORE_JIT_TEMP_RELEASE_INLINE_TEMPS temporaries of the function inline (qore#8350); in a function with thousands of
+    statements that hold temporaries, these inline releases, and the stores of the flag that gates the calls at the
+    exits, made the function too large for native compilation.  Up to QORE_JIT_TEMP_CODE_BUDGET inline releases of
+    the release sequences are made in a function, after which its sequences release all of their temporaries with
+    tables, and the calls at its exits are not gated with a flag when the flag would be stored more often than that.
+
+    This test checks:
+    - that a function with about 2700 temporaries keeps its release sequences within the budget, gates no call with
+      a flag and compiles to native code, while with no budget (0) it has the inline releases and flag stores of
+      before, and more code;
+    - that every function keeps its release sequences within each budget;
+    - that a value that is not a number is ignored;
+    - the results, exceptions and destruction order of the functions with each budget, in every execution mode and in
+      AOT executables, against the AST interpreter.
+*/
+class TempCodeBudgetTest inherits QUnit::Test {
+    public {
+        #! the default budget (QoreIRToLLVM::DefaultTempCodeBudget)
+        const DefaultBudget = 256;
+        #! the number of entries of the hash that big() returns, each of which holds about nine temporaries
+        const BigEntries = 300;
+        #! the budgets that put the fallback in the range of the functions of the fixture
+        const Budgets = (1, 8, 32, 100);
+    }
+
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string qcc = ENV.QCC ?? libdir + "/qcc";
+        TmpDir dir("qore-temp-code-budget-");
+        *string fixture;
+        *string expected;
+        # every child process is ended after this time, so a hang fails the test instead of outliving it
+        string timeout_prefix;
+    }
+
+    constructor() : Test("temp code budget", "1.0", \ARGV) {
+        string timeout_cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
+            "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true");
+        trim timeout_cmd;
+        timeout_prefix = timeout_cmd.val() ? quote(timeout_cmd) + " -k 10s 240s " : "";
+        addTestCase("a large function compiles within the budget", \large());
+        addTestCase("every function keeps its release sequences within the budget", \bounded());
+        addTestCase("a value that is not a number is ignored", \invalid());
+        addTestCase("execution modes match the interpreter", \modes());
+        addTestCase("AOT executables match the interpreter", \aot());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command; its output on stdout, and on stderr apart from the module loader's warnings (qore#7805)
+    private hash<ExecModeHarness::ModeRunResult> runResult(list<string> args, string prefix = "") {
+        return ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH=" + quote(libdir)
+            + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR=" + quote(libdir)
+            + " QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 " + timeout_prefix
+            + (map TempCodeBudgetTest::quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+    }
+
+    #! runs a tool (qcc) and returns its output on stdout and stderr
+    private string run(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runResult(args, prefix);
+        assertEq(0, r.rc, r.out);
+        return r.out;
+    }
+
+    #! runs a fixture with qore or as an executable: it ends normally, writes nothing on stderr and compiles every
+    #! function without an error; returns its output
+    private string runFixture(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runResult(args, prefix);
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, "stderr");
+        assertEq((), (select r.trace, $1 =~ /failed to compile|too large for native compilation/),
+            "native compilation errors");
+        return r.stdout;
+    }
+
+    #! runs the fixture in JIT mode with the statistics; returns the result, checked as in runFixture() apart from
+    #! stderr, which has the statistics
+    private hash<ExecModeHarness::ModeRunResult> runStats(string prefix) {
+        hash<ExecModeHarness::ModeRunResult> r = runResult((qore, "--exec-mode=jit", getFixture()),
+            prefix + "QORE_IR_OPT_STATS=1 ");
+        assertEq(0, r.rc, r.out);
+        assertEq(getExpected(), r.stdout, prefix + "output");
+        return r;
+    }
+
+    #! the release statistics of the functions of the fixture in \a out: name: temps, flagged, seq_inline, seq_table
+    private hash<string, hash<auto>> getStats(string out) {
+        hash<string, hash<auto>> rv = {};
+        foreach string line in (out.split("\n")) {
+            # the functions of the fixture, not their outlined blocks (_obe_<n>) or fast paths (_fast)
+            *list<*string> m = line.regexExtract("^IR-OPT-LLVM: temp-exit-cleanup function=([A-Za-z_][A-Za-z0-9_]*)"
+                "@[0-9]+_[0-9]+ "
+                "temps=([0-9]+) .* flagged=([0-9]+) .* seq-inline=([0-9]+) seq-table=([0-9]+)");
+            if (!m) {
+                continue;
+            }
+            hash<auto> h = {"temps": m[1].toInt(), "flagged": m[2].toInt(), "seq_inline": m[3].toInt(),
+                "seq_table": m[4].toInt()};
+            # a function lowered more than once (for the size reference) has the same statistics each time
+            if (*hash<auto> prev = rv{m[0]}) {
+                assertEq(prev, h, m[0] + " statistics");
+            }
+            rv{m[0]} = h;
+        }
+        return rv;
+    }
+
+    #! the number of LLVM instructions of function \a name in \a trace
+    private int getInstructions(list<string> trace, string name) {
+        foreach string line in (trace) {
+            *string n = (line =~ x/size reference lowering of '([A-Za-z0-9]+)@[^']*': ([0-9]+) LLVM instructions/)[1];
+            if (n && (line =~ x/lowering of '([A-Za-z0-9]+)@/)[0] == name) {
+                return n.toInt();
+            }
+        }
+        assertTrue(False, "no size of " + name + " in the trace: " + trace.join("\n"));
+        return -1;
+    }
+
+    #! the code of the fixture
+    /** - big() returns a hash of BigEntries hashdecl values, made of about 2700 temporaries;
+        - mid(mode) holds about 40 temporaries and objects, whose destructors log their release, and throws in mode
+          2, while its temporaries hold values, and in mode 3 in a call, while its arguments hold objects
+    */
+    private static string fixtureSource() {
+        string code = "%modern
+
+hashdecl H { string name; string desc; list<auto> args; hash<auto> info; }
+
+list<string> log;
+
+class Marker {
+    private {
+        string name;
+    }
+    constructor(string n) {
+        name = n;
+    }
+    destructor() {
+        log += \"~\" + name;
+    }
+    string get() {
+        return name;
+    }
+}
+
+string sub take(...) {
+    return \":\" + argv.size();
+}
+
+string sub raise(string msg) {
+    throw \"BUDGET-ERR\", msg;
+}
+
+hash<auto> sub big(string x) {
+    return {
+";
+        for (int i = 0; i < BigEntries; ++i) {
+            code += sprintf("        \"k%d\": <H>{\"name\": x + \"%d\", \"desc\": \"d%d \" + x, \"args\": (x, %d, "
+                "\"a%d\"), \"info\": {\"a\": x, \"b\": %d}},\n", i, i, i, i, i, i);
+        }
+        code += "    };
+}
+
+string sub mid(int mode) {
+    on_exit { log += \"mid:exit\"; }
+    on_error { log += \"mid:error\"; }
+    string s = \"\";
+";
+        for (int i = 0; i < 40; ++i) {
+            code += sprintf("    s += (mode + %d).toString();\n", i);
+            if (i == 20) {
+                code += "    if (mode == 2) { throw \"BUDGET-ERR\", \"mid thrown \" + s.size(); }\n";
+            }
+        }
+        list<string> args = map sprintf("new Marker(\"m%d\")", $1), xrange(6);
+        code += sprintf("    s += (new Marker(\"r0\")).get() + (new Marker(\"r1\")).get() + take(%s, mode == 3 ? "
+            "raise(\"in call\") : \"ok\");\n", args.join(", "));
+        code += "    return s;
+}
+
+# called twice: native code runs from the second call in tiered execution
+for (int pass = 0; pass < 2; ++pass) {
+    hash<auto> h = big(\"z\" + pass);
+    printf(\"big: %d %y %y\\n\", h.size(), h.k0, h.k299);
+    for (int m = 1; m < 4; ++m) {
+        log = ();
+        try {
+            printf(\"mid(%d): %s\", m, mid(m));
+        } catch (hash<ExceptionInfo> ex) {
+            printf(\"mid(%d): %s: %s\", m, ex.err, ex.desc);
+        }
+        printf(\" %y\\n\", log);
+    }
+}
+";
+        return code;
+    }
+
+    private string getFixture() {
+        if (!fixture) {
+            fixture = dir.path + "/fixture.q";
+            File f();
+            f.open2(fixture, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(fixtureSource());
+        }
+        return fixture;
+    }
+
+    private string getExpected() {
+        if (!expected) {
+            expected = runFixture((qore, "--exec-mode=ast", getFixture()));
+            list<string> lines = expected.split("\n");
+            assertTrue(inlist("mid(2): BUDGET-ERR: mid thrown 34 [\"mid:error\", \"mid:exit\"]", lines), expected);
+            assertEq(sprintf("big: %d", BigEntries), lines[0].substr(0, 8), expected);
+            # the objects of the call are released when its exception interrupts it, before the handlers run
+            assertTrue(inlist("mid(3): BUDGET-ERR: in call [\"~m0\", \"~m1\", \"~m2\", \"~m3\", \"~m4\", \"~m5\", "
+                "\"~r1\", \"~r0\", \"mid:error\", \"mid:exit\"]", lines), expected);
+        }
+        return expected;
+    }
+
+    large() {
+        hash<ExecModeHarness::ModeRunResult> r = runStats("");
+        assertEq((), (select r.trace, $1 =~ /failed to compile|too large for native compilation/),
+            "native compilation errors");
+        hash<auto> st = getStats(r.stderr).big;
+        assertGt(2000, st.temps, "big temps");
+        assertGe(1, st.seq_inline, "big seq-inline");
+        assertGe(st.seq_inline, DefaultBudget, "big seq-inline within the budget");
+        # the flag would be stored by each of the statements that put a value in a slot: no call is gated with it
+        assertEq(0, st.flagged, "big flagged");
+        int size = getInstructions(r.trace, "big");
+
+        # with no budget, the release sequences release the first temporaries inline, and the flag gates calls, as
+        # before qore#8411, in more code
+        r = runResult((qore, "--exec-mode=jit", getFixture()), "QORE_IR_OPT_STATS=1 QORE_JIT_TEMP_CODE_BUDGET=0 ");
+        assertEq(0, r.rc, r.out);
+        assertEq(getExpected(), r.stdout, "no budget output");
+        hash<auto> nb = getStats(r.stderr).big;
+        assertGt(10 * DefaultBudget, nb.seq_inline, "big seq-inline without a budget");
+        assertGt(0, nb.flagged, "big flagged without a budget");
+        assertGt(size + 5000, getInstructions(r.trace, "big"), "big instructions without a budget");
+    }
+
+    bounded() {
+        hash<string, hash<auto>> nbs = getStats(runStats("QORE_JIT_TEMP_CODE_BUDGET=0 ").stderr);
+        foreach int budget in (Budgets) {
+            string prefix = sprintf("QORE_JIT_TEMP_CODE_BUDGET=%d ", budget);
+            hash<ExecModeHarness::ModeRunResult> r = runStats(prefix);
+            assertEq((), (select r.trace, $1 =~ /failed to compile|too large for native compilation/),
+                prefix + "native compilation errors");
+            hash<string, hash<auto>> stats = getStats(r.stderr);
+            assertEq(True, exists stats.mid, prefix + "mid");
+            assertEq(keys nbs, keys stats, prefix + "functions");
+            foreach hash<auto> i in (stats.pairIterator()) {
+                if (!i.value.seq_table && !nbs{i.key}.seq_table) {
+                    # a function with no table (no cleanup frame, as the destructor's) releases its temporaries
+                    # inline whatever the budget; a function with a table within the budget is as without one
+                    assertEq(nbs{i.key}, i.value, prefix + i.key + " without a table");
+                } else {
+                    assertGe(i.value.seq_inline, budget, prefix + i.key);
+                }
+            }
+            # the destructor has no cleanup frame and inline releases above the smallest budgets
+            assertGt(1, stats.destructor.seq_inline, prefix + "destructor");
+        }
+        # a budget above the inline releases of mid() leaves them as they are without a budget
+        hash<auto> nb = getStats(runStats("QORE_JIT_TEMP_CODE_BUDGET=0 ").stderr).mid;
+        hash<auto> st = getStats(runStats(sprintf("QORE_JIT_TEMP_CODE_BUDGET=%d ", nb.seq_inline)).stderr).mid;
+        assertGt(0, nb.seq_inline, "mid seq-inline");
+        assertEq(nb.seq_inline, st.seq_inline, "mid at its own budget");
+        assertEq(nb.seq_table, st.seq_table, "mid at its own budget: tables");
+        # the flag of its gated calls would be stored by each of its about 70 statements that put a value in a slot,
+        # more than that budget, so its calls are not gated with the flag; they are with the default budget
+        assertGt(0, nb.flagged, "mid flagged");
+        assertEq(nb.flagged, getStats(runStats("").stderr).mid.flagged, "mid flagged with the default budget");
+        assertEq(0, st.flagged, "mid flagged at its own budget");
+        # one release less makes mid() release more of the temporaries of its sequences with tables
+        st = getStats(runStats(sprintf("QORE_JIT_TEMP_CODE_BUDGET=%d ", nb.seq_inline - 1)).stderr).mid;
+        assertGe(st.seq_inline, nb.seq_inline - 1, "mid below its budget");
+        assertGt(nb.seq_table, st.seq_table, "mid below its budget: tables");
+    }
+
+    invalid() {
+        hash<string, hash<auto>> def = getStats(runStats("").stderr);
+        foreach string value in (("x12", "12x", "-1", " ")) {
+            assertEq(def, getStats(runStats("QORE_JIT_TEMP_CODE_BUDGET=" + quote(value) + " ").stderr), value);
+        }
+    }
+
+    modes() {
+        string ast = getExpected();
+        foreach string prefix in (("", "QORE_JIT_TEMP_CODE_BUDGET=8 ", "QORE_JIT_TEMP_CODE_BUDGET=0 ")) {
+            foreach string mode in (("ir", "jit", "tiered")) {
+                if (prefix =~ /=0 /) {
+                    # without a budget, big() is too large for native compilation and stays on the IR tier
+                    hash<ExecModeHarness::ModeRunResult> r = runResult((qore, "--exec-mode=" + mode, getFixture()),
+                        prefix);
+                    assertEq(0, r.rc, r.out);
+                    assertEq(ast, r.stdout, prefix + mode);
+                    continue;
+                }
+                assertEq(ast, runFixture((qore, "--exec-mode=" + mode, getFixture()), prefix), prefix + mode);
+            }
+        }
+        assertEq(ast, ExecModeHarness::run_ir_tier("LD_LIBRARY_PATH=" + quote(libdir) + " " + quote(qore)
+            + " --exec-mode=tiered " + quote(getFixture())), "tiered-ir");
+    }
+
+    aot() {
+        string ast = getExpected();
+        string executable = dir.path + "/fixture";
+        foreach string prefix in (("", "QORE_JIT_TEMP_CODE_BUDGET=8 ")) {
+            foreach string level in (("-O0", "-O3")) {
+                string label = prefix + level;
+                string out = run((qcc, level, "-o", executable, getFixture()), prefix);
+                assertNRegex("cannot serialize function|slot map walk did not assign", out, label);
+                assertEq(ast, runFixture((executable,)), label);
+            }
+        }
+    }
+}

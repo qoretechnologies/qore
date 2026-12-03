@@ -42,8 +42,10 @@ class CleanupFrameTableBudgetTest inherits QUnit::Test {
         #! temporaries
         const TableEnv = "QORE_JIT_CLEANUP_PHI_BUDGET=1 ";
         #! the environment that replaces the calls of the functions with few exits with the inline sequences (also for
-        #! the temporaries that the release sequences would release with tables)
-        const InlineEnv = "QORE_JIT_EXIT_CLEANUP_INLINE_CAP=1000000 QORE_JIT_TEMP_RELEASE_INLINE_TEMPS=1000000 ";
+        #! the temporaries that the release sequences would release with tables, with no limit on the inline releases
+        #! of the release sequences, qore#8411)
+        const InlineEnv = "QORE_JIT_EXIT_CLEANUP_INLINE_CAP=1000000 QORE_JIT_TEMP_RELEASE_INLINE_TEMPS=1000000 "
+            "QORE_JIT_TEMP_CODE_BUDGET=0 ";
         #! the environment that keeps every call at the exits, gated
         const GatedEnv = "QORE_JIT_EXIT_CLEANUP_INLINE_CAP=0 ";
         #! the environment that makes the places that run handlers and the reload chains use the runtime helpers that

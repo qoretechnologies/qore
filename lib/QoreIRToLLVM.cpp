@@ -7391,13 +7391,44 @@ size_t QoreIRToLLVM::getTempReleaseInlineTemps() {
 }
 
 // documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::getTempCodeBudget() {
+    static constinit QoreLazyValue<size_t> budget_setting([]() -> size_t {
+        QoreEnvironmentValue s_holder("QORE_JIT_TEMP_CODE_BUDGET");
+        const char* s = s_holder.c_str();
+        if (!s || !*s) {
+            return DefaultTempCodeBudget;
+        }
+        // a value that is not a number of decimal digits is ignored
+        char* end = nullptr;
+        unsigned long long value = strtoull(s, &end, 10);
+        if (!end || *end || *s < '0' || *s > '9'
+                || value > static_cast<unsigned long long>(std::numeric_limits<size_t>::max())) {
+            return DefaultTempCodeBudget;
+        }
+        return static_cast<size_t>(value);
+    });
+    return budget_setting.get();
+}
+
+// documented in QoreIRToLLVM.h
 bool QoreIRToLLVM::isTableReleasedTemp(llvm::Value* alloca_ptr) const {
     if (!invoke_cleanup_table.active || invoke_cleanup_array_overflow) {
         return false;
     }
     // the entries of invoke_cleanup_table are in registration order
     auto it = invoke_cleanup_slot.find(alloca_ptr);
-    return it != invoke_cleanup_slot.end() && it->second >= getTempReleaseInlineTemps();
+    return it != invoke_cleanup_slot.end() && it->second >= temp_release_inline_temps;
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::checkTempReleaseInlineBudget(size_t more) {
+    if (!temp_release_inline_temps || !more) {
+        return;
+    }
+    size_t budget = getTempCodeBudget();
+    if (budget && temp_release_inline_releases + more > budget) {
+        temp_release_inline_temps = 0;
+    }
 }
 
 // documented in QoreIRToLLVM.h
@@ -7431,11 +7462,21 @@ void QoreIRToLLVM::emitTempReleaseTable(llvm::Module& module, const std::vector<
 
 void QoreIRToLLVM::emitTempReleaseSequence(llvm::Module& module, const std::vector<llvm::Value*>& temps, size_t begin,
         size_t end) {
+    // the inline releases of the sequence count against the function's budget (qore#8411)
+    if (temp_release_inline_temps) {
+        size_t more = 0;
+        for (size_t i = begin; i < end; ++i) {
+            if (!isTableReleasedTemp(temps[i])) {
+                ++more;
+            }
+        }
+        checkTempReleaseInlineBudget(more);
+    }
     auto helper = module.getOrInsertFunction("qore_rt_decref",
             llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
     size_t count = 0;
     for (size_t i = begin; i < end;) {
-        // the temporaries registered from getTempReleaseInlineTemps() on are released by a table, in one call for
+        // the temporaries registered from temp_release_inline_temps on are released by a table, in one call for
         // each run of them in the sequence (qore#8350)
         if (isTableReleasedTemp(temps[i])) {
             size_t run_end = i + 1;
@@ -7813,6 +7854,17 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
             while (table_count && !isTableReleasedTemp(released[table_count - 1])) {
                 --table_count;
             }
+            // the inline releases count against the function's budget; over it, the table releases them all
+            // (qore#8411)
+            if (table_count < released.size()) {
+                checkTempReleaseInlineBudget(released.size() - table_count);
+                if (!temp_release_inline_temps) {
+                    table_count = released.size();
+                    while (table_count && !isTableReleasedTemp(released[table_count - 1])) {
+                        --table_count;
+                    }
+                }
+            }
             // from the last release: the edge enters at the release of its first temporary released inline
             ptrdiff_t next = -1;
             size_t added = 0;
@@ -8024,7 +8076,7 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
     const size_t cap = getExitCleanupInlineCap();
     // the temporaries that the release sequences release with tables are slots of the cleanup frame: the exits
     // release them with the calls too (isTableReleasedTemp())
-    size_t split = std::min(invoke_result_allocas.size(), getTempReleaseInlineTemps());
+    size_t split = std::min(invoke_result_allocas.size(), temp_release_inline_temps);
     if (release_orders.size() > cap) {
         // the (cap + 1)th oldest release: the releases of the temporaries before it are at most cap
         std::nth_element(release_orders.begin(), release_orders.begin() + cap, release_orders.end());
@@ -8576,8 +8628,26 @@ QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Functio
             ++flagged;
         }
     }
-    // a guarded call adds two blocks
-    if (big_fn_threshold && flagged && llvm_func->size() + 2 * flagged >= big_fn_threshold) {
+    // a guarded call adds two blocks, and the flag a store before each instruction that can put a value in a slot,
+    // which grows with the temporaries of the function: over getTempCodeBudget() stores, the calls are not guarded
+    // (qore#8411)
+    bool unguarded = big_fn_threshold && flagged && llvm_func->size() + 2 * flagged >= big_fn_threshold;
+    if (flagged && !unguarded) {
+        if (size_t budget = getTempCodeBudget()) {
+            size_t stores = 0;
+            for (const auto& [inst, inst_ops] : ops) {
+                bool gen = inst_ops.all;
+                for (const SlotOp& op : inst_ops.ops) {
+                    gen = gen || op.gen;
+                }
+                if (gen && ++stores > budget) {
+                    unguarded = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (unguarded) {
         flagged = 0;
         for (CallState& s : call_state) {
             if (s == CallState::some) {
@@ -21003,6 +21073,7 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     exit_temp_cleanup_count = 0;
     temp_release_inline_releases = 0;
     temp_release_table_releases = 0;
+    temp_release_inline_temps = getTempReleaseInlineTemps();
     invoke_alloca_map.clear();
     cleanup_alloca_value_ids.clear();
     iterator_element_allocas.clear();
