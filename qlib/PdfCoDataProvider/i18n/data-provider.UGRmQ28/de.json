@@ -376,7 +376,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZg.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -844,7 +844,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.Y29udmVydC1mcm9tLXBkZi10by1pbWFnZXM.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -1676,7 +1676,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.Y29udmVydC1pbWFnZXMtdG8tcGRm.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -1916,7 +1916,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.Y29udmVydC10by1wZGY.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -2156,7 +2156,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.bWVyZ2UtcGRm.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -2432,7 +2432,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.c3BsaXQtcGRm.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -2696,7 +2696,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -3004,7 +3004,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.YWRkLXRleHQtaW1hZ2Vz.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -3656,7 +3656,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.Y3JlYXRlLWZpbGxhYmxlLWZvcm0.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -4264,7 +4264,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.ZmlsbC1wZGYtZm9ybQ.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -4576,7 +4576,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.Z2V0LXBkZi1pbmZv.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -4804,7 +4804,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.c2VhcmNoLXRleHQ.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -5140,7 +5140,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1kZWxldGUtdGV4dA.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -5464,7 +5464,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXRleHQ.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -5788,7 +5788,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.c2VhcmNoLWFuZC1yZXBsYWNlLXdpdGgtaW1hZ2U.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -6112,7 +6112,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -6352,7 +6352,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.cGFyc2UtZG9jdW1lbnQ.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -6688,7 +6688,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.ZG9jdW1lbnQtY2xhc3NpZmllcg.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -7420,7 +7420,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.cmVhZC1iYXJjb2Rl.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -7984,7 +7984,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.YWRkLXBhc3N3b3Jk.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -8404,7 +8404,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.cmVtb3ZlLXBhc3N3b3Jk.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -8848,7 +8848,7 @@
           "message": "Base64-codierte Dateidaten oder Rohdaten, die mit Base64 kodiert werden sollen"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.UGRmQ28.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {

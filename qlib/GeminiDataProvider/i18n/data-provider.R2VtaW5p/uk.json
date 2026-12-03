@@ -2072,7 +2072,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.R2VtaW5p.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.R2VtaW5p.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -2568,7 +2568,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {

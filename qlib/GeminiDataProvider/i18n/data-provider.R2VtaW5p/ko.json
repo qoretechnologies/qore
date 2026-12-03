@@ -2072,7 +2072,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.R2VtaW5p.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.R2VtaW5p.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -2568,7 +2568,7 @@
           "message": "Base64 인코딩된 파일 데이터 또는 Base64로 인코딩할 원시 데이터"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 유형"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {

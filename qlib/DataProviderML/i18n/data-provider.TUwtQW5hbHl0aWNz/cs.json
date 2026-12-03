@@ -404,7 +404,7 @@
           "message": "Seznam názvů polí pro výpočet analytických metrik; každé pole musí ve vstupních záznamech obsahovat číselné hodnoty; podporuje tečkovou notaci pro vnořená pole (např. `sensor.temperature`)"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Velikost okna"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.d2luZG93X3NpemU.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "Seznam názvů polí pro výpočet analytických metrik; každé pole musí ve vstupních záznamech obsahovat číselné hodnoty; podporuje tečkovou notaci pro vnořená pole (např. `sensor.temperature`)"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Velikost okna"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.d2luZG93X3NpemU.short_desc": {

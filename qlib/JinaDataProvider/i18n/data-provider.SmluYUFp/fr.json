@@ -1948,7 +1948,7 @@
           "message": "Données de fichier encodées en Base64 ou données brutes à encoder en Base64"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Type MIME"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {

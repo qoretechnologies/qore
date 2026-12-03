@@ -218,6 +218,7 @@ public class DataTypeRoundTripTest inherits QUnit::Test {
 
     classBackedOptionsTest() {
         FileDataType f({"accept": ("application/pdf",)});
+        assertEq("MIME type", f.getFields().mime_type.getDisplayName());
         checkRoundTrip("file type with options", f);
         AbstractDataProviderType restored = AbstractDataProviderType::get(f.getInfo());
         assertEq(("application/pdf",), restored.getOptions().accept);

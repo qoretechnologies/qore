@@ -316,8 +316,8 @@
           "message": "A list of field names to compute analytics for; each field must contain numeric values in the input records; supports dot-notation for nested fields (e.g. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
-          "message": "Window Size"
+          "source": "Window size",
+          "message": "Window size"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.d2luZG93X3NpemU.short_desc": {
           "source": "Number of records in each analytics window",
@@ -352,8 +352,8 @@
           "message": "A list of field names to compute analytics for; each field must contain numeric values in the input records; supports dot-notation for nested fields (e.g. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
-          "message": "Window Size"
+          "source": "Window size",
+          "message": "Window size"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.d2luZG93X3NpemU.short_desc": {
           "source": "Number of records in each analytics window",
@@ -400,8 +400,8 @@
           "message": "A list of field names to compute analytics for; each field must contain numeric values in the input records; supports dot-notation for nested fields (e.g. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
-          "message": "Window Size"
+          "source": "Window size",
+          "message": "Window size"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.d2luZG93X3NpemU.short_desc": {
           "source": "Number of records in each analytics window",
@@ -448,8 +448,8 @@
           "message": "A list of field names to compute analytics for; each field must contain numeric values in the input records; supports dot-notation for nested fields (e.g. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
-          "message": "Window Size"
+          "source": "Window size",
+          "message": "Window size"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.d2luZG93X3NpemU.short_desc": {
           "source": "Number of records in each analytics window",
@@ -496,8 +496,8 @@
           "message": "A list of field names to compute analytics for; each field must contain numeric values in the input records; supports dot-notation for nested fields (e.g. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
-          "message": "Window Size"
+          "source": "Window size",
+          "message": "Window size"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.d2luZG93X3NpemU.short_desc": {
           "source": "Number of records in each analytics window",
@@ -640,8 +640,8 @@
           "message": "A list of field names to compute analytics for; each field must contain numeric values in the input records; supports dot-notation for nested fields (e.g. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
-          "message": "Window Size"
+          "source": "Window size",
+          "message": "Window size"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.d2luZG93X3NpemU.short_desc": {
           "source": "Number of records in each analytics window",
@@ -708,8 +708,8 @@
           "message": "A list of field names to compute analytics for; each field must contain numeric values in the input records; supports dot-notation for nested fields (e.g. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
-          "message": "Window Size"
+          "source": "Window size",
+          "message": "Window size"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.d2luZG93X3NpemU.short_desc": {
           "source": "Number of records in each analytics window",
@@ -756,8 +756,8 @@
           "message": "A list of field names to compute analytics for; each field must contain numeric values in the input records; supports dot-notation for nested fields (e.g. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
-          "message": "Window Size"
+          "source": "Window size",
+          "message": "Window size"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.d2luZG93X3NpemU.short_desc": {
           "source": "Number of records in each analytics window",
@@ -828,8 +828,8 @@
           "message": "A list of field names to compute analytics for; each field must contain numeric values in the input records; supports dot-notation for nested fields (e.g. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
-          "message": "Window Size"
+          "source": "Window size",
+          "message": "Window size"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.d2luZG93X3NpemU.short_desc": {
           "source": "Number of records in each analytics window",

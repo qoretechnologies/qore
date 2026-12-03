@@ -404,7 +404,7 @@
           "message": "要計算分析的欄位名稱清單；輸入記錄中的每個欄位必須包含數值；支援巢狀欄位的點標記法（例如 `sensor.temperature`）"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "視窗大小"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.d2luZG93X3NpemU.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "要計算分析的欄位名稱清單；輸入記錄中的每個欄位必須包含數值；支援巢狀欄位的點標記法（例如 `sensor.temperature`）"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "視窗大小"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.d2luZG93X3NpemU.short_desc": {

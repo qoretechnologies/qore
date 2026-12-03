@@ -1948,7 +1948,7 @@
           "message": "Base64でエンコードされたファイルデータまたは、Base64エンコードでエンコードされるべき生データ"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME タイプ"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
