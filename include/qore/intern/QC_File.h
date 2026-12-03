@@ -79,11 +79,14 @@ DLLLOCAL bool qore_file_has_standard_descriptor(const QoreFile& f);
 //! Redirects the file onto the target as QoreFile::redirect(), refusing for code that check_system_object_change()
 //! refuses a file whose own descriptor is a standard descriptor (number 0, 1 or 2) and a target that is or shares a
 //! standard stream, checked with both files locked (qore#8338, qore#8347)
-/** The standard I/O objects themselves are checked by the caller (File::redirect())
+/** The standard I/O objects themselves are checked by the caller (File::redirect()).  Then the calling code must own
+    both objects (qore_check_caller_owns_object(); the standard I/O objects are left out), also checked with both files
+    locked (qore#8356)
 
     @return 0 for success, -1 for an error (an exception is raised)
 */
-DLLLOCAL int qore_file_redirect_guarded(QoreFile& f, QoreFile& target, ExceptionSink* xsink);
+DLLLOCAL int qore_file_redirect_guarded(QoreFile& f, QoreFile& target, const QoreObject& self_obj,
+    const QoreObject& target_obj, ExceptionSink* xsink);
 
 //! Refuses a call that acts on the open file description, the file or the terminal of a process-wide standard stream
 //! for code that check_system_object_change() refuses (qore#8338)

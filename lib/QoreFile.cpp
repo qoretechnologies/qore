@@ -1560,8 +1560,11 @@ int qore_qf_private::checkStandardStreamRedirect(ExceptionSink* xsink) {
     return qore_check_system_object_change("File::redirect", xsink, true);
 }
 
-int qore_file_redirect_guarded(QoreFile& f, QoreFile& target, ExceptionSink* xsink) {
-    return qore_qf_private::get(f)->redirect(*qore_qf_private::get(target), xsink, true);
+int qore_file_redirect_guarded(QoreFile& f, QoreFile& target, const QoreObject& self_obj,
+        const QoreObject& target_obj, ExceptionSink* xsink) {
+    // the standard I/O objects, which no sandbox creates, are left to the standard-stream rule (qore#8338, qore#8356)
+    return qore_qf_private::get(f)->redirect(*qore_qf_private::get(target), xsink, true,
+        self_obj.isSystemObject() ? nullptr : &self_obj, target_obj.isSystemObject() ? nullptr : &target_obj);
 }
 
 int qore_qf_private::moveFromStandardDescriptor(int fd) {

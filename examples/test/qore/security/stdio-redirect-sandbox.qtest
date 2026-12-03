@@ -218,8 +218,11 @@ class StdioRedirectSandboxTest inherits QUnit::Test {
                 foreach string m in (LocalMethods) {
                     notRefused(r, ctx, mode, "given stdin " + m);
                 }
-                assertEq("done", r."target stdin -", sprintf("%s/%s: redirect onto a File that shares stdin",
-                    ctx, mode));
+                # the guard allows it; the File that shares stdin is the host's, which code that a trusted manager
+                # governs (at the enforcement level of tenant isolation) does not own, so that its sandbox cannot
+                # redirect a File of its own onto it (qore#8356)
+                assertEq(ctx == "trusted" ? "SANDBOX-OBJECT-ACCESS-ERROR" : "done", r."target stdin -",
+                    sprintf("%s/%s: redirect onto a File that shares stdin", ctx, mode));
                 foreach string m in (DescriptionMethods) {
                     foreach string label in (JoinedShared + JoinedNotShared) {
                         notRefused(r, ctx, mode, "given " + label + " " + m);
