@@ -40,6 +40,7 @@
 #include <utility>
 #include <unordered_set>
 #include <vector>
+#include "qore/intern/QoreAOT.h"
 #include "qore/intern/QoreIR.h"
 #include "qore/intern/QoreJIT.h"
 
@@ -65,7 +66,6 @@ class QoreIRBlockReachability;
 class QoreIRInstruction;
 class QoreIRPhiInstruction;
 class AbstractQoreFunctionVariant;
-struct AOTSlotMap;
 struct QorePluginLLVMCodegenInfo;
 //! The finalization loops of the lowering of a function that a cancellation interrupts, which refuses the function
 enum QoreFinalizeLoop : int {
