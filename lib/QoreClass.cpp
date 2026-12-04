@@ -10346,7 +10346,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_class_private::inMethodEvalContext(const cha
     // a source Program being deleted (see QoreSourceProgramHolder::sourceDeleted()) cannot run the method either
     if (source_pgm_holder.sourceDeleted()
             || (released ? (!current_pgm || released != current_pgm->getProgramId())
-                : (!source_pgm && !ns && ns_deleted))) {
+                : (!source_pgm && ns_deleted.load(std::memory_order_acquire)))) {
         xsink->raiseException("PROGRAM-ERROR", "cannot call method '%s::%s()'; the Program object "
             "that owns class '%s' has already been deleted and therefore cannot be accessed at "
             "runtime", name.c_str(), nme, name.c_str());
