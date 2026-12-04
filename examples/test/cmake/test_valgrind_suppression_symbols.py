@@ -67,6 +67,18 @@ def build_type(build):
     return match.group(1).strip() if match else ""
 
 
+def non_debug_build_reason(build):
+    """Returns why the suppression frames are not checked against the build tree build, or None to check them.
+
+    The frames are checked against a Debug build (CMAKE_BUILD_TYPE "Debug" in any case; CI's build.sh gives "debug") and
+    against a tree without a CMakeCache.txt, whose type is unknown.
+    """
+    kind = build_type(build)
+    if kind is None or kind.lower() == "debug":
+        return None
+    return f"{build} is a {kind or 'default'} build, not the debug build the suppressions are for"
+
+
 class BuildTypeTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="qore-build-type-")
@@ -84,6 +96,21 @@ class BuildTypeTest(unittest.TestCase):
     def test_no_cache(self):
         self.assertIsNone(build_type(self.build))
 
+    def test_skip_decision(self):
+        for value, checked in (("debug", True), ("Debug", True), ("DEBUG", True), ("RelWithDebInfo", False),
+                               ("Release", False), ("release", False), ("MinSizeRel", False), ("", False)):
+            with self.subTest(value=value):
+                (self.build / "CMakeCache.txt").write_text(f"CMAKE_BUILD_TYPE:STRING={value}\n")
+                reason = non_debug_build_reason(self.build)
+                if checked:
+                    self.assertIsNone(reason)
+                else:
+                    self.assertIn(f"is a {value or 'default'} build", reason)
+
+    def test_skip_decision_without_cache(self):
+        # a tree whose type is unknown is checked, not skipped
+        self.assertIsNone(non_debug_build_reason(self.build))
+
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "suppressions name Linux ELF frames")
 class ValgrindSuppressionSymbolsTest(unittest.TestCase):
@@ -98,10 +125,9 @@ class ValgrindSuppressionSymbolsTest(unittest.TestCase):
         # file-local function such as optimizeModule() to <name>.lto_priv.<n>, the name that Valgrind reports and
         # matches, and the entries that name libqore frames match only Ubuntu's aarch64 libLLVM.so.21.1. A package
         # build (the RPM %check, a Release build with -flto=auto) therefore has no frames to check here.
-        kind = build_type(build)
-        if kind is not None and kind.lower() != "debug":
-            raise unittest.SkipTest(f"{build} is a {kind or 'default'} build, not the debug build the suppressions "
-                                    "are for")
+        reason = non_debug_build_reason(build)
+        if reason:
+            raise unittest.SkipTest(reason)
 
     def test_stale_frame_names_its_entry(self):
         # Include a real libqore frame and a foreign frame in the same entry.
