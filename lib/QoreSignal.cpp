@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/SystemEnvironment.h>
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/qore_program_private.h"
@@ -41,7 +42,9 @@
 #include <cstdlib>
 #include <cstring>
 
-QoreSignalManager QSM;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreSignalManager> QSM_storage;
+QoreSignalManager& QSM = QSM_storage.value;
 
 // SIGINT handler
 struct sigaction sa_int;
@@ -510,7 +513,8 @@ public:
     }
 };
 
-QoreSignalManagerForkHandler qsm_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<QoreSignalManagerForkHandler> qsm_fork_handler;
 }
 
 void QoreSignalManager::signal_handler_thread() {

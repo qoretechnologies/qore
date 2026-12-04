@@ -31,6 +31,7 @@
 
 #include <climits>
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreAbstractLoggerInterface.h>
 #include <qore/QoreSSLCertificate.h>
 #include <qore/QoreSSLPrivateKey.h>
@@ -405,7 +406,8 @@ std::string QuicSession::getCipherVersion() const {
 static std::mutex quic_test_settings_m;
 // a leaf lock: its holder takes no other lock, and the references to sessions that it collects are released after it;
 // a test process can fork (see QoreForkHandlers.h)
-static QoreForkStdMutex quic_test_settings_fork_handler(quic_test_settings_m, QFLR_LEAF, "quic_test_settings");
+static QoreNeverDestroyed<QoreForkStdMutex> quic_test_settings_fork_handler(quic_test_settings_m, QFLR_LEAF,
+    "quic_test_settings");
 //! Signaled when quic_test_settings_waiters changes
 static std::condition_variable quic_test_settings_cond;
 //! True while the server's SETTINGS are held back from client sessions
@@ -522,12 +524,21 @@ static std::string quic_test_describe_undelivered();
 //! Set by the first advance of the QUIC test clock: datagrams are counted from then on (see quic_test_undelivered())
 static std::atomic<bool> quic_test_clock_used{false};
 
+//! The sends of datagrams that the QUIC connections of the process made since the first advance of the QUIC test
+//! clock, never taken back: a pass of qore_quic_test_advance_clock() is quiet only if no datagram was sent in it
+static std::atomic<int64_t> quic_test_send_count{0};
+
+//! Serializes the advances of the QUIC test clock: an advance parks the I/O threads of the controller, which one
+//! caller at a time does (see AsyncIoControllerPriv::dbgParkIoThreads())
+static std::mutex quic_test_advance_m;
+
 int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
     if (ms < 0) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "the QUIC test clock only goes forward; got %lld ms",
             (long long)ms);
         return -1;
     }
+    std::lock_guard<std::mutex> advance_guard(quic_test_advance_m);
     ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(xsink), xsink);
     if (*xsink || !ctl_obj) {
         return -1;
@@ -572,22 +583,40 @@ int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
             "their commands within 30 seconds; the QUIC test clock was not advanced");
         return -1;
     };
+    // the state of the connections is compared from one pass to the next while the I/O threads are parked (see
+    // AsyncIoControllerPriv::dbgParkIoThreads()), and the clock is advanced while they are parked: a step of an
+    // operation (for a wake, an event or a timer) that ran after the check and before the advance could otherwise
+    // send a packet that its peer processes on the new clock (a pass waited for the commands of the I/O threads, which
+    // they take before they run the steps that they start, so the steps of the operations that a pass woke ran while
+    // the pass checked) (qore#8472)
+    struct QuietState {
+        int64_t client = -1, server = -1, completed = -1, sent = -1;
+
+        bool operator==(const QuietState& other) const {
+            return client == other.client && server == other.server && completed == other.completed
+                && sent == other.sent;
+        }
+    };
+    QuietState prev;
     bool quiet = false;
+    // false for a pass after one whose workers were busy when the I/O threads were parked: it waits for them without
+    // waking the operations again, which would give the workers new steps
+    bool wake = true;
     for (int pass = 0; pass < 100 && !quiet; ++pass) {
-        int64_t client_before, server_before;
-        qore_quic_test_packets_received(client_before, server_before);
-        int64_t completed_before;
-        if (!ctrl->dbgWaitWorkersIdle(30000, completed_before)) {
+        int64_t completed;
+        if (!ctrl->dbgWaitWorkersIdle(30000, completed)) {
             xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the worker threads of the async I/O controller did not "
                 "become idle within 30 seconds; the QUIC test clock was not advanced");
             return -1;
         }
-        ctrl->dbgWakeAllSockets();
+        if (wake) {
+            ctrl->dbgWakeAllSockets();
+        }
+        wake = true;
         if (wait_io()) {
             return -1;
         }
-        int64_t completed_after;
-        if (!ctrl->dbgWaitWorkersIdle(30000, completed_after)) {
+        if (!ctrl->dbgWaitWorkersIdle(30000, completed)) {
             xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the worker threads of the async I/O controller did not "
                 "become idle within 30 seconds; the QUIC test clock was not advanced");
             return -1;
@@ -595,31 +624,85 @@ int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
         if (wait_io()) {
             return -1;
         }
-        int64_t client_after, server_after;
-        qore_quic_test_packets_received(client_after, server_after);
+#ifdef DEBUG
+        // a test holds the advance here, with the worker threads idle and before the I/O threads are parked
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicClockBeforePark);
+#endif
+        // the steps that the I/O threads started (for the wakes above, for an event or a timer) have run when they
+        // are parked
+        if (!ctrl->dbgParkIoThreads(30000)) {
+            xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the I/O threads of the async I/O controller did not stop "
+                "between two steps within 30 seconds; the QUIC test clock was not advanced");
+            return -1;
+        }
+        // the I/O threads are unparked whatever happens below, once
+        struct Unpark {
+            AsyncIoControllerPriv* ctrl;
+            bool parked = true;
+
+            void unpark() {
+                if (parked) {
+                    parked = false;
+                    ctrl->dbgUnparkIoThreads();
+                }
+            }
+
+            ~Unpark() {
+                unpark();
+            }
+        } unpark{*ctrl};
+#ifdef DEBUG
+        // a test holds the advance here, with the I/O threads parked
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicClockParked);
+#endif
+        // a step of an operation implemented in Qore or a callback that the I/O threads gave a worker thread (in
+        // Phase 2 of their iteration, which waitForProcessing() does not wait for) is not waited for here: one that
+        // waits for the I/O threads (a synchronous QUIC call of a socket, AsyncIoController::waitForProcessing())
+        // would wait until they are unparked; the threads are unparked, and the next pass waits for the workers
+        // before it parks the threads again, without waking the operations
+        if (!ctrl->dbgWaitWorkersIdle(0, completed)) {
+            unpark.unpark();
+            wake = false;
+            continue;
+        }
+        QuietState now;
+        qore_quic_test_packets_received(now.client, now.server);
+        now.completed = completed;
+        now.sent = quic_test_send_count.load(std::memory_order_acquire);
         std::vector<int> undelivered;
         bool in_flight = quic_test_undelivered(undelivered);
-        quiet = client_after == client_before && server_after == server_before && completed_after == completed_before
-            && !in_flight && !quic_test_pending_input();
+        // quiet: the worker threads are idle; since the threads were last parked, every operation ran again, and no
+        // connection processed or sent a packet, and no operation completed; and no datagram is on its way or waits
+        // in a socket
+        quiet = now == prev && !in_flight && !quic_test_pending_input();
+        prev = now;
+        if (quiet) {
+            int64_t total = quic_test_clock_offset_ns.fetch_add(ms * 1000000LL, std::memory_order_acq_rel)
+                + ms * 1000000LL;
+            unpark.unpark();
+            // the operations of the connections handle the timers that are due on the new clock now
+            ctrl->dbgWakeAllSockets();
+            return total / 1000000LL;
+        }
         // waits until the datagrams that are still on their way have been read by the connections they were sent to;
         // the I/O threads read a datagram when it is in its socket, so the next pass sees what it caused
-        if (!quiet && in_flight && !quic_test_wait_delivered(30000)) {
-            xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "datagrams sent to sockets of the process were not read "
-                "within 30 seconds (%s); the QUIC test clock was not advanced",
-                quic_test_describe_undelivered().c_str());
-            return -1;
+        unpark.unpark();
+        if (in_flight) {
+            if (!quic_test_wait_delivered(30000)) {
+                xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "datagrams sent to sockets of the process were not "
+                    "read within 30 seconds (%s); the QUIC test clock was not advanced",
+                    quic_test_describe_undelivered().c_str());
+                return -1;
+            }
         }
     }
-    if (!quiet) {
-        xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the connections still processed packets after 100 passes; the "
-            "QUIC test clock was not advanced");
-        return -1;
-    }
-    int64_t total = quic_test_clock_offset_ns.fetch_add(ms * 1000000LL, std::memory_order_acq_rel)
-        + ms * 1000000LL;
-    // the operations of the connections handle the timers that are due on the new clock now
-    ctrl->dbgWakeAllSockets();
-    return total / 1000000LL;
+    xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the connections still processed packets after 100 passes; the "
+        "QUIC test clock was not advanced");
+    return -1;
+}
+
+int64_t qore_quic_test_clock_advance_ms() {
+    return quic_test_clock_offset_ns.load(std::memory_order_acquire) / 1000000LL;
 }
 
 void qore_quic_test_packets_received(int64_t& client, int64_t& server) {
@@ -735,6 +818,7 @@ bool qore_quic_test_note_sent(int fd, const struct sockaddr* addr, socklen_t add
     if (!quic_test_clock_used.load(std::memory_order_acquire)) {
         return false;
     }
+    quic_test_send_count.fetch_add(count, std::memory_order_acq_rel);
     return quic_test_add_sent(fd, addr, count);
 }
 
@@ -1731,7 +1815,7 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
     // accepted, whatever host it was issued for
     if (ssl_verify_mode != SSL_VERIFY_NONE && !accept_all) {
         SSL_set_hostflags(ssl_, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
-        if (!SSL_set1_host(ssl_, host)) {
+        if (!qore_ssl_set1_host(ssl_, host)) {
             xsink->raiseException("QUIC-SSL-ERROR", "failed to set the host name '%s' for certificate verification",
                 host);
             return -1;
@@ -3366,7 +3450,7 @@ void QuicSession::closeIdleLocked() {
 static std::mutex quic_test_idle_close_lock;
 static std::string quic_test_idle_close_last_token;
 // a leaf lock: its holder only compares and copies the string; a test process can fork (see QoreForkHandlers.h)
-static QoreForkStdMutex quic_test_idle_close_fork_handler(quic_test_idle_close_lock, QFLR_LEAF,
+static QoreNeverDestroyed<QoreForkStdMutex> quic_test_idle_close_fork_handler(quic_test_idle_close_lock, QFLR_LEAF,
     "quic_test_idle_close_at_submit");
 
 //! Test hook: idle-closes the session of the next client request submitted after QORE_QUIC_TEST_IDLE_CLOSE_AT_SUBMIT

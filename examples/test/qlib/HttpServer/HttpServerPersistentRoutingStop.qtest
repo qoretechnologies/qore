@@ -1,0 +1,367 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - server and listener stops from a handler thread, and handler-pool tasks canceled by a pool stop
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#7011: a request for another handler than a persistent session's runs on a thread of its own while the
+    session's thread waits for it.  A stop of the server or of the listener in that request ends the request's
+    dispatch as its own, as on a connection without a session, so it returns.  The request's thread does not depend
+    on the dispatch of the handler pool, whose stop waits for the session's thread (a detached worker of the pool):
+    the request is answered also while the pool gives no task to a worker.
+*/
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+
+%exec-class HttpServerPersistentRoutingStopTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! The handler of the session: makes the connection persistent and reports the end of the session
+class SessionHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue closed();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path =~ /start$/) {
+            Queue q = closed;
+            notifyClosed(sub () {
+                q.push(gettid());
+            });
+            setPersistent(True);
+        }
+        return makeResponse(200, sprintf("session %d %y", gettid(), isPersistent()), {"Content-Type": MimeTypeText});
+    }
+}
+
+#! Another handler, which stops the server or one of its listeners
+class StopHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the server, weakly referenced
+        *HttpServer server;
+        #! the ID of the listener to stop
+        int listener_id;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path =~ /stop-server$/) {
+            server.stop();
+            return makeResponse(200, "stopped", {"Content-Type": MimeTypeText});
+        }
+        if (hdr.path =~ /stop-listener$/) {
+            server.stopListenerID(listener_id);
+            return makeResponse(200, "stopped", {"Content-Type": MimeTypeText});
+        }
+        return makeResponse(200, "other", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! A controller whose handler pool the test reaches
+class PoolController inherits HttpAsyncSocketIoController {
+    public {
+        #! receives "submitted" when a task has been submitted to the handler pool
+        Queue submitted();
+    }
+
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger, hash<auto> opts)
+            : HttpAsyncSocketIoController(ctrl, logger, opts) {
+    }
+
+    ThreadPool getPool() {
+        return handler_pool;
+    }
+
+    private submitHandlerTask(ThreadPool pool, code task, *object cancel_data) {
+        HttpAsyncSocketIoController::submitHandlerTask(pool, task, cancel_data);
+        submitted.push("submitted");
+    }
+}
+
+#! A server whose async I/O controller is a PoolController
+class PoolServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+        asyncIo.stop();
+        asyncIo = new PoolController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger, {});
+        asyncIo.start();
+    }
+
+    PoolController getPoolController() {
+        return cast<PoolController>(asyncIo);
+    }
+}
+
+class HttpServerPersistentRoutingStopTest inherits QUnit::Test {
+    public {
+        #! a tenant's handler that creates a controller of its own, takes its calls that lend a thread's dispatch, and
+        #! calls each of them in its request; answers with the error of each call
+        const TenantSource = "%new-style
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+class LoanHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface l, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        *hash<auto> calls;
+        HttpServerAsyncIo::HttpAsyncSocketIoController ctl(new AsyncSocketIoController(), NOTHING,
+            {\"internal_calls_receiver\": sub (hash<auto> c) { calls = c; }});
+        list<string> rv = ();
+        foreach string name in (\"lend\", \"borrow\", \"end_borrow\", \"give_back\") {
+            try {
+                if (name == \"lend\") {
+                    calls.lend();
+                } else {
+                    call_function(calls{name}, new Mutex());
+                }
+                rv += name + \"=done\";
+            } catch (hash<ExceptionInfo> ex) {
+                rv += name + \"=\" + ex.err;
+            }
+        }
+        return makeResponse(200, rv.join(\" \"), {\"Content-Type\": \"text/plain\"});
+    }
+}
+LoanHandler sub mk() { return new LoanHandler(); }
+";
+    }
+
+    constructor() : QUnit::Test("HttpServerPersistentRoutingStop", "1.0") {
+        foreach bool session in ((False, True)) {
+            string label = session ? "on a persistent session's connection" : "without a session";
+            addTestCase("another handler's request stops the server " + label, \stopTest(), ("stop-server", session));
+            addTestCase("another handler's request stops its listener " + label, \stopTest(), ("stop-listener",
+                session));
+        }
+        addTestCase("another handler's request on a persistent session's connection while the handler pool is held",
+            \poolHeldTest());
+        addTestCase("code that has the server cannot lend the dispatch of its thread", \loanAccessTest());
+        addTestCase("the calls of a tenant's own controller cannot lend the dispatch of the server's request",
+            \foreignControllerTest());
+        addTestCase("a request for another handler whose session's dispatch cannot be lent is refused",
+            \refusedLendTest());
+        addTestCase("the code of a handler cannot replace the dispatch counter of its listener", \counterAccessTest());
+        set_return_value(main());
+    }
+
+    #! a request for another handler stops the server or its listener; the stop returns and the request is answered
+    stopTest(string what, bool session) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        SessionHandler sh();
+        StopHandler other();
+        other.server := server;
+        server.setHandler("session", "^session", NOTHING, sh);
+        server.setHandler("other", "^other", NOTHING, other);
+        hash<auto> li = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        other.listener_id = li.id;
+        server.waitForAsyncIo();
+
+        HTTPClient client({"url": "http://127.0.0.1:" + li.port, "timeout": HangGuard});
+        on_exit client.disconnect();
+        int session_tid;
+        if (session) {
+            string body = client.get("/session/start");
+            assertRegex("^session [0-9]+ True$", body, "the session starts");
+            session_tid = int((body =~ x/^session ([0-9]+) /)[0]);
+        }
+        assertEq("stopped", client.get("/other/" + what), "the stop in the other handler's request returns");
+        if (session) {
+            # the stop closed the session's connection, which ends the session
+            assertEq(session_tid, sh.closed.get(HangGuard), "the session ends on its thread");
+        }
+    }
+
+    #! the calls that lend the dispatch of a thread are the server's only: code that has the server or its controller
+    #! cannot call them (a dispatch that is not given back would make a drain wait for it)
+    loanAccessTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setHandler("other", "^other", NOTHING, new StopHandler());
+        hash<auto> li = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        server.waitForAsyncIo();
+        # the calls are static methods of the controller's class, which only the class can resolve, also through
+        # the server's controller
+        HttpAsyncSocketIoController ctrl = server.getHttpAsyncIo();
+        foreach string m in ("lendDispatch", "borrowDispatch", "endBorrowedDispatch", "returnDispatch",
+                "getDispatchLoanCalls") {
+            assertThrows("METHOD-DOES-NOT-EXIST", \call_object_method(), (ctrl, m), m + " of the controller");
+            assertThrows("UNKNOWN-METHOD", \call_static_method(), ("HttpServerAsyncIo::HttpAsyncSocketIoController",
+                m), m + " of the controller's class");
+        }
+        # the server still stops at once: no dispatch was left counted
+        HTTPClient client({"url": "http://127.0.0.1:" + li.port, "timeout": HangGuard});
+        on_exit client.disconnect();
+        assertEq("other", client.get("/other/x"), "the server answers");
+    }
+
+    #! a sandboxed tenant creates a controller of its own and takes its calls that lend a thread's dispatch: in a
+    #! request of the server, each of them refuses to act on the server's dispatch, and the server stops at once
+    #! (its drain has no time limit: a dispatch that is left counted would make the stop wait forever)
+    foreignControllerTest() {
+        Program tenant(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        tenant.parse(TenantSource, "tenant");
+        tenant.setSandboxManager(new SandboxManager());
+        HttpServer server(<HttpServerOptionInfo>{"drain_timeout": 0});
+        Queue stopped();
+        bool stop_started;
+        on_exit if (!stop_started) {
+            server.stop();
+        }
+        SessionHandler sh();
+        StopHandler other();
+        other.server := server;
+        server.setHandler("session", "^session", NOTHING, sh);
+        server.setHandler("other", "^other", NOTHING, other);
+        server.setHandler("loan", "^loan", NOTHING, tenant.callFunction("mk"));
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+
+        HTTPClient client({"url": "http://127.0.0.1:" + port, "timeout": HangGuard});
+        on_exit client.disconnect();
+        assertEq("lend=HTTP-DISPATCH-LOAN-ERROR borrow=HTTP-DISPATCH-LOAN-ERROR end_borrow=HTTP-DISPATCH-LOAN-ERROR "
+            "give_back=HTTP-DISPATCH-LOAN-ERROR", client.get("/loan/x"), "every call of the tenant's controller is "
+            "refused");
+        # the server's own calls still lend the session's dispatch: another handler's request on a session's
+        # connection is answered
+        HTTPClient session_client({"url": "http://127.0.0.1:" + port, "timeout": HangGuard});
+        on_exit session_client.disconnect();
+        assertRegex("^session [0-9]+ True$", session_client.get("/session/start"), "the session starts");
+        assertEq("other", session_client.get("/other/x"), "another handler's request on the session's connection");
+        client.disconnect();
+        session_client.disconnect();
+        sh.closed.get(HangGuard);
+
+        # no dispatch was left counted: the stop returns
+        stop_started = True;
+        background sub () {
+            try {
+                server.stop();
+                stopped.push("stopped");
+            } catch (hash<ExceptionInfo> ex) {
+                stopped.push(ex.err);
+            }
+        }();
+        assertEq("stopped", stopped.get(HangGuard), "the server stops");
+    }
+
+    #! a session's thread whose dispatch cannot be lent does not run a request for another handler without the loan
+    #! (a stop of the server in it would wait for the session's thread): the request is answered with 503 and the
+    #! connection is closed, which ends the session
+    refusedLendTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for HttpListener::dbgSetRefuseLendHook()");
+        }
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        SessionHandler sh();
+        server.setHandler("session", "^session", NOTHING, sh);
+        server.setHandler("other", "^other", NOTHING, new StopHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+
+        Socket s();
+        s.connect("127.0.0.1:" + port, HangGuard);
+        on_exit s.close();
+        string host = "Host: 127.0.0.1:" + port + "\r\n";
+        s.send("GET /session/start HTTP/1.1\r\n" + host + "\r\n");
+        hash<auto> resp = s.readHTTPHeader(HangGuard);
+        string body = s.recv(int(resp."content-length"), HangGuard);
+        int session_tid = int((body =~ x/^session ([0-9]+) /)[0]);
+
+        call_static_method("HttpServer::HttpListener", "dbgSetRefuseLendHook", bool sub () { return True; });
+        on_exit call_static_method("HttpServer::HttpListener", "dbgSetRefuseLendHook");
+        s.send("GET /other/x HTTP/1.1\r\n" + host + "\r\n");
+        resp = s.readHTTPHeader(HangGuard);
+        assertEq(503, resp.status_code, "the request is refused");
+        assertEq("close", resp.connection.lwr(), "the connection is closed after the response");
+        assertEq(session_tid, sh.closed.get(HangGuard), "the session ends with its connection");
+    }
+
+    #! the dispatch counter of a listener is read by the code of its handlers, never replaced: the handlers of all
+    #! tenants share the listener's object
+    counterAccessTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        assertThrows("PARSE-EXCEPTION", sub () {
+            p.parse("%requires HttpServerUtil
+sub replace(HttpListenerInterface l) {
+    l.dispatch_counter = new Counter();
+}
+", "tenant");
+        }, NOTHING, "code that is not of the listener's class cannot assign the counter");
+        # it reads it with the getter
+        Program r(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        r.parse("%requires HttpServerUtil
+*Counter sub read(HttpListenerInterface l) {
+    return l.getDispatchCounter();
+}
+", "tenant");
+        assertTrue(r.existsFunction("read"), "code that is not of the listener's class reads the counter");
+    }
+
+    #! a request for another handler on a session's connection is answered while the handler pool gives no task to a
+    #! worker: its thread does not depend on the pool, whose stop waits for the session's thread
+    poolHeldTest() {
+        PoolServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        SessionHandler sh();
+        server.setHandler("session", "^session", NOTHING, sh);
+        server.setHandler("other", "^other", NOTHING, new StopHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        PoolController ctl = server.getPoolController();
+        ThreadPool pool = ctl.getPool();
+
+        HTTPClient client({"url": "http://127.0.0.1:" + port, "timeout": HangGuard});
+        on_exit client.disconnect();
+        string body = client.get("/session/start");
+        assertRegex("^session [0-9]+ True$", body, "the session starts");
+        int session_tid = int((body =~ x/^session ([0-9]+) /)[0]);
+        assertEq("submitted", ctl.submitted.get(HangGuard), "the session's request ran in the handler pool");
+
+        # the pool gives no task to a worker until the dispatch is released
+        if (!qore_test_thread_pool_hold_dispatch(pool, True)) {
+            testSkip("needs a debug build of the library to hold the dispatch of a thread pool");
+        }
+        {
+            on_exit qore_test_thread_pool_hold_dispatch(pool, False);
+            assertEq("other", client.get("/other/x"), "the other handler's request is answered");
+            assertEq(0, ctl.submitted.size(), "the other handler's request did not wait for the handler pool");
+        }
+        body = client.get("/session/next");
+        assertEq(sprintf("session %d True", session_tid), body, "the session continues");
+        client.disconnect();
+        assertEq(session_tid, sh.closed.get(HangGuard), "the session ends with its connection");
+    }
+}

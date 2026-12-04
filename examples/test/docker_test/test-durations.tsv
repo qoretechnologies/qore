@@ -2851,6 +2851,11 @@ examples/test/qore/misc/HttpFastPublished.qtest	1.0	1.0	0.0	1.0	1.0	-	-	0.0	-	2.
 examples/test/qore/misc/HttpFastRoutesGuard.qtest	0.0	1.0	0.0	1.0	0.0	-	-	0.0	-	1.0	0.0
 examples/test/qore/misc/HttpFastRoutesIsolation.qtest	0.0	0.0	0.0	0.0	0.0	-	-	0.0	-	0.0	0.0
 examples/test/qore/misc/SslConsumerCheck.qtest	2.0	3.0	3.0	5.0	6.0	8.0	-	3.0	-	2.0	5.0
+examples/test/qore/misc/TestListenerAddresses-1.qtest	4.4	4.6	30.4	12.9	8.7	-	-	5.2	-	5.1	5.1
+examples/test/qore/misc/TestListenerAddresses-2.qtest	3.4	3.5	22.6	9.4	6.8	-	-	4.0	-	3.8	3.8
+examples/test/qore/misc/TestListenerAddresses-3.qtest	6.7	7.0	45.8	18.4	11.4	-	-	7.9	-	7.6	7.6
+examples/test/qore/misc/TestListenerAddresses-4.qtest	3.6	3.8	26.0	10.8	7.4	-	-	4.3	-	4.1	4.1
+examples/test/qore/misc/TestListenerAddresses-5.qtest	3.9	4.1	28.2	11.5	7.7	-	-	4.6	-	4.4	4.4
 examples/test/qore/misc/ThirdPartySources.qtest	6.0	4.0	3.0	6.0	7.0	-	-	3.0	-	5.0	4.0
 examples/test/qore/misc/access.qtest	0.0	1.0	0.0	1.0	0.0	-	-	0.0	-	0.0	0.0
 examples/test/qore/misc/alloc-failure/alloc-failure.qtest	5.0	6.0	-	-	-	-	-	-	-	9.0	5.0
@@ -3068,7 +3073,6 @@ examples/test/qore/misc/stdio/stdio-startup.qtest	2.0	2.0	1.0	3.0	3.0	1.0	-	2.0	
 examples/test/qore/misc/streaming-operators.qtest	0.0	1.0	1.0	1.0	0.0	-	-	1.0	-	0.0	0.0
 examples/test/qore/misc/string-conversion-encoding/string-conversion-encoding.qtest	43.0	17.0	17.0	20.0	16.0	9.0	-	16.0	-	15.0	13.0
 examples/test/qore/misc/test-interpreter-options/test-interpreter-options.qtest	1.0	1.0	-	-	-	-	-	-	-	2.0	1.0
-examples/test/qore/misc/test-listener-addresses.qtest	22.0	23.0	153.0	63.0	42.0	-	-	26.0	-	25.0	25.0
 examples/test/qore/misc/toplevel-statement-options/toplevel-statement-options.qtest	2.0	3.0	-	-	-	1.0	-	-	-	3.0	2.0
 examples/test/qore/misc/types.qtest	2.0	2.0	3.0	2.0	5.0	-	-	2.0	-	3.0	2.0
 examples/test/qore/misc/underscores.qtest	0.0	0.0	0.0	0.0	1.0	-	-	0.0	-	1.0	0.0
@@ -3407,7 +3411,10 @@ examples/test/qore/security/sandbox-uncontrolled-api-refusal.qtest	2.0	2.0	-	3.0
 examples/test/qore/security/sandbox-unix-path-length.qtest	0.0	1.0	-	0.0	1.0	0.0	-	0.0	-	0.0	0.0
 examples/test/qore/security/sandbox-unix-socket-pinned.qtest	0.0	0.0	-	0.0	0.0	0.0	-	0.0	-	0.0	0.0
 examples/test/qore/security/sandboxed-encoding-registry.qtest	0.0	1.0	-	0.0	1.0	-	-	0.0	-	1.0	0.0
-examples/test/qore/security/sandboxed-exception-report.qtest	47.0	40.0	-	-	-	24.0	-	-	-	61.0	56.0
+examples/test/qore/security/SandboxedExceptionReport-1.qtest	12.0	10.0	-	-	-	6.0	-	-	-	15.0	14.0
+examples/test/qore/security/SandboxedExceptionReport-2.qtest	12.0	10.0	-	-	-	6.0	-	-	-	15.0	14.0
+examples/test/qore/security/SandboxedExceptionReport-3.qtest	12.0	10.0	-	-	-	6.0	-	-	-	15.0	14.0
+examples/test/qore/security/SandboxedExceptionReport-4.qtest	12.0	10.0	-	-	-	6.0	-	-	-	15.0	14.0
 examples/test/qore/security/shared-object/shared-object-cross-module.qtest	2.0	1.0	-	-	-	1.0	-	-	-	1.0	1.0
 examples/test/qore/security/shared-object/shared-object-external-members.qtest	2.0	1.0	-	-	-	1.0	-	-	-	1.0	2.0
 examples/test/qore/security/shared-object/shared-object-scope-frames.qtest	2.0	3.0	-	-	-	2.0	-	-	-	4.0	2.0

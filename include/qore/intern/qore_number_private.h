@@ -192,8 +192,11 @@ struct qore_number_private : public qore_number_private_intern {
             mpfr_set_decimal64) number before MPFR can work with it.
         */
 
-        QoreStringMaker str("%.17g", f);
-        mpfr_set_str(num, str.getBuffer(), 10, QORE_MPFR_RND);
+        // as "%.17g" in the C locale: the decimal point does not depend on the locale (qore#8421)
+        QoreString str;
+        q_concat_float_g(str, f, 17);
+        // MPFR accepts '.' in every locale, so no locale needs to be installed here
+        mpfr_set_str(num, str.c_str(), 10, QORE_MPFR_RND);
     }
 
     DLLLOCAL qore_number_private(int64 i) {
@@ -300,13 +303,17 @@ struct qore_number_private : public qore_number_private_intern {
     }
 
     DLLLOCAL qore_number_private(const char* str) : qore_number_private_intern(getDecimalStringPrec(str)) {
-        if (!str[0])
+        if (!str[0]) {
             mpfr_set_sj(num, 0, QORE_MPFR_RND);
-        else
+        } else {
+            // MPFR also accepts the decimal point of the locale; only '.' is one (qore#8421)
+            QoreClassicLocaleHelper classic;
             mpfr_set_str(num, str, 10, QORE_MPFR_RND);
+        }
     }
 
     DLLLOCAL qore_number_private(const char* str, unsigned prec) : qore_number_private_intern(QORE_MAX(QORE_DEFAULT_PREC, prec)) {
+        QoreClassicLocaleHelper classic;
         mpfr_set_str(num, str, 10, QORE_MPFR_RND);
     }
 
@@ -397,6 +404,9 @@ struct qore_number_private : public qore_number_private_intern {
         would be longer than INT_MAX characters
     */
     DLLLOCAL int sprintf(QoreString& str, const char* fmt) const {
+        // MPFR and the C library write the decimal point of the locale: an embedding application or a module can set
+        // one that is not '.' with setlocale() (qore#8421)
+        QoreClassicLocaleHelper classic;
 #ifdef HAVE_MPFR_SPRINTF
         //printd(5, "qore_number_private::sprintf() fmt: '%s'\n", fmt);
         int len = mpfr_snprintf(0, 0, fmt, num);

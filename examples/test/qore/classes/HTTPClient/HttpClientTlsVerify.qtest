@@ -17,6 +17,7 @@
 %requires HttpClientIo
 %requires RestClientIo
 %requires ../../../RefusedQuicPort.qm
+%requires ../../../DnsTestServer.qm
 
 %exec-class HttpClientTlsVerifyTest
 
@@ -220,6 +221,8 @@ WKEuKQ7xuGuAiIESuSDBsSg=
         addTestCase("Socket CA locations", \socketTest());
         addTestCase("HTTPClient CA options", \httpClientTest());
         addTestCase("HTTPClient CA with HTTP/3", \http3Test());
+        addTestCase("certificate IP addresses over TCP and HTTP/3", \ipAddressTest());
+        addTestCase("a host name that cannot be checked is refused", \uncheckableHostTest());
         addTestCase("HTTP/3 session tickets", \http3TicketTest());
         addTestCase("HTTP/3 clock step back", \http3ClockStepBackTest());
         addTestCase("HttpClientIo CA options", \httpClientIoTest());
@@ -528,6 +531,93 @@ WKEuKQ7xuGuAiIESuSDBsSg=
             "timeout": 10s});
         hc.acceptAllCertificates();
         assertEq("verified", hc.get("/"));
+    }
+
+    #! A server reached at an IP address is verified against the IP addresses of its certificate (qore#8464)
+    /** OpenSSL 4.0 replaced SSL_set1_host() with SSL_set1_dnsname() and SSL_set1_ipaddr(); a target that is an IP
+        address must be accepted when the certificate is issued for it and rejected otherwise, as for a host name
+    */
+    ipAddressTest() {
+        # TCP: the certificate of the good listener is issued for 127.0.0.1 too
+        Socket s();
+        s.setSslVerifyMode(SSL_VERIFY_PEER);
+        s.setSslCaLocations(ca_file);
+        s.connectSSL("127.0.0.1:" + good_port, 10s);
+        assertEq("X509_V_OK", s.verifyPeerCertificate());
+        s.close();
+
+        s = new Socket();
+        s.setSslVerifyMode(SSL_VERIFY_PEER);
+        s.setSslCaLocations(ca_file);
+        *hash<ExceptionInfo> ex;
+        try {
+            s.connectSSL("127.0.0.1:" + wrong_port, 10s);
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq("SOCKET-SSL-ERROR", ex.err, "TCP wrong IP address");
+        assertRegex("IP address mismatch", ex.desc, "TCP wrong IP address");
+
+        # HTTP/3
+        HTTPClient hc({"url": "https://127.0.0.1:" + quic_good_port, "http_version": "3.0", "ssl_verify_cert": True,
+            "ssl_ca_file": ca_file, "timeout": 10s});
+        assertEq("verified", hc.get("/"), "HTTP/3 IP address");
+
+        hc = new HTTPClient({"url": "https://127.0.0.1:" + quic_wrong_port, "http_version": "3.0",
+            "ssl_verify_cert": True, "ssl_ca_file": ca_file, "timeout": 10s});
+        remove ex;
+        try {
+            hc.get("/");
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq("SOCKET-SSL-ERROR", ex.err, "HTTP/3 wrong IP address");
+        assertRegex("IP address mismatch", ex.desc, "HTTP/3 wrong IP address");
+    }
+
+    #! A host name that OpenSSL cannot check a certificate against fails the connection (qore#8464)
+    /** OpenSSL 4.0 refuses to set some names as the expected host, such as a fully qualified name with its trailing
+        dot, which OpenSSL 3 sets; without the expected host, any certificate issued by a trusted CA would be accepted,
+        whatever host it was issued for.  The name \c dual. is resolved to the loopback addresses by the local DNS
+        server of a debug build (see DnsTestServer)
+    */
+    uncheckableHostTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_cares_set_servers() needs a debug build of the library");
+        }
+        DnsTestServer dns();
+        on_exit dns.stop();
+        string old_servers = call_function("dbg_cares_set_servers", dns.getServer());
+        on_exit call_function("dbg_cares_set_servers", old_servers);
+
+        # HTTP/3 first: whether OpenSSL takes the name (OpenSSL 3) or refuses it (OpenSSL 4) shows in its error, which
+        # is not the same for TCP; the listener has a certificate issued by the trusted CA for another host
+        HTTPClient hc({"url": "https://dual.:" + quic_wrong_port, "http_version": "3.0", "ssl_verify_cert": True,
+            "ssl_ca_file": ca_file, "timeout": 10s});
+        *hash<ExceptionInfo> ex;
+        try {
+            hc.get("/");
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertRegex("^(SOCKET|QUIC)-SSL-ERROR$", ex.err, "HTTP/3: " + ex.desc);
+        bool refused = ex.err == "QUIC-SSL-ERROR";
+        assertRegex(refused ? "host name 'dual\\.' for certificate verification" : "hostname mismatch", ex.desc,
+            "HTTP/3");
+
+        # TCP
+        Socket s();
+        s.setSslVerifyMode(SSL_VERIFY_PEER);
+        s.setSslCaLocations(ca_file);
+        remove ex;
+        try {
+            s.connectSSL("dual.:" + wrong_port, 10s);
+            s.close();
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq("SOCKET-SSL-ERROR", ex.err, "TCP");
+        assertRegex(refused ? "OpenSSL cannot set the host name 'dual\\.'" : "hostname mismatch", ex.desc, "TCP");
     }
 
     #! A QUIC connection survives the clock going back while it is open

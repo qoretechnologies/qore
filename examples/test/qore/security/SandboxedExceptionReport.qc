@@ -1,16 +1,8 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-exec-mode: children - every check runs in child processes that set their own --exec-mode
 
-%modern
-%no-child-restrictions
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
-%requires ../../TestInterpreter.qm
-%requires ../../ExecModeHarness.qm
-
-%exec-class SandboxedExceptionReportTest
+# The cases of the SandboxedExceptionReport-<n>.qtest tests: each runs one part of them, so that each takes a short
+# time (every case runs a child process in each execution mode), and together they run every case (see addPartCase())
 
 #! The exceptions of code that is sandboxed are reported marked (qore#7139)
 /** An exception that code that is sandboxed or acts for sandboxed code raises records it, and every report of it (the
@@ -18,53 +10,57 @@
     task, the release of thread-local data or a background thread, also one that the host runs) starts each line with
     the mark "[caller Program N] " and has the text of the code's choosing escaped, so that it cannot pass for the
     host's own; the exceptions of the host's code are reported as before.  Each case runs in a child process
-    (sandboxed-exception-report/sandboxed-exception-report-child.q) in each execution mode.
+    (sandboxed-exception-report/sandboxed-exception-report-child.q) in each execution mode; the cases are
+    split into parts, each run by one SandboxedExceptionReport-<n>.qtest (see addPartCase())
 */
-class SandboxedExceptionReportTest inherits QUnit::Test {
+class SandboxedExceptionReportBase inherits QUnit::Test {
     private {
         string child;
         string qore_bin;
+        #! the part of the cases that this test runs (see addPartCase())
+        int part;
     }
 
-    constructor() : Test("SandboxedExceptionReportTest", "1.0") {
+    constructor(string name, int part) : Test(name, "1.0") {
+        self.part = part;
         child = get_script_dir() + "/sandboxed-exception-report/sandboxed-exception-report-child.q";
         qore_bin = TestInterpreter::qore_interpreter();
-        addTestCase("a timer, logged", sub () { checkSandboxed("timer-logger", True); });
-        addTestCase("a timer, on stderr", sub () { checkSandboxed("timer-stderr"); });
-        addTestCase("a task", sub () { checkSandboxed("task"); });
-        addTestCase("thread-local data of a task", sub () { checkSandboxed("tld-task"); });
-        addTestCase("a ThreadPool task", sub () { checkSandboxed("pool"); });
-        addTestCase("a background thread", sub () { checkSandboxed("background"); });
-        addTestCase("a closure the host runs", sub () { checkSandboxed("host-runs-tenant-closure"); });
-        addTestCase("control and Unicode line characters", sub () {
+        addPartCase(1, "a timer, logged", sub () { checkSandboxed("timer-logger", True); });
+        addPartCase(1, "a timer, on stderr", sub () { checkSandboxed("timer-stderr"); });
+        addPartCase(1, "a task", sub () { checkSandboxed("task"); });
+        addPartCase(1, "thread-local data of a task", sub () { checkSandboxed("tld-task"); });
+        addPartCase(1, "a ThreadPool task", sub () { checkSandboxed("pool"); });
+        addPartCase(1, "a background thread", sub () { checkSandboxed("background"); });
+        addPartCase(1, "a closure the host runs", sub () { checkSandboxed("host-runs-tenant-closure"); });
+        addPartCase(1, "control and Unicode line characters", sub () {
             checkEscaped("chars", "TENANT-ERR: a\\rb\\u{2028}c\\u{0085}d\\x1b[2J\\\\e");
         });
-        addTestCase("a short string", sub () { checkEscaped("short", "E: abc"); });
-        addTestCase("a queue error", sub () { checkEscaped("queue-error", "Q-ERR: tenant line\\nforged line"); });
-        addTestCase("a queue error that the host reads", sub () {
+        addPartCase(1, "a short string", sub () { checkEscaped("short", "E: abc"); });
+        addPartCase(2, "a queue error", sub () { checkEscaped("queue-error", "Q-ERR: tenant line\\nforged line"); });
+        addPartCase(2, "a queue error that the host reads", sub () {
             checkEscaped("queue-read", "Q-ERR: tenant line\\nforged line");
         });
-        addTestCase("parallel_map() of the sandboxed code's closure", sub () {
+        addPartCase(2, "parallel_map() of the sandboxed code's closure", sub () {
             checkEscaped("parallel", "TENANT-ERR: tenant line\\nforged line");
         });
-        addTestCase("module code for the sandboxed code", sub () {
+        addPartCase(2, "module code for the sandboxed code", sub () {
             checkEscaped("module", "MOD-ERR: tenant line\\nforged line");
         });
-        addTestCase("invalid UTF-8 and another encoding", sub () {
+        addPartCase(2, "invalid UTF-8 and another encoding", sub () {
             checkEscaped("encodings", "TENANT-ERR: C\\u{0085}, arg: A\\xffB");
         });
-        addTestCase("values that are not strings", sub () { checkEscaped("values", "tenant line\\nforged line"); });
-        addTestCase("a chained exception", \chainedTest());
-        addTestCase("a pipeline step of the sandboxed code on the I/O thread", sub () {
+        addPartCase(2, "values that are not strings", sub () { checkEscaped("values", "tenant line\\nforged line"); });
+        addPartCase(2, "a chained exception", \chainedTest());
+        addPartCase(2, "a pipeline step of the sandboxed code on the I/O thread", sub () {
             checkEscaped("pipeline", "TENANT-ERR: tenant line\\nforged line");
         });
-        addTestCase("a JSON stream of the sandboxed code", sub () {
+        addPartCase(2, "a JSON stream of the sandboxed code", sub () {
             checkEscaped("json-stream", "TENANT-ERR: tenant line\\nforged line");
         });
-        addTestCase("a YAML input stream of the sandboxed code", sub () {
+        addPartCase(3, "a YAML input stream of the sandboxed code", sub () {
             checkEscaped("yaml-read", "TENANT-ERR: tenant line\\nforged line");
         });
-        addTestCase("a module load of the sandboxed code that a host thread waits for", sub () {
+        addPartCase(3, "a module load of the sandboxed code that a host thread waits for", sub () {
             # the test waits for the host's thread with a debug hook of debug builds
             if (!Option::HAVE_LIBRARY_DEBUGGING) {
                 testSkip("the library is not a debug build (dbg_module_load_waiters())");
@@ -72,46 +68,54 @@ class SandboxedExceptionReportTest inherits QUnit::Test {
             checkEscaped("module-load", "TENANT-ERR: module 'ReportLoadFail' failed to load in another thread: tenant "
                 "line\\nforged line", True);
         });
-        addTestCase("the completion of an operation of the sandboxed code on the I/O thread", sub () {
+        addPartCase(3, "the completion of an operation of the sandboxed code on the I/O thread", sub () {
             # the operation is a test hook of debug builds
             if (!Option::HAVE_LIBRARY_DEBUGGING) {
                 testSkip("the library is not a debug build (dbg_completion_reject_op())");
             }
             checkEscaped("completion", "TENANT-ERR: tenant line\\nforged line");
         });
-        addTestCase("the completion of a worker step of an operation of the sandboxed code", sub () {
+        addPartCase(3, "the completion of a worker step of an operation of the sandboxed code", sub () {
             if (!Option::HAVE_LIBRARY_DEBUGGING) {
                 testSkip("the library is not a debug build (dbg_completion_reject_op())");
             }
             checkEscaped("completion-worker", "TENANT-ERR: tenant line\\nforged line");
         });
-        addTestCase("a YAML output stream of the sandboxed code", sub () {
+        addPartCase(3, "a YAML output stream of the sandboxed code", sub () {
             checkEscaped("yaml-write", "TENANT-ERR: tenant line\\nforged line");
         });
-        addTestCase("a future that the sandboxed code rejects", sub () {
+        addPartCase(3, "a future that the sandboxed code rejects", sub () {
             checkEscaped("promise-error", "P-ERR: tenant line\\nforged line");
         });
-        addTestCase("a future of the sandboxed code", sub () {
+        addPartCase(3, "a future of the sandboxed code", sub () {
             checkEscaped("async-error", "TENANT-ERR: tenant line\\nforged line");
         });
-        addTestCase("a forged mark", sub () {
+        addPartCase(3, "a forged mark", sub () {
             checkEscaped("mark", "TENANT-ERR: x\\n[caller Program 1] forged line");
         });
-        addTestCase("a background thread of a trusted manager's code", sub () { checkTrusted("trusted-background"); });
-        addTestCase("a task of a trusted manager's code", sub () { checkTrusted("trusted-task"); });
-        addTestCase("the host's code, logged", sub () { checkHost("host-timer-logger", True); });
-        addTestCase("the host's code, on stderr", sub () { checkHost("host-timer-stderr"); });
-        addTestCase("the host's task", sub () { checkHost("host-task"); });
-        addTestCase("the host's background thread", sub () { checkHost("host-background"); });
-        addTestCase("the host's pipeline on the I/O thread", sub () { checkHost("host-pipeline"); });
-        addTestCase("the host's JSON stream", sub () { checkHost("host-json-stream"); });
-        addTestCase("the completion of the host's operation", sub () {
+        addPartCase(4, "a background thread of a trusted manager's code",
+            sub () { checkTrusted("trusted-background"); });
+        addPartCase(4, "a task of a trusted manager's code", sub () { checkTrusted("trusted-task"); });
+        addPartCase(4, "the host's code, logged", sub () { checkHost("host-timer-logger", True); });
+        addPartCase(4, "the host's code, on stderr", sub () { checkHost("host-timer-stderr"); });
+        addPartCase(4, "the host's task", sub () { checkHost("host-task"); });
+        addPartCase(4, "the host's background thread", sub () { checkHost("host-background"); });
+        addPartCase(4, "the host's pipeline on the I/O thread", sub () { checkHost("host-pipeline"); });
+        addPartCase(4, "the host's JSON stream", sub () { checkHost("host-json-stream"); });
+        addPartCase(4, "the completion of the host's operation", sub () {
             if (!Option::HAVE_LIBRARY_DEBUGGING) {
                 testSkip("the library is not a debug build (dbg_completion_reject_op())");
             }
             checkHost("host-completion");
         });
         set_return_value(main());
+    }
+
+    #! adds the case if it is in the part that this test runs
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     #! runs the child with \a mode in each execution mode; returns its stdout, stderr and exit code for each
@@ -175,7 +179,8 @@ class SandboxedExceptionReportTest inherits QUnit::Test {
             string mark = "[caller Program " + pgmId(r.out) + "] ";
             if (module_mark) {
                 *string id = (r.err =~ x/^\[caller Program ([0-9]+)\] /m)[0];
-                assertTrue(id.toInt() > pgmId(r.out).toInt(), what + ": the module's Program, created after the tenant's");
+                assertTrue(id.toInt() > pgmId(r.out).toInt(),
+                    what + ": the module's Program, created after the tenant's");
                 mark = "[caller Program " + (id ?? "?") + "] ";
             }
             assertTrue(r.err.find(mark) >= 0, what + ": the mark");

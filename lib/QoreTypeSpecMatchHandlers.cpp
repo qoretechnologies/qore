@@ -48,9 +48,15 @@ static inline bool qore_match_is_auto_vti(const QoreTypeInfo* ti) {
 static qore_type_result_e match_QTS_CLASS(const QoreTypeSpec& self, QoreTypeSpecMatchCtx& ctx) {
     switch (ctx.t.getTypeSpec()) {
         case QTS_CLASS: {
-            qore_type_result_e rv =
-                qore_class_private::get(*ctx.t.getClass())->parseCheckCompatibleClass(*qore_class_private::get(*self.getClass()),
-                    ctx.may_not_match);
+            const qore_class_private* source = qore_class_private::get(*ctx.t.getClass());
+            const qore_class_private* target = qore_class_private::get(*self.getClass());
+            qore_type_result_e rv = source->parseCheckCompatibleClass(*target, ctx.may_not_match);
+            // the class of an unbound pending class is not known yet: it is an unresolved class, which may match and
+            // is checked at run time (qore#7703)
+            if (rv == QTI_NOT_EQUAL && (source->pending_placeholder || target->pending_placeholder)) {
+                ctx.may_not_match = true;
+                rv = QTI_AMBIGUOUS;
+            }
             ctx.max_result = (rv > QTI_NOT_EQUAL) ? QTI_IDENT : rv;
             return rv;
         }

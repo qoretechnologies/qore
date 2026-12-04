@@ -82,7 +82,6 @@ main();
     private {
         string qore = TestInterpreter::qore_interpreter();
         string libdir = ENV.QORE_LIBDIR ?? dirname(qore);
-        string qcc = TestInterpreter::qcc_compiler() ?? "qcc";
         TmpDir tmp("qore-aot-value-layout-");
     }
 
@@ -180,7 +179,7 @@ main();
         f.close();
         string exe = tmp.path + DirSep + name;
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s %s -O%d -o %s %s",
-            getEnv(), dump_env, qcc, opt, exe, path), NOTHING, "QORE_JIT_TIMING=1");
+            getEnv(), dump_env, TestInterpreter::require_qcc_compiler(), opt, exe, path), NOTHING, "QORE_JIT_TIMING=1");
         assertEq(0, r.rc, name + ": qcc ends normally: " + r.stderr);
         dump = r.stderr;
         return exe;

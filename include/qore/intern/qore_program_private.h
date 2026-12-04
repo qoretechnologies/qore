@@ -1396,7 +1396,7 @@ public:
     };
     //! the number of stripes; a power of two
     static constexpr unsigned OpaqueTargetShardBits = 6;
-    DLLLOCAL static OpaqueTargetShard opaque_shards[1u << OpaqueTargetShardBits];
+    DLLLOCAL static OpaqueTargetShard (&opaque_shards)[1u << OpaqueTargetShardBits];
 
     //! returns the stripe holding the entry of \a n
     DLLLOCAL static OpaqueTargetShard& getOpaqueTargetShard(const AbstractQoreNode* n) {
@@ -2895,8 +2895,18 @@ struct QoreParseCreatorSandbox {
     QoreParseCreatorSandbox& operator=(const QoreParseCreatorSandbox&) = delete;
 };
 
+class qore_pending_class_private;
+
 class qore_program_private : public qore_program_private_base {
 public:
+    //! the pending classes scoped to the Program, which it references (qore#7703); guarded by the lock of the registry
+    //! of the pending classes (lib/QorePendingClass.cpp), and released when the Program has released its declarations
+    //! and code (qore_program_release_pending_classes())
+    std::vector<qore_pending_class_private*> pending_classes;
+    //! true once the pending classes are released: no more can be created for the Program, nor bound; guarded as
+    //! pending_classes
+    bool pending_classes_closed = false;
+
     //! the del closures of the local modules that a compiled script embeds, in the order that the compiler gave them
     /** A module comes before the modules that it requires, as the closure of a module can use those (see qore#6015)
     */
@@ -8558,19 +8568,21 @@ public:
             return;
         }
 
-        QoreStringNode* desc = new QoreStringNode;
+        // the description is owned until the exception takes it, as the steps before can fail (qore#8452)
+        SimpleRefHolder<QoreStringNode> desc(new QoreStringNode);
         while (true) {
             va_list args;
             va_start(args, fmt);
             int rc = desc->vsprintf(fmt, args);
             va_end(args);
-            if (!rc)
+            if (!rc) {
                 break;
+            }
         }
         if (pgm->priv->collect_diagnostics) {
             pgm->priv->diagnostics.push_back(QoreDiagnostic(false, warn, code, loc, desc->c_str()));
         }
-        QoreException *ne = new ParseException(loc, warn, desc);
+        QoreException *ne = new ParseException(loc, warn, desc.release());
         if (pgm->priv->collect_diagnostics) {
             pgm->priv->markDiagnostic(*ne);
         }
@@ -8578,19 +8590,20 @@ public:
     }
 
     DLLLOCAL static void makeParseWarning(QoreProgram* pgm, const QoreProgramLocation& loc, int code,
-            const char* warn, QoreStringNode* desc) {
+            const char* warn, QoreStringNode* n_desc) {
+        // the description is owned until the exception takes it, as the steps before can fail (qore#8452)
+        SimpleRefHolder<QoreStringNode> desc(n_desc);
         //printd(5, "QoreProgram::makeParseWarning(code: %d, warn: '%s', desc: '%s') priv->pwo.warn_mask: %d "
         //    "priv->warnSink: %p %s\n", code, warn, desc->c_str(), priv->pwo.warn_mask, priv->warnSink,
         //    priv->warnSink && (code & priv->pwo.warn_mask) ? "OK" : "SKIPPED");
         if (!pgm || !pgm->priv->warnSink || !(code & pgm->priv->pwo.getWarnMask())) {
-            desc->deref();
             return;
         }
 
         if (pgm->priv->collect_diagnostics) {
             pgm->priv->diagnostics.push_back(QoreDiagnostic(false, warn, code, loc, desc->c_str()));
         }
-        QoreException *ne = new ParseException(loc, warn, desc);
+        QoreException *ne = new ParseException(loc, warn, desc.release());
         if (pgm->priv->collect_diagnostics) {
             pgm->priv->markDiagnostic(*ne);
         }
@@ -8599,16 +8612,17 @@ public:
 
     //! Raises a parse warning and attaches structured metadata when diagnostic collection is enabled
     DLLLOCAL static void makeParseWarning(QoreProgram* pgm, const QoreProgramLocation& loc, int code,
-            const char* warn, QoreStringNode* desc, const QoreDiagnosticMetadata& metadata) {
+            const char* warn, QoreStringNode* n_desc, const QoreDiagnosticMetadata& metadata) {
+        // the description is owned until the exception takes it, as the steps before can fail (qore#8452)
+        SimpleRefHolder<QoreStringNode> desc(n_desc);
         if (!pgm || !pgm->priv->warnSink || !(code & pgm->priv->pwo.getWarnMask())) {
-            desc->deref();
             return;
         }
 
         if (pgm->priv->collect_diagnostics) {
             pgm->priv->diagnostics.push_back(QoreDiagnostic(false, warn, code, loc, desc->c_str(), &metadata));
         }
-        QoreException* ne = new ParseException(loc, warn, desc);
+        QoreException* ne = new ParseException(loc, warn, desc.release());
         if (pgm->priv->collect_diagnostics) {
             pgm->priv->markDiagnostic(*ne);
         }
@@ -9370,11 +9384,11 @@ private:
     /** No reference is taken from this set: a Program without references stays in it until it is destroyed
     */
     typedef std::set<QoreProgram*> qore_program_set_t;
-    static qore_program_set_t qore_program_set;
+    static qore_program_set_t& qore_program_set;
     //! the registered Programs: those with references, by ID; see derefUnregister()
     typedef std::unordered_map<qore_program_id_t, QoreProgram*> programid_to_program_map_t;
-    static programid_to_program_map_t programid_to_program_map;
-    static QoreRWLock lck_programMap; // to protect program list manipulation
+    static programid_to_program_map_t& programid_to_program_map;
+    static QoreRWLock& lck_programMap; // to protect program list manipulation
 
 public:
     //! registers a debug program, so that it is made consistent in a child process created with fork()

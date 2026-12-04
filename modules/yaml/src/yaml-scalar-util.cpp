@@ -755,18 +755,18 @@ QoreValue yaml_parse_tagged_scalar(const char* val, size_t len, const char* tag,
 void yaml_format_finite_float(QoreString& out, double f) {
     assert(std::isfinite(f));
     // a value that round-trips with at most DBL_DIG significant digits is printed with that precision, as %g
-    // drops trailing zeros; other values need more digits, and max_digits10 always suffices
-    char buf[32];
+    // drops trailing zeros; other values need more digits, and max_digits10 always suffices; the text is formatted
+    // and read in the C locale, so its decimal point does not depend on the locale (qore#8421)
     for (int prec = std::numeric_limits<double>::digits10; prec <= std::numeric_limits<double>::max_digits10;
             ++prec) {
-        snprintf(buf, sizeof(buf), "%.*g", prec, f);
-        if (strtod(buf, nullptr) == f) {
+        out.clear();
+        q_concat_float_g(out, f, prec);
+        if (q_strtod(out.c_str()) == f) {
             break;
         }
     }
-    out.set(buf);
     // keep integral floats distinguishable from integers on parse, without adding a decimal point to an exponent
-    if (!strpbrk(buf, ".eE")) {
+    if (!strpbrk(out.c_str(), ".eE")) {
         out.concat(".0");
     }
 }

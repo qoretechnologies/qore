@@ -91,7 +91,7 @@ protected:
     //! the type of the switch expression; nullptr if unknown
     const QoreTypeInfo* typeInfo;
 
-    DLLLOCAL static QoreString op_str;
+    DLLLOCAL static QoreString& op_str;
 
     //! returns the value of the switch statement being matched, without a reference of its own
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;

@@ -201,7 +201,7 @@ class HttpServerStoppedControllerRegisterTest inherits QUnit::Test {
         assertEq("close", resp.connection, "the response closes the connection");
         assertEq("ok", sock.recv(resp."content-length".toInt(), HangTimeout), "the response is complete");
         # the request's count ends after its result was handled
-        assertEq(0, l.dispatch_counter.waitForZero(HangTimeout), "the count of the request ends");
+        assertEq(0, l.getDispatchCounter().waitForZero(HangTimeout), "the count of the request ends");
         return l;
     }
 
@@ -273,7 +273,7 @@ class HttpServerStoppedControllerRegisterTest inherits QUnit::Test {
         assertEq(200, resp.status_code, "the restarted controller answers the request");
         assertNeq("close", resp.connection, "the connection is kept");
         assertEq("ok", sock2.recv(resp."content-length".toInt(), HangTimeout), "the response is complete");
-        assertEq(0, l2.dispatch_counter.waitForZero(HangTimeout), "the count of the request ends");
+        assertEq(0, l2.getDispatchCounter().waitForZero(HangTimeout), "the count of the request ends");
         assertEq(1, ctl.getListenerConnectionCount(l2), "the running controller keeps the connection");
     }
 }

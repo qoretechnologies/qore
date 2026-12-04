@@ -1,0 +1,93 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes of its own binary, which set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%exec-class CallerAmbientRepeatedTest
+
+#! A method of an object that the host lent gives the same answers however often it is called (qore#8154)
+/** The lent object lends the functional domains to the code that it was lent to, whatever the path of the call: the call
+    is made by the AST interpreter, by the IR interpreter's inline method call, by the fast dispatch of the JIT runtime
+    and by native code as the method gets hot.  The call of the module's method crosses into the module's Program with the
+    restrictions of its caller; the lent object's grant starts after them, and a path that set them after it entered the
+    method counted them as the code inside the grant, so isCallerRestricted() answered for the borrower on the call that
+    took that path
+*/
+class CallerAmbientRepeatedTest inherits QUnit::Test {
+    public {
+        const Rounds = 10;
+
+        #! the answers for each kind of calling code, which are the same in every round and mode
+        const All = {"lent": "T/T", "lent_restricted": False, "lent_barrier": "T/T"};
+        const NoExternalInfo = {"lent": "F/F", "lent_restricted": False, "lent_barrier": "T/T"};
+        const Sandboxed = {"lent": "T/F", "lent_restricted": False, "lent_barrier": "T/T"};
+
+        const Expected = {
+            "unrestricted": All,
+            "other_restriction": All,
+            "no_external_info": NoExternalInfo,
+            "lockdown": NoExternalInfo,
+            "sandboxed": Sandboxed,
+            "sandboxed_no_external_info": NoExternalInfo,
+        };
+
+        #! the environments of the runs: the default thresholds, and the first call of each tier
+        const Envs = (
+            "",
+            "QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 QORE_JIT_SYNC_COMPILE=1 ",
+        );
+    }
+
+    constructor() : Test("CallerAmbientRepeated", "1.0", \ARGV) {
+        addTestCase("repeated calls of a lent object's method", \repeatedTest());
+        set_return_value(main());
+    }
+
+    repeatedTest() {
+        string dir = normalize_dir(get_script_dir()) + DirSep + "caller-ambient" + DirSep;
+        foreach string env in (Envs) {
+            string out = backquote(sprintf("%sQORE_MODULE_DIR='%s' '%s' '%s' 2>&1", env,
+                (dir, ENV.QORE_MODULE_DIR).join(PathSep), TestInterpreter::qore_interpreter(),
+                dir + "AmbientRepeated.q"));
+            hash<string, string> r = parse(out);
+            int n = 0;
+            foreach string mode in (("ast", "ir", "jit", "tiered")) {
+                for (int round = 0; round < Rounds; ++round) {
+                    foreach hash<auto> k in (Expected.pairIterator()) {
+                        foreach hash<auto> i in (k.value.pairIterator()) {
+                            string key = sprintf("%s_%d_%s_%s", mode, round, k.key, i.key);
+                            assertEq(sprintf("%y", i.value), r{key}, sprintf("%s [%s]", key, env));
+                            ++n;
+                        }
+                    }
+                }
+            }
+            assertEq(n, r.size(), "every result was checked: " + out);
+        }
+    }
+
+    #! parses the output of the child process: one line per result, with the key, \c "=" and the value written with
+    #! \c %y
+    private hash<string, string> parse(string out) {
+        hash<string, string> rv;
+        foreach string line in (out.split("\n")) {
+            if (!line.val()) {
+                continue;
+            }
+            *list<*string> kv = (line =~ x/^([a-z0-9_]+)=(.*)$/);
+            if (!kv) {
+                throw "CHILD-OUTPUT-ERROR", sprintf("unexpected output: %s", out);
+            }
+            rv{kv[0]} = kv[1];
+        }
+        return rv ?? {};
+    }
+}

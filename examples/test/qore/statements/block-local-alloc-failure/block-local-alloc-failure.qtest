@@ -1,0 +1,342 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class BlockLocalAllocFailureTest
+
+#! The local variables of a block are instantiated all or none when an instantiation fails with std::bad_alloc
+#! (qore#8447)
+/** dbg_fail_local_var_instantiation() (debug builds only) makes the n-th instantiation of a local variable in the
+    current thread fail as an allocation of a new block of the thread's local or closure variable stack does.
+
+    Before the fix, a block whose k-th local variable could not be instantiated left the k - 1 variables before it
+    instantiated on the thread's stack: the statement failed with MEMORY-ALLOCATION-ERROR, which the code can catch,
+    but the variables stayed on the stack until the frame ended, or for good in top-level code.  Now they are
+    uninstantiated in reverse order before the exception leaves the block (AST interpreter, LVListInstantiator).
+
+    The IR interpreter (the ir mode; the jit and tiered modes run code in it, or in the AST interpreter, before they
+    promote it) keeps the plain locals of a block in slots, not on the stack, and instantiates a closure-bound local
+    when its block declares it (ensureLocalInstantiated()): before the fix, a closure-bound local that could not be
+    instantiated was recorded as instantiated by the frame, which uninstantiated it when it ended, removing the frame's
+    boundary from the closure variable stack (an assertion in a debug build).  Its top-level code instantiates the
+    nested locals before it runs (ToplevelNestedLocals, tested by qore/threads/background-start-alloc-failure.qtest).
+    Native code cannot be tested this way: a std::bad_alloc in a runtime helper that native code calls ends the process,
+    as native frames have no cleanup for it (qore#7466).
+
+    The code runs in a child Program in the ast and ir modes (Program::setExecMode(); see Modes); the checks are made on
+    the thread's stacks of the child Program (qore_test_local_var_stack_size(), qore_test_closure_var_stack_size()).
+*/
+class BlockLocalAllocFailureTest inherits QUnit::Test {
+    public {
+        #! the code of the child Program
+        const ChildCode = "%modern
+# runs code with the n-th instantiation of a local variable from now on armed to fail, and returns the result of the
+# code, the exception that it raised, the failures of the debug hook and the growth of the thread's stacks
+hash<auto> sub run(string func, int n) {
+    int local_before = qore_test_local_var_stack_size();
+    int closure_before = qore_test_closure_var_stack_size();
+    dbg_local_var_instantiation_failures();
+    *string err;
+    auto rv;
+    try {
+        dbg_fail_local_var_instantiation(n);
+        rv = call_function(func);
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    dbg_fail_local_var_instantiation(0);
+    return {
+        \"rv\": rv,
+        \"err\": err,
+        \"failures\": dbg_local_var_instantiation_failures(),
+        \"local\": qore_test_local_var_stack_size() - local_before,
+        \"closure\": qore_test_closure_var_stack_size() - closure_before,
+    };
+}
+
+# the locals of a nested block; the exception is caught in the same frame, which keeps running
+hash<auto> sub block_locals() {
+    int local_before = qore_test_local_var_stack_size();
+    int closure_before = qore_test_closure_var_stack_size();
+    *string err;
+    int sum;
+    try {
+        {
+            int a = 1;
+            int b = 2;
+            int c = 3;
+            int d = 4;
+            sum = a + b + c + d;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    return {
+        \"sum\": sum,
+        \"err\": err,
+        \"local\": qore_test_local_var_stack_size() - local_before,
+        \"closure\": qore_test_closure_var_stack_size() - closure_before,
+    };
+}
+
+# the locals of a nested block that a closure captures, among plain ones
+hash<auto> sub closure_locals() {
+    int local_before = qore_test_local_var_stack_size();
+    int closure_before = qore_test_closure_var_stack_size();
+    *string err;
+    int sum;
+    try {
+        {
+            int a = 1;
+            int b = 2;
+            int c = 3;
+            int d = 4;
+            code f = int sub () { return a + b + c; };
+            sum = f() + d;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    return {
+        \"sum\": sum,
+        \"err\": err,
+        \"local\": qore_test_local_var_stack_size() - local_before,
+        \"closure\": qore_test_closure_var_stack_size() - closure_before,
+    };
+}
+
+# the locals of the body of a loop, which is run for each element: an iteration that fails leaves the loop
+hash<auto> sub loop_locals() {
+    int local_before = qore_test_local_var_stack_size();
+    int closure_before = qore_test_closure_var_stack_size();
+    *string err;
+    int sum;
+    try {
+        foreach int i in (1, 2, 3) {
+            int a = i;
+            int b = i * 2;
+            int c = i * 3;
+            sum += a + b + c;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    return {
+        \"sum\": sum,
+        \"err\": err,
+        \"local\": qore_test_local_var_stack_size() - local_before,
+        \"closure\": qore_test_closure_var_stack_size() - closure_before,
+    };
+}
+
+# a call with locals of its own made after a failure gets its own values
+int sub check(int x) {
+    int a = x;
+    int b = x * 10;
+    {
+        int c = x * 100;
+        return a + b + c;
+    }
+}
+
+hash<auto> sub sizes() {
+    return {
+        \"local\": qore_test_local_var_stack_size(),
+        \"closure\": qore_test_closure_var_stack_size(),
+    };
+}
+";
+
+        #! the top-level code of a child Program: a block whose locals fail stays on the stack of the top-level frame
+        #! for good before the fix
+        const ToplevelCode = "%modern
+our int fail_n;
+int x = 1;
+# armed here, as the test's own code runs in the same thread: the code disarms it after the block, and a failure
+# consumes it
+dbg_fail_local_var_instantiation(fail_n);
+{
+    int a = 1;
+    int b = 2;
+    int c = 3;
+    int d = 4;
+    x += a + b + c + d;
+}
+dbg_fail_local_var_instantiation(0);
+return x;
+
+hash<auto> sub sizes() {
+    return {
+        \"local\": qore_test_local_var_stack_size(),
+        \"closure\": qore_test_closure_var_stack_size(),
+    };
+}
+";
+
+        #! the execution modes of the child Programs: the AST interpreter and the IR interpreter, the two tiers whose
+        #! code can fail an instantiation with an exception; the jit and tiered modes run a function in these tiers
+        #! before it is promoted, and change its tier between calls at a time that the test does not control (the jit
+        #! mode compiles native code in the background), and in native code an allocation that fails ends the process
+        #! by design (qore#7466)
+        const Modes = {
+            "ast": EM_AST,
+            "ir": EM_IR,
+        };
+
+        #! the functions of the child Program, with the result of each when nothing fails
+        const Cases = {
+            "block_locals": 10,
+            "closure_locals": 10,
+            "loop_locals": 36,
+        };
+    }
+
+    constructor() : QUnit::Test("BlockLocalAllocFailureTest", "1.0", \ARGV) {
+%ifdef QoreDebug
+        addTestCase("the locals of a block are instantiated all or none", \blockLocalsTest());
+        addTestCase("the locals of a top-level block are instantiated all or none", \toplevelLocalsTest());
+%else
+        addTestCase("requires a debug build", \requiresDebugBuildTest());
+%endif
+        set_return_value(main());
+    }
+
+%ifdef QoreDebug
+    blockLocalsTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program pgm = getProgram(m.value);
+            on_exit dbg_fail_local_var_instantiation(0);
+            foreach hash<auto> c in (Cases.pairIterator()) {
+                # the failures that the frame of the function caught
+                int block_failures = 0;
+                # the failures that left the frame of the function: among its parameters and variables when it is
+                # called, or in the IR interpreter
+                int call_failures = 0;
+                int closure_failures = 0;
+                # the stacks without a failure: the IR interpreter instantiates some locals of a frame when they are
+                # first used, which the AST interpreter instantiates when the frame starts, so the frame's own
+                # measurement can differ from 0 there
+                hash<auto> base = pgm.callFunction("run", c.key, 0);
+                assertEq({"local": 0, "closure": 0}, base.failures, m.key + ": no failure");
+                assertEq(c.value, base.rv.sum, m.key + ": the result");
+                if (m.key == "ast") {
+                    assertEq(0, base.local + base.closure + base.rv.local + base.rv.closure, "ast: no growth");
+                }
+                # each instantiation fails in turn, until one past the last, when none fails
+                int n;
+                for (n = 1; n <= 30; ++n) {
+                    string label = sprintf("%s: %s: instantiation %d", m.key, c.key, n);
+                    hash<auto> outside = pgm.callFunction("sizes");
+                    hash<auto> r = pgm.callFunction("run", c.key, n);
+                    # the frames of the calls have left the stacks of the thread as they found them
+                    assertEq(outside, pgm.callFunction("sizes"), label + ": the stacks outside the calls");
+                    assertEq(base.local, r.local, label + ": local variable stack");
+                    assertEq(base.closure, r.closure, label + ": closure variable stack");
+                    int failures = r.failures.local + r.failures.closure;
+                    if (!failures) {
+                        assertNothing(r.err, label + ": the call");
+                        assertEq(c.value, r.rv.sum, label + ": the result");
+                        assertNothing(r.rv.err, label + ": no exception");
+                        assertEq(base.rv.local, r.rv.local, label + ": local variable stack in the frame");
+                        assertEq(base.rv.closure, r.rv.closure, label + ": closure variable stack in the frame");
+                        break;
+                    }
+                    assertEq(1, failures, label + ": the failure");
+                    closure_failures += r.failures.closure;
+                    if (r.err) {
+                        # the call of the function failed
+                        assertEq("MEMORY-ALLOCATION-ERROR", r.err, label + ": the exception of the call");
+                        ++call_failures;
+                    } else {
+                        # the exception is caught in the frame of the block, which keeps running: the variables
+                        # instantiated before the one that failed are no longer on the stacks
+                        assertEq("MEMORY-ALLOCATION-ERROR", r.rv.err, label + ": the exception");
+                        assertEq(base.rv.local, r.rv.local, label + ": local variable stack in the frame");
+                        assertEq(base.rv.closure, r.rv.closure, label + ": closure variable stack in the frame");
+                        ++block_failures;
+                    }
+                    # a call made afterwards has its own variables
+                    assertEq(333, pgm.callFunction("check", 3), label + ": a call afterwards");
+                }
+                string label = sprintf("%s: %s", m.key, c.key);
+                assertLt(30, n, label + ": an instantiation past the last one");
+                if (m.key == "ast") {
+                    # the AST interpreter instantiates the locals of the block when the block starts: each of them
+                    # fails in turn, and the statement fails with an exception that the frame catches
+                    assertGe(4, block_failures, label + ": the locals of the block");
+                }
+                if (c.key == "closure_locals") {
+                    # each closure-bound local fails in turn in every mode: the compiled tiers instantiate them when
+                    # the block declares them (ensureLocalInstantiated()), and a failure there leaves the frame (the
+                    # try block of the same frame does not catch it); their plain locals are not on the stack
+                    assertEq(3, closure_failures, label + ": the closure-bound locals");
+                }
+                # the code runs again with all of its variables
+                assertEq(c.value, pgm.callFunction(c.key).sum, label + ": again");
+            }
+        }
+    }
+
+    toplevelLocalsTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program pgm(PO_NEW_STYLE);
+            pgm.setExecMode(m.value);
+            pgm.parse(ToplevelCode, "toplevel");
+            on_exit dbg_fail_local_var_instantiation(0);
+            # the top-level local variables of the thread are instantiated by the first run
+            pgm.setGlobalVarValue("fail_n", 0);
+            assertEq(11, pgm.run(), m.key + ": first run");
+            hash<auto> before = pgm.callFunction("sizes");
+            int n;
+            for (n = 1; n <= 20; ++n) {
+                string label = sprintf("%s: instantiation %d", m.key, n);
+                dbg_local_var_instantiation_failures();
+                pgm.setGlobalVarValue("fail_n", n);
+                *string err;
+                auto rv;
+                try {
+                    rv = pgm.run();
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                hash<auto> failures = dbg_local_var_instantiation_failures();
+                assertEq(before, pgm.callFunction("sizes"), label + ": the stacks of the top-level frame");
+                if (!(failures.local + failures.closure)) {
+                    assertNothing(err, label);
+                    assertEq(11, rv, label + ": the result");
+                    break;
+                }
+                assertEq("MEMORY-ALLOCATION-ERROR", err, label + ": the exception");
+            }
+            assertLt(20, n, m.key + ": an instantiation past the last one");
+            if (m.key == "ast") {
+                # the AST interpreter instantiates the locals of the block when the block starts: each of them fails
+                # in turn; the IR interpreter instantiates them before the top-level code runs
+                # (ToplevelNestedLocals), before the hook is armed
+                assertEq(5, n, m.key + ": the locals of the block");
+            }
+            pgm.setGlobalVarValue("fail_n", 0);
+            # the code runs again with all of its variables
+            assertEq(11, pgm.run(), m.key + ": again");
+        }
+    }
+
+    #! returns a child Program with the code in the given execution mode
+    private static Program getProgram(ExecMode mode) {
+        Program pgm(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        pgm.setExecMode(mode);
+        pgm.parse(ChildCode, "child");
+        return pgm;
+    }
+%else
+    requiresDebugBuildTest() {
+        testSkip("dbg_fail_local_var_instantiation() is only in debug builds of the library");
+    }
+%endif
+}

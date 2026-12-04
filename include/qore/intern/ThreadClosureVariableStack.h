@@ -315,6 +315,19 @@ public:
         assert(false);
     }
 
+    //! Returns the number of variables on the stack (frame boundaries are not counted)
+    DLLLOCAL size_t getVarCount() const {
+        size_t count = 0;
+        for (const Block* b = curr; b; b = b->prev) {
+            for (int p = 0; p < b->pos; ++p) {
+                if (!b->var[p].isFrameBoundary()) {
+                    ++count;
+                }
+            }
+        }
+        return count;
+    }
+
     DLLLOCAL int getFrame(int frame, Block*& w, int& p);
 
     DLLLOCAL void getLocalVars(QoreHashNode& h, int frame, ExceptionSink* xsink);

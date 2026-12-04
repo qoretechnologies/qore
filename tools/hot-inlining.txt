@@ -99,3 +99,16 @@ thread_pop_frame_boundary ThreadLocalVariableData::popFrameBoundary
 # the ast rows)
 StatementBlock::execImpl LVListInstantiator::LVListInstantiator
 StatementBlock::execImpl LVListInstantiator::~LVListInstantiator
+# the source Program of the class of a method that the IR interpreter calls inline, on the path of a recursion of a
+# method or a static method: called out of line, the holder is put in the caller's frame (qore#8170: the growth of
+# the unit made GCC call QoreSourceProgramHolder::set() out of line, 16 bytes more in each of those frames, about 19
+# bytes per level of recursion-frame-budget.qtest's ir static method recursion); they call the variant that only they
+# call, so that set() stays as GCC compiles it for its other callers
+executeInterpreterInlineIRMethodTarget QoreSourceProgramHolder::setInline
+tryExecuteInterpreterInlineIRStaticMethod QoreSourceProgramHolder::setInline
+# the location of the statement, in each AST statement's run (qore#8450: the constructor was called out of line when
+# the unit grew elsewhere, +37 instructions per iteration of the fc ast row; with the constructor pinned alone, GCC
+# called swap_runtime_statement_location out of line instead, so its call is flattened: rc_swap_thread_location)
+AbstractStatement::exec RuntimeConfigLocationHelper::RuntimeConfigLocationHelper
+AbstractStatement::exec RuntimeConfigLocationHelper::~RuntimeConfigLocationHelper
+AbstractStatement::exec swap_runtime_statement_location

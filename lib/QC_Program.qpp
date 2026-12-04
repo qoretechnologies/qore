@@ -72,7 +72,6 @@ static int qore_program_check_trusted_serialization(QoreProgram* p, const char* 
     }
     return 0;
 }
-extern QoreModuleManager QMM;
 
 // records the Program whose code creates an independent Program: it inherits no code or namespaces from that code,
 // but that code holds it and controls it like any Program it creates (see design/reflection-caller-privilege.md);
@@ -3854,6 +3853,12 @@ pgm.setSandboxManager(sm);
     which only adds restrictions (since %Qore 3.0)
     @throw MEMORY-ALLOCATION-ERROR the memory that the first sandboxed %Program of the process needs could not be
     allocated; nothing is changed
+    @throw SANDBOX-STANDARD-DESCRIPTOR-ERROR a standard descriptor (0, 1 or 2) that the process has closed cannot be
+    reopened on the null device; the %Program gets no manager (see @ref sandbox_standard_descriptors)
+
+    @note Each of the standard descriptors 0, 1 and 2 that the process has closed is reopened on the null device
+    before the manager is set, so that no descriptor that sandboxed code creates takes the number of a standard
+    stream (see @ref sandbox_standard_descriptors)
 
     @since Qore 3.0
  */
@@ -3874,6 +3879,17 @@ nothing Program::setSandboxManager(SandboxManager[QoreSandboxManager] sandbox_ma
    // the Program's callers instead of governing the Program's code alone: a Program's own manager otherwise ends the
    // lookup of the sandbox, so a laxer manager given to a Program that sandboxed code holds would govern that code's
    // own calls into it (see qore_program_private::own_manager_additive)
+   // a standard descriptor that the process has closed is reopened on the null device before the Program's code can
+   // be sandboxed, so that no descriptor that sandboxed code creates takes its number; if it cannot be, the Program
+   // gets no manager (qore#8347)
+   {
+       int fd = -1;
+       if (qore_refill_standard_descriptors(fd)) {
+           xsink->raiseErrnoException("SANDBOX-STANDARD-DESCRIPTOR-ERROR", errno, "cannot set the sandbox manager of "
+               "the Program: standard descriptor %d is closed and cannot be reopened on the null device", fd);
+           return QoreValue();
+       }
+   }
    // the Program takes its own strong reference; ReferenceHolder from QPP macro handles the arg ref
    int rc;
    try {

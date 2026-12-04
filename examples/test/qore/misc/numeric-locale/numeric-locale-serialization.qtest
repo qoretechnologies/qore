@@ -1,0 +1,246 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the numeric locale of the C library (setlocale(LC_NUMERIC)) in the process
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires QUnit
+%requires json
+%requires yaml
+
+%exec-class NumericLocaleSerializationTest
+
+#! Wire formats and numeric conversions do not depend on the numeric locale of the process (qore#8421)
+/** An embedding application or a native extension can call setlocale(LC_NUMERIC, ...) and so change the decimal
+    point of the C library's printf() and strtod() functions and of MPFR's formatting; the test sets a locale whose
+    decimal point is a comma in its own process with the debug builtin dbg_set_numeric_locale() and checks that the
+    text that the serializers write and the values that are read back are those of the C locale.
+
+    Without such a locale the test is skipped, unless QORE_TEST_REQUIRE_NUMERIC_LOCALE=1 is set, as the Ubuntu CI test
+    jobs set it (examples/test/docker_test/test-ubuntu.sh), which makes it fail instead; a C library that sets the
+    locales but does not use their decimal point (musl) skips it in any case.
+*/
+class NumericLocaleSerializationTest inherits QUnit::Test {
+    public {
+        #! locales whose decimal point is a comma, by the names of glibc and macOS
+        const Locales = (
+            "de_DE.UTF-8", "de_DE.utf8", "de_DE", "fr_FR.UTF-8", "fr_FR.utf8", "fr_FR", "de_AT.UTF-8", "de_AT.utf8",
+            "it_IT.UTF-8", "it_IT.utf8", "es_ES.UTF-8", "es_ES.utf8", "nl_NL.UTF-8", "nl_NL.utf8", "ru_RU.UTF-8",
+            "ru_RU.utf8",
+        );
+
+        #! floats whose text has a decimal point, an exponent or neither
+        const Floats = (1.25, -0.5, 0.1, 1e300, 1.5e-10, 2.0, -123456.789);
+
+        #! arbitrary-precision numbers
+        const Numbers = (1.25n, -0.5n, 0.1n, 1e300n, 123456789.123456789n);
+    }
+
+    private {
+        #! the locale with a decimal comma, if one is available
+        *string locale;
+        #! why the test is skipped, if it is
+        *string skip_reason;
+        #! why the test fails, if no locale with a decimal comma can be set where one is required (CI)
+        *string fail_reason;
+    }
+
+    constructor() : QUnit::Test("numeric locale serialization", "1.0") {
+        addTestCase("core conversions", \core());
+        addTestCase("binary serialization", \serialization());
+        addTestCase("json", \json());
+        addTestCase("yaml", \yaml());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            skip_reason = "the library has no debug builtins (dbg_set_numeric_locale())";
+            return;
+        }
+        # set if the C library sets one of the locales: it then does not use their decimal point if none has a comma
+        bool set_any;
+        foreach string name in (Locales) {
+            *hash<auto> h = call_function("dbg_set_numeric_locale", name);
+            if (!h) {
+                continue;
+            }
+            set_any = True;
+            if (h.decimal_point == ",") {
+                locale = h.locale;
+                break;
+            }
+        }
+        call_function("dbg_set_numeric_locale", "C");
+        if (!locale) {
+            if (set_any) {
+                # musl: the locales are set, but numbers are converted with '.' whatever the locale
+                skip_reason = "the C library does not use the decimal point of the numeric locale";
+            } else if (ENV.QORE_TEST_REQUIRE_NUMERIC_LOCALE) {
+                # the CI jobs require the locale, so that a pass means that the test ran
+                fail_reason = "no locale with a decimal comma is installed, and QORE_TEST_REQUIRE_NUMERIC_LOCALE is "
+                    "set: install one (ex: locale-gen de_DE.UTF-8)";
+            } else {
+                skip_reason = "no locale with a decimal comma is installed (QORE_TEST_REQUIRE_NUMERIC_LOCALE=1 "
+                    "fails the test instead)";
+            }
+        }
+    }
+
+    globalTearDown() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_set_numeric_locale", "C");
+        }
+    }
+
+    #! returns the results of the code in the C locale and in the locale with a decimal comma
+    private list<auto> both(code c) {
+        auto in_c = c();
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        hash<auto> h = call_function("dbg_set_numeric_locale", locale);
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        on_exit call_function("dbg_set_numeric_locale", "C");
+        assertEq(",", h.decimal_point, "the locale " + locale + " is set");
+        return (in_c, c());
+    }
+
+    #! asserts that the code gives the same result in both locales, and returns it
+    private auto same(code c, string label) {
+        list<auto> l = both(c);
+        assertEq(l[0], l[1], label);
+        return l[0];
+    }
+
+    core() {
+        if (fail_reason) {
+            fail(fail_reason);
+        }
+        if (skip_reason) {
+            testSkip(skip_reason);
+        }
+        foreach float f in (Floats) {
+            string str = same(string sub () { return string(f); }, sprintf("string(%y)", f));
+            assertEq(-1, str.find(","), "string(" + str + ") has no comma");
+            same(string sub () { return sprintf("%g %e %f %.3f", f, f, f, f); }, sprintf("sprintf() of %y", f));
+        }
+        # a number made from a float
+        foreach float f in (Floats) {
+            same(number sub () { return number(f); }, sprintf("number(%y)", f));
+        }
+        foreach number n in (Numbers) {
+            same(string sub () { return sprintf("%g %e %f", n, n, n); }, sprintf("sprintf() of %y", n));
+            same(string sub () { return string(n); }, sprintf("string(%y)", n));
+        }
+        # a string that is held in the value itself (at most 7 bytes) and a longer one convert to the same float
+        foreach string str in ("1.25", "-0.5", "1.250000000", "2.5e-3") {
+            float f = same(float sub () { return float(str); }, "float(\"" + str + "\")");
+            assertEq(str.toFloat(), f, "float(\"" + str + "\") in the C locale");
+            same(number sub () { return number(str); }, "number(\"" + str + "\")");
+        }
+        # a comma is not a decimal point when a string is parsed as a number, as when it is parsed as a float
+        assertEq(1n, same(number sub () { return number("1,25"); }, "number(\"1,25\")"));
+        assertEq(1n, same(number sub () { return "1,25".toNumber(); }, "\"1,25\".toNumber()"));
+        assertEq(1.0, same(float sub () { return float("1,25"); }, "float(\"1,25\")"));
+        # a string held in the value itself (an inline short string) converts as a string node does
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        assertEq(1.25, same(float sub () { return float(call_function("dbg_make_short_string", "1.25")); },
+            "float() of a short string"));
+        assertEq(2.25, same(float sub () {
+            float f = 1.0;
+            # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+            f += call_function("dbg_make_short_string", "1.25");
+            return f;
+        }, "+= of a short string"));
+    }
+
+    serialization() {
+        if (fail_reason) {
+            fail(fail_reason);
+        }
+        if (skip_reason) {
+            testSkip(skip_reason);
+        }
+        foreach auto v in (Floats + Numbers) {
+            binary b = same(binary sub () { return Serializable::serialize(v); }, sprintf("serialize(%y)", v));
+            # the data written in the other locale is read in the C locale
+            list<auto> l = both(auto sub () { return Serializable::deserialize(b); });
+            assertEq(v, l[0], sprintf("deserialize(serialize(%y)) in the C locale", v));
+            assertEq(v, l[1], sprintf("deserialize(serialize(%y)) in the other locale", v));
+            assertEq(v.typeCode(), l[1].typeCode(), sprintf("deserialize(serialize(%y)) type", v));
+        }
+    }
+
+    json() {
+        if (fail_reason) {
+            fail(fail_reason);
+        }
+        if (skip_reason) {
+            testSkip(skip_reason);
+        }
+        assertEq("1.25", same(string sub () { return make_json(1.25); }, "make_json(1.25)"));
+        foreach auto v in (Floats + Numbers) {
+            string str = same(string sub () { return make_json(v); }, sprintf("make_json(%y)", v));
+            assertEq(-1, str.find(","), "make_json(" + str + ") has no comma");
+            list<auto> l = both(auto sub () { return parse_json(str); });
+            assertEq(l[0], l[1], sprintf("parse_json(%y)", str));
+            assertEq(l[0].typeCode(), l[1].typeCode(), sprintf("parse_json(%y) type", str));
+            # the stream writer
+            same(string sub () {
+                StringOutputStream os();
+                JsonStreamWriter w(os);
+                w.startArray();
+                if (v.typeCode() == NT_FLOAT) {
+                    w.numberValue(v);
+                } else {
+                    w.value(v);
+                }
+                w.endArray();
+                w.flush();
+                return os.getData();
+            }, sprintf("JsonStreamWriter: %y", v));
+        }
+        # a list of values separated by commas is not changed
+        assertEq("[1.25,-0.5]", same(string sub () { return make_json((1.25, -0.5)); }, "make_json() of a list"));
+
+        # TOON
+        hash<auto> h = {"a": 1.25, "b": (1.5, 2.75), "c": -0.5e-3, "d": 1.25n};
+        string toon = same(string sub () { return make_toon(h); }, "make_toon()");
+        assertRegex("a: 1\\.25", toon, "make_toon() of 1.25");
+        list<auto> l = both(auto sub () { return parse_toon(toon); });
+        assertEq(l[0], l[1], "parse_toon() in both locales");
+        assertEq(1.25, l[1].a, "parse_toon() a");
+        assertEq((1.5, 2.75), l[1].b, "parse_toon() b");
+    }
+
+    yaml() {
+        if (fail_reason) {
+            fail(fail_reason);
+        }
+        if (skip_reason) {
+            testSkip(skip_reason);
+        }
+        assertEq("%YAML 1.2\n--- 1.25\n", same(string sub () { return make_yaml(1.25); }, "make_yaml(1.25)"));
+        # the shortest text that is read back as the same float
+        assertEq("%YAML 1.2\n--- 0.1\n", same(string sub () { return make_yaml(0.1); }, "make_yaml(0.1)"));
+        assertEq("%YAML 1.2\n--- 2.0\n", same(string sub () { return make_yaml(2.0); }, "make_yaml(2.0)"));
+        foreach auto v in (Floats + Numbers) {
+            string str = same(string sub () { return make_yaml(v); }, sprintf("make_yaml(%y)", v));
+            assertEq(-1, str.find(","), "make_yaml(" + str + ") has no comma");
+            list<auto> l = both(auto sub () { return parse_yaml(str); });
+            assertEq(v, l[0], sprintf("parse_yaml(%y) in the C locale", str));
+            assertEq(v, l[1], sprintf("parse_yaml(%y) in the other locale", str));
+            assertEq(v.typeCode(), l[1].typeCode(), sprintf("parse_yaml(%y) type", str));
+            same(string sub () {
+                StringOutputStream os();
+                YamlStreamWriter w(os);
+                w.startDocument();
+                w.writeScalar(v);
+                w.endDocument();
+                return os.getData();
+            }, sprintf("YamlStreamWriter: %y", v));
+        }
+    }
+}

@@ -1,0 +1,971 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# JitMethodFastEntrySemantics.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+# the call of a method of an object through its fast entry in the jit mode (qore#8154) gives the results, errors and call
+# stacks of the other modes, and is taken only where its conditions hold
+#
+# One script calls methods in the shapes that matter: the receiver is of the class of the call (the fast entry), of a
+# subclass that overrides the method, of a subclass that does not, deleted, or a class with a synchronized method, a
+# generic class or a class whose method raises; the arguments need no binding or need it (a narrowed container); the
+# method returns self, reads self into a local, deletes its receiver, copies it.  The output must be the same in ast, ir,
+# tiered and jit.  The jit mode also prints how many fast entries each call took (Debug builds), which this test pins:
+# the shapes that must keep the checks of the runtime path (an override, a deleted receiver, arguments that need
+# binding, a copy) take none.  A deleted object given for an object parameter takes the runtime path too, which raises
+# the parameter's error, from a call on another object and from a call of a method of the current object, as does a list
+# or hash freed under a weak reference.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+TmpDir tmp("qore-jit-method-fast-entry-semantics-");
+
+#! ends a failed run; a run that passes ends normally, so that the library's cleanup runs: valgrind reports the
+#! memory of a process that exit() ends as lost (the temporary directory is removed by its destructor then)
+sub test_fail() {
+    remove_tree(tmp.path);
+    exit(1);
+}
+
+string qore_bin = TestInterpreter::qore_interpreter();
+string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+string code = "%modern
+%no-child-restrictions
+%allow-weak-references
+
+class K {
+    public {
+        int v = 5;
+    }
+
+    int m(int x) {
+        return v + x;
+    }
+
+    string s(string x, float f) {
+        return x + sprintf(\"%y\", f) + v;
+    }
+
+    int h(hash<string, int> hh) {
+        return hh.a + v;
+    }
+
+    float mf(float x) {
+        return x + v;
+    }
+
+    bool mb(bool x) {
+        return !x;
+    }
+
+    int ml(list<int> x) {
+        return x.size() + v;
+    }
+
+    int raises(int x) {
+        throw \"MY-ERROR\", sprintf(\"raised %d\", x);
+    }
+
+    int nested(int x) {
+        return raises(x);
+    }
+
+    synchronized int sync(int x) {
+        return v * x;
+    }
+
+    K me(int x) {
+        return self;
+    }
+
+    int viaself(int x) {
+        K s = self;
+        return s.v + x;
+    }
+
+    int selfdel(int x) {
+        delete self;
+        return x;
+    }
+
+    int afterdel(int x) {
+        delete self;
+        return v + x;
+    }
+
+    # closures made inside an instance method: one reads a member, one returns self, one captures a local
+    int clo(int x) {
+        code c = int sub (int y) { return v + y; };
+        return c(x);
+    }
+
+    int cloself(int x) {
+        code c = K sub () { return self; };
+        K s = c();
+        return s.v + x;
+    }
+
+    int cap(int x) {
+        int z = 3;
+        code c = int sub () { return z + v; };
+        return c() + x;
+    }
+
+    # the copy constructor: k.copy() makes a copy with v + 1
+    copy() {
+        ++v;
+    }
+
+    constructor(int n = 5) {
+        v = n;
+    }
+}
+
+class Sub inherits K {
+    int m(int x) {
+        return K::m(x) * 10;
+    }
+}
+
+class Sub2 inherits K {
+}
+
+class Abs {
+    abstract int a(int x);
+    int c(int x) {
+        return a(x) + 1;
+    }
+}
+
+class Conc inherits Abs {
+    int a(int x) {
+        return x * 2;
+    }
+}
+
+class G<T> {
+    public {
+        T t;
+    }
+
+    constructor(T v) {
+        t = v;
+    }
+
+    T get(int x) {
+        return t;
+    }
+}
+
+class Rec {
+    int down(int n) {
+        return n == 0 ? 0 : 1 + down(n - 1);
+    }
+
+    int forever(int n) {
+        return forever(n + 1) + 1;
+    }
+}
+
+# two classes that call each other through dot calls on receivers of their classes (qore#8154: a recursion through the
+# fast entries is bounded as the runtime path is)
+class PingA {
+    public {
+        PongB other;
+    }
+
+    int go(int n) {
+        return n == 0 ? 0 : 1 + other.go(n - 1);
+    }
+
+    int forever(int n) {
+        return other.forever(n + 1) + 1;
+    }
+}
+
+class PongB {
+    public {
+        PingA other;
+    }
+
+    int go(int n) {
+        return n == 0 ? 0 : 1 + other.go(n - 1);
+    }
+
+    int forever(int n) {
+        return other.forever(n + 1) + 1;
+    }
+}
+
+our list<string> out;
+our list<string> fe_out;
+our K gk = new K();
+
+# the counter of the fast entries exists in a Debug build only, and the outputs of the modes do not need it
+our bool counting = ARGV[0] == \"fast-entries\";
+
+int sub fe() {
+    if (!Option::HAVE_LIBRARY_DEBUGGING) {
+        return 0;
+    }
+    return counting ? call_function(\"dbg_get_method_fast_entry_count\") : 0;
+}
+
+sub note(string name, any v, int taken) {
+    out += sprintf(\"%s: %y\", name, v);
+    fe_out += sprintf(\"%s: %d\", name, taken);
+}
+
+sub err(string name, hash<ExceptionInfo> ex, int taken) {
+    list<string> frames();
+    foreach hash<auto> fr in (ex.callstack) {
+        frames += fr.function;
+    }
+    out += sprintf(\"%s: %s | %s | %y\", name, ex.err, ex.desc, frames);
+    fe_out += sprintf(\"%s: %d\", name, taken);
+}
+
+sub c_exact() {
+    K k();
+    int b = fe();
+    int r = k.m(2);
+    note(\"exact\", r, fe() - b);
+}
+
+sub c_global() {
+    int b = fe();
+    int r = gk.m(3);
+    note(\"global\", r, fe() - b);
+}
+
+sub c_string_float() {
+    K k();
+    int b = fe();
+    string r = k.s(\"a\", 1.5);
+    note(\"string+float\", r, fe() - b);
+}
+
+sub c_override() {
+    K k = new Sub();
+    int b = fe();
+    int r = k.m(2);
+    note(\"override\", r, fe() - b);
+}
+
+sub c_inherited() {
+    K k = new Sub2();
+    int b = fe();
+    int r = k.m(2);
+    note(\"subclass, no override\", r, fe() - b);
+}
+
+sub c_abstract() {
+    Abs a = new Conc();
+    int b = fe();
+    int r = a.c(4);
+    note(\"abstract base\", r, fe() - b);
+}
+
+sub c_deleted() {
+    K k();
+    delete k;
+    int b = fe();
+    try {
+        k.m(1);
+    } catch (hash<ExceptionInfo> ex) {
+        err(\"deleted receiver\", ex, fe() - b);
+    }
+}
+
+sub c_narrowed() {
+    K k();
+    hash<string, auto> wide = {\"a\": 4};
+    int b = fe();
+    int r = k.h(wide);
+    note(\"narrowed container argument\", r, fe() - b);
+}
+
+hash<string, auto> sub mk_mixed() {
+    return {\"a\": \"x\"};
+}
+
+sub c_narrowed_bad() {
+    K k();
+    hash<string, auto> mixed = mk_mixed();
+    int b = fe();
+    try {
+        k.h(mixed);
+    } catch (hash<ExceptionInfo> ex) {
+        out += sprintf(\"narrowed container argument with a bad value: %s\", ex.err);
+        fe_out += sprintf(\"narrowed container argument with a bad value: %d\", fe() - b);
+    }
+}
+
+sub c_container_exact() {
+    K k();
+    hash<string, int> hh = {\"a\": 4};
+    int b = fe();
+    int r = k.h(hh);
+    note(\"exact container argument\", r, fe() - b);
+}
+
+sub c_raises() {
+    K k();
+    int b = fe();
+    try {
+        k.raises(7);
+    } catch (hash<ExceptionInfo> ex) {
+        err(\"raises\", ex, fe() - b);
+    }
+}
+
+sub c_nested_raises() {
+    K k();
+    int b = fe();
+    try {
+        k.nested(8);
+    } catch (hash<ExceptionInfo> ex) {
+        err(\"nested raises\", ex, fe() - b);
+    }
+}
+
+sub c_sync() {
+    K k();
+    int b = fe();
+    int r = k.sync(3);
+    note(\"synchronized\", r, fe() - b);
+}
+
+sub c_me() {
+    K k();
+    int b = fe();
+    K r = k.me(1);
+    note(\"returns self\", r.v, fe() - b);
+}
+
+sub c_viaself() {
+    K k();
+    int b = fe();
+    int r = k.viaself(1);
+    note(\"self in a local\", r, fe() - b);
+}
+
+sub c_selfdel() {
+    K k();
+    int b = fe();
+    int r = k.selfdel(9);
+    note(\"deletes itself, no member access\", r, fe() - b);
+}
+
+sub c_afterdel() {
+    K k();
+    int b = fe();
+    try {
+        k.afterdel(1);
+    } catch (hash<ExceptionInfo> ex) {
+        err(\"deletes itself, then reads a member\", ex, fe() - b);
+    }
+}
+
+sub c_copy() {
+    K k();
+    int b = fe();
+    K c = k.copy();
+    note(\"copy()\", c.v, fe() - b);
+}
+
+sub c_closures() {
+    K k();
+    int b = fe();
+    int r = k.clo(1);
+    note(\"closure reading a member\", r, fe() - b);
+    b = fe();
+    r = k.cloself(1);
+    note(\"closure returning self\", r, fe() - b);
+    b = fe();
+    r = k.cap(1);
+    note(\"closure capturing a local\", r, fe() - b);
+}
+
+sub c_generic() {
+    G<int> g(11);
+    int b = fe();
+    int r = g.get(1);
+    note(\"generic class\", r, fe() - b);
+}
+
+sub c_recursion() {
+    Rec r();
+    int b = fe();
+    int n = r.down(200);
+    note(\"recursion\", n, fe() - b);
+}
+
+sub c_runaway() {
+    Rec r();
+    int b = fe();
+    try {
+        r.forever(0);
+    } catch (hash<ExceptionInfo> ex) {
+        # the depth at which the stack is exhausted differs: the error does not
+        out += sprintf(\"runaway recursion: %s\", ex.err);
+        fe_out += \"runaway recursion: -\";
+    }
+}
+
+sub mk_pair(reference<PingA> a, reference<PongB> b) {
+    a = new PingA();
+    b = new PongB();
+    a.other = b;
+    b.other = a;
+}
+
+sub c_mutual() {
+    PingA a;
+    PongB b;
+    mk_pair(\\a, \\b);
+    int bc = fe();
+    int n = a.go(100);
+    note(\"mutual recursion\", n, fe() - bc);
+    # break the cycle
+    a.other = new PongB();
+}
+
+sub c_mutual_runaway() {
+    PingA a;
+    PongB b;
+    mk_pair(\\a, \\b);
+    try {
+        a.forever(0);
+    } catch (hash<ExceptionInfo> ex) {
+        out += sprintf(\"mutual runaway recursion: %s\", ex.err);
+        fe_out += \"mutual runaway recursion: -\";
+    }
+    a.other = new PongB();
+}
+
+sub c_loop() {
+    K k();
+    int b = fe();
+    int sum = 0;
+    for (int i = 0; i < 50; ++i) {
+        sum += k.m(i);
+    }
+    note(\"loop\", sum, fe() - b);
+}
+
+# map calls of a method whose argument is the implicit argument (qore#8169), whose boxed value can be NOTHING: the call
+# checks that it has the exact type of an int, float or bool parameter and takes the fast entry, and takes the runtime
+# path otherwise (an int outside of the inline range), with the results of the other modes; a container parameter
+# takes the runtime path.  A list<auto> local assigned a list of ints is narrowed to list<int>; a call whose variant
+# is not known when it is parsed (a map over a list<auto> parameter) calls the single variant of the method through
+# its fast entry for an element of the exact type of the parameter and takes the runtime path for any other, with the
+# errors of the other modes (qore#8255)
+int sub ff(int a) { return a; }
+
+sub c_map_typed() {
+    K k();
+    list<int> l = (1, 2, 3, 4);
+    int b = fe();
+    list<int> r = map k.m($1), l;
+    note(\"map over a typed list\", r, fe() - b);
+}
+
+sub c_map_typed_call() {
+    K k();
+    list<int> l = (1, 2, 3, 4);
+    int b = fe();
+    list<int> r = map k.m(ff($1)), l;
+    note(\"map over a typed list, the argument a call\", r, fe() - b);
+}
+
+sub c_map_auto() {
+    K k();
+    list<auto> l = (1, 2, 3, 4);
+    int b = fe();
+    list<auto> r = map k.m($1), l;
+    note(\"map over a list<auto>\", r, fe() - b);
+}
+
+sub c_map_bad(string name, list<auto> l) {
+    K k();
+    int b = fe();
+    try {
+        list<auto> r = map k.m($1), l;
+        note(name, r, fe() - b);
+    } catch (hash<ExceptionInfo> ex) {
+        err(name, ex, fe() - b);
+    }
+}
+
+sub c_map_big_int() {
+    K k();
+    list<auto> l = (1, 1 << 50, 2);
+    int b = fe();
+    list<auto> r = map k.m($1), l;
+    note(\"map, an int outside of the inline range\", r, fe() - b);
+}
+
+sub c_map_float() {
+    K k();
+    list<float> l = (1.5, 2.0, 3.25);
+    int b = fe();
+    list<auto> r = map k.mf($1), l;
+    note(\"map, a float parameter\", r, fe() - b);
+}
+
+sub c_map_bool() {
+    K k();
+    list<auto> l = (True, False, True);
+    int b = fe();
+    list<auto> r = map k.mb($1), l;
+    note(\"map, a bool parameter\", r, fe() - b);
+}
+
+sub c_map_container() {
+    K k();
+    list<auto> l = ((1, 2), (3,));
+    int b = fe();
+    list<auto> r = map k.ml($1), l;
+    note(\"map, a container parameter\", r, fe() - b);
+}
+
+# calls whose variant is not resolved when they are parsed (qore#8255): the single variant of the method is called through
+# its fast entry when the argument has the exact type of its parameter, and every other value takes the runtime path,
+# which selects and binds the variant, with the errors of the other modes; a method with more than one variant takes
+# the runtime path
+sub c_map_nullable(string name, list<*int> l) {
+    K k();
+    int b = fe();
+    try {
+        list<auto> r = map k.m($1), l;
+        note(name, r, fe() - b);
+    } catch (hash<ExceptionInfo> ex) {
+        err(name, ex, fe() - b);
+    }
+}
+
+sub c_hash_member() {
+    K k();
+    hash<string, int> h = {\"a\": 1, \"b\": 7};
+    int b = fe();
+    int r = k.m(h.b);
+    note(\"hash member argument\", r, fe() - b);
+}
+
+class KV {
+    int m(int x) {
+        return x + 1;
+    }
+    string m(string x) {
+        return x + \"!\";
+    }
+}
+
+# a receiver of a subclass takes the runtime path, which dispatches to its method: an override or a variant that the
+# subclass adds, whose result can be of another type than that of the fast entry (the results are merged boxed)
+class KS inherits K {
+}
+
+class KO inherits K {
+    auto m(int x) {
+        return \"e\" + x;
+    }
+}
+
+class KA inherits K {
+    string m(string x) {
+        return x + \"!\";
+    }
+}
+
+# a method with a default argument, and a method with an inherited variant, take the runtime path
+class KD {
+    int m(int x, int y = 2) {
+        return x + y;
+    }
+}
+
+class KIB {
+    int m(int x) {
+        return x;
+    }
+}
+
+class KI inherits KIB {
+    int m(string x) {
+        return x.size();
+    }
+}
+
+# a deleted object is no value for a parameter that refuses NOTHING, and NOTHING for one that takes it (qore#7760): a
+# call with one takes the runtime path, which raises the parameter's error
+class KP {
+    public {
+        *KP held;
+    }
+
+    # final: a call of it from a method of the object takes its fast entry (qore#8168)
+    final string m(object o) {
+        return \"entered\";
+    }
+
+    string mc(KP o) {
+        return \"entered\";
+    }
+
+    string mo(*object o) {
+        return typename(o);
+    }
+
+    string mpc(*KP o) {
+        return typename(o);
+    }
+
+    string ml(list<int> l) {
+        return \"entered \" + l.size();
+    }
+
+    string mh(hash<string, int> h) {
+        return \"entered \" + h.size();
+    }
+
+    nothing kill() {
+        delete self;
+    }
+
+    # a call of a method of the current object with an object that is deleted after it was assigned
+    string selfm(bool del) {
+        object a = held;
+        if (del) {
+            a.kill();
+        }
+        return m(a);
+    }
+}
+
+sub c_object_arg(string name, string meth, bool deleted) {
+    KP k();
+    object o = new KP();
+    object a = o;
+    if (deleted) {
+        delete o;
+    }
+    int b = fe();
+    try {
+        string r;
+        switch (meth) {
+            case \"m\": r = k.m(a); break;
+            case \"mc\": r = k.mc(a); break;
+            case \"mo\": r = k.mo(a); break;
+            case \"mpc\": r = k.mpc(a); break;
+        }
+        note(name, r, fe() - b);
+    } catch (hash<ExceptionInfo> ex) {
+        err(name, ex, fe() - b);
+    }
+}
+
+# a list or hash freed under a weak reference is no value for a parameter that refuses NOTHING (qore#7760)
+sub c_container_arg(string name, bool freed) {
+    KP k();
+    list<int> wl;
+    hash<string, int> wh;
+    list<int> l = (1, 2);
+    hash<string, int> h = {\"a\": 1};
+    if (freed) {
+        {
+            list<int> tl = (1, 2);
+            hash<string, int> th = {\"a\": 1};
+            wl := tl;
+            wh := th;
+        }
+    } else {
+        wl = l;
+        wh = h;
+    }
+    int b = fe();
+    try {
+        string r = k.ml(wl);
+        note(name + \", list\", r, fe() - b);
+    } catch (hash<ExceptionInfo> ex) {
+        err(name + \", list\", ex, fe() - b);
+    }
+    b = fe();
+    try {
+        string r = k.mh(wh);
+        note(name + \", hash\", r, fe() - b);
+    } catch (hash<ExceptionInfo> ex) {
+        err(name + \", hash\", ex, fe() - b);
+    }
+}
+
+# a call whose variant is not resolved when it is parsed takes the fast entry of the method's single variant (qore#8255)
+sub c_unresolved_object_arg(string name, list<auto> l) {
+    KP k();
+    int b = fe();
+    try {
+        list<auto> r = map k.m($1), l;
+        note(name, r, fe() - b);
+    } catch (hash<ExceptionInfo> ex) {
+        err(name, ex, fe() - b);
+    }
+}
+
+sub c_self_object_arg(string name, bool deleted) {
+    KP k();
+    k.held = new KP();
+    int b = fe();
+    try {
+        string r = k.selfm(deleted);
+        note(name, r, fe() - b);
+    } catch (hash<ExceptionInfo> ex) {
+        err(name, ex, fe() - b);
+    }
+}
+
+sub c_unresolved(string name, K k, list<auto> l) {
+    int b = fe();
+    try {
+        list<auto> r = map k.m($1), l;
+        note(name, r, fe() - b);
+    } catch (hash<ExceptionInfo> ex) {
+        err(name, ex, fe() - b);
+    }
+}
+
+sub c_resolved_override() {
+    K k = new KO();
+    int b = fe();
+    auto r = k.m(1);
+    note(\"resolved, override of another return type\", r, fe() - b);
+}
+
+sub c_default(list<auto> l) {
+    KD k();
+    int b = fe();
+    list<auto> r = map k.m($1), l;
+    note(\"default argument\", r, fe() - b);
+}
+
+sub c_inherited(list<auto> l) {
+    KI k();
+    int b = fe();
+    list<auto> r = map k.m($1), l;
+    note(\"inherited variant\", r, fe() - b);
+}
+
+sub c_several(list<auto> l) {
+    KV k();
+    int b = fe();
+    list<auto> r = map k.m($1), l;
+    note(\"several variants\", r, fe() - b);
+}
+
+sub run_all() {
+    c_exact();
+    c_global();
+    c_string_float();
+    c_override();
+    c_inherited();
+    c_abstract();
+    c_deleted();
+    c_narrowed();
+    c_narrowed_bad();
+    c_container_exact();
+    c_raises();
+    c_nested_raises();
+    c_sync();
+    c_me();
+    c_viaself();
+    c_selfdel();
+    c_afterdel();
+    c_copy();
+    c_closures();
+    c_generic();
+    c_recursion();
+    c_runaway();
+    c_mutual();
+    c_mutual_runaway();
+    c_loop();
+    c_map_typed();
+    c_map_typed_call();
+    c_map_auto();
+    c_map_bad(\"map over a list<auto> parameter\", (1, 2, 3));
+    c_map_bad(\"map, a string element\", (1, \"2\", 3));
+    c_map_bad(\"map, a NOTHING element\", (1, NOTHING, 3));
+    c_map_bad(\"map, a float element\", (1, 2.5, 3));
+    c_map_bad(\"map, a bool element\", (1, True, 3));
+    c_map_big_int();
+    c_map_float();
+    c_map_bool();
+    c_map_container();
+    c_map_nullable(\"map over a list<*int> parameter\", (1, 2, 3));
+    c_map_nullable(\"map over a list<*int> parameter, a NOTHING element\", (1, NOTHING, 3));
+    c_hash_member();
+    c_several((1, 2, 3));
+    c_unresolved(\"unresolved, subclass\", new KS(), (1, 2, 3));
+    c_unresolved(\"unresolved, override of another return type\", new KO(), (1, 2, 3));
+    c_unresolved(\"unresolved, a variant of a subclass\", new KA(), (\"a\", \"b\"));
+    c_resolved_override();
+    c_default((1, 2, 3));
+    c_inherited((1, 2, 3));
+}
+
+# the calls with deleted arguments are a batch of their own: the batch of run_all() has as many callees as one can have
+# (MAX_TRANSITIVE_BATCH_CALLEES), and those that do not fit are compiled on their own, with fewer fast entries
+sub run_deleted_args() {
+    c_object_arg(\"object parameter\", \"m\", False);
+    c_object_arg(\"object parameter, a deleted object\", \"m\", True);
+    c_object_arg(\"class parameter\", \"mc\", False);
+    c_object_arg(\"class parameter, a deleted object\", \"mc\", True);
+    c_object_arg(\"*object parameter\", \"mo\", False);
+    c_object_arg(\"*object parameter, a deleted object\", \"mo\", True);
+    c_object_arg(\"*class parameter\", \"mpc\", False);
+    c_object_arg(\"*class parameter, a deleted object\", \"mpc\", True);
+    c_container_arg(\"container parameter\", False);
+    c_container_arg(\"container parameter, freed under a weak reference\", True);
+    c_unresolved_object_arg(\"unresolved, object parameter\", (new KP(), new KP()));
+    {
+        object o = new KP();
+        list<auto> l = (new KP(), o);
+        delete o;
+        c_unresolved_object_arg(\"unresolved, object parameter, a deleted object\", l);
+    }
+    c_self_object_arg(\"self call, a live object\", False);
+    c_self_object_arg(\"self call, a deleted object\", True);
+}
+
+# the first run compiles each function after its call: the second one runs native code in the jit mode
+run_all();
+run_deleted_args();
+out = cast<list<string>>(());
+fe_out = cast<list<string>>(());
+run_all();
+run_deleted_args();
+foreach string l in (out) {
+    printf(\"%s\\n\", l);
+}
+if (ARGV[0] == \"fast-entries\") {
+    foreach string l in (fe_out) {
+        printf(\"fast entries, %s\\n\", l);
+    }
+}
+";
+
+string script_path = tmp.path + "/script.qr";
+File f();
+f.open2(script_path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+f.write(code);
+f.close();
+
+# the output of the AST interpreter is the reference of the other modes
+string expected = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=ast %s",
+    libqore_dir, qore_bin, script_path));
+if (!expected.val() || expected =~ /error|exception/i && expected !~ /MY-ERROR/) {
+    printf("the reference run failed:\n%s", expected);
+    test_fail();
+}
+
+int failures = 0;
+
+foreach string mode in ("ir", "tiered", "jit") {
+    string actual = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s",
+        libqore_dir, qore_bin, mode, script_path));
+    if (actual != expected) {
+        printf("mismatch in %s\nexpected:\n%sactual:\n%s", mode, expected, actual);
+        ++failures;
+    }
+}
+
+# the fast entries taken by each call in the jit mode
+string expected_entries =
+    "fast entries, exact: 1\n"
+    "fast entries, global: 1\n"
+    "fast entries, string+float: 1\n"
+    "fast entries, override: 0\n"
+    "fast entries, subclass, no override: 0\n"
+    "fast entries, abstract base: 0\n"
+    "fast entries, deleted receiver: 0\n"
+    "fast entries, narrowed container argument: 1\n"
+    "fast entries, narrowed container argument with a bad value: 0\n"
+    "fast entries, exact container argument: 1\n"
+    "fast entries, raises: 1\n"
+    "fast entries, nested raises: 0\n"
+    "fast entries, synchronized: 0\n"
+    "fast entries, returns self: 0\n"
+    "fast entries, self in a local: 0\n"
+    "fast entries, deletes itself, no member access: 0\n"
+    "fast entries, deletes itself, then reads a member: 0\n"
+    "fast entries, copy(): 0\n"
+    "fast entries, closure reading a member: 1\n"
+    "fast entries, closure returning self: 1\n"
+    "fast entries, closure capturing a local: 0\n"
+    "fast entries, generic class: 0\n"
+    "fast entries, recursion: 0\n"
+    "fast entries, runaway recursion: -\n"
+    "fast entries, mutual recursion: 101\n"
+    "fast entries, mutual runaway recursion: -\n"
+    "fast entries, loop: 50\n"
+    "fast entries, map over a typed list: 4\n"
+    "fast entries, map over a typed list, the argument a call: 4\n"
+    "fast entries, map over a list<auto>: 4\n"
+    "fast entries, map over a list<auto> parameter: 3\n"
+    "fast entries, map, a string element: 1\n"
+    "fast entries, map, a NOTHING element: 1\n"
+    "fast entries, map, a float element: 1\n"
+    "fast entries, map, a bool element: 1\n"
+    "fast entries, map, an int outside of the inline range: 2\n"
+    "fast entries, map, a float parameter: 3\n"
+    "fast entries, map, a bool parameter: 3\n"
+    "fast entries, map, a container parameter: 0\n"
+    "fast entries, map over a list<*int> parameter: 3\n"
+    "fast entries, map over a list<*int> parameter, a NOTHING element: 1\n"
+    "fast entries, hash member argument: 0\n"
+    "fast entries, several variants: 0\n"
+    "fast entries, unresolved, subclass: 0\n"
+    "fast entries, unresolved, override of another return type: 0\n"
+    "fast entries, unresolved, a variant of a subclass: 0\n"
+    "fast entries, resolved, override of another return type: 0\n"
+    "fast entries, default argument: 0\n"
+    "fast entries, inherited variant: 0\n"
+    "fast entries, object parameter: 1\n"
+    "fast entries, object parameter, a deleted object: 0\n"
+    # the calls of a parameter of a class type or of an optional type, and of a call whose variant is not resolved when
+    # it is parsed with an object argument, take the runtime path for a live object too
+    "fast entries, class parameter: 0\n"
+    "fast entries, class parameter, a deleted object: 0\n"
+    "fast entries, *object parameter: 0\n"
+    "fast entries, *object parameter, a deleted object: 0\n"
+    "fast entries, *class parameter: 0\n"
+    "fast entries, *class parameter, a deleted object: 0\n"
+    "fast entries, container parameter, list: 1\n"
+    "fast entries, container parameter, hash: 1\n"
+    "fast entries, container parameter, freed under a weak reference, list: 0\n"
+    "fast entries, container parameter, freed under a weak reference, hash: 0\n"
+    "fast entries, unresolved, object parameter: 0\n"
+    "fast entries, unresolved, object parameter, a deleted object: 0\n"
+    "fast entries, self call, a live object: 2\n"
+    "fast entries, self call, a deleted object: 1\n";
+# the counter of the fast entries exists in a Debug build only
+if (Option::HAVE_LIBRARY_DEBUGGING) {
+    string actual = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=jit %s "
+        "fast-entries", libqore_dir, qore_bin, script_path), NOTHING, ExecModeHarness::TraceEnv).out;
+    if (actual != expected + expected_entries) {
+        printf("jit: unexpected fast entries\nexpected:\n%sactual:\n%s", expected + expected_entries, actual);
+        ++failures;
+    }
+}
+
+if (failures) {
+    printf("%d check(s) failed\n", failures);
+    test_fail();
+}
+printf("OK\n");

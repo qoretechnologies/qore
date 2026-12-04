@@ -57,7 +57,6 @@ child: its closure qualifies: False
 
     private {
         string qore_bin;
-        string qcc_bin;
         #! the library path of the qcc compiles and of the runs
         string lib_env;
         #! the module path of the runs, after the directory of the test's modules
@@ -67,7 +66,6 @@ child: its closure qualifies: False
     constructor() : QUnit::Test("AotModuleInitClosureTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         lib_env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
         module_path = ENV.QORE_MODULE_DIR ?? "";
         addTestCase("closures of the initialization of a module from source or compiled by qcc", \closureTest());
@@ -93,6 +91,7 @@ child: its closure qualifies: False
             mkdir(aot_dir);
             foreach string m in (Modules) {
                 int rc;
+                string qcc_bin = TestInterpreter::require_qcc_compiler();
                 string output = backquote(sprintf("%s QORE_MODULE_DIR=%s %s %s --module -o %s %s 2>&1", lib_env,
                     modulePath(src_dir), qcc_bin, opt, join_paths(aot_dir, m + ".qmod"),
                     join_paths(src_dir, m + ".qm")), \rc);
@@ -135,6 +134,7 @@ child: its closure qualifies: False
         copy_file(get_script_dir() + "/StaleC.qm", join_paths(c_dir, "StaleC.qm"));
         string c_qmod = join_paths(c_dir, "StaleC.qmod");
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string output = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -O0 --module -o %s %s 2>&1", lib_env,
             module_path, qcc_bin, c_qmod, join_paths(c_dir, "StaleC.qm")), \rc);
         assertEq(0, rc, "qcc StaleC: " + output.substr(-2000));

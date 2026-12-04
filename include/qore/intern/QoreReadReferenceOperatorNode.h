@@ -92,7 +92,7 @@ protected:
     //! the type of the referenced value, set when the node is created or parse-initialized
     const QoreTypeInfo* returnTypeInfo = nullptr;
 
-    DLLLOCAL static QoreString readreference_str;
+    DLLLOCAL static QoreString& readreference_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

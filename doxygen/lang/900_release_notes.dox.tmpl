@@ -158,6 +158,12 @@
     %Program or set it up at module load or for unrestricted callers (\c SANDBOX-ACCESS-ERROR; see
     @ref sandbox_lent_program_information; <a href="https://github.com/qoretechnologies/qore/issues/7693">issue 7693</a>).
 
+    @par The Release of a Thread's Resources Calls the Close Notification of a Persistent HTTP Handler
+    When the resources of a thread on which an HTTP handler is persistent are released, the handler's close
+    notification is called (see
+    @ref HttpServer::AbstractHttpRequestHandler::notifyClosed() "AbstractHttpRequestHandler::notifyClosed()");
+    before, it was removed without the call (<a href="https://github.com/qoretechnologies/qore/issues/7011">issue 7011</a>).
+
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended
     128 + the number of the signal, as a shell reports it, also on systems whose \c /bin/sh runs the last command in its
@@ -173,6 +179,11 @@
     A closure created in a method of a class imported from another @ref Qore::Program "Program" runs in the %Program
     that compiled it, as the method does, so the names that its code looks up at run time resolve there (see
     @ref closure_program; <a href="https://github.com/qoretechnologies/qore/issues/7202">issue 7202</a>).
+
+    @par A Variant That Would Ignore an Argument Is Selected Only When No Other Variant Takes All the Arguments
+    Without \c %%strict-args, a variant with fewer parameters than a call has arguments ranks below every variant that
+    takes them all, also one of a parent class: <tt>s.m(1, "x")</tt> calls a parent's <tt>m(int, string)</tt>, not the
+    child's <tt>m(auto)</tt> (see @ref overloading_extra_args; <a href="https://github.com/qoretechnologies/qore/issues/8433">issue 8433</a>).
 
     @par Restricted Code Gets No Private State of Library Objects That Trusted Code Created
     Code restricted from the file system, the network or external information gets no non-public members of an object
@@ -1646,11 +1657,23 @@
     (@ref Qore::DebugProgram::addDataBreakpoint() "DebugProgram::addDataBreakpoint()"), also in \c qdbg (\c watch),
     Visual Studio Code and \c qdbg-mcp (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>).
 
+    @par Automatic PCRE2 JIT Disabling Under Valgrind
+    %Qore disables PCRE2 regex JIT automatically under any Valgrind tool (always on Linux; elsewhere when built with
+    \c <valgrind/valgrind.h>); set \c QORE_PCRE2_NO_JIT=0 to force JIT on under Valgrind or \c QORE_PCRE2_NO_JIT=1 to
+    disable it explicitly (see @ref environment_variables;
+    <a href="https://github.com/qoretechnologies/qore/issues/8475">issue 8475</a>).
+
     @par Checked Method Overrides (\@override)
     Instance methods can be marked with \c \@override to require at parse time that an accessible inherited variant
     with an exact matching resolved parameter signature exists, catching stale overrides that would otherwise silently
     become separate overloads (see @ref override_methods;
     <a href="https://github.com/qoretechnologies/qore/issues/8386">issue 8386</a>).
+
+    @par Relocated Installations Find Their Modules
+    On UNIX systems, an installation moved or copied to another prefix loads its modules and expands
+    <tt>${QORE_PREFIX}</tt> from that prefix, recognized by the install marker that <tt>cmake --install</tt> writes
+    beside \c libqore (see @ref module_relocated_install;
+    <a href="https://github.com/qoretechnologies/qore/issues/8434">issue 8434</a>).
 
     @par Strict List and Hash Element Reads
     @ref <list>::at() "<list>::at()" and @ref <hash>::at() "<hash>::at()" raise \c LIST-INDEX-ERROR or
@@ -1732,6 +1755,11 @@
     Binary modules capture and apply the same context with the new \c QoreCallContext and \c QoreCallContextHelper
     classes (\c qore/QoreCallContext.h; additive in module API 2.4; see @ref interruptible_io_call_context;
     <a href="https://github.com/qoretechnologies/qore/issues/8158">issue 8158</a>).
+
+    @par Locale-Independent Float Text in the C++ API
+    Binary modules that write a data format append a float as \c "%.*g" writes it in the C locale, whatever numeric
+    locale is set, with \c q_concat_float_g() (\c QORE_HAS_CONCAT_FLOAT_G;
+    <a href="https://github.com/qoretechnologies/qore/issues/8421">issue 8421</a>).
 
     @par Waiting in an Asynchronous I/O Callback
     @ref Qore::AsyncIoController::inCallback() "AsyncIoController::inCallback()" reports whether the caller is in a callback that a flush waits for, and
@@ -2403,6 +2431,12 @@
     @ref thread_cancellation "cancelled" or its %Program is @ref sandbox_interrupt "interrupted", and
     \c qore_cancel_scope_enter() (\c QoreCancelScopeHelper) bounds module code with a cancellation scope; see
     @ref cancel_scopes and @ref interruptible_io_module_guide "Interruptible I/O in Binary Modules".
+
+    @par C++ API: Pending Class Types
+    A binary module that creates classes at run time can use the type of a class that is still being created in its
+    signatures and member declarations with the new \c QorePendingClass (\c qore/QorePendingClass.h), global or
+    scoped to a %Program, whose types are the class's types once the module binds them to it
+    (<a href="https://github.com/qoretechnologies/qore/issues/7703">issue 7703</a>).
 
     @par C++ API: Declarations Report Their Program
     \c TypedHashDecl::getProgram() and \c QoreEnumDecl::getProgram() return the %Program that owns a declaration, and
@@ -3477,6 +3511,16 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
+      @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an
+      embedding application or a module sets with \c setlocale()
+      (<a href="https://github.com/qoretechnologies/qore/issues/8421">issue 8421</a>)
+
+    - the return type of a method call that is resolved at run time (an argument has no type at parse time) includes
+      the variants of the parent classes that the class does not override, so assigning the result of a variant that
+      the parent class declares no longer fails with a false \c PARSE-TYPE-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8489">issue 8489</a>)
+
     - @ref integer_overflow "integer arithmetic wraps at 64 bits and shift counts are taken modulo 64". A
       @ref range_operator "range", @ref Qore::range() "range()", @ref Qore::xrange() "xrange()" or a list slice can end at the smallest or
       the largest integer instead of running out of memory, and @ref <int>::toBase() "<int>::toBase()" converts the
@@ -3666,6 +3710,13 @@
       reads of binary integers return the end of a named pipe whose last writer has closed it instead of
       sometimes waiting forever
       (@ref file_fifo_end; <a href="https://github.com/qoretechnologies/qore/issues/8008">issue 8008</a>)
+    - on macOS, a read with a timeout of a second file of a named pipe returns the end once another file of the
+      process has read it, instead of raising \c FILE-READ-TIMEOUT
+      (@ref file_fifo_end; <a href="https://github.com/qoretechnologies/qore/issues/8413">issue 8413</a>)
+    - @ref httpserverintro "HttpServer" module: a persistent session gets only the requests of its connection that are
+      routed to its own handler; the other requests go to their own handlers, on threads of their own (see
+      @ref HttpServer::AbstractHttpRequestHandler::setPersistent() "AbstractHttpRequestHandler::setPersistent()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/7011">issue 7011</a>)
     - an appender whose @ref Qore::Logger::LoggerAppenderQueue "LoggerAppenderQueue" object was deleted no longer
       uses its freed queue: the appender processes its events synchronously, and the queue's consumers return
       (<a href="https://github.com/qoretechnologies/qore/issues/7881">issue 7881</a>)

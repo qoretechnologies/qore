@@ -622,7 +622,7 @@ protected:
 };
 
 #define OP_COMMON protected:\
-    DLLLOCAL static QoreString op_str;\
+    DLLLOCAL static QoreString& op_str;\
 public:\
     DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const {del = false;return &op_str;}\
     DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const {qore_string_private::get(str)->concatAsciiName(op_str);return 0;}\

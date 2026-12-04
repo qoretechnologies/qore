@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreHashObjectDereferenceOperatorNode.h"
 #include "qore/intern/StatementBlock.h"
@@ -62,7 +63,11 @@ QoreValue QoreQuestionMarkOperatorNode::evalImpl(RuntimeConfig& rc, bool& needs_
 }
 
 
-QoreString QoreQuestionMarkOperatorNode::question_mark_str("question mark (?:) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreQuestionMarkOperatorNode_question_mark_str_storage(
+    "question mark (?:) operator expression");
+QoreString& QoreQuestionMarkOperatorNode::question_mark_str
+    = QoreQuestionMarkOperatorNode_question_mark_str_storage.value;
 
 static void set_ternary_analysis(QoreParseContext& parse_context,
         const QoreParseAnalysis& left,
