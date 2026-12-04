@@ -2517,11 +2517,7 @@
     With @ref CONDITIONAL_ACCESS "QCF_CONDITIONAL_ACCESS", a module can tell the run-time overload search which
     builtin methods or constructors are callable. If every matching variant is refused, the best match runs so the
     module can report its error. The SDK advertises this interface with \c _QORE_HAS_QCF_CONDITIONAL_ACCESS
-    (<a href="https://github.com/qoretechnologies/qore/issues/8285">issue 8285</a>). The check's type has no exception
-    specification, so the public headers compile and the setter links the same with every standard from C++11 on; an
-    exception that escapes a check without an exception specification makes its variant uncallable for that search
-    (a check declared \c noexcept that throws still terminates the process)
-    (<a href="https://github.com/qoretechnologies/qore/issues/8463">issue 8463</a>).
+    (<a href="https://github.com/qoretechnologies/qore/issues/8285">issue 8285</a>).
 
     @par C++ API: Modules With Isolated Library Dependencies
     A binary module that declares \c QORE_MODULE_ISOLATED_DEPENDENCIES is loaded on Linux with glibc so that it and its
