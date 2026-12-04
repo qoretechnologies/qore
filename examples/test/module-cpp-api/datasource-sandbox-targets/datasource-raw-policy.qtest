@@ -98,6 +98,7 @@ bool sub creation_allowed() {
         addTestCase("the setters are refused at once", \testSetters());
         addTestCase("the policy is read at each open", \testLive());
         addTestCase("a composition allows only if every member allows", \testComposition());
+        addTestCase("uncontrolled APIs allow only without a restriction class", \testUncontrolledClasses());
         addTestCase("a creator snapshot chooses for its creator", \testSnapshot());
         addTestCase("a creator snapshot reads a short datasource string", \testSnapshotShortString());
         addTestCase("a pool made from a pool is the caller's own", \testNewPoolOwn());
@@ -146,8 +147,12 @@ bool sub creation_allowed() {
         assertTrue(sm.getConfiguration().raw_datasource_policy);
         assertTrue(sm.copy().getRawDatasourcePolicy(), "a copy carries the setting");
         sm.setRawDatasourcePolicy(False);
-        # uncontrolled APIs reach any database: the effective policy allows, the stored setting does not
+        # uncontrolled APIs reach any database: the effective policy allows, the stored setting does not; a new
+        # sandbox restricts files and the network, which refuses them the uncontrolled APIs (qore#7832)
         sm.setUncontrolledApiPolicy(True);
+        assertFalse(sm.getRawDatasourcePolicy(), "denied with uncontrolled APIs and a restricted class");
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
         assertTrue(sm.getRawDatasourcePolicy(), "allowed with uncontrolled APIs");
         assertFalse(sm.getConfiguration().raw_datasource_policy, "the stored setting");
         assertFalse(sm.copy().getConfiguration().raw_datasource_policy, "a copy carries the stored setting");
@@ -269,6 +274,80 @@ bool sub creation_allowed() {
         b.setRawDatasourcePolicy(True);
         composed();
         assertEq(1, DbiTargetProbe::opens(), "the driver connected when every member allows");
+    }
+
+    #! uncontrolled APIs allow raw datasources only where the governed code can use them: the governing sandbox as a
+    #! whole allows them and restricts neither files nor the network (qore#7832); otherwise an explicit denial holds
+    testUncontrolledClasses() {
+        # no class restricted: uncontrolled APIs allow raw datasources although the setting denies them
+        SandboxManager sm = open(False);
+        sm.setUncontrolledApiPolicy(True);
+        assertTrue(sm.getRawDatasourcePolicy(), "no class restricted");
+        DbiTargetProbe::reset();
+        assertEq(NOTHING, call(sandboxed(sm), "make_open"), "no class restricted: allowed");
+        assertEq(1, DbiTargetProbe::opens(), "no class restricted: the driver connected");
+
+        # a file-system rule with the network open: the uncontrolled APIs are refused, so the denial holds
+        SandboxManager fs = open(False);
+        fs.setUncontrolledApiPolicy(True);
+        fs.setFilesystemDefaultPolicy(False);
+        assertFalse(fs.getRawDatasourcePolicy(), "files restricted");
+        assertFalse(fs.getConfiguration().raw_datasource_policy, "files restricted: the setting");
+        Program pfs = sandboxed(fs);
+        DbiTargetProbe::reset();
+        assertEq("DATASOURCE-ACCESS-DENIED", call(pfs, "make_open"), "files restricted: refused");
+        assertEq("DATASOURCE-ACCESS-DENIED", call(pfs, "open_pool"), "files restricted: a pool");
+        assertFalse(call(pfs, "creation_allowed"), "files restricted: creation not allowed");
+        assertEq(0, DbiTargetProbe::opens(), "files restricted: the driver did not connect");
+
+        # the network restricted: the same
+        SandboxManager net = open(False);
+        net.setUncontrolledApiPolicy(True);
+        net.setNetworkDefaultPolicy(False);
+        assertFalse(net.getRawDatasourcePolicy(), "network restricted");
+        assertEq("DATASOURCE-ACCESS-DENIED", call(sandboxed(net), "make_open"), "network restricted: refused");
+        assertEq(0, DbiTargetProbe::opens(), "network restricted: the driver did not connect");
+
+        # an explicit allowance holds whatever the classes
+        fs.setRawDatasourcePolicy(True);
+        assertTrue(fs.getRawDatasourcePolicy(), "files restricted, raw allowed");
+        # the open succeeds: the probe returns the destinations that the file-system restriction had checked
+        assertEq(Type::List, call(pfs, "make_open").type(), "files restricted, raw allowed: allowed");
+        assertEq(1, DbiTargetProbe::opens(), "files restricted, raw allowed: the driver connected");
+        # and the policy is read at each open: a denial set again holds again
+        fs.setRawDatasourcePolicy(False);
+        assertEq("DATASOURCE-ACCESS-DENIED", call(pfs, "make_open"), "files restricted, denied again");
+
+        # several sandboxes govern the code: a member whose own uncontrolled APIs would allow raw datasources does not
+        # lift its denial where another member restricts a class (the code cannot use uncontrolled APIs) or refuses
+        # uncontrolled APIs
+        code make_open = sub () {
+            Datasource ds({"type": "dbitargetprobe", "db": "db", "host": "127.0.0.1"});
+            ds.open();
+            ds.close();
+        };
+        code composed = sub (SandboxManager outer, SandboxManager inner) {
+            Program po = sandboxed(outer);
+            Program pi = sandboxed(inner);
+            SandboxManager::callGovernedComposed(sub () {
+                SandboxManager::callGovernedComposed(make_open, pi);
+            }, po);
+        };
+        SandboxManager a = open(False);
+        a.setUncontrolledApiPolicy(True);
+        SandboxManager b = open(True);
+        b.setUncontrolledApiPolicy(True);
+        b.setFilesystemDefaultPolicy(False);
+        DbiTargetProbe::reset();
+        assertThrows("DATASOURCE-ACCESS-DENIED", composed, (a, b), "the other member restricts files");
+        SandboxManager c = open(True);
+        assertThrows("DATASOURCE-ACCESS-DENIED", composed, (a, c), "the other member refuses uncontrolled APIs");
+        assertEq(0, DbiTargetProbe::opens(), "the driver did not connect under the compositions");
+        # every member allows uncontrolled APIs and none restricts a class: allowed
+        SandboxManager d = open(True);
+        d.setUncontrolledApiPolicy(True);
+        composed(a, d);
+        assertEq(1, DbiTargetProbe::opens(), "the driver connected when uncontrolled APIs are usable");
     }
 
     testNewPoolOwn() {

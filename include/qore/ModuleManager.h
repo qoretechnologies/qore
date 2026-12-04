@@ -114,7 +114,8 @@
     QoreClass::getEnforcedDomains()) with their feature macro QORE_HAVE_UNCONTROLLED_API_ENFORCEMENT, and
     qore_sandbox_refuses_uncontrolled_api_classes() and QoreModuleCommandContext::getSandboxRestrictedClasses() (a
     member added to a class that only %Qore creates) with their feature macro
-    QORE_HAVE_SANDBOX_UNCONTROLLED_API_CLASSES (#7832)
+    QORE_HAVE_SANDBOX_UNCONTROLLED_API_CLASSES, and the option name QORE_OPT_UNCONTROLLED_API_RESTRICTION_CLASSES
+    (#7832)
 */
 #define QORE_MODULE_API_MINOR 4
 

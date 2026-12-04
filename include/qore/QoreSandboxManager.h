@@ -772,16 +772,19 @@ public:
 
         The policy is checked when a datasource connects: the connection is refused (\c DATASOURCE-ACCESS-DENIED) if
         any of the code that chose its target is governed by a sandbox that denies raw datasources
-        (Datasource::getConnectChoosers()).  A sandbox that allows uncontrolled APIs allows raw datasources effectively
-        (getRawDatasourcePolicy()), as uncontrolled APIs reach any database.
+        (Datasource::getConnectChoosers()).  A sandbox that allows uncontrolled APIs and restricts no restriction class
+        (neither files nor the network) allows raw datasources effectively (getRawDatasourcePolicy()), as uncontrolled
+        APIs reach any database; one that restricts a class refuses the uncontrolled APIs that do not enforce it
+        (qore#7832), so its setting applies.
 
         @since %Qore 3.0 (qore#8320)
     */
     DLLEXPORT void setRawDatasourcePolicy(bool allow);
 
     //! Returns the effective raw datasource policy; see setRawDatasourcePolicy()
-    /** @return true if the stored setting allows raw datasources or the manager allows uncontrolled APIs; for a
-        composition, true only if every member's effective policy is true (an empty composition denies)
+    /** @return true if the stored setting allows raw datasources (for a composition, every member's setting; an empty
+        composition denies), or if the manager allows uncontrolled APIs and restricts neither files nor the network
+        (for a composition, every member allows them and none restricts)
 
         @since %Qore 3.0 (qore#8320)
     */

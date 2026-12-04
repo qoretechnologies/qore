@@ -358,7 +358,9 @@ const HAVE_DETERMINISTIC_GC = qore_runtime((bool)qore_is_gc_enabled(), (bool)1);
 //! Indicates if code restricted from files, the network or external processes is refused uncontrolled APIs
 /** Always @ref True in %Qore 3.0 and later: code with \c PO_NO_FILESYSTEM, \c PO_NO_NETWORK or
     \c PO_NO_EXTERNAL_PROCESS, or that a sandbox governs that restricts one of these classes, is refused the
-    uncontrolled APIs whose runtime does not enforce that class (see @ref uncontrolled-api-restriction-classes).  Code
+    uncontrolled APIs whose runtime does not enforce that class; the code of a library module that its header trusts
+    with them is refused them only for the classes that its callers impose (see
+    @ref uncontrolled-api-restriction-classes for the exact rules).  Code
     that must run with Qore versions before and after the change tests it with
     <tt>%%ifdef HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES</tt>.
 

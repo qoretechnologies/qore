@@ -11015,15 +11015,22 @@ bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found) {
     if (!td) {
         return true;
     }
-    // as qore_thread_sandbox_allows_uncontrolled_apis(): the first manager that denies them ends the walk (qore#8320)
+    // as qore_thread_sandbox_allows_uncontrolled_apis(): the first manager whose setting denies them ends the walk
+    // (qore#8320)
     auto allows = [found](QoreSandboxManager* sm) -> bool {
         if (found) {
             *found = true;
         }
-        return sm->getRawDatasourcePolicy();
+        return sm->getRawDatasourcePolicySetting();
     };
-    return visit_thread_sandbox_stack(td, nullptr, policy, false, allows)
-        && visit_thread_provenance(td, policy, false, allows);
+    if (visit_thread_sandbox_stack(td, nullptr, policy, false, allows)
+            && visit_thread_provenance(td, policy, false, allows)) {
+        return true;
+    }
+    // otherwise allowed only if the code can use uncontrolled APIs, which reach any database: the governing sandbox as
+    // a whole, as for a call of an uncontrolled API, allows them and restricts no restriction class (qore#7832); a
+    // manager's own use of them does not lift the denial of another manager that governs the code as well
+    return !qore_thread_sandbox_uncontrolled_api_state(policy);
 }
 
 bool qore_thread_sandbox_governed_by(const QoreSandboxManager* sm) {

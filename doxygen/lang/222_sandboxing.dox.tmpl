@@ -975,8 +975,12 @@ authenticate();
     at each open, so a host that changes it later is honored in both directions.  Code may choose a target if no
     sandbox governs it, or every sandbox that governs it allows raw datasources, and it is not restricted from the
     database domain (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE", also for the code that library code acts for); a
-    sandbox that allows uncontrolled APIs (see @ref sandbox_uncontrolled_api) allows raw datasources too, as
-    uncontrolled APIs reach any database.
+    sandbox that allows uncontrolled APIs (see @ref sandbox_uncontrolled_api) and restricts neither files nor the
+    network allows raw datasources too, as uncontrolled APIs reach any database.  A sandbox that restricts files or the
+    network refuses the uncontrolled APIs that do not enforce that class (see
+    @ref uncontrolled-api-restriction-classes), so its raw datasource policy applies; where several sandboxes govern
+    the code, uncontrolled APIs allow raw datasources only if every one of them allows uncontrolled APIs and none
+    restricts files or the network.
 
     The value setters and the option setters of code that may not choose a target are refused at once with
     \c DATASOURCE-ACCESS-DENIED, so that the error does not wait for the next connection: an option is refused only

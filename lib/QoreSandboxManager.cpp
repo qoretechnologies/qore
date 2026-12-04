@@ -1736,7 +1736,8 @@ bool QoreSandboxManager::trustsUncontrolledApis() const {
 
 void QoreSandboxManager::setRawDatasourcePolicy(bool allow) {
     // a raw datasource denial changes no restriction of the code: a manager that denies it effectively also denies
-    // uncontrolled APIs (getRawDatasourcePolicy()), which makes the code restricted already
+    // uncontrolled APIs or restricts files or the network (getRawDatasourcePolicy()), which makes the code restricted
+    // already
     fs_mgr.priv->raw_datasource_allowed.store(allow, std::memory_order_release);
 }
 
@@ -1754,18 +1755,13 @@ bool QoreSandboxManager::getRawDatasourcePolicySetting() const {
 }
 
 bool QoreSandboxManager::getRawDatasourcePolicy() const {
-    // the effective policy: a manager that allows uncontrolled APIs allows raw datasources, as the uncontrolled APIs
-    // reach any database (JDBC, Python); a composition allows them only if every member does, and an empty one denies
-    if (const auto* members = QoreSandboxComposition::members(this)) {
-        for (const auto* member : *members) {
-            if (!member->getRawDatasourcePolicy()) {
-                return false;
-            }
-        }
-        return !members->empty();
-    }
-    return fs_mgr.priv->raw_datasource_allowed.load(std::memory_order_acquire)
-        || fs_mgr.priv->uncontrolled_api_allowed.load(std::memory_order_acquire);
+    // the effective policy: the stored setting (of every member of a composition; an empty one denies), or the use of
+    // uncontrolled APIs, which reach any database (JDBC, Python), by the sandbox as a whole: it allows them only if it
+    // restricts no restriction class, as it refuses the uncontrolled APIs that do not enforce a class that it
+    // restricts (qore#7832); so an explicit denial holds wherever the governed code cannot use those APIs.  Both
+    // getters below judge a composition as a whole (every member allows uncontrolled APIs, no member restricts)
+    return getRawDatasourcePolicySetting()
+        || (getUncontrolledApiPolicy() && !filesystemRestricts() && !networkRestricts());
 }
 
 namespace {
