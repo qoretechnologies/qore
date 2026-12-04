@@ -7233,12 +7233,22 @@ bool QoreFunction::parseHasDifferentInheritedReturnType(const QoreTypeInfo* rt) 
         if (f->vlist.empty() || static_cast<MethodFunctionBase*>(f)->isAbstract()) {
             continue;
         }
+        const QoreParseOptions po = parse_get_parse_options();
         for (const AbstractQoreFunctionVariant* v : f->vlist) {
-            if (v->getMethodVariantBase()->isAbstract() || (v->getFlags() & QCF_NOOP)
-                    || parseInheritedVariantOverridden(i, v)) {
+            if (v->getMethodVariantBase()->isAbstract()) {
                 continue;
             }
-            if (!QoreTypeInfo::isOutputIdentical(v->parseGetReturnTypeInfo(), rt)) {
+            // the same variants that parseRuntimeCallReturnType() skips: a no-op variant is skipped only with
+            // strict arguments
+            if ((v->getFlags() & (QCF_NOOP | QCF_RUNTIME_NOOP))
+                    && static_cast<bool>(v->getParseOptions(po) & (PO_REQUIRE_TYPES|PO_STRICT_ARGS))) {
+                continue;
+            }
+            // the cheap test first
+            if (QoreTypeInfo::isOutputIdentical(v->parseGetReturnTypeInfo(), rt)) {
+                continue;
+            }
+            if (!parseInheritedVariantOverridden(i, v)) {
                 return true;
             }
         }
