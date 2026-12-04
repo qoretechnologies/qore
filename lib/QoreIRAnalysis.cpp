@@ -535,6 +535,7 @@ static bool qore_ir_instruction_may_modify_caller_runtime_locals(
         case QoreIROpcode::PopAny:
         case QoreIROpcode::PushAny:
         case QoreIROpcode::SpliceLValue: {
+            assert(qore_ir_inst_cast<const QoreIRLValueInstruction*>(inst));
             const auto* lvalue_inst =
                 static_cast<const QoreIRLValueInstruction*>(inst);
             return qore_ir_var_ref_write_may_modify_caller_runtime_locals(
@@ -615,6 +616,7 @@ const LocalVar* qore_ir_get_written_local(
         case QoreIROpcode::PopAny:
         case QoreIROpcode::PushAny:
         case QoreIROpcode::SpliceLValue: {
+            assert(qore_ir_inst_cast<const QoreIRLValueInstruction*>(inst));
             const auto* lvalue =
                 static_cast<const QoreIRLValueInstruction*>(inst);
             const VarRefNode* base = extractLValueBaseVarRef(lvalue->lvalue);
@@ -1462,6 +1464,7 @@ bool qore_ir_instruction_may_invalidate_caller_caches(
         case QoreIROpcode::PopAny:
         case QoreIROpcode::PushAny:
         case QoreIROpcode::SpliceLValue: {
+            assert(qore_ir_inst_cast<const QoreIRLValueInstruction*>(inst));
             auto* lvalue_inst = static_cast<const QoreIRLValueInstruction*>(inst);
             return qore_ir_var_ref_write_may_invalidate_caller_caches(
                 func, extractLValueBaseVarRef(lvalue_inst->lvalue));
@@ -22287,6 +22290,7 @@ bool qore_ir_instruction_may_release_object(const QoreIRInstruction* inst) {
         case QoreIROpcode::ShiftLValue:
         case QoreIROpcode::PopAny:
         case QoreIROpcode::SpliceLValue:
+            assert(qore_ir_inst_cast<const QoreIRLValueInstruction*>(inst));
             return qore_ir_var_ref_may_hold_object(extractLValueBaseVarRef(
                 static_cast<const QoreIRLValueInstruction*>(inst)->lvalue));
         // the expression forms of the removing and assigning operators carry no lvalue that the analysis can type

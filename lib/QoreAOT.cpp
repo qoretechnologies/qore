@@ -6130,6 +6130,7 @@ private:
             for (auto& inst_ptr : b->instructions) {
                 if (inst_ptr && (inst_ptr->opcode == QoreIROpcode::Return
                         || inst_ptr->opcode == QoreIROpcode::ReturnNothing)) {
+                    assert(qore_ir_inst_cast<QoreIRReturnInstruction*>(inst_ptr.get()));
                     auto* r = static_cast<QoreIRReturnInstruction*>(inst_ptr.get());
                     r->outline_signal = true;
                     signaled_returns.push_back(r);
@@ -37174,6 +37175,7 @@ void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir
                 case QoreIROpcode::HashMapSelectAny:
                 case QoreIROpcode::CheckCallTarget:
                 case QoreIROpcode::InvokeSimError: {
+                    assert(qore_ir_inst_cast<QoreIRExprInstruction*>(inst.get()));
                     auto* ei = static_cast<QoreIRExprInstruction*>(inst.get());
                     if (shouldSkipExprInstructionExprSlot(ei)) {
                         break;
@@ -37668,6 +37670,7 @@ QoreAOTContext* buildAOTContext(const QoreIRFunction& func, int num_locals, int 
                 case QoreIROpcode::HashMapSelectAny:
                 case QoreIROpcode::CheckCallTarget:
                 case QoreIROpcode::InvokeSimError: {
+                    assert(qore_ir_inst_cast<QoreIRExprInstruction*>(inst.get()));
                     auto* ei = static_cast<QoreIRExprInstruction*>(inst.get());
                     if (shouldSkipExprInstructionExprSlot(ei)) {
                         break;
@@ -38175,6 +38178,7 @@ QoreAOTContext* buildAOTContext(const QoreIRFunction& func, int num_locals, int 
                 case QoreIROpcode::HashMapSelectAny:
                 case QoreIROpcode::CheckCallTarget:
                 case QoreIROpcode::InvokeSimError: {
+                    assert(qore_ir_inst_cast<QoreIRExprInstruction*>(inst.get()));
                     auto* ei = static_cast<QoreIRExprInstruction*>(inst.get());
                     if (shouldSkipExprInstructionExprSlot(ei)) {
                         break;
