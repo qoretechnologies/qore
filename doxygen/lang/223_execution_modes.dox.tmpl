@@ -122,8 +122,9 @@ QORE_JIT_SYNC_COMPILE=1 qore --exec-mode=jit script.qr
     debuggers can see the JIT functions and their source lines after the code is
     compiled and registered; without it (the default, which saves compile time and
     memory), debuggers do not see the JIT functions.  The code
-    of a deleted Program is removed from the JIT and unregistered from the
-    interface (LLVM itself does not unregister it; see
+    of a deleted Program is removed from the JIT and, with the LLVM versions that
+    Qore has been checked with (up to LLVM 23), unregistered from the interface
+    (LLVM itself does not unregister it; see
     <a href="https://github.com/llvm/llvm-project/issues/242224">llvm-project#242224</a>).
 
     @code{.sh}
