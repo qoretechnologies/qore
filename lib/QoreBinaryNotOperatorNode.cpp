@@ -34,8 +34,12 @@
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreBinaryNotOperatorNode::BinaryNot_str("binary not (~) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreBinaryNotOperatorNode_BinaryNot_str_storage(
+    "binary not (~) operator expression");
+QoreString& QoreBinaryNotOperatorNode::BinaryNot_str = QoreBinaryNotOperatorNode_BinaryNot_str_storage.value;
 
 static void set_unary_analysis_bitwise(QoreParseContext& parse_context,
         const QoreParseAnalysis& operand_analysis, const QorePluginResolvedOperationInfo* plugin_op = nullptr) {

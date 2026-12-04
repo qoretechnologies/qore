@@ -37,6 +37,7 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreHashKeyHelper.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 class LexicalHashMapOperatorNode : public QoreHashMapOperatorNode {
@@ -57,7 +58,9 @@ QoreHashMapOperatorNode* QoreHashMapOperatorNode::create(LexicalSemanticPolicy p
     return node;
 }
 
-QoreString QoreHashMapOperatorNode::map_str("map operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreHashMapOperatorNode_map_str_storage("map operator expression");
+QoreString& QoreHashMapOperatorNode::map_str = QoreHashMapOperatorNode_map_str_storage.value;
 
 // if del is true, then the returned QoreString * should be mapd, if false, then it must not be
 QoreString* QoreHashMapOperatorNode::getAsString(bool& del, int foff, ExceptionSink* xsink) const {

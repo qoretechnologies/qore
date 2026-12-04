@@ -31,6 +31,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/StatementBlock.h"
 #include "qore/intern/QoreStatementTemps.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 class StrictBooleanLogicalAndOperatorNode : public QoreLogicalAndOperatorNode {
@@ -59,7 +60,10 @@ QoreValue QoreLogicalAndOperatorNode::evalImpl(bool& needs_deref, ExceptionSink*
 }
 
 
-QoreString QoreLogicalAndOperatorNode::logical_and_str("logical and (&&) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreLogicalAndOperatorNode_logical_and_str_storage(
+    "logical and (&&) operator expression");
+QoreString& QoreLogicalAndOperatorNode::logical_and_str = QoreLogicalAndOperatorNode_logical_and_str_storage.value;
 
 static void set_binary_analysis_and(QoreParseContext& parse_context,
         const QoreParseAnalysis& left,

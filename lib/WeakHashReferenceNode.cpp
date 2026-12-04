@@ -35,8 +35,11 @@
 #include "qore/intern/WeakReferenceNode.h"
 #include "qore/intern/WeakListReferenceNode.h"
 #include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString WeakHashReferenceNode::nstr("weak hash reference");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> WeakHashReferenceNode_nstr_storage("weak hash reference");
+QoreString& WeakHashReferenceNode::nstr = WeakHashReferenceNode_nstr_storage.value;
 
 QoreHashNode* WeakHashReferenceNode::lock() const {
     return qore_hash_private::lockWeak(*h);

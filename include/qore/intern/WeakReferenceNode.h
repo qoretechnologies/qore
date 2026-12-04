@@ -58,7 +58,7 @@ public:
 protected:
     QoreObject* obj;
 
-    static QoreString nstr;
+    static QoreString& nstr;
 
     DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink) {
         obj->tDeref();

@@ -30,12 +30,15 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 // ASCII text without an encoding, which is the text of every default encoding (they are compatible with ASCII): a
 // static QoreString otherwise takes the default encoding of the time of its initialization, which depends on the order
 // of the initialization of the translation units, and which is not the default encoding of the process when it is set
 // with --charset or QORE_CHARSET (qore#6722)
-QoreString QoreEllipsesNode::staticEllipses("...", nullptr);
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreEllipsesNode_staticEllipses_storage("...", nullptr);
+QoreString& QoreEllipsesNode::staticEllipses = QoreEllipsesNode_staticEllipses_storage.value;
 
 QoreEllipsesNode::QoreEllipsesNode(const QoreProgramLocation* loc) : ParseNoEvalNode(loc, NT_ELLIPSES) {
 }

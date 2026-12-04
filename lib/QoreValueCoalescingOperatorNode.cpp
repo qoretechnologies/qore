@@ -33,6 +33,7 @@
 
 #include "qore/intern/QoreValueCoalescingOperatorNode.h"
 #include "qore/intern/StatementBlock.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 class StrictBooleanValueCoalescingOperatorNode : public QoreValueCoalescingOperatorNode {
@@ -62,7 +63,11 @@ QoreValue QoreValueCoalescingOperatorNode::evalImpl(RuntimeConfig& rc, bool& nee
 
 //#include <qore/intern/qore_program_private.h>
 
-QoreString QoreValueCoalescingOperatorNode::value_coalescing_str("value coalescing operator");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreValueCoalescingOperatorNode_value_coalescing_str_storage(
+    "value coalescing operator");
+QoreString& QoreValueCoalescingOperatorNode::value_coalescing_str
+    = QoreValueCoalescingOperatorNode_value_coalescing_str_storage.value;
 
 static void set_coalescing_analysis_value(QoreParseContext& parse_context,
         const QoreParseAnalysis& left,

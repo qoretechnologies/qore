@@ -32,8 +32,13 @@
 #include <qore/Qore.h>
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/LocalVar.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreReadReferenceOperatorNode::readreference_str("read through reference expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreReadReferenceOperatorNode_readreference_str_storage(
+    "read through reference expression");
+QoreString& QoreReadReferenceOperatorNode::readreference_str
+    = QoreReadReferenceOperatorNode_readreference_str_storage.value;
 
 // if del is true, then the returned QoreString * should be deleted, if false, then it must not be
 QoreString* QoreReadReferenceOperatorNode::getAsString(bool& del, int foff, ExceptionSink* xsink) const {

@@ -31,6 +31,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/qore_date_private.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 int qore_date_multiply_equals(LValueHelper& v, const QoreValue& rhs, ExceptionSink* xsink) {
     ValueHolder product(qore_date_private::multiply(v.getValue(), rhs, xsink), xsink);
@@ -41,7 +42,9 @@ int qore_date_multiply_equals(LValueHelper& v, const QoreValue& rhs, ExceptionSi
     return v.assign(product.release(), "<*= operator>");
 }
 
-QoreString QoreMultiplyEqualsOperatorNode::op_str("*= operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreMultiplyEqualsOperatorNode_op_str_storage("*= operator expression");
+QoreString& QoreMultiplyEqualsOperatorNode::op_str = QoreMultiplyEqualsOperatorNode_op_str_storage.value;
 
 int QoreMultiplyEqualsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
    return parseInitIntern("*=", parse_context);

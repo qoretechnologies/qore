@@ -36,9 +36,14 @@
 #include "qore/intern/qore_program_private.h"
 
 #include <memory>
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreFoldlOperatorNode::foldl_str("foldl operator expression");
-QoreString QoreFoldrOperatorNode::foldr_str("foldr operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreFoldlOperatorNode_foldl_str_storage("foldl operator expression");
+QoreString& QoreFoldlOperatorNode::foldl_str = QoreFoldlOperatorNode_foldl_str_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreFoldrOperatorNode_foldr_str_storage("foldr operator expression");
+QoreString& QoreFoldrOperatorNode::foldr_str = QoreFoldrOperatorNode_foldr_str_storage.value;
 
 static void set_analysis_foldl(QoreParseContext& parse_context,
         const QoreParseAnalysis& left,

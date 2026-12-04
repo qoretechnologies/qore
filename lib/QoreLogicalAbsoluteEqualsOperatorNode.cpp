@@ -31,11 +31,17 @@
 #include <qore/Qore.h>
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreStatementTemps.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreLogicalAbsoluteEqualsOperatorNode::logical_absolute_equals_str("logical absolute equals (===) " \
-    "operator expression");
-QoreString QoreLogicalAbsoluteNotEqualsOperatorNode::logical_absolute_not_equals_str("logical absolute not equals " \
-    "(!==) operator expression");
+// never destroyed: code run at exit can use them (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreLogicalAbsoluteEqualsOperatorNode_logical_absolute_equals_str_storage(
+    "logical absolute equals (===) operator expression");
+QoreString& QoreLogicalAbsoluteEqualsOperatorNode::logical_absolute_equals_str
+    = QoreLogicalAbsoluteEqualsOperatorNode_logical_absolute_equals_str_storage.value;
+static QoreNeverDestroyed<QoreString> QoreLogicalAbsoluteNotEqualsOperatorNode_logical_absolute_not_equals_str_storage(
+    "logical absolute not equals (!==) operator expression");
+QoreString& QoreLogicalAbsoluteNotEqualsOperatorNode::logical_absolute_not_equals_str
+    = QoreLogicalAbsoluteNotEqualsOperatorNode_logical_absolute_not_equals_str_storage.value;
 
 static void set_binary_analysis_abs_eq(QoreParseContext& parse_context,
         const QoreParseAnalysis& left,

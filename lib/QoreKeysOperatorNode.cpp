@@ -33,8 +33,11 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreStatementTemps.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreKeysOperatorNode::keys_str("keys operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreKeysOperatorNode_keys_str_storage("keys operator expression");
+QoreString& QoreKeysOperatorNode::keys_str = QoreKeysOperatorNode_keys_str_storage.value;
 
 // if del is true, then the returned QoreString * should be keysd, if false, then it must not be
 QoreString *QoreKeysOperatorNode::getAsString(bool &del, int foff, ExceptionSink *xsink) const {

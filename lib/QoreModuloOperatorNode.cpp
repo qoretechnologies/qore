@@ -30,8 +30,11 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreStatementTemps.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreModuloOperatorNode::op_str("% (modula) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreModuloOperatorNode_op_str_storage("% (modula) operator expression");
+QoreString& QoreModuloOperatorNode::op_str = QoreModuloOperatorNode_op_str_storage.value;
 
 // documented in QoreLibIntern.h
 void qore_raise_modulo_by_zero(ExceptionSink* xsink) {

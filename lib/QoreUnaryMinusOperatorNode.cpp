@@ -33,8 +33,12 @@
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreStatementTemps.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreUnaryMinusOperatorNode::unaryminus_str("unary minus (-) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreUnaryMinusOperatorNode_unaryminus_str_storage(
+    "unary minus (-) operator expression");
+QoreString& QoreUnaryMinusOperatorNode::unaryminus_str = QoreUnaryMinusOperatorNode_unaryminus_str_storage.value;
 
 // if del is true, then the returned QoreString * should be deleted, if false, then it must not be
 QoreString *QoreUnaryMinusOperatorNode::getAsString(bool& del, int foff, ExceptionSink* xsink) const {

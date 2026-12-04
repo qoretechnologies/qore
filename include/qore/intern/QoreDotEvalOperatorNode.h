@@ -97,7 +97,7 @@ DLLLOCAL int qore_check_method_call_receiver(QoreValue base, const char* name, c
 
 class QoreDotEvalOperatorNode : public QoreOperatorNode {
 protected:
-    static QoreString name;
+    static QoreString& name;
 
     QoreValue left{};
     MethodCallNode *m;

@@ -34,8 +34,12 @@
 #include "qore/intern/QoreProgramObjectLockOps.h"
 
 #include <optional>
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreListAssignmentOperatorNode::op_str("list assignment operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreListAssignmentOperatorNode_op_str_storage(
+    "list assignment operator expression");
+QoreString& QoreListAssignmentOperatorNode::op_str = QoreListAssignmentOperatorNode_op_str_storage.value;
 
 namespace {
 class LexicalListAssignmentOperatorNode : public QoreListAssignmentOperatorNode {

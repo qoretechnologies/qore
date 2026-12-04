@@ -33,8 +33,11 @@
 #include "qore/intern/qore_list_private.h"
 
 #include <optional>
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QorePushOperatorNode::push_str("push operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QorePushOperatorNode_push_str_storage("push operator expression");
+QoreString& QorePushOperatorNode::push_str = QorePushOperatorNode_push_str_storage.value;
 
 QoreValue QorePushOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
     return evalImplInternal<false>(needs_deref, xsink);

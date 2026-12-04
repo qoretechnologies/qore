@@ -34,6 +34,7 @@
 #include "qore/intern/qore_list_private.h"
 
 #include <optional>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 class LexicalSpliceOperatorNode : public QoreSpliceOperatorNode {
@@ -54,7 +55,9 @@ QoreSpliceOperatorNode* QoreSpliceOperatorNode::create(LexicalSemanticPolicy pol
     return node;
 }
 
-QoreString QoreSpliceOperatorNode::splice_str("splice operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreSpliceOperatorNode_splice_str_storage("splice operator expression");
+QoreString& QoreSpliceOperatorNode::splice_str = QoreSpliceOperatorNode_splice_str_storage.value;
 
 // if del is true, then the returned QoreString * should be spliced, if false, then it must not be
 QoreString *QoreSpliceOperatorNode::getAsString(bool &del, int foff, ExceptionSink *xsink) const {

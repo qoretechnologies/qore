@@ -31,6 +31,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreStatementTemps.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 class StrictBooleanLogicalNotOperatorNode : public QoreLogicalNotOperatorNode {
@@ -59,7 +60,10 @@ QoreValue QoreLogicalNotOperatorNode::evalImpl(bool& needs_deref, ExceptionSink*
 }
 
 
-QoreString QoreLogicalNotOperatorNode::LogicalNot_str("logical not operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreLogicalNotOperatorNode_LogicalNot_str_storage(
+    "logical not operator expression");
+QoreString& QoreLogicalNotOperatorNode::LogicalNot_str = QoreLogicalNotOperatorNode_LogicalNot_str_storage.value;
 
 static void set_unary_analysis(QoreParseContext& parse_context,
         const QoreParseAnalysis& operand) {

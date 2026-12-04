@@ -31,8 +31,11 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreArithmeticParseType.h"
 #include "qore/intern/QoreStatementTemps.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreDivisionOperatorNode::op_str("/ operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreDivisionOperatorNode_op_str_storage("/ operator expression");
+QoreString& QoreDivisionOperatorNode::op_str = QoreDivisionOperatorNode_op_str_storage.value;
 
 static void set_binary_analysis_div(QoreParseContext& parse_context,
         const QoreParseAnalysis& left,

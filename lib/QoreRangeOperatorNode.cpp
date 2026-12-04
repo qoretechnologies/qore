@@ -30,8 +30,11 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreRangeOperatorNode::op_str(".. (range) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreRangeOperatorNode_op_str_storage(".. (range) operator expression");
+QoreString& QoreRangeOperatorNode::op_str = QoreRangeOperatorNode_op_str_storage.value;
 
 int QoreRangeOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     // turn off "return value ignored" flags

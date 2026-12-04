@@ -67,7 +67,7 @@ public:
     }
 
 protected:
-    DLLLOCAL static QoreString logical_not_equals_str;
+    DLLLOCAL static QoreString& logical_not_equals_str;
 
     DLLLOCAL virtual const char* getPluginOperationName() const {
         return "ne";

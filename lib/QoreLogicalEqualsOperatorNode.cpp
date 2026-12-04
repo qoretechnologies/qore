@@ -36,6 +36,7 @@
 #include "qore/intern/WeakListReferenceNode.h"
 #include "qore/intern/WeakHashReferenceNode.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 class StrictBooleanLogicalEqualsOperatorNode : public QoreLogicalEqualsOperatorNode {
@@ -86,8 +87,16 @@ QoreLogicalNotEqualsOperatorNode* QoreLogicalNotEqualsOperatorNode::create(Lexic
 }
 
 
-QoreString QoreLogicalEqualsOperatorNode::logical_equals_str("logical equals operator expression");
-QoreString QoreLogicalNotEqualsOperatorNode::logical_not_equals_str("logical not equals operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreLogicalEqualsOperatorNode_logical_equals_str_storage(
+    "logical equals operator expression");
+QoreString& QoreLogicalEqualsOperatorNode::logical_equals_str
+    = QoreLogicalEqualsOperatorNode_logical_equals_str_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreLogicalNotEqualsOperatorNode_logical_not_equals_str_storage(
+    "logical not equals operator expression");
+QoreString& QoreLogicalNotEqualsOperatorNode::logical_not_equals_str
+    = QoreLogicalNotEqualsOperatorNode_logical_not_equals_str_storage.value;
 
 static void set_binary_analysis_eq(QoreParseContext& parse_context,
         const QoreParseAnalysis& left,

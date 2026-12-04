@@ -40,6 +40,7 @@
 #include "qore/intern/qore_enum_decl_private.h"
 #include "qore/intern/QoreAOTBinary.h"
 #include "qore/intern/ParseNode.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 // Keep concrete bases so the IR slot-coverage guard can follow each lexical operator to its operand.
@@ -152,7 +153,9 @@ Base* qore_make_cast(LexicalSemanticPolicy policy, Args&&... args) {
 }
 }
 
-QoreString QoreParseCastOperatorNode::cast_str("cast operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreParseCastOperatorNode_cast_str_storage("cast operator expression");
+QoreString& QoreParseCastOperatorNode::cast_str = QoreParseCastOperatorNode_cast_str_storage.value;
 
 static bool qore_cast_parse_type_is_auto(const QoreParseTypeInfo* pti) {
     return pti && !pti->isWildcardTypeArg() && !pti->hasExplicitSubtypeList() && !strcmp(pti->cscope->ostr, "auto");

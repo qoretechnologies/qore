@@ -32,8 +32,13 @@
 #include <qore/intern/QorePluginRegistry.h>
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreLogicalGreaterThanOrEqualsOperatorNode::op_str(">= operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreLogicalGreaterThanOrEqualsOperatorNode_op_str_storage(
+    ">= operator expression");
+QoreString& QoreLogicalGreaterThanOrEqualsOperatorNode::op_str
+    = QoreLogicalGreaterThanOrEqualsOperatorNode_op_str_storage.value;
 
 static void set_binary_analysis_ge(QoreParseContext& parse_context,
         const QoreParseAnalysis& left,
