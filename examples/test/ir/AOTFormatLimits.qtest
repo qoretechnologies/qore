@@ -24,7 +24,6 @@ class AOTFormatLimitsTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QORE_QCC_EXECUTABLE ?? (libqore_dir + "/qcc");
         TmpDir tmp("aot-format-limits-");
 
         # the size of each string literal of the metadata tests
@@ -81,6 +80,7 @@ class AOTFormatLimitsTest inherits QUnit::Test {
         string executable = tmp.path + "/blocks";
 
         # the function compiles with the real limit
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         hash<ExecModeHarness::ModeRunResult> r = runCommand(shellQuote(qcc_bin) + " -O0 -o " + shellQuote(executable)
             + " " + shellQuote(path));
         assertEq(0, r.rc, r.out);
@@ -104,6 +104,7 @@ class AOTFormatLimitsTest inherits QUnit::Test {
         string expected = sprintf("%d %d\n", LiteralSize + 1, LiteralSize + 1);
         foreach bool lowered in ((False, True)) {
             string executable = tmp.path + "/meta-" + (lowered ? "lowered" : "default");
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             hash<ExecModeHarness::ModeRunResult> r = runCommand((lowered
                 ? "QORE_AOT_TEST_MAX_METADATA_SIZE=" + MaxMetadataSize + " " : "")
                 + shellQuote(qcc_bin) + " -O0 -o " + shellQuote(executable) + " " + shellQuote(path));
@@ -125,6 +126,7 @@ class AOTFormatLimitsTest inherits QUnit::Test {
         writeFile(mod, "%modern\nmodule AOTFormatLimitsMod {\n    version = \"1.0\";\n    desc = \"test\";\n"
             "    author = \"Qore\";\n    license = \"MIT\";\n}\n" + literalFunctions(2, "public "));
         string qmod = tmp.path + "/AOTFormatLimitsMod.qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         hash<ExecModeHarness::ModeRunResult> r = runCommand("QORE_AOT_TEST_MAX_METADATA_SIZE=" + MaxMetadataSize + " "
             + shellQuote(qcc_bin) + " -O0 -m " + shellQuote(mod) + " -o " + shellQuote(qmod));
         assertEq(0, r.rc, r.out);

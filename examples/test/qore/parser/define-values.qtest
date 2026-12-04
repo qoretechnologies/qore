@@ -60,10 +60,7 @@ class DefineValuesTest inherits QUnit::Test {
     #! qcc applies its defines to the compile of an executable and reads their values as qore's -D (issue #6564)
     private qccDefines() {
         string qore = TestInterpreter::qore_interpreter();
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            testSkip("qcc is not available next to " + qore);
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-define-values-");
         string src = tmp.path + "/d.qr";
         {

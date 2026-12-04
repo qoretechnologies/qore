@@ -114,7 +114,7 @@ printf(\"ok\\n\");
         string body = ReadOnlyFile::readTextFile(probe);
         body = body.substr(body.find("hash<HashdeclDefaults::Options> opts"));
         writeFile(main_path, "%modern\nint sub main() {\n" + body + "return 0;\n}\n");
-        string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ((ENV.QORE_LIBDIR ?? dirname(qore_bin)) + "/qcc");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string exe = tmp.path + "/defaults";
         string batch_out = backquote(sprintf("%y -O3 -o %y %y %y %y 2>&1",
             qcc_bin, exe, options_path, constants_path, main_path));
