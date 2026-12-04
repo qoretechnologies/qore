@@ -11,6 +11,7 @@
 %requires FsUtil
 %requires Util
 %requires json
+%requires ./DebugToolRunner.qm
 
 %try-module process >= 2.2
 %define NoProcess
