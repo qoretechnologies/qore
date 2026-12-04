@@ -18966,15 +18966,9 @@ public:
             ExceptionSink rq_xsink;
             CountingAction* action = new CountingAction(delivered, errors);
             bool need_cancel = false;
-            QoreListNode* buffered = op->registerStream(r, action, need_cancel, &rq_xsink);
+            op->registerStream(r, action, need_cancel, &rq_xsink);
             if (need_cancel) {
                 action->deref(&rq_xsink);
-            }
-            if (buffered) {
-                if (!need_cancel) {
-                    op->dispatchBufferedResponses(r, action, buffered, &rq_xsink);
-                }
-                buffered->deref(&rq_xsink);
             }
             rq_xsink.clear();
         };
@@ -44531,7 +44525,7 @@ static QoreValue f_dbg_quic_wait_idle(const QoreListNode* params, RuntimeConfig&
             (long long)session_id);
         return QoreValue();
     }
-    return dbg_quic_wait_until([&session]() { return !session->getBytesInFlight(); }, static_cast<int>(timeout_ms));
+    return dbg_quic_wait_until([&session]() { return session->isSendIdle(); }, static_cast<int>(timeout_ms));
 }
 
 //! Debug-only: waits until a QUIC session has no data in flight and can send at once (qore#7638)
@@ -45601,11 +45595,15 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     request was registered, on the thread that registered it (with a release Counter of 0, the point only reports it);
     \c "continue-poll": an I/O thread of the asynchronous I/O controller is about to continue a C++ poll operation on
     the thread (to call its continuePoll()), armed for the operation's object; \c "h3-register": an HTTP/3 client poll
-    operation submitted a request and is about to register it, after waking its I/O thread, so that the request is
-    sent and its response can arrive before the registration; \c "h3-response-buffered": an HTTP/3 client poll
-    operation received the response of a request that is not registered yet and kept it for the registration (with a
-    release Counter of 0, it only reports it); \c "h3-race-winner": the address family race of an HTTP/3 client
-    connection found the connection attempt that wins, before the operation's socket takes it over (the I/O thread);
+    operation is entering registerStream() (fires for every registerStream() caller: submitRequest() and the
+    registerStreamWith*() methods), after waking its I/O thread, so that the request is sent and its response can
+    arrive before registration completes; \c "h3-response-buffered": an HTTP/3 client poll operation received the
+    response of a request that is not registered yet and kept it for the registration (with a release Counter of 0, it
+    only reports it); \c "h3-buffered-dispatch": an HTTP/3 client poll operation's registerStream() took the first
+    buffered response batch and released stream_lock, right before dispatching it to the action, so a concurrent I/O
+    thread output or stream reset can arrive during registration (qore#8513); \c "h3-race-winner": the address family
+    race of an HTTP/3 client connection found the connection attempt that wins, before the operation's socket takes it
+    over (the I/O thread);
     \c "send-drain-wait": an HTTP/2 or HTTP/3 client connection's streamed send found the stream's send buffer full
     and is about to wait for it to drain (qore#7465); \c "send-drain-after-timeout": an HTTP/2 or HTTP/3 client
     connection's streamed send timed out waiting for the stream's send buffer to drain and is about to read the
@@ -45682,6 +45680,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3Register);
     } else if (!strcmp(name->c_str(), "h3-response-buffered")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3ResponseBuffered);
+    } else if (!strcmp(name->c_str(), "h3-buffered-dispatch")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http3BufferedDispatch);
     } else if (!strcmp(name->c_str(), "h3-race-winner")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3RaceWinner);
     } else if (!strcmp(name->c_str(), "send-drain-wait")) {

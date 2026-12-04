@@ -142,19 +142,21 @@ public:
     //! Phase 2 exit (failure): decrement submits_in_progress
     DLLLOCAL void endSubmitFail();
 
-    //! Phase 3: register completion action; returns buffered responses (or nullptr)
-    /** @param stream_id the QUIC stream ID
-        @param action the completion action (will be ref'd if stored)
+    //! Phase 3: register completion action and drain any buffered responses in FIFO order
+    /** Keeps @a stream_id in pending_stream_ids (not stream_actions) until all buffered responses are
+        dispatched, so concurrent I/O-thread outputs (including a stream reset) are queued behind them
+        instead of overtaking them or releasing @a action while it is still being dispatched (qore#8513).
+
+        Takes ownership of @a action's refcount when @a need_cancel is false; does not take ownership
+        when @a need_cancel is true.
+
+        @param stream_id the QUIC stream ID
+        @param action the completion action (ownership transferred when !need_cancel)
         @param need_cancel set to true if connection died
         @param xsink for exception handling
-        @return list of buffered response hashes (ref'd), or nullptr
     */
-    DLLLOCAL QoreListNode* registerStream(int64_t stream_id, AbstractAsyncAction* action,
+    DLLLOCAL void registerStream(int64_t stream_id, AbstractAsyncAction* action,
         bool& need_cancel, ExceptionSink* xsink);
-
-    //! Dispatches responses that arrived before the completion action was registered
-    DLLLOCAL void dispatchBufferedResponses(int64_t stream_id, AbstractAsyncAction* action,
-        QoreListNode* buffered, ExceptionSink* xsink);
 
     //! Complete a stream normally: removes and derefs the action without signaling an error
     DLLLOCAL bool completeStream(int64_t stream_id, ExceptionSink* xsink);
