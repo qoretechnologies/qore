@@ -27,7 +27,6 @@
 class DataFrameAotPluginHelpersTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
 
         #! every plugin operation of the module that has an LLVM codegen extension, in functions run more than once
@@ -85,11 +84,6 @@ for (int i = 0; i < 3; ++i) {
     constructor() : QUnit::Test("DataFrameAotPluginHelpersTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
 
         addTestCase("plugin helpers in each mode, in qcc executables and in a qcc module", \testPluginHelpers());
 
@@ -136,6 +130,7 @@ for (int i = 0; i < 3; ++i) {
 
         foreach string opt in (("-O0", "-O3")) {
             string exe = tmp.path + "/plugin-helpers" + opt;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string compile_out = run(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, src)).out;
             assertTrue(is_file(exe), sprintf("qcc %s links the executable: %s", opt, compile_out));
             if (is_file(exe)) {

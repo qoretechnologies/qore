@@ -30,11 +30,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string provider_source = "%modern
 
@@ -190,6 +186,10 @@ sub check_cross_object(string name, string dir, string env) {
     }
 }
 
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
 check_cross_object("default", "default", "");
 # the objects of code compiled with C++ unwinding have landing pads; the hidden DW.ref.__gxx_personality_v0 symbol of
 # their personality routine, which each object defines in a COMDAT group, stays global in the provider's object

@@ -368,7 +368,7 @@ public class AnthropicMessageRequestDataType inherits HashDataType {
                 "required": True,
             },
             "max_tokens": {
-                "display_name": "Max Tokens",
+                "display_name": "Max tokens",
                 "short_desc": "The maximum number of tokens to generate",
                 "desc": "The maximum number of tokens to generate before stopping. Required by the Anthropic API",
                 "type": AbstractDataProviderTypeMap."int",

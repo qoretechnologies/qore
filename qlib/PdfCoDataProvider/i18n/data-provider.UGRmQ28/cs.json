@@ -6244,7 +6244,7 @@
           "message": "JSON objekt, jehož klíče jsou názvy polí v camelCase a jehož hodnoty jsou buď `\"string\"`, nebo `\"number\"`. Každá dvojice klíč/hodnota deklaruje jeden sloupec k extrakci pro každou položku.\n\n**Příklad**: `{\"description\": \"string\", \"quantity\": \"number\", \"unitPrice\": \"number\", \"totalPrice\": \"number\"}`"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.Y3VzdG9tRmllbGQ.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Vlastní pole"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.Y3VzdG9tRmllbGQ.short_desc": {

@@ -263,7 +263,7 @@ nothing YamlStreamWriter::writeScalar(auto value, *string tag, *string anchor) [
     @throw YAML-STREAM-EMIT-ERROR if anchor is unknown
 */
 nothing YamlStreamWriter::writeAlias(string anchor) [flags=NAMED_ARGS] {
-    writer->writeAlias(anchor->c_str(), xsink);
+    writer->writeAlias(anchor->c_str(), anchor->size(), xsink);
 }
 
 //! Writes a complete value, auto-detecting type and structure

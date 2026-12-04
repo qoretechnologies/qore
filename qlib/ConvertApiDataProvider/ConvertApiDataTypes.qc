@@ -35,7 +35,7 @@ public class ConvertApiFileResultDataType inherits HashDataType {
         const Fields = {
             "FileName": {
                 "type": StringOrNothingType,
-                "display_name": "File Name",
+                "display_name": "File name",
                 "short_desc": "The name of the output file",
                 "desc": "The name of the output file, with the extension of the destination format",
             },

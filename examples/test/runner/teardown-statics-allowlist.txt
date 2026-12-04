@@ -1,0 +1,28 @@
+# Function-local statics and thread-local objects of the files that test_teardown_statics.py scans that have no
+# destructor although the scan cannot tell (qore#8424).  Format: <path> | <declaration prefix> | <reason>
+lib/CallReferenceNode.cpp | static const QoreParseOptions restricting | holds two 64-bit integers
+lib/QoreIRToLLVM.cpp | static const QoreValueLayout unknown | holds only 32-bit integers (JITRuntime.h)
+lib/QoreIRInterpreter.cpp | static thread_local QoreIROpcode tls_last_silent_fail_opcode | an enumeration
+lib/JITRuntime.cpp | thread_local InstanceOfTypeCacheEntry cache | holds pointers, an integer and a bool
+# thread-local objects with a destructor that code run at exit can still use: the thread that calls exit()
+# destroys them before the static objects (qore#8448); remove each entry when it is fixed
+lib/QoreIRInterpreter.cpp | static thread_local ClosureInlineCache closure_inline_cache | qore#8448
+lib/JITRuntime.cpp | static thread_local std::vector<CatchEntry> catch_stack | qore#8448
+lib/JITRuntime.cpp | thread_local std::unique_ptr<T[]> cache | qore#8448
+lib/JITRuntime.cpp | static thread_local NativeClosureLeafCache cache | qore#8448
+lib/JITRuntime.cpp | static thread_local std::vector<JITOnBlockExitHandler> jit_obe_handlers | qore#8448
+lib/QoreAOT.cpp | static thread_local std::vector<std::pair<std::string, std::string>> aot_file_prefix_maps | qore#8448
+lib/QoreAOT.cpp | thread_local std::string qore_last_error_storage | qore#8448
+lib/QoreAOTBinary.cpp | static thread_local std::string qore_aot_expr_serialization_error | qore#8448
+lib/QoreAOTBinary.cpp | thread_local std::string path | qore#8448
+lib/QoreAOTRuntime.cpp | static thread_local std::string aot_slot_resolve_error | qore#8448
+lib/QoreAOTRuntime.cpp | static thread_local std::string aot_expr_read_error | qore#8448
+lib/QoreAOTRuntime.cpp | static thread_local std::string aot_module_name | qore#8448
+lib/QoreAOTRuntime.cpp | static thread_local std::string aot_module_path | qore#8448
+lib/QoreAOTRuntime.cpp | static thread_local std::string aot_module_init_context_path | qore#8448
+lib/QoreAOTRuntime.cpp | static thread_local QoreAOTModuleInitError aot_module_init_error | qore#8448
+lib/QoreAOTRuntime.cpp | static thread_local std::string aot_module_init_expected_module | qore#8448
+lib/QoreAOTRuntime.cpp | static thread_local std::unordered_map<AOTPendingConstantInit* | qore#8448
+lib/QoreAOTRuntime.cpp | thread_local std::vector<QoreAOTPendingFastEntries> aot_pending_fast_entries | qore#8448
+lib/QoreTypeInfo.cpp | static thread_local QoreTypeOwnerReleaseQueue type_owner_release_queue | qore#8448
+lib/QoreTypeInfo.cpp | thread_local std::vector<const char*> bounds_in_check | qore#8448

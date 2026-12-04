@@ -29,7 +29,6 @@
 class PluginOrderIdentityTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string env;
 
@@ -60,11 +59,6 @@ for (int i = 0; i < 3; ++i) {
     constructor() : QUnit::Test("PluginOrderIdentityTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
             libqore_dir);
 
@@ -117,6 +111,7 @@ for (int i = 0; i < 3; ++i) {
         write(src, "%modern\n%requires pluginorderb\n%requires pluginordera\n" + Functions + Calls);
         foreach string opt in (("-O0", "-O3")) {
             string exe = tmp.path + "/probe" + opt;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = run(sprintf("%s QORE_PLUGIN_REGISTER_TRACE=1 %s %s -o %s %s", env, qcc_bin, opt, exe,
                 src)).out;
             assertTrue(is_file(exe), sprintf("qcc %s links the executable: %s", opt, out));
@@ -158,6 +153,7 @@ for (int i = 0; i < 3; ++i) {
             if (is_file(qmod)) {
                 unlink(qmod);
             }
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = run(sprintf("%s %s --module %s --output %s %s", env, qcc_bin, opt, qmod, mod_src)).out;
             assertTrue(is_file(qmod), sprintf("qcc %s compiles the module: %s", opt, out));
             if (!is_file(qmod)) {

@@ -338,6 +338,13 @@ build-ubuntu-amd64:
       - build/
     expire_in: 1 day
 
+# The one Linux build with clang (the clang of the LLVM that the build uses; see ci-compiler.sh): without one, clang's
+# errors and warnings on Linux were not seen before a batch was merged (qore#8406; the link failure of qore#8406 itself
+# needs x86-64 clang with GNU ld, which this pair does not catch).  This pair was chosen because no other job uses its
+# build: build-ubuntu-amd64 feeds the execution-mode and cmake jobs, build-alpine-amd64 the alpine cmake job.  gcc keeps
+# the debug builds of ubuntu-amd64 (and its ast, ir, jit and tiered jobs: AOT and JIT with gcc), alpine-amd64 and
+# alpine-arm64 (arm64 with gcc), the release builds of build-perf and of the other platforms' test jobs, and
+# check-build-separate-units.
 build-ubuntu-arm64:
   extends: .qmod-cache
   stage: build
@@ -346,6 +353,7 @@ build-ubuntu-arm64:
     - $QORE_QMOD_CACHE_RUNNER_TAG
     - arm64
   variables:
+    QORE_CI_COMPILER: "clang"
     # the AOT2 libqore single compilation unit alone is a ~15 GiB process (measured: the whole make -j6 peaks at 16.5 GiB,
     # the other compiles add ~1.4 GiB, so fewer jobs would not lower it): at the runner's default 16Gi limit the arm64
     # build jobs were OOM-killed (pipeline 71092); amd64 is unchanged.  The runner allows a request up to 16Gi and a
@@ -456,6 +464,8 @@ test-ubuntu-arm64:
     - arm64
   variables:
     TEST_TIMEOUT: "600"
+    # the compiler of build-ubuntu-arm64: qcc links with it, and the release build of the performance tests uses it
+    QORE_CI_COMPILER: "clang"
   script:
     - test/docker_test/test-ubuntu.sh
   artifacts:

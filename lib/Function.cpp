@@ -1868,8 +1868,9 @@ CodeEvaluationHelper::~CodeEvaluationHelper() {
 }
 
 const std::string& CodeEvaluationCallName::build(const qore_class_private* qc, const QoreFunction* func) const {
-    // the name of a frame of a call that did not start (see CodeEvaluationHelper::setCallName())
-    static const std::string no_name;
+    // the name of a frame of a call that did not start (see CodeEvaluationHelper::setCallName()); never destroyed: code
+    // run by static destructors and atexit handlers can still use it (qore#8424)
+    static const std::string& no_name = *new std::string;
     if (!func) {
         return no_name;
     }
@@ -11118,7 +11119,9 @@ class QoreIRLazyLowerPairHook {
 public:
     //! returns the hook if it is set for the given name
     static QoreIRLazyLowerPairHook* get(const char* name) {
-        static QoreIRLazyLowerPairHook hook;
+        // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424): the first
+        // call of module code can be made by such code
+        static QoreIRLazyLowerPairHook& hook = *new QoreIRLazyLowerPairHook;
         return (!hook.name.empty() && name && hook.name == name) ? &hook : nullptr;
     }
 

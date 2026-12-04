@@ -34,11 +34,7 @@ sub test_exit(int rc) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string code = "%modern
 %no-child-restrictions
@@ -404,6 +400,14 @@ foreach string mode in ("ast", "ir", "tiered", "jit") {
 
 # the same program compiled by qcc gives the same results (its calls of the runtime helper are not compared)
 string exe_path = tmp.path + "/script-exe";
+if (!qcc_bin) {
+    if (failures) {
+        printf("%d check(s) failed\n", failures);
+        test_exit(1);
+    }
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
 string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s -O3 -o %s %s 2>&1", libqore_dir, qcc_bin, exe_path,
     script_path));
 if (!is_file(exe_path)) {

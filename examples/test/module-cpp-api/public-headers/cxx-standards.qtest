@@ -1,0 +1,184 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - public C++ headers compiled and linked with the system compiler (Apple clang)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The public C++ headers compile with every C++ standard from C++11 to C++20, and an entry point whose signature
+# names a function pointer type links with the same symbol from each of them (qore#8463): an exception
+# specification in a type alias is not allowed before C++17 (a module built with -std=c++11 or c++14 did not
+# compile), and a noexcept function type in a parameter is mangled differently from C++17 on, so a module built with
+# an older standard would not find the setter of a library built with C++17.
+#
+# For each C++ compiler available (CXX, or else g++ and clang++):
+#   - a source that includes <qore/Qore.h> and registers variant callable checks (QoreClass::setVariantCallableCheck(),
+#     with a function without an exception specification and one declared noexcept, as a module can) compiles with
+#     -std=c++11, c++14, c++17 and c++20, with -Wall -Wextra and no diagnostic at all
+#   - a program that calls QoreClass::setVariantCallableCheck() links against the library of the build (built with
+#     C++17 or later) with -std=c++14 and -std=c++17
+#
+# The headers are the ones of the source tree; the headers that the build generates and the library come from the
+# build directory of the qore binary that runs the test (QORE_LIBDIR, or else the directory of QORE_BINARY), as with
+# the other tests that compile against libqore.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../QoreBuildTree.qm
+%requires FsUtil
+
+%exec-class CxxStandardsTest
+
+class CxxStandardsTest inherits QUnit::Test {
+    public {
+        #! a module's use of the variant callable check
+        const Source = "#include <qore/Qore.h>
+
+static bool test_callable(const QoreClass&, const void* ptr) {
+    return ptr != nullptr;
+}
+
+static bool test_callable_noexcept(const QoreClass&, const void* ptr) noexcept {
+    return ptr == nullptr;
+}
+
+q_external_variant_callable_t test_check = test_callable_noexcept;
+
+void test_register(QoreClass& qc) {
+    qc.setVariantCallableCheck(test_callable);
+    qc.setVariantCallableCheck(test_callable_noexcept);
+    qc.setVariantCallableCheck(test_check);
+    qc.setVariantCallableCheck(nullptr);
+}
+";
+
+        #! a program that links the setter (it is not run)
+        const Program = Source + "
+int main(int argc, char** argv) {
+    if (argc > 1000) {
+        test_register(*reinterpret_cast<QoreClass*>(argv));
+    }
+    return 0;
+}
+";
+
+        #! the standards that compile the headers
+        const Standards = ("c++11", "c++14", "c++17", "c++20");
+
+        #! the standards that link the setter of the library (built with C++17 or later)
+        const LinkStandards = ("c++14", "c++17");
+    }
+
+    private {
+        string source_include;
+        string generated_include;
+        string libdir;
+        list<string> compilers;
+        string dir;
+    }
+
+    constructor() : QUnit::Test("public headers with each C++ standard", "1.0", \ARGV) {
+        addTestCase("<qore/Qore.h> and the variant callable check compile from C++11 to C++20", \testCompile());
+        addTestCase("the variant callable check setter links from C++14 and C++17", \testLink());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        generated_include = join_paths(libdir, "include");
+        source_include = join_paths(get_script_dir(), "..", "..", "..", "..", "include");
+        compilers = ENV.CXX
+            ? (ENV.CXX,)
+            : (select ("g++", "clang++"), !system(sprintf("command -v %s > /dev/null 2>&1", $1)));
+        dir = make_tmp_dir("cxx-standards");
+    }
+
+    globalTearDown() {
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    testCompile() {
+        checkEnvironment();
+        string source = writeFile("callable-check.cpp", Source);
+        foreach string cxx in (compilers) {
+            foreach string std in (Standards) {
+                hash<auto> r = run(sprintf("%s -std=%s -fsyntax-only -Wall -Wextra -I%s -I%s %s 2>&1", cxx, std,
+                    shell_quote(source_include), shell_quote(generated_include), shell_quote(source)));
+                assertEq(0, r.rc, sprintf("%s -std=%s compiles: %s", cxx, std, r.out));
+                # no diagnostic at all: not about exception specifications, nor about the mangling of noexcept
+                # function types (-Wnoexcept-type)
+                assertEq("", r.out, sprintf("%s -std=%s gives no diagnostic", cxx, std));
+            }
+        }
+    }
+
+    testLink() {
+        checkEnvironment();
+        string lib = join_paths(libdir, "libqore.so");
+        if (!is_file(lib) && !is_link(lib)) {
+            lib = join_paths(libdir, "libqore.dylib");
+            if (!is_file(lib) && !is_link(lib)) {
+                testSkip(sprintf("the library of the build is not in %y", libdir));
+            }
+        }
+        string source = writeFile("callable-check-link.cpp", Program);
+        string flags = join(" ", map shell_quote($1), libqoreTargetFlags(libdir));
+        foreach string cxx in (compilers) {
+            foreach string std in (LinkStandards) {
+                string out = join_paths(dir, sprintf("link-%s-%s", basename(cxx), std));
+                hash<auto> r = run(sprintf("%s -std=%s %s -I%s -I%s %s -o %s -L%s -lqore 2>&1", cxx, std, flags,
+                    shell_quote(source_include), shell_quote(generated_include), shell_quote(source),
+                    shell_quote(out), shell_quote(libdir)));
+                assertEq(0, r.rc, sprintf("%s -std=%s links QoreClass::setVariantCallableCheck(): %s", cxx, std,
+                    r.out));
+                assertTrue(is_file(out), sprintf("%s -std=%s made the program", cxx, std));
+            }
+        }
+    }
+
+    #! The flags that a program linking with libqore needs: the macOS deployment target libqore was built for and
+    #! the sanitizer of a sanitizer build (qore#6682), or an empty list
+    /** A program compiled without the deployment target targets the compiler's default, which can be older than
+        libqore's, and the linker then warns that libqore was built for a newer macOS.  Qore::CFLAGS names it on
+        macOS.
+    */
+    private static list<string> libqoreTargetFlags(string lib_dir) {
+        *list<*string> m = (Qore::CFLAGS =~ x/(-mmacosx-version-min=\S+)/);
+        return (m ? (m[0],) : ()) + QoreBuildTree::sanitizer_flags(lib_dir);
+    }
+
+    private checkEnvironment() {
+        if (!is_file(join_paths(generated_include, "qore", "qore-version.h"))) {
+            testSkip(sprintf("the generated headers of the build are not in %y; the test runs with the qore of a "
+                "build directory", generated_include));
+        }
+        if (!compilers) {
+            testSkip("no C++ compiler is available (CXX is not set, and neither g++ nor clang++ is in the path)");
+        }
+    }
+
+    private string writeFile(string name, string content) {
+        string path = join_paths(dir, name);
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(content);
+        f.close();
+        return path;
+    }
+
+    private static hash<auto> run(string cmd) {
+        int rc;
+        string out = backquote(cmd, \rc);
+        return {"rc": rc, "out": out};
+    }
+
+    #! returns the string quoted for the shell
+    private static string shell_quote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+}

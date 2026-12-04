@@ -37,7 +37,6 @@ class AOTModuleMissingDependencyFallbackTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
 
         #! holds the modules and the driver scripts
         TmpDir tmp("qore-aot-module-missing-dependency-fallback-");
@@ -213,8 +212,6 @@ printf(\"%s\\n\", FbTop::values());
     constructor() : QUnit::Test("AOTModuleMissingDependencyFallbackTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         dep_dir = tmp.path + "/dep";
         mod_dir = tmp.path + "/mod";
         plain_dir = tmp.path + "/plain";
@@ -337,6 +334,7 @@ printf(\"%s\\n\", FbTop::values());
         compileModules();
         TmpDir exe_dir("qore-aot-module-missing-dependency-fallback-exe-");
         string exe = exe_dir.path + "/parse-driver";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s %s -O%d -o %s %s 2>&1", env(runPath()), qcc_bin, opt, exe,
             parse_driver));
         assertTrue(is_file(exe), sprintf("compiled the driver: %s", out));

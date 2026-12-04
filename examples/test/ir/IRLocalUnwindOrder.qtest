@@ -22,7 +22,6 @@ class LocalUnwindOrderTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
     }
 
     public {
@@ -92,6 +91,7 @@ class LocalUnwindOrderTest inherits QUnit::Test {
         foreach string prefix in (("", "QORE_AOT_EH=1 ", "MAKEFLAGS= QCC_JOBS=4 QCC_SPLIT_THRESHOLD=1 ")) {
             foreach string level in (("-O0", "-O3")) {
                 string executable = dir.path + "/fixture";
+                string qcc = TestInterpreter::require_qcc_compiler();
                 run((qcc, level, "--strip-source", "-o", executable, source), prefix);
                 assertEq(expected, runProgram((executable,)), prefix + level);
             }

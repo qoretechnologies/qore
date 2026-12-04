@@ -41,6 +41,8 @@ extern "C" {
 }
 #endif
 
+#include "qore/intern/QoreModuleIsolation.h"
+
 #include <cstdio>
 #include <exception>
 #include <atomic>
@@ -725,8 +727,10 @@ struct DLHelper {
     }
 
     DLLLOCAL ~DLHelper() {
-        if (ptr)
+        if (ptr) {
+            qore_module_isolation_forget(ptr);
             dlclose(ptr);
+        }
     }
 
     DLLLOCAL void* release() {

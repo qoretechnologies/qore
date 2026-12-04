@@ -324,7 +324,7 @@ public class ZohoBooksCreateInvoiceRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "custom_fields": {
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "Custom field values for the invoice",
                 "type": AutoHashOrNothingType,
@@ -450,7 +450,7 @@ public class ZohoBooksUpdateInvoiceRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "custom_fields": {
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "Custom field values for the invoice",
                 "type": AutoHashOrNothingType,

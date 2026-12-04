@@ -93,13 +93,11 @@ code c = sub () { f(x); };
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("BackgroundThreadEvalTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("checks in this program", \testInProgram());
         addTestCase("each execution mode", \testExecModes());
@@ -177,13 +175,13 @@ code c = sub () { f(x); };
         foreach string file in (("BackgroundThreadEvalChecks.qm", "Checks.qc")) {
             string obj = obj_dir + DirSep + file + ".qo";
             string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -c --context=%s -o %s %s 2>&1",
-                libqore_dir, libqore_dir, qcc_bin, ctx_dir, obj, ctx_dir + DirSep + file));
+                libqore_dir, libqore_dir, TestInterpreter::require_qcc_compiler(), ctx_dir, obj, ctx_dir + DirSep + file));
             assertTrue(is_file(obj), "compiled " + file + ": " + out);
             objs += obj;
         }
         string qmod = mod_dir + DirSep + "BackgroundThreadEvalChecks.qmod";
         string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -m --from-objects --context=%s -o %s %s "
-            "2>&1", libqore_dir, libqore_dir, qcc_bin, ctx_dir, qmod, objs.join(" ")));
+            "2>&1", libqore_dir, libqore_dir, TestInterpreter::require_qcc_compiler(), ctx_dir, qmod, objs.join(" ")));
         assertTrue(is_file(qmod), "linked the module: " + out);
         checkWorkerOutput("aot from objects", runWorker("background-thread-eval-module-worker.q", mod_dir));
     }

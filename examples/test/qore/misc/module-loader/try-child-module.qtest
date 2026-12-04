@@ -321,10 +321,7 @@ printf(\"warn: %y\\n\", w ? w.err : NOTHING);
         assertEq("warn: null\n", out);
 
         # qcc --warnings-are-errors compiles a module that requires it
-        string qcc = dirname(qore_bin) + "/qcc";
-        if (!is_executable(qcc)) {
-            testSkip("qcc is not available next to " + qore_bin);
-        }
+        string qcc = TestInterpreter::require_qcc_compiler();
         TmpDir tmp();
         string src = tmp.path + "/TcmAbsentUser.qm";
         File f();
@@ -456,11 +453,7 @@ printf(\"parsed\\n\");
     aotTest() {
         # a qlib module normally reaches deployments as an AOT-compiled binary module, so child module
         # declarations must survive AOT compilation; they are delivered by the module description function
-        string qcc = dirname(qore_bin) + "/qcc";
-        if (!is_executable(qcc)) {
-            testSkip("no qcc found at " + qcc + "; cannot test AOT-compiled child module declarations");
-            return;
-        }
+        string qcc = TestInterpreter::require_qcc_compiler();
 
         TmpDir tmp();
 

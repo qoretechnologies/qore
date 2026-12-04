@@ -32,7 +32,6 @@
 class AOTFramePointerTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string disasm;          #! disassembler command template ("" = none)
         string arch;            #! "aarch64", "x86_64", or "" (unknown)
@@ -41,13 +40,6 @@ class AOTFramePointerTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTFramePointerTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QORE_QCC_EXECUTABLE ?? libqore_dir + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = dirname(qore_bin) + "/qcc";
-        }
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
 
         # determine host architecture
         arch = backquote("uname -m 2>/dev/null");
@@ -100,6 +92,7 @@ class AOTFramePointerTest inherits QUnit::Test {
         string out = src.path + ".bin";
         on_exit { unlink(out); }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_cmd = sprintf("QORE_LIBDIR=%s LD_LIBRARY_PATH=%s %s -o %s %s 2>&1",
             libqore_dir, libqore_dir, qcc_bin, out, src.path);
         string compile_out = backquote(compile_cmd);

@@ -48,14 +48,12 @@ class CallFrameLocationsTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("CallFrameLocations", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("each execution mode", \testExecModes());
         addTestCase("compiled module", \testCompiledModule());
@@ -80,6 +78,7 @@ class CallFrameLocationsTest inherits QUnit::Test {
             # the directory holds only the compiled module, so the worker cannot load the source instead
             string qmod = tmp.path + DirSep + "LocChecks.qmod";
             string env = opt =~ /=/ ? opt : "";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("%s QORE_LIBDIR=%s %s -m %s -o %s %s 2>&1", env, libqore_dir, qcc_bin,
                 env ? "" : opt, qmod, get_script_dir() + DirSep + "LocChecks.qm"));
             assertTrue(is_file(qmod), "compiled the module: " + out);
@@ -117,6 +116,7 @@ class CallFrameLocationsTest inherits QUnit::Test {
             string script = tmp.path + DirSep + "LocChecks.q";
             writeFile(script, lines.join("\n") + "\n");
             string exe = tmp.path + DirSep + "loc-checks";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
                 script));
             assertTrue(is_file(exe), "compiled the executable: " + out);

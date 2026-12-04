@@ -7,6 +7,8 @@
 #include <qore/QoreStringNode.h>
 #include <qore/intern/LocalVar.h>
 #include <qore/intern/QoreIR.h>
+#include <qore/intern/QoreIRAnalysis.h>
+#include <qore/intern/QoreIRToLLVM.h>
 #include <qore/intern/QoreAOTBinary.h>
 #include <qore/intern/QoreAOTInstRegistry.h>
 #include <qore/intern/qore_thread_intern.h>
@@ -29,7 +31,8 @@ static bool check(QoreProgram* pgm, const char* label, O opcode, uint8_t group,
         const Payload* exit_restores = nullptr,
         QoreIRExceptionExitRestore expected_restore = QoreIRExceptionExitRestore::None,
         const Payload* tables = nullptr, const Payload* exit_releases = nullptr,
-        const std::vector<uint32_t>& defines = {}, const Payload* cleanup_releases = nullptr) {
+        const std::vector<uint32_t>& defines = {}, const Payload* cleanup_releases = nullptr,
+        const std::function<void(QoreIRFunction&)>* consume = nullptr) {
     QoreAOTBinaryWriter writer;
     writer.feature_flags = features | (wide ? QORE_AOT_FEAT_WIDE_IR_OPERANDS : 0);
     uint32_t section = writer.beginSection(QoreAOTSectionType::TOPLEVEL);
@@ -234,6 +237,11 @@ static bool check(QoreProgram* pgm, const char* label, O opcode, uint8_t group,
             error = "invalid fixture expression";
             return QoreValue();
         }, nullptr, error);
+    // the case's consumer of the function that the reader accepts, which reads the instruction as the class that its
+    // opcode has (qore#8444): it runs only if the reader accepts a payload that it must refuse
+    if (ir && consume) {
+        (*consume)(*ir);
+    }
     bool ok = expected ? !ir && error.find(expected) != std::string::npos
         : ir && error.empty() && ptr == end;
     // the instruction under test, after the constants of its operands, has the exit restoration that was read
@@ -1066,17 +1074,68 @@ int main() {
         callee("helper callee below the markers", QORE_AOT_BINARY_VERSION, -3, 1, 0,
             "invalid background helper callee -3");
     }
+    // the classes of the instructions that the consumers of the IR read for an opcode (qore#8444): the reader refuses
+    // any other class, as a consumer would read the instruction as the class of its opcode
+    {
+        auto run_consumed = [&](const char* label, O op, G group, std::vector<uint32_t> operands, Payload payload,
+                uint32_t result_id, const std::function<void(QoreIRFunction&)>& consume) {
+            ok = check(pgm, label, op, static_cast<uint8_t>(group), operands, payload, pairing, false, false,
+                QORE_AOT_BINARY_VERSION, result_id, 0, nullptr, nullptr, nullptr, nullptr,
+                QoreIRExceptionExitRestore::None, nullptr, nullptr, {}, nullptr, &consume) && ok;
+            ++count;
+        };
+        const Payload expr = [](QoreAOTBinaryWriter& w) {
+            w.writeU8(static_cast<uint8_t>(AOTExprKind::CONST_NOTHING));
+            w.writeU8(0);
+        };
+        // the analysis reads the reserved pop and push forms as lvalue instructions, the verifier as expressions; no
+        // class is accepted, also not as the operation of an invocation
+        const std::function<void(QoreIRFunction&)> analyze = [](QoreIRFunction& func) {
+            for (const auto& block : func.blocks) {
+                for (const auto& inst : block->instructions) {
+                    qore_ir_instruction_may_invalidate_caller_caches(func, inst.get());
+                }
+            }
+        };
+        for (O op : {O::PopAny, O::PushAny}) {
+            run_consumed("reserved lvalue form", op, G::Expr, {}, expr, 3, analyze);
+            run("reserved nested lvalue form", O::Invoke, G::Invoke, {}, invoke(op), pairing);
+        }
+        // the verifier, the JIT and the AOT compiler read these as expression instructions; the assignment of the
+        // slots of a function that is read, with the expressions of its instructions from the verifier, is their
+        // consumer here
+        const std::function<void(QoreIRFunction&)> slots = [](QoreIRFunction& func) {
+            func.computeSlotIdsAndEmbed();
+        };
+        for (auto [op, operands] : {std::pair{O::ExistsAny, 1u}, std::pair{O::ExistsBool, 1u},
+                std::pair{O::MapSelectList, 3u}, std::pair{O::HashMap, 3u}, std::pair{O::HashMapSelect, 4u},
+                std::pair{O::MapSelectAny, 3u}, std::pair{O::HashMapAny, 3u}, std::pair{O::HashMapSelectAny, 4u}}) {
+            run_consumed("expression form as a base instruction", op, G::Base, std::vector<uint32_t>(operands, 1),
+                empty, 3, slots);
+        }
+        // the JIT and the AOT compiler read a return as a return instruction; the JIT's lowering is its consumer here
+        run_consumed("return as a base instruction", O::ReturnNothing, G::Base, {}, empty, 0,
+            [](QoreIRFunction& func) {
+                func.computeSlotIdsAndEmbed();
+                llvm::LLVMContext context;
+                llvm::Module module("aot-ir-instruction-class", context);
+                QoreIRToLLVM lowering(context);
+                std::string error;
+                lowering.lowerFunction(func, module, error);
+            });
+    }
     // the v52 refusal, the three implicit element cases, the eight exit restoration cases and the six truncated tables
     // of v53 (qore#7379), the typed ReleaseOwnedTemp checks (qore#7022), the three implicit argument cases
     // (qore#5809), the eleven exit release cases, the two truncated exit release tables and the writer's round trip
     // and refusal of v55 (qore#7930), with the five cases of the temporaries of a fold's expression (qore#7976), and
     // the eight exception cleanup release cases of v55 (qore#7975), and the four cases of the reverse iterator of a
-    // foldr in the IteratorCreate group (qore#8076)
-    constexpr unsigned expected_count = QORE_AOT_BINARY_VERSION >= QORE_AOT_FOLDR_EXIT_RELEASE_VERSION ? 235
-        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION ? 231
-        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION ? 223
-        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RESTORE_VERSION ? 203
-        : (QORE_AOT_BINARY_VERSION >= QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION ? 182 : 172);
+    // foldr in the IteratorCreate group (qore#8076), and the thirteen cases of the classes of the instructions
+    // (qore#8444)
+    constexpr unsigned expected_count = QORE_AOT_BINARY_VERSION >= QORE_AOT_FOLDR_EXIT_RELEASE_VERSION ? 248
+        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION ? 244
+        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION ? 236
+        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RESTORE_VERSION ? 216
+        : (QORE_AOT_BINARY_VERSION >= QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION ? 195 : 185);
     if (count != expected_count) {
         fprintf(stderr, "ran %u of %u expected checks for AOT format %u\n", count, expected_count,
             static_cast<unsigned>(QORE_AOT_BINARY_VERSION));

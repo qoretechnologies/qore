@@ -163,15 +163,25 @@ public:
     DLLLOCAL static QoreValue makeOpaqueIntern(AbstractQoreNode* n, uint64_t opaque_tag);
 
     //! Records that one strong reference held through this opaque value has been released
+    /** Every release of a node takes this path: the check for an opaque value is inline, so that the release of an
+        ordinary node makes no call for it (#5578)
+    */
     DLLLOCAL static void opaqueDeregisterImpl(QoreValue* b);
     DLLLOCAL void opaqueDeregister() {
-        opaqueDeregisterImpl(b);
+        if (b->isOpaque()) {
+            opaqueDeregisterImpl(b);
+        }
     }
 
     //! Records one more strong reference held through this opaque value with its Program
+    /** Every reference to a node takes this path (QoreValue::ref()): the check for an opaque value is inline, as in
+        opaqueDeregister()
+    */
     DLLLOCAL static void opaqueRegisterImpl(QoreValue* b);
     DLLLOCAL void opaqueRegister() {
-        opaqueRegisterImpl(b);
+        if (b->isOpaque()) {
+            opaqueRegisterImpl(b);
+        }
     }
 
 };

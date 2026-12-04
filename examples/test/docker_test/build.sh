@@ -34,6 +34,9 @@ ${QORE_SRC_DIR}/test/docker_test/print-ci-provenance.sh || true
 # the development files that the image may lack (see ci-build-deps.sh)
 . "$(dirname "$0")/ci-build-deps.sh"
 qore_ci_install_build_deps
+# the job's compilers: gcc, or clang where QORE_CI_COMPILER=clang (see ci-compiler.sh)
+. "$(dirname "$0")/ci-compiler.sh"
+qore_ci_use_compiler
 
 # install tree-sitter CLI for astparser module build
 if ! command -v tree-sitter > /dev/null 2>&1; then

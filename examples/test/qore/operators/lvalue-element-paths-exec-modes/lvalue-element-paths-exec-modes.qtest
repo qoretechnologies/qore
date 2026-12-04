@@ -41,7 +41,6 @@ class LvalueElementPathsExecModesTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         #! the directory of the test and of its programs
         string dir;
         string program;
@@ -50,8 +49,6 @@ class LvalueElementPathsExecModesTest inherits QUnit::Test {
     constructor() : QUnit::Test("LvalueElementPathsExecModes", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         dir = get_script_dir();
         program = dir + DirSep + "lvalue-element-paths.q";
 
@@ -94,6 +91,7 @@ class LvalueElementPathsExecModesTest inherits QUnit::Test {
     }
 
     testExecutable() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }
@@ -108,6 +106,7 @@ class LvalueElementPathsExecModesTest inherits QUnit::Test {
     }
 
     testSeparateObjects() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }

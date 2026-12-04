@@ -81,15 +81,7 @@ class WeakReferenceTypedStoreTest inherits QUnit::Test {
     }
 
     testCompiled() {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            *string path = backquote("command -v qcc 2>/dev/null");
-            trim path;
-            if (!path) {
-                testSkip("qcc is not available");
-            }
-            qcc_bin = path;
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-weak-reference-typed-store-");
         foreach string name in (Programs) {
             foreach string opt in (("0", "3")) {

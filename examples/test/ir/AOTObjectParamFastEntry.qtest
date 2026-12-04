@@ -39,7 +39,6 @@ class AOTObjectParamFastEntryTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
         string source = get_script_dir() + "/AOTObjectParamFastEntry.qr";
     }
 
@@ -72,6 +71,7 @@ class AOTObjectParamFastEntryTest inherits QUnit::Test {
     #! compiles the fixture with qcc and returns the path of the executable; \a prefix sets environment variables for qcc
     private string compile(TmpDir dir, string level, string prefix = "") {
         string executable = dir.path + "/fixture" + level;
+        string qcc = TestInterpreter::require_qcc_compiler();
         hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(prefix + loaderEnv()
             + sprintf("%s %s --strip-source -o %s %s", quote(qcc), level, quote(executable), quote(source)),
             NOTHING, "QORE_JIT_TIMING=1");

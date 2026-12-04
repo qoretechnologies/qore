@@ -126,7 +126,6 @@ class ForeachImplicitElementExceptionExitTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string env;
         string script;
         string debugger_script;
@@ -135,8 +134,6 @@ class ForeachImplicitElementExceptionExitTest inherits QUnit::Test {
     constructor() : QUnit::Test("foreach implicit element exception exit", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
         script = get_script_dir() + "/foreach-implicit-element-exception-exit.q";
         debugger_script = get_script_dir() + "/foreach-implicit-element-debugger.q";
@@ -172,6 +169,7 @@ class ForeachImplicitElementExceptionExitTest inherits QUnit::Test {
 
     #! compiles the script with qcc and checks that the executable gives the output of the AST interpreter
     private aotTest(string opt) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }
@@ -196,6 +194,7 @@ class ForeachImplicitElementExceptionExitTest inherits QUnit::Test {
     #! an AOT function that a debugger runs executes its debug IR in the IR interpreter, which restores the elements
     #! of the foreach statements as the IR that it was made from (the exit restorations of the module's IR)
     private debuggerAotTest(string opt) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }

@@ -619,7 +619,9 @@ public:
         A stream the peer reset with an error raises \c QUIC-STREAM-RESET.  A stream that the peer stopped reading
         without an error, such as with STOP_SENDING(H3_NO_ERROR) after a complete early response (RFC 9114 section
         4.1.2), or that has closed, is closed for sending: an empty send with \c end_stream is a no-op, and any other
-        send raises \c QUIC-STREAM-CLOSED.
+        send raises \c QUIC-STREAM-CLOSED.  A send on a closed connection whose stream's staged data is over its limit
+        also raises \c QUIC-STREAM-CLOSED, naming the cause of the close, instead of returning 1: the stream's data
+        record outlives the close and never drains (qore#8432).
     */
     DLLLOCAL int sendStreamData(int64_t stream_id, const void* data, size_t len,
                        bool end_stream, ExceptionSink* xsink, bool ignore_limit = false);
@@ -713,6 +715,14 @@ public:
         @return 0 for an empty half-close (a no-op), otherwise -1 with \c QUIC-STREAM-CLOSED raised
     */
     DLLLOCAL int sendOnClosedStream(int64_t stream_id, size_t len, bool end_stream, ExceptionSink* xsink);
+
+    //! Handles a send on a stream of a closed connection whose staged data is over its limit; see sendStreamData()
+    /** A connection's close closes none of its streams (ngtcp2 calls no stream close callback for it), so the stream's
+        data record outlives it, and never drains (qore#8432).  Must be called with \c mtx_ held.
+
+        @return -1 with \c QUIC-STREAM-CLOSED raised, naming the cause of the connection's close
+    */
+    DLLLOCAL int sendOnClosedConnection(int64_t stream_id, ExceptionSink* xsink);
 
     //! Check whether a streaming body buffer has drained below the backpressure threshold
     /** This method is intentionally nonblocking.  Synchronous public APIs use
@@ -2820,6 +2830,9 @@ private:
     bool test_settings_held_ = false;
     //! DEBUG: whether the held SETTINGS advertised SETTINGS_ENABLE_CONNECT_PROTOCOL
     bool test_held_enable_connect_ = false;
+    //! DEBUG: set by streamCloseCallback on a client session so readPacket/readPacketBatch notifies
+    //! ClientStreamClosed after releasing \c mtx_ on every exit
+    std::atomic<bool> dbg_stream_closed_{false};
     friend void qore_quic_test_hold_client_settings(bool hold);
     friend int64_t qore_quic_test_idle_close_held_client_sessions();
 #endif

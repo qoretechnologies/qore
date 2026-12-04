@@ -84,3 +84,8 @@ QoreIRInterpreter::execute QoreEnvFlag::get
 # always inlined; these lines fail if it calls the variants of the other callers (eval(), tryEval()) out of line
 VarRefNode::evalRaw LocalVar::eval
 VarRefNode::evalRaw LocalVar::tryEval
+# the local variables of a block, in the block's run (qore#8410: the destructor was dropped by GCC when the unit grew
+# elsewhere, a call in each iteration of a loop whose body has no local variables; +26 instructions per iteration of
+# the ast rows)
+StatementBlock::execImpl LVListInstantiator::LVListInstantiator
+StatementBlock::execImpl LVListInstantiator::~LVListInstantiator

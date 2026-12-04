@@ -35,15 +35,11 @@ class AOTDepfileAtomicWriteTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("AOTDepfileAtomicWriteTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc")
-                ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
 
         addTestCase("a rewritten depfile replaces the file rather than truncating it",
             \testDepfileIsReplacedNotTruncated());
@@ -62,15 +58,13 @@ class AOTDepfileAtomicWriteTest inherits QUnit::Test {
 
     #! Compiles \a source to \a output, emitting \a output.d.
     private string compile(string source, string output) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         return backquote(sprintf("{ LD_LIBRARY_PATH=%y %y -c --depfile=%y "
             "--depfile-target=%y -o %y %y; } 2>&1",
             libqore_dir, qcc_bin, output + ".d", output + ".stamp", output, source));
     }
 
     testDepfileIsReplacedNotTruncated() {
-        if (!is_file(qcc_bin)) {
-            testSkip("qcc is not available in this environment");
-        }
         TmpDir tmp("qore-aot-depfile-atomic-");
         string source = tmp.path + "/a.qc";
         string included = tmp.path + "/inc.qc";
@@ -123,9 +117,6 @@ class AOTDepfileAtomicWriteTest inherits QUnit::Test {
         be derived from the target rather than shared.
     */
     testBatchDepfilesAreReplaced() {
-        if (!is_file(qcc_bin)) {
-            testSkip("qcc is not available in this environment");
-        }
         TmpDir tmp("qore-aot-depfile-batch-");
         string qo_dir = tmp.path + "/qo";
         mkdir(qo_dir, 0777, True);
@@ -164,6 +155,7 @@ class AOTDepfileAtomicWriteTest inherits QUnit::Test {
     }
 
     private string batchCompile(string root, string qo_dir, list<string> sources) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string command = sprintf("{ LD_LIBRARY_PATH=%y %y -c --batch-build-sidecars "
             "--depfile-compile-contract-stamps --output-dir=%y --depfile-dir=%y "
             "--depfile=%y --depfile-target=%y",

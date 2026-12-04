@@ -6244,7 +6244,7 @@
           "message": "Objekt JSON, ktorého kľúče sú názvy polí vo formáte camelCase a hodnoty sú buď `\"string\"` alebo `\"number\"`. Každý pár kľúč/hodnota deklaruje jeden stĺpec na extrakciu pre každú položku faktúry.\n\n**Príklad**: `{\"description\": \"string\", \"quantity\": \"number\", \"unitPrice\": \"number\", \"totalPrice\": \"number\"}`"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.Y3VzdG9tRmllbGQ.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Vlastné polia"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.Y3VzdG9tRmllbGQ.short_desc": {

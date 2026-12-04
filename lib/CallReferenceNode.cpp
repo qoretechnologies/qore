@@ -47,6 +47,7 @@
 #include "qore/intern/WeakHashReferenceNode.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 
+#include <cstring>
 #include <shared_mutex>
 #include <optional>
 #include <unordered_map>
@@ -1802,7 +1803,8 @@ void qore_raise_not_call_reference(ExceptionSink* xsink, const QoreProgramLocati
 }
 
 // documented in CallReferenceNode.h
-int RunTimeObjectMethodReferenceNode::checkCallBeforeArgs(ExceptionSink* xsink, bool named) const {
+int RunTimeObjectMethodReferenceNode::checkCallBeforeArgs(ExceptionSink* xsink, bool named,
+        const QoreCallRefLookupCache* call_cache) const {
     if (checkObject(xsink)) {
         return -1;
     }
@@ -1810,37 +1812,91 @@ int RunTimeObjectMethodReferenceNode::checkCallBeforeArgs(ExceptionSink* xsink, 
         return 0;
     }
     // the object, its class and the class context of the lookup are those of the reference: a lookup that found a
-    // method finds it again in the same method dispatch epoch while the lookup is stable
-    uint64_t found = lookup_found_epoch.load(std::memory_order_relaxed);
-    if (found && found == qore_get_method_dispatch_epoch() + 1
-            && qore_class_private::get(*obj->getClass())->runtimeMethodLookupIsStable()) {
+    // method finds it again in the same method dispatch epoch while the lookup is stable; the epoch is read before
+    // any lookup that follows, so that a change of the method tables during it makes an entry stale
+    const uint64_t epoch = qore_get_method_dispatch_epoch();
+    const bool stable = qore_class_private::get(*obj->getClass())->runtimeMethodLookupIsStable();
+    if (stable && lookup_found_epoch.load(std::memory_order_relaxed) == epoch + 1) {
         return 0;
     }
-    return checkCallLookup(xsink, named);
+    return checkCallLookup(xsink, named, call_cache, stable, epoch);
 }
 
 // documented in CallReferenceNode.h
-int RunTimeObjectMethodReferenceNode::checkCallLookup(ExceptionSink* xsink, bool named) const {
-    const qore_class_private* cls_priv = qore_class_private::get(*obj->getClass());
-    const bool cacheable = cls_priv->runtimeMethodLookupIsStable();
-    // read before the lookup: a change of the method tables during the lookup makes the entry stale
-    const uint64_t epoch = cacheable ? qore_get_method_dispatch_epoch() : 0;
-    bool found_method = false;
-    int rc;
+int RunTimeObjectMethodReferenceNode::checkCallLookup(ExceptionSink* xsink, bool named,
+        const QoreCallRefLookupCache* call_cache, bool cacheable, uint64_t epoch) const {
+    const QoreClass* cls = obj->getClass();
+    const qore_class_private* cls_priv = qore_class_private::get(*cls);
+    const qore_class_private* lookup_ctx = getLookupContext();
+    // the call site found the method of the same name for an object of the class from the same lookup context: a
+    // reference made for each call, whose own entry is empty; the name is compared, as a call site can be given
+    // references to methods of different names
+    if (cacheable && call_cache) {
+        const QoreMethod* m = call_cache->get(cls, lookup_ctx);
+        if (m && !strcmp(m->getName(), method.c_str())) {
+            lookup_found_epoch.store(epoch + 1, std::memory_order_relaxed);
+            return 0;
+        }
+    }
+    const QoreMethod* m;
     if (named) {
         // the lookup of dispatchNamed(), which raises its error before the named arguments are evaluated
         const QoreMethod* pseudo = nullptr;
-        const QoreMethod* m = lookupNamed(nullptr, getCallProgramContext(), pseudo, xsink);
-        rc = *xsink ? -1 : 0;
-        found_method = m != nullptr;
+        m = lookupNamed(nullptr, getCallProgramContext(), pseudo, xsink);
+        if (*xsink) {
+            return -1;
+        }
     } else {
-        // the lookup of evalMethod() in dispatchValue(), which raises its error before the arguments are evaluated
-        rc = cls_priv->checkMethodForEval(obj, method.c_str(), getLookupContext(), xsink, &found_method);
+        // the lookup of evalMethod() in dispatchValue(), which raises its error before the arguments are evaluated:
+        // that of checkMethodForEval(), whose method lookup is made here so that the method found is known
+        if (!strcmp(method.c_str(), "copy")) {
+            return 0;
+        }
+        m = cls_priv->getMethodForEval(method.c_str(), obj->getProgram(), lookup_ctx, xsink);
+        if (*xsink) {
+            return -1;
+        }
+        if (!m) {
+            // a member holding code, a pseudo-method, methodGate() or the error of a missing method, without the
+            // lookup again
+            return cls_priv->checkMissingMethodForEval(obj, method.c_str(), lookup_ctx, xsink);
+        }
     }
-    if (!rc && found_method && cacheable) {
+    if (m && cacheable) {
         lookup_found_epoch.store(epoch + 1, std::memory_order_relaxed);
+        if (call_cache) {
+            call_cache->set(cls, lookup_ctx, m, epoch);
+        }
     }
-    return rc;
+    return 0;
+}
+
+// documented in CallReferenceNode.h
+const QoreMethod* QoreCallRefLookupCache::get(const QoreClass* c, const qore_class_private* x) const {
+    uint32_t s = seq.load(std::memory_order_acquire);
+    if (s & 1) {
+        return nullptr;
+    }
+    const QoreMethod* m = cls.load(std::memory_order_relaxed) == c && ctx.load(std::memory_order_relaxed) == x
+        && epoch.load(std::memory_order_relaxed) == qore_get_method_dispatch_epoch()
+        ? method.load(std::memory_order_relaxed) : nullptr;
+    std::atomic_thread_fence(std::memory_order_acquire);
+    return seq.load(std::memory_order_relaxed) == s ? m : nullptr;
+}
+
+// documented in CallReferenceNode.h
+void QoreCallRefLookupCache::set(const QoreClass* c, const qore_class_private* x, const QoreMethod* m,
+        uint64_t e) const {
+    uint32_t s = seq.load(std::memory_order_relaxed);
+    if ((s & 1) || !seq.compare_exchange_strong(s, s + 1, std::memory_order_relaxed)) {
+        return;
+    }
+    std::atomic_thread_fence(std::memory_order_release);
+    cls.store(c, std::memory_order_relaxed);
+    ctx.store(x, std::memory_order_relaxed);
+    epoch.store(e, std::memory_order_relaxed);
+    method.store(m, std::memory_order_relaxed);
+    seq.store(s + 2, std::memory_order_release);
 }
 
 // documented in CallReferenceNode.h
@@ -1892,14 +1948,14 @@ QoreProgram* RunTimeObjectMethodReferenceNode::getCallProgramContext() const {
 }
 
 int qore_call_reference_check_target(const ResolvedCallReferenceNode* rcr, ExceptionSink* xsink, bool lookup,
-        bool named) {
+        bool named, const QoreCallRefLookupCache* call_cache) {
     // made for every call through a call reference: the classes are final, so they are tested by their exact type,
     // without the string comparisons of a dynamic_cast
     if (const RunTimeResolvedMethodReferenceNode* r = qore_exact_node_cast<RunTimeResolvedMethodReferenceNode>(rcr)) {
         return r->checkObject(xsink);
     }
     if (const RunTimeObjectMethodReferenceNode* r = qore_exact_node_cast<RunTimeObjectMethodReferenceNode>(rcr)) {
-        return lookup ? r->checkCallBeforeArgs(xsink, named) : r->checkObject(xsink);
+        return lookup ? r->checkCallBeforeArgs(xsink, named, call_cache) : r->checkObject(xsink);
     }
     return 0;
 }

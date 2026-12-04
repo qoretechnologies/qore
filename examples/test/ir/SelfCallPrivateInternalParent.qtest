@@ -27,7 +27,6 @@ class SelfCallPrivateInternalParentTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
         string fixture = get_script_dir() + "/SelfCallPrivateInternalParent.qr";
         #! the prefix that bounds the runs of the interpreter, the qcc compiles and the runs of the executables
         string timeout_prefix;
@@ -74,6 +73,7 @@ class SelfCallPrivateInternalParentTest inherits QUnit::Test {
             {"kind": "internal", "cls": "ScInternal", "v": 3},
             {"kind": "internal child", "cls": "ScInternalChild", "v": 4},
             {"kind": "internal child pin", "cls": "ScInternalChildPin", "v": 5},
+            {"kind": "program child", "cls": "ScProgramChild", "v": 6},
         );
         foreach hash<auto> k in (kinds) {
             string kind = k.kind;
@@ -81,8 +81,12 @@ class SelfCallPrivateInternalParentTest inherits QUnit::Test {
             # through a private:internal parent class and beside a public method of the same name of a subclass
             assertLine(out, sprintf("%s pin: \"ScAccess::pin %d\"", kind, k.v));
             assertLine(out, sprintf("%s pfin: \"ScAccess::pfin %d\"", kind, k.v));
-            # also from a closure of the method
+            # also from a closure of the method, also repeatedly, so that the call site cache of the check answers
+            # it, and from background code and a closure that it calls
             assertLine(out, sprintf("%s pin closure: \"ScAccess::pin %d\"", kind, k.v));
+            assertLine(out, sprintf("%s pin closure repeated: \"20 ScAccess::pin %d\"", kind, k.v));
+            assertLine(out, sprintf("%s pin background: \"ScAccess::pin %d\"", kind, k.v));
+            assertLine(out, sprintf("%s pin background closure: \"ScAccess::pin %d\"", kind, k.v));
             # and with named arguments
             assertLine(out, sprintf("%s pin named: \"ScAccess::pin %d\"", kind, k.v));
             assertLine(out, sprintf("%s pin named args: OBJECT-ALREADY-DELETED: cannot call ScAccess::pin() on an "
@@ -106,6 +110,35 @@ class SelfCallPrivateInternalParentTest inherits QUnit::Test {
         }
         # the call site caches of the checks give the same result again
         assertLine(out, "repeated: 50");
+        assertLine(out, "repeated program child: 50");
+        # one call site on objects of several classes in rotation: the private:internal method, which the check finds
+        # by name for every class
+        list<string> rotation = ("ScPrivate", "ScPrivateChild", "ScInternal", "ScInternalChild", "ScInternalChildPin",
+            "ScMixedChild", "ScProgramChild");
+        int n = rotation.size();
+        foreach string cls in (rotation) {
+            int i = $#;
+            assertLine(out, sprintf("rotation pin %s: [\"ScAccess::pin %d\", \"ScAccess::pin %d\", "
+                "\"ScAccess::pin %d\"]", cls, i, i + n, i + 2 * n));
+        }
+        # and the private method with an argument that prints, which the check before the argument finds for the
+        # classes that inherit privately (the argument is printed before the result) and does not find for the
+        # others, also right after a call that set its cache for another class: METHOD-DOES-NOT-EXIST with no line
+        # of the argument before it; a cache that ignored the class would let the argument run first
+        list<string> lines = ();
+        for (int i = 0; i < 3 * n; ++i) {
+            string cls = rotation[i % n];
+            if (cls =~ /^ScPrivate/) {
+                lines += sprintf("rotation arg %d", i);
+                lines += sprintf("rotation prv arg %s %d: \"ScAccess::prv %d\"", cls, i, i);
+            } else {
+                lines += sprintf("rotation prv arg %s %d: METHOD-DOES-NOT-EXIST", cls, i);
+            }
+        }
+        string block = lines.join("\n") + "\n";
+        assertTrue(out.find(block) >= 0, block);
+        # the argument is evaluated for the calls of the classes that inherit privately only
+        assertEq(6, (out =~ x/^(rotation arg [0-9]+)$/mg).size());
     }
 
     modes() {
@@ -127,6 +160,7 @@ class SelfCallPrivateInternalParentTest inherits QUnit::Test {
                 string label = opt + (control ? " " + trim(control) : "");
                 string executable = dir.path + "/aot" + opt + (control ? "-control" : "");
                 int status;
+                string qcc = TestInterpreter::require_qcc_compiler();
                 string out = backquote(control + env() + timeout_prefix + quote(qcc) + " " + opt + " -o "
                     + quote(executable) + " " + quote(fixture) + " 2>&1", \status);
                 assertEq(0, status, out);

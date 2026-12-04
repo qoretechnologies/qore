@@ -1025,6 +1025,17 @@ static QoreValue f_dbg_environment_lookups(const QoreListNode* params, RuntimeCo
     return static_cast<int64>(qore_env_lookup_count.load(std::memory_order_relaxed));
 }
 
+//! Raises DBG-CALL-STACK with a call stack that the C++ API gives (QoreCallStack), as a module of another language
+//! does: a frame of Qore code and a builtin frame with a source of its own in the language given (PR #5578)
+static QoreValue f_dbg_raise_with_call_stack(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringValueHelper lang(get_hard_value_param(params, 0));
+    QoreCallStack stack;
+    stack.add(CT_USER, "dbg-user.q", 10, 12, "dbg_user_frame");
+    stack.add(CT_BUILTIN, "dbg-builtin.src", 20, 21, "dbg-source", 3, "dbg_builtin_frame", lang->c_str());
+    xsink->raiseExceptionArg("DBG-CALL-STACK", 1, new QoreStringNode("raised with a call stack"), stack);
+    return QoreValue();
+}
+
 //! Returns the number of private data lookups of objects that raised an exception so far, as for a deleted object or
 //! one of another class (qore#8116)
 static QoreValue f_dbg_object_raised_private_data_lookups(const QoreListNode* params, RuntimeConfig& rc,
@@ -28264,6 +28275,17 @@ static std::atomic<bool> dbg_conditional_access_callable{true};
 //! Debug-only: the number of calls of the check of DbgConditionalAccess (qore#8285)
 static std::atomic<int64> dbg_conditional_access_check_count{0};
 
+//! Debug-only: true if the check of DbgConditionalAccess raises a C++ exception, as a faulty module check could; the
+//! variants with QCF_CONDITIONAL_ACCESS are then taken as ones that cannot be called now (qore#8463)
+static std::atomic<bool> dbg_conditional_access_throws{false};
+
+//! Debug-only: true if the variants of DbgConditionalAccess with QCF_CONDITIONAL_ACCESS can be called now: they can
+//! be when the test says so and the check does not raise an exception (qore#8463)
+static bool dbg_conditional_access_accepts() {
+    return dbg_conditional_access_callable.load(std::memory_order_relaxed)
+        && !dbg_conditional_access_throws.load(std::memory_order_relaxed);
+}
+
 //! the module data of an external variant of DbgConditionalAccess and DbgConditionalAccessNoCheck (qore#8285)
 struct DbgConditionalAccessVariant {
     //! what the variant returns: its parameter types
@@ -28286,13 +28308,17 @@ static const DbgConditionalAccessVariant dbg_ca_nc_auto = {"auto", false, false}
 static const DbgConditionalAccessVariant dbg_ca_nc_str2 = {"string2", true, false};
 
 //! the check of DbgConditionalAccess: called by the run-time variant search for its variants with
-//! QCF_CONDITIONAL_ACCESS only, which the assertions verify; counts its calls (qore#8285)
-static bool dbg_conditional_access_check(const QoreClass& qc, const void* ptr) noexcept {
+//! QCF_CONDITIONAL_ACCESS only, which the assertions verify; counts its calls (qore#8285); raises a C++ exception when
+//! dbg_conditional_access_set_throws() says so, which the library catches (qore#8463)
+static bool dbg_conditional_access_check(const QoreClass& qc, const void* ptr) {
     assert(ptr);
     assert(static_cast<const DbgConditionalAccessVariant*>(ptr)->conditional);
     assert(static_cast<const DbgConditionalAccessVariant*>(ptr)->checked);
     assert(!strcmp(qc.getName(), "DbgConditionalAccess"));
     dbg_conditional_access_check_count.fetch_add(1, std::memory_order_relaxed);
+    if (dbg_conditional_access_throws.load(std::memory_order_relaxed)) {
+        throw std::runtime_error("dbg_conditional_access_check(): the test makes the check fail");
+    }
     return dbg_conditional_access_callable.load(std::memory_order_relaxed);
 }
 
@@ -28302,7 +28328,7 @@ static bool dbg_conditional_access_check(const QoreClass& qc, const void* ptr) n
 static QoreValue dbg_conditional_access_call(const void* ptr, const char* what, ExceptionSink* xsink) {
     const DbgConditionalAccessVariant* v = static_cast<const DbgConditionalAccessVariant*>(ptr);
     assert(v);
-    if (v->conditional && v->checked && !dbg_conditional_access_callable.load(std::memory_order_relaxed)) {
+    if (v->conditional && v->checked && !dbg_conditional_access_accepts()) {
         xsink->raiseException("DBG-CONDITIONAL-ACCESS-ERROR", "%s(%s) cannot be called now", what, v->name);
         return QoreValue();
     }
@@ -28359,6 +28385,13 @@ static QoreValue f_dbg_conditional_access_set_callable(const QoreListNode* param
         ExceptionSink* xsink) {
     return dbg_conditional_access_callable.exchange(get_param_value(params, 0).getAsBool(),
         std::memory_order_relaxed);
+}
+
+//! Debug-only: dbg_conditional_access_set_throws(bool throws): sets whether the check of DbgConditionalAccess raises
+//! a C++ exception; returns the previous setting (qore#8463)
+static QoreValue f_dbg_conditional_access_set_throws(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return dbg_conditional_access_throws.exchange(get_param_value(params, 0).getAsBool(), std::memory_order_relaxed);
 }
 
 //! Debug-only: dbg_conditional_access_checks(): the number of calls of the check of DbgConditionalAccess so far
@@ -39411,6 +39444,89 @@ static QoreValue f_dbg_ir_local_assignment_synthetic(const QoreListNode* params,
     return dbg_ir_local_assignment_result(func, storage, xsink);
 }
 
+//! lowers a user function to IR and returns the dataflow of the locals proven assigned with which the optimizer
+//! refined the facts of the loads of its local ints, floats and bools (qore_ir_refine_local_value_facts()), for the
+//! tests of the dataflow and of its scaling (qore#8353)
+/** @param code a call reference to a user function, method or closure with one variant, which is lowered to a new IR
+    function that is not cached or published (the variant's own IR, if any, is left as it is)
+
+    @return a hash with the keys:
+    - \c loads: a list with a hash for each load of a native scalar local (an int, float or bool local that is not a
+      reference or closure-bound) in the order of the blocks and their instructions, with the keys \c name (the name
+      of the local, \c "?" if it has none) and \c assigned (True if the dataflow proves the local assigned at the load; a load that the
+      fixed-aggregate scalar replacement forwarded keeps native facts even where it does not)
+    - \c complete: False if the dataflow was cancelled
+    - \c work_units: the steps of the dataflow (QoreIRLocalValueFactsAnalysis::work_units)
+    - \c locals: the number of native scalar locals of the dataflow
+    - \c blocks: the number of blocks of the IR when the dataflow ran
+    - \c instructions: the number of instructions of the IR when the dataflow ran
+
+    @throw DBG-ARGUMENT-ERROR the call reference does not refer to a user function, method or closure with one variant
+    that can be lowered to IR; the optimizer did not refine the facts of its loads (in a build
+    without DEBUG, or with \c QORE_DISABLE_IR_LOCAL_VALUE_FACTS set)
+*/
+static QoreValue f_dbg_ir_local_value_facts(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* code = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    const QoreFunction* qf = code->getFunction();
+    const AbstractQoreFunctionVariant* variant = qf && qf->numVariants() == 1 ? qf->first() : nullptr;
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    if (!uvb || !uvb->getStatementBlock()) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_ir_local_value_facts() requires a call reference to a user "
+            "function, method or closure with one variant");
+        return QoreValue();
+    }
+    // the dataflows of the functions that the lowering optimizes on this thread
+    std::vector<QoreIRLocalValueFactsAnalysis> captured;
+    std::unique_ptr<QoreIRFunction> ir;
+    // a name that no other IR function has
+    static std::atomic<uint64_t> lowering_count{0};
+    std::string unique_name = std::string(qf->getName()) + "@dbg_ir_local_value_facts_"
+        + std::to_string(lowering_count.fetch_add(1));
+    {
+        struct CaptureHelper {
+            CaptureHelper(std::vector<QoreIRLocalValueFactsAnalysis>& captured) {
+                qore_ir_capture_local_value_facts(&captured);
+            }
+            ~CaptureHelper() {
+                qore_ir_capture_local_value_facts(nullptr);
+            }
+        } capture_helper(captured);
+        // a new lowering, which the variant's IR, if any, does not depend on
+        ir.reset(uvb->dbgLowerUncachedIR(qf->getName(), unique_name));
+    }
+    // the dataflow of the new IR function: an IR function that the lowering created and freed before it may have had
+    // the same address, but not the same name
+    const QoreIRLocalValueFactsAnalysis* analysis = nullptr;
+    for (const QoreIRLocalValueFactsAnalysis& entry : captured) {
+        if (ir && entry.func == ir.get() && entry.name == unique_name) {
+            analysis = &entry;
+        }
+    }
+    if (!analysis) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_ir_local_value_facts(): the function could not be lowered "
+            "to IR, or the optimizer did not refine the facts of its loads (a build without DEBUG, or "
+            "QORE_DISABLE_IR_LOCAL_VALUE_FACTS set)");
+        return QoreValue();
+    }
+
+    ReferenceHolder<QoreListNode> loads(new QoreListNode(autoHashTypeInfo), xsink);
+    for (const auto& [local, assigned] : analysis->loads) {
+        ReferenceHolder<QoreHashNode> load(new QoreHashNode(autoTypeInfo), xsink);
+        const char* name = local ? local->getName() : nullptr;
+        load->setKeyValue("name", new QoreStringNode(name ? name : "?"), xsink);
+        load->setKeyValue("assigned", assigned, xsink);
+        loads->push(load.release(), xsink);
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("loads", loads.release(), xsink);
+    rv->setKeyValue("complete", analysis->complete, xsink);
+    rv->setKeyValue("work_units", static_cast<int64>(analysis->work_units), xsink);
+    rv->setKeyValue("locals", static_cast<int64>(analysis->locals), xsink);
+    rv->setKeyValue("blocks", static_cast<int64>(analysis->blocks), xsink);
+    rv->setKeyValue("instructions", static_cast<int64>(analysis->instructions), xsink);
+    return rv.release();
+}
+
 //! removes the installed native code of a user function without recompiling it, as a recompilation does while it
 //! runs, so that a test can call the function while it has none (qore#6317)
 /** @param code a call reference to a user function with one variant
@@ -45006,7 +45122,13 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     release Counter of 0, it only reports it); \c "h3-race-winner": the address family race of an HTTP/3 client
     connection found the connection attempt that wins, before the operation's socket takes it over (the I/O thread);
     \c "send-drain-wait": an HTTP/2 or HTTP/3 client connection's streamed send found the stream's send buffer full
-    and is about to wait for it to drain (qore#7465); \c "acquire-start": a request is about to acquire a connection
+    and is about to wait for it to drain (qore#7465); \c "send-drain-after-timeout": an HTTP/2 or HTTP/3 client
+    connection's streamed send timed out waiting for the stream's send buffer to drain and is about to read the
+    post-wait progress counter (qore#8418); \c "connection-closed": an HTTP client poll connection was marked closed
+    in AbstractHttpPollConnectionPriv::setClosed() (with a release Counter of 0, it only reports it; qore#8418);
+    \c "client-stream-closed": an HTTP/2 or HTTP/3 client session closed a stream and erased its progress record (with
+    a release Counter of 0, it only reports it; qore#8418);
+    \c "acquire-start": a request is about to acquire a connection
     from its client's connection manager, before the manager's state is checked (qore#7741); \c "stream-end-close": an
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
     to close the stream's channel (qore#8145); \c "pool-hit-wait": a synchronous acquisition of a connection manager
@@ -45015,7 +45137,12 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     manager created a connection that is not ready yet and is about to wait for it, with no lock held (with a release
     Counter of 0, it only reports it; qore#8301); \c "create-wait": an acquisition of a connection manager found that
     another thread is creating the connection for its origin and is about to wait for it, with the manager's lock of
-    the creations held (to be armed only with a release Counter of 0, so that it only reports it; qore#8307)
+    the creations held (to be armed only with a release Counter of 0, so that it only reports it; qore#8307);
+    \c "quic-client-drain-wait": Socket::waitForQuicClientStreamDrain() is about to wait for the send buffer of a
+    client stream to drain, as the send loops of the HTTP/3 client connections do (qore#8432);
+    \c "quic-streaming-response-full": a streamed HTTP/3 response sent by a poll operation found the stream's send
+    buffer full and is about to wait for the client's acknowledgements (the I/O thread: to be armed only with a release
+    Counter of 0, so that it only reports it; qore#8432)
     @param reached decremented when a thread reaches the point
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
@@ -45068,6 +45195,12 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3RaceWinner);
     } else if (!strcmp(name->c_str(), "send-drain-wait")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::SendDrainWait);
+    } else if (!strcmp(name->c_str(), "send-drain-after-timeout")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::SendDrainAfterTimeout);
+    } else if (!strcmp(name->c_str(), "connection-closed")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ConnectionClosed);
+    } else if (!strcmp(name->c_str(), "client-stream-closed")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ClientStreamClosed);
     } else if (!strcmp(name->c_str(), "acquire-start")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::AcquireStart);
     } else if (!strcmp(name->c_str(), "stream-end-close")) {
@@ -45078,6 +45211,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::ConnectWait);
     } else if (!strcmp(name->c_str(), "create-wait")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::CreateWait);
+    } else if (!strcmp(name->c_str(), "quic-client-drain-wait")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClientDrainWait);
+    } else if (!strcmp(name->c_str(), "quic-streaming-response-full")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicStreamingResponseFull);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -45090,8 +45227,11 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     if (*xsink) {
         return QoreValue();
     }
-    // a thread at this point holds the manager's lock of the creations, so it must never be held there
-    if (point == static_cast<int>(QoreDbgHttpHoldPoint::CreateWait) && release->getCount()) {
+    // report-only points run on the I/O thread or under a lock and must never block
+    if ((point == static_cast<int>(QoreDbgHttpHoldPoint::CreateWait)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::ConnectionClosed)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::ClientStreamClosed))
+            && release->getCount()) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): point '%s' can only report: its release "
             "Counter must be 0", name->c_str());
         return QoreValue();
@@ -45432,12 +45572,15 @@ bool dbg_submit_reached_fired = false;
 }
 
 void qore_dbg_http_note_closed() {
-    std::lock_guard<std::mutex> l(dbg_submit_after_close_m);
-    if (dbg_submit_after_close && dbg_submit_reached_fired && dbg_submit_after_close->getCount()) {
-        ExceptionSink xsink;
-        dbg_submit_after_close->dec(&xsink);
-        xsink.clear();
+    {
+        std::lock_guard<std::mutex> l(dbg_submit_after_close_m);
+        if (dbg_submit_after_close && dbg_submit_reached_fired && dbg_submit_after_close->getCount()) {
+            ExceptionSink xsink;
+            dbg_submit_after_close->dec(&xsink);
+            xsink.clear();
+        }
     }
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::ConnectionClosed);
 }
 
 void qore_dbg_http_wait_submit_after_close() {
@@ -47704,6 +47847,8 @@ void init_debug_functions(QoreNamespace& qns) {
         "found_dir", stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "found_rel");
     qns.addBuiltinVariant("dbg_environment_lookups", f_dbg_environment_lookups, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_raise_with_call_stack", f_dbg_raise_with_call_stack, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "lang");
     qns.addBuiltinVariant("dbg_object_raised_private_data_lookups", f_dbg_object_raised_private_data_lookups,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_stack_guard_gap", f_dbg_stack_guard_gap, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
@@ -48191,6 +48336,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addSystemClass(dbg_make_conditional_access_class(false, QDOM_DEBUG_HOOK));
     qns.addBuiltinVariant("dbg_conditional_access_set_callable", f_dbg_conditional_access_set_callable, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "callable");
+    qns.addBuiltinVariant("dbg_conditional_access_set_throws", f_dbg_conditional_access_set_throws, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "throws");
     qns.addBuiltinVariant("dbg_conditional_access_checks", f_dbg_conditional_access_checks, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 0);
     qns.addBuiltinVariant("dbg_new_object_call_bound", f_dbg_new_object_call_bound, QCF_NO_FLAGS,
@@ -48564,6 +48711,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_ir_local_assignment_synthetic", f_dbg_ir_local_assignment_synthetic, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "name", stringTypeInfo,
         QoreValue(new QoreStringNode("auto")), "sets");
+    qns.addBuiltinVariant("dbg_ir_local_value_facts", f_dbg_ir_local_value_facts, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_jit_drop_native_code", f_dbg_jit_drop_native_code, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_jit_recompile_native_code", f_dbg_jit_recompile_native_code, QCF_NO_FLAGS,

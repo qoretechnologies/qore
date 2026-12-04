@@ -256,7 +256,7 @@ module GoHighLevelDataProvider {
                     "desc": "Whether the contact is on Do Not Disturb (`True` or `False`)",
                 },
                 "customFields": <ActionOptionInfo>{
-                    "display_name": "Custom Fields",
+                    "display_name": "Custom fields",
                     "short_desc": "Custom field values for the contact",
                     "type": new ListDataType(new GoHighLevelCustomFieldDataType(), True),
                     "desc": "Custom field values for the contact; each entry has an `id` "
@@ -389,7 +389,7 @@ module GoHighLevelDataProvider {
                     "desc": "Whether the contact is on Do Not Disturb (`True` or `False`)",
                 },
                 "customFields": <ActionOptionInfo>{
-                    "display_name": "Custom Fields",
+                    "display_name": "Custom fields",
                     "short_desc": "Custom field values for the contact",
                     "type": new ListDataType(new GoHighLevelCustomFieldDataType(), True),
                     "desc": "Custom field values for the contact; each entry has an `id` "

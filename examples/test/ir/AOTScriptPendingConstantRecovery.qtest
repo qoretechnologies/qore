@@ -31,7 +31,6 @@
 class AOTScriptPendingConstantRecoveryTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
 
         #! values every run must produce, whether initialized at load or on first read
@@ -47,8 +46,6 @@ class AOTScriptPendingConstantRecoveryTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTScriptPendingConstantRecoveryTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("script-batch constants recover on first read",
             \testDeferredScriptConstantsRecoverOnRead());
@@ -162,6 +159,7 @@ int sub main() {
         string exe = root + "/script-pending-constant";
         string env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = run(sprintf("%s %s -c --output-dir=%s -O3 --parse-option=PO_MODERN "
             "%s/base.qc %s/derived.qc %s/nsconst.qc %s/main.q",
             env, qcc_bin, obj_dir, root, root, root, root));

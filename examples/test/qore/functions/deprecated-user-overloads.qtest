@@ -25,15 +25,12 @@ public class DeprecatedUserOverloadsTest inherits QUnit::Test {
         string qore_bin;
         string libqore_dir;
         string qlib_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("DeprecatedUserOverloadsTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc"
-            : dirname(qore_bin) + "/qcc");
 
         addTestCase("all-deprecated user function overloads", \testUserFunctions());
         addTestCase("mixed user function overloads", \testMixedUserFunctions());
@@ -900,9 +897,6 @@ DepOverMod::ModApi sub makeApi() { return new DepOverMod::ModApi(); }
     }
 
     testAotModules() {
-        if (!is_executable(qcc_bin)) {
-            testSkip("qcc executable not available");
-        }
         TmpDir tmp("qore-8201-aot-");
         string src_dir = tmp.path + "/src";
         mkdir(src_dir);
@@ -920,6 +914,7 @@ DepOverMod::ModApi sub makeApi() { return new DepOverMod::ModApi(); }
             mkdir(aot_dir);
             string qmod_path = aot_dir + "/DepOverMod.qmod";
             string mod_env = ENV.QORE_MODULE_DIR ? ENV.QORE_MODULE_DIR + ":" + qlib_dir : qlib_dir;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string cmd = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s "
                 "%s %s -m %s -o %s",
                 shellQuote(libqore_dir),

@@ -35,8 +35,6 @@
 class ObjectConstructionShortcutsTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
-        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? libdir + DirSep + "qcc";
         TmpDir tmp("object-construction-shortcuts-");
 
         #! the scripts run
@@ -108,13 +106,11 @@ class ObjectConstructionShortcutsTest inherits QUnit::Test {
     }
 
     private testQcc(string name) {
-        if (!is_executable(qcc_bin)) {
-            testSkip("no qcc");
-        }
         string exp = expected(name);
         foreach string opt in (("-O0", "-O3")) {
             string exe = tmp.path + DirSep + name + opt;
             int rc;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("%s%s %s -g -o %s %s 2>&1", env(), quote(qcc_bin), opt, quote(exe),
                 quote(scriptPath(name))), \rc);
             assertEq(0, rc, sprintf("%s qcc %s: %s", name, opt, out));

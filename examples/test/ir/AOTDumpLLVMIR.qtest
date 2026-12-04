@@ -16,7 +16,6 @@ class DumpLLVMIRTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
     }
 
     constructor() : Test("LLVM IR dumps", "1.0", \ARGV) {
@@ -63,6 +62,7 @@ class DumpLLVMIRTest inherits QUnit::Test {
         TmpDir dir("qore-dump-llvm-ir-");
         string source = writeFixture(dir.path);
         string exe = dir.path + "/dump";
+        string qcc = TestInterpreter::require_qcc_compiler();
         string out = run(quote(qcc) + " -O1 --strip-source -o " + quote(exe) + " " + quote(source) + " 2>&1",
             "QORE_DUMP_LLVM_IR=1 QORE_DUMP_IR_BEFORE_OPT=1 QORE_DUMP_IR_AFTER_OPT=1 ");
         int before = out.find("=== IR BEFORE OPTIMIZATION (O1) ===\n");
@@ -93,6 +93,7 @@ class DumpLLVMIRTest inherits QUnit::Test {
         string source = writeFixture(dir.path);
         string exe = dir.path + "/dump";
         # the reader exits after the first bytes; the compilation must still produce the executable
+        string qcc = TestInterpreter::require_qcc_compiler();
         run(quote(qcc) + " -O0 --strip-source -o " + quote(exe) + " " + quote(source)
             + " 2>&1 >/dev/null | head -c 16 >/dev/null", "QORE_DUMP_LLVM_IR=1 ");
         assertTrue(is_executable(exe));

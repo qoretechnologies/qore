@@ -28,7 +28,6 @@ class ExecModeOutputTest inherits QUnit::Test {
 
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         #! lines that the expected output must hold
         list<string> pinned;
         #! a check of the expected output: returns the lines that break a rule the output must follow
@@ -57,11 +56,6 @@ class ExecModeOutputTest inherits QUnit::Test {
         prefix = name.lwr();
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
 
         self.pinned = pinned ?? ();
         if (self.pinned) {
@@ -140,6 +134,7 @@ class ExecModeOutputTest inherits QUnit::Test {
         foreach string opt in (qcc_opts) {
             string label = opt ? opt : "default";
             string exe = tmp.path + DirSep + prefix + (opt ? opt.lwr() : "");
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s %s -o %s %s 2>&1",
                 libqore_dir, libqore_dir, qcc_bin, opt, exe, path));
             if (!is_file(exe)) {

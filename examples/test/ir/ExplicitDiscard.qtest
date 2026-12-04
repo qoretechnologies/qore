@@ -17,7 +17,6 @@ class ExplicitDiscardTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? libqore_dir + "/qcc";
         string fixture = get_script_dir() + "/ExplicitDiscardScenario.qr";
     }
 
@@ -52,6 +51,7 @@ class ExplicitDiscardTest inherits QUnit::Test {
         foreach int level in ((0, 3)) {
             string exe = dir.path + "/discard-" + level;
             int rc;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string output = backquote(sprintf("LD_LIBRARY_PATH=%s %s -O%d --strip-source -o %s %s 2>&1",
                 quote(libqore_dir), quote(qcc_bin), level, quote(exe), quote(fixture)), \rc);
             assertEq(0, rc, output);

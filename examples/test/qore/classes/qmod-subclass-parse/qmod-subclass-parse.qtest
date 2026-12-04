@@ -30,14 +30,12 @@ class QmodSubclassParseTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir;
-        string qcc_bin;
         string module_dir;
         TmpDir tmp("qore-qmod-subclass-parse-");
     }
 
     constructor() : QUnit::Test("parse of a subclass of a class of a compiled module", "1.0", \ARGV) {
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         module_dir = tmp.path;
 
         addTestCase("compile the module", \compileModule());
@@ -54,6 +52,7 @@ class QmodSubclassParseTest inherits QUnit::Test {
     compileModule() {
         # the directory holds only the compiled module, so the worker cannot load the source instead
         string qmod = module_dir + DirSep + "QmodSubclassParseBase.qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -m -o %s %s 2>&1",
             shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(qcc_bin), shellQuote(qmod),
             shellQuote(get_script_dir() + DirSep + "QmodSubclassParseBase.qm")));
