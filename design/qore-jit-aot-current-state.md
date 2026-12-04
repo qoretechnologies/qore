@@ -1390,8 +1390,12 @@ in the table: `hasTempReleaseTableEntry()`; a release that the ordered
 error-return edges share counts once), and the first sequence that would take
 them over it (`checkTempReleaseInlineBudget()`) sets the function's split
 (`temp_release_inline_temps`) to 0, so that
-it and the later sequences release every temporary that has a table entry with
-the tables, and the exits release none of them inline (their split follows it).
+it and the later sequences release every eligible temporary (one that has a
+table entry) with the tables, and the exits release none of them inline (their
+split follows it). The releases of the temporaries without an entry stay inline
+and do not count; once the table has overflowed (a slot that cannot be a slot of
+the frame, or more slots than the rough capacity estimate) none has one, a
+defensive path that no test exercises.
 The temporaries that the earlier sequences released inline are slots of the
 cleanup frame then, which their inline releases read. The same budget, a second
 bound of the one knob, bounds the stores of the `temps_held` flag of the gated exit calls (below), which grow with

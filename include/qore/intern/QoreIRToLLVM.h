@@ -3220,7 +3220,9 @@ private:
         earlier sequence is a slot of the cleanup frame then, which its inline releases read as well.  The releases of
         the temporaries that have no entry (none of a function without a cleanup frame, nor any once the table has
         overflowed) stay inline whatever the split, so they do not count: a function with only such releases keeps
-        its split, and its exits their inline releases.
+        its split, and its exits their inline releases.  The overflow (registerInvokeCleanupAlloca(): a slot that
+        cannot be a slot of the frame, or more slots than the rough estimate of estimateInvokeCleanupArrayCapacity())
+        is a defensive path that no test exercises.
     */
     void checkTempReleaseInlineBudget(size_t more);
     //! The default of getTempCodeBudget()

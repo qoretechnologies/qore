@@ -269,8 +269,8 @@ QORE_JIT_MAX_IR_INSTRUCTIONS=50000 qore --exec-mode=jit script.qr
     helpers if a flag that the statements set is set.  Both the inline releases and the stores of that flag grow
     with the statements that hold temporaries, so a function with thousands of them could go over the JIT budget.
     \c QORE_JIT_TEMP_CODE_BUDGET (\c 256 by default; \c 0 for no limit) bounds both in each function: when the
-    inline releases that tables could make instead would go over it, the function releases every temporary from
-    there on with tables, and when the flag would be stored by more statements than that, the helpers run at each
+    inline releases that tables could make instead would go over it, the function releases every eligible temporary
+    (one that has an entry in the tables of the function) from there on with tables, and when the flag would be stored by more statements than that, the helpers run at each
     exit without it.  It changes only the form of the code, not what it does, and it is the same in every execution
     mode, so it changes the code that \c qcc compiles (\ref exec_mode_aot) too (since %Qore 3.0;
     <a href="https://github.com/qoretechnologies/qore/issues/8411">issue 8411</a>).
