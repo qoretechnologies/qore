@@ -46,7 +46,6 @@ class AOTOutlinedClosureBase inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         #! the library path of the qcc compiles and of the executables
         string lib_env;
         #! the part of the cases that this test runs (see addPartCase())
@@ -57,7 +56,6 @@ class AOTOutlinedClosureBase inherits QUnit::Test {
         self.part = part;
         # never the test's own executable when it runs compiled with qcc (TestInterpreter)
         qore_bin = TestInterpreter::qore_interpreter();
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         # the library of the interpreter, in its directory: a bare name is resolved through the PATH first
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(resolveCommand(qore_bin));
         lib_env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
@@ -293,6 +291,7 @@ for (int c = 0; c < 3; ++c) {
     */
     private string compile(string src, string out, string opts, string env) {
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string output = backquote(sprintf("%s QORE_AOT_DEBUG=1 %s %s %s -o %s %s 2>&1", lib_env, env, qcc_bin, opts,
             out, src), \rc);
         assertEq(0, rc, sprintf("qcc %s %s: exit status (output: %s)", opts, src, output.substr(-2000)));
