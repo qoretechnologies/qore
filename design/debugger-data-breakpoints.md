@@ -280,10 +280,11 @@ start after the watch was added.  So:
   a stopped thread, `thread/databreakpoint/create`) takes the snapshot of the value of that thread then, checks its
   number of elements, and anchors a path through an object at the member of the object in that value, as for a global
   variable; added in another thread (the thread of a debug server: `program/<id>/databreakpoint//create`), the
-  runtime reads no value and gives no value to that thread (`DebugProgramControl`'s check of the target reads the
-  variable with `ProgramControl::getGlobalVariable()`, which gives the value of the server's own thread, with no
-  path to check), the path is kept as it is, applied to the value of each thread at its
-  comparisons (where an object on it gives no value), and `elements` is 0 until a thread takes a snapshot;
+  runtime reads no value and gives no value to that thread (but `DebugProgramControl`'s check of the target reads
+  the variable with `ProgramControl::getGlobalVariable()`, which, as any read, gives the server's thread a value of
+  its own, empty, so that check finds no path to check), the path is kept as it is, applied to the value of each
+  thread at its comparisons (where an object on it gives no value), and `elements` is 0 until a thread takes a
+  snapshot;
 - `DataBreakpointInfo::last_value`, `elements` and `tid` are those of the last snapshot taken in any thread (the
   `removed` event of a watch that ends for its size gives the old value of the thread whose value grew), and
   `threads` gives the number of threads with a snapshot; enabling the watch again makes every thread take a new
