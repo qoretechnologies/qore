@@ -18,6 +18,7 @@ class ParquetReadApiTest inherits QUnit::Test {
         addTestCase("projected table decode failure", sub() { checkFailure(False, True); });
         addTestCase("row group decode failure", sub() { checkFailure(True, False); });
         addTestCase("projected row group decode failure", sub() { checkFailure(True, True); });
+        addTestCase("empty row group selection", \emptyRowGroupSelectionTest());
         set_return_value(main());
     }
 
@@ -84,5 +85,71 @@ class ParquetReadApiTest inherits QUnit::Test {
         writeFixture(path);
         assertEq(3, DataFrame::DataFrame::readParquet(path, opts).numRows(),
             "a failed read does not poison subsequent reads");
+    }
+
+    #! qore#8500: empty row-group selection (explicit row_groups: () or statistics pruning all groups)
+    private emptyRowGroupSelectionTest() {
+        string path = tmp_location() + sprintf("/qore-parquet-empty-rg-%d.parquet", getpid());
+        on_exit { unlink(path); }
+        writeFixture(path);
+
+        # Explicit empty row_groups list with full schema
+        DataFrame::DataFrame empty_full = DataFrame::DataFrame::readParquet(path,
+            <DataFrame::ParquetReadOptions>{"row_groups": ()});
+        assertEq(0, empty_full.numRows(), "row_groups: () returns 0 rows");
+        assertEq(("id", "name", "score"), empty_full.columnNames(),
+            "row_groups: () preserves full schema column order");
+
+        # Explicit empty row_groups with projected & reordered columns
+        DataFrame::DataFrame empty_proj = DataFrame::DataFrame::readParquet(path,
+            <DataFrame::ParquetReadOptions>{"row_groups": (), "columns": ("score", "id")});
+        assertEq(0, empty_proj.numRows(), "row_groups: () + columns returns 0 rows");
+        assertEq(("score", "id"), empty_proj.columnNames(),
+            "row_groups: () preserves projected column order");
+
+        # Explicit empty row_groups with empty column list
+        DataFrame::DataFrame empty_nocols = DataFrame::DataFrame::readParquet(path,
+            <DataFrame::ParquetReadOptions>{"row_groups": (), "columns": ()});
+        assertEq(0, empty_nocols.numRows(), "row_groups: () + columns: () returns 0 rows");
+        assertEq((), empty_nocols.columnNames(), "row_groups: () + columns: () returns 0 columns");
+
+        # Statistics pruning excludes all row groups, projecting only a non-filter column
+        DataFrame::DataFrame pruned_proj = DataFrame::DataFrame::readParquet(path,
+            <DataFrame::ParquetReadOptions>{
+                "columns": ("name",),
+                "filters": ({"column": "id", "op": ">", "value": 100},),
+                "use_statistics": True,
+            });
+        assertEq(0, pruned_proj.numRows(), "all-pruned filter + projection returns 0 rows");
+        assertEq(("name",), pruned_proj.columnNames(),
+            "all-pruned filter drops non-projected filter column");
+
+        # Statistics pruning excludes all row groups with empty column list
+        DataFrame::DataFrame pruned_nocols = DataFrame::DataFrame::readParquet(path,
+            <DataFrame::ParquetReadOptions>{
+                "columns": (),
+                "filters": ({"column": "id", "op": ">", "value": 100},),
+                "use_statistics": True,
+            });
+        assertEq(0, pruned_nocols.numRows(), "all-pruned filter + columns: () returns 0 rows");
+        assertEq((), pruned_nocols.columnNames(), "all-pruned filter + columns: () returns 0 columns");
+
+        # Negative: nonexistent column still fails even when row_groups is empty
+        assertThrows("DATAFRAME-IO-ERROR", "no top-level column", \DataFrame::DataFrame::readParquet(),
+            (path, <DataFrame::ParquetReadOptions>{"row_groups": (), "columns": ("nope",)}),
+            "unknown column still raises DATAFRAME-IO-ERROR when row_groups is empty");
+
+        # Negative: out-of-range row group still fails
+        assertThrows("DATAFRAME-IO-ERROR", "out of range", \DataFrame::DataFrame::readParquet(),
+            (path, <DataFrame::ParquetReadOptions>{"row_groups": (99,)}),
+            "out-of-range row group still raises DATAFRAME-IO-ERROR");
+
+        # Zero-row-group Parquet file
+        string empty_path = tmp_location() + sprintf("/qore-parquet-zero-rg-%d.parquet", getpid());
+        on_exit { unlink(empty_path); }
+        empty_full.writeParquet(empty_path);
+        DataFrame::DataFrame zero_rg = DataFrame::DataFrame::readParquet(empty_path);
+        assertEq(0, zero_rg.numRows(), "0-row-group file returns 0 rows");
+        assertEq(("id", "name", "score"), zero_rg.columnNames(), "0-row-group file preserves schema");
     }
 }
