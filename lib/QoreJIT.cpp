@@ -1869,9 +1869,10 @@ bool QoreJIT::initialize(std::string& error) {
         printd(1, "QoreJIT::init() WARNING: failed to enable debugger support: %s\n",
             llvm::toString(std::move(err)).c_str());
     }
-#if LLVM_VERSION_MAJOR <= 22
-    // LLVM (checked up to 22.1.8) never deregisters what its debugger support registers; this plugin does when the
-    // code is removed (qore#5772).  A newer LLVM can deregister and delete the entries itself
+#if LLVM_VERSION_MAJOR <= 23
+    // LLVM (checked up to 23.1.6, whose ELFDebugObjectPlugin and JITLoaderGDB.cpp register the objects as 22 does,
+    // with no path that deregisters them: qore#8431) never deregisters what its debugger support registers; this
+    // plugin does when the code is removed (qore#5772).  A newer LLVM can deregister and delete the entries itself
     // (https://github.com/llvm/llvm-project/issues/242224): the plugin would then unlink and delete them a second
     // time, so it is installed only for the versions checked; ir/jit-code-release fails with a newer version until it
     // is checked again
