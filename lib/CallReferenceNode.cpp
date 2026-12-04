@@ -1792,10 +1792,12 @@ QoreValue qore_pin_call_target(const QoreValue& callee, ExceptionSink* xsink) {
 }
 
 QoreValue qore_pin_member_call_target(const QoreValue& receiver, const QoreValue& name, ExceptionSink* xsink) {
-    if (name.getType() != NT_STRING) {
+    // the name can be an inline short string, which has no QoreStringNode (qore#7038)
+    QoreStringDataHelper str(name);
+    if (!str) {
         return receiver.refSelf();
     }
-    return qore_pin_member_call_target(receiver, name.get<const QoreStringNode>()->c_str(), xsink);
+    return qore_pin_member_call_target(receiver, str.c_str(), xsink);
 }
 
 QoreValue qore_pin_member_call_target(const QoreValue& receiver, const char* nme, ExceptionSink* xsink) {
@@ -1861,6 +1863,8 @@ QoreValue QorePinnedDirectMemberNode::callPinned(const QoreListNode* args, Excep
 }
 
 QoreValue QorePinnedDirectMemberNode::dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const {
+    // the context recorded when the call pinned the member, as every call reference applies its own
+    QoreSandboxProvenanceHelper provenance(this);
     return callPinned(args, xsink, [&] () {
         return target->invoke(args, xsink);
     });
@@ -1868,12 +1872,16 @@ QoreValue QorePinnedDirectMemberNode::dispatchValue(const QoreListNode* args, Ex
 
 QoreValue QorePinnedDirectMemberNode::dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
         const LexicalSemanticPolicy& policy) const {
+    // the context recorded when the call pinned the member, as every call reference applies its own
+    QoreSandboxProvenanceHelper provenance(this);
     return callPinned(args, xsink, [&] () {
         return qore_resolved_call_reference_node_ops(target).invokeLexical(args, xsink, policy);
     });
 }
 
 QoreValue QorePinnedDirectMemberNode::execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const {
+    // the context recorded when the call pinned the member, as every call reference applies its own
+    QoreSandboxProvenanceHelper provenance(this);
     return callPinned(args, xsink, [&] () {
         return qore_invoke_call_ref_given_args(target, args, xsink);
     });
@@ -1881,6 +1889,8 @@ QoreValue QorePinnedDirectMemberNode::execValueTmpArgs(QoreListNode* args, Excep
 
 QoreValue QorePinnedDirectMemberNode::dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
         LexicalSemanticPolicy policy, ExceptionSink* xsink) const {
+    // the context recorded when the call pinned the member, as every call reference applies its own
+    QoreSandboxProvenanceHelper provenance(this);
     return static_cast<ResolvedCallReferenceNodeIntern*>(target)->dispatchNamed(args, arg_names, policy, xsink);
 }
 
@@ -1935,6 +1945,8 @@ bool RunTimePinnedMemberReferenceNode::derefImpl(ExceptionSink* xsink) {
 }
 
 QoreValue RunTimePinnedMemberReferenceNode::dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const {
+    // the context recorded when the call pinned the member; the original reference applies its own, inside it
+    QoreSandboxProvenanceHelper provenance(this);
     return orig->callAsPinned(args, xsink, [&] () {
         return target->invoke(args, xsink);
     });
@@ -1942,12 +1954,16 @@ QoreValue RunTimePinnedMemberReferenceNode::dispatchValue(const QoreListNode* ar
 
 QoreValue RunTimePinnedMemberReferenceNode::dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
         const LexicalSemanticPolicy& policy) const {
+    // the context recorded when the call pinned the member; the original reference applies its own, inside it
+    QoreSandboxProvenanceHelper provenance(this);
     return orig->callAsPinned(args, xsink, [&] () {
         return qore_resolved_call_reference_node_ops(target).invokeLexical(args, xsink, policy);
     });
 }
 
 QoreValue RunTimePinnedMemberReferenceNode::execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const {
+    // the context recorded when the call pinned the member; the original reference applies its own, inside it
+    QoreSandboxProvenanceHelper provenance(this);
     return orig->callAsPinned(args, xsink, [&] () {
         return qore_invoke_call_ref_given_args(target, args, xsink);
     });
@@ -1955,6 +1971,8 @@ QoreValue RunTimePinnedMemberReferenceNode::execValueTmpArgs(QoreListNode* args,
 
 QoreValue RunTimePinnedMemberReferenceNode::dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
         LexicalSemanticPolicy policy, ExceptionSink* xsink) const {
+    // the context recorded when the call pinned the member; the original reference applies its own, inside it
+    QoreSandboxProvenanceHelper provenance(this);
     // the reference binds the names, or refuses them for a member holding code, when it is called
     return orig->dispatchNamed(args, arg_names, policy, xsink);
 }
