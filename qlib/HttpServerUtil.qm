@@ -427,7 +427,10 @@ module HttpServerUtil {
     - added @ref HttpServer::http_mask_value() "http_mask_value()",
       @ref HttpServer::AbstractHttpRequestHandler::maskValue() "AbstractHttpRequestHandler::maskValue()" and
       @ref HttpServer::AbstractHttpRequestHandler::getMaskedLogString() "AbstractHttpRequestHandler::getMaskedLogString()"
-      to mask hashes and lists at any depth before they are logged
+      to mask hashes and lists at any depth before they are logged, and
+      @ref HttpServer::http_mask_url() "http_mask_url()", with which it masks every query parameter value and the
+      user information of the URLs in the \c Location, \c Content-Location, \c Refresh, \c Link, \c Referer and
+      \c Destination headers, such as the signature of a presigned download URL or an OAuth authorization code
     - a rejected \c Authorization header is no longer logged, only the name of its scheme, and logged RPC call
       arguments are masked
     - fixed @ref HttpServer::http_set_reply_headers() "http_set_reply_headers()" to accept a response or header hash
@@ -2127,6 +2130,11 @@ logger.debug("request args: %y", http_mask_value(args));
 
     @return a copy of the value where:
     - the value of each key for which @ref http_is_sensitive_key() returns @ref True is \c "<masked>"
+    - a string value (or each string of a list value) of a key that names a header carrying a URL, without regard to
+      case \c Location, \c Content-Location, \c Refresh, \c Link, \c Referer or \c Destination, is also processed
+      with @ref http_mask_url(), as the URL of a redirect or a link can carry a credential in any query parameter,
+      such as the signature of a presigned download URL or an OAuth authorization code; this applies to a key with
+      such a name at any depth, also in a request or response body
     - strings are processed with @ref http_mask_data(), as they can be serialized data; one that cannot be processed
       is replaced by a message giving its size
     - binary values are replaced by a message giving their size, as the bytes of a credential are not hidden by being
@@ -2141,8 +2149,72 @@ public auto sub http_mask_value(auto value) {
     return http_mask_value_intern(value, 0);
 }
 
-# masks a value at the given depth; see http_mask_value()
-auto sub http_mask_value_intern(auto value, int depth) {
+#! returns a copy of a string with the credentials that URLs in it can carry masked
+/** Every query, fragment and path parameter (such as \c ";jsessionid=...") value of each URL in the string is
+    replaced by \c "<masked>", keeping the parameter names, and the user information of a URL (\c "user:password@" or
+    \c "token@"), also of a network-path reference (\c "//user:password@host/..."), is replaced by \c "<masked>@".
+    A value ends at the next \c "&", \c "#", \c ";", white space, double quote or \c ">" other than one ending
+    \c "<masked>" in the value, such as the masked user information of a URL in the value (it can contain \c "/" and
+    \c "?", so the rest of a URL after a path parameter is masked with its value), and user information at white
+    space, a double quote, an angle bracket or the end of the authority; such a character in a malformed URL can end
+    the masking early.  The value of a URL-bearing header such as \c Location cannot be masked by the names of its
+    query parameters, as any of them can be a credential (the signature of a presigned URL, an OAuth authorization
+    code or state, a session ID).
+
+    @par Example:
+    @code{.py}
+# "https://x.invalid/inv.pdf?X-Amz-Signature=<masked>&page=<masked>"
+string str = http_mask_url("https://x.invalid/inv.pdf?X-Amz-Signature=SIG&page=2");
+    @endcode
+
+    @param str the string to mask, a URL or a header value with URLs, such as a \c Link or \c Refresh header
+
+    @return a copy of the string with the values of all query, fragment and path parameters and any user
+    information masked; a string with invalid UTF-8, or one that the regular expression engine cannot process (a
+    string of millions of \c "<masked>" tokens), is replaced by a message giving its size
+
+    @note this function does not throw exceptions for any value of \a str
+
+    @see http_mask_value()
+
+    @since HttpServerUtil 1.6
+*/
+public string sub http_mask_url(string str) {
+    # a string that is not valid in its encoding cannot be matched, so it cannot be masked; it is not given
+    if (!str.isEncodingValid()) {
+        return sprintf("<masked: invalid string of %d bytes>", str.size());
+    }
+    # INVARIANT: the time taken is linear in the size of the string, which a client can make as large as a header
+    # allows: no run of a class can cross a character where another match can start, and a run that can backtrack
+    # ends at the next "/"
+    int size = str.size();
+    try {
+        # the user information of a URL, also of a network-path reference (//user:password@host), up to the last "@"
+        # before the end of the authority, as a password can have an unescaped "@", "&" or ";"; a URL ends at white
+        # space, a double quote or an angle bracket (as in a Link header); this runs first, as a parameter would start
+        # inside user information with "&" or ";"
+        str =~ s/(\/\/)[^\/?#\s<>"]*@/$1<masked>@/g;
+        # every value of a query, a fragment or a path parameter (;jsessionid=...), keeping its name; a name cannot
+        # contain a character that starts a parameter, so a match cannot scan past the start of another one; an empty
+        # value and a value already masked are kept; a value continues over the ">" of the "<masked>" of user
+        # information, so that a URL in a value is masked whole; the group repeats only at such a ">", as each
+        # repetition counts against the match limit of PCRE2 without JIT, which a value of some MB would otherwise
+        # exceed; a string with millions of them can still exceed it: such a string is not given
+        str =~ s/([?&#;])((?:[^=?&#;\s<>"]*+=)?+)(?!<masked>(?:[&#;\s">]|$))(?=[^&#;\s">])[^&#;\s">]*+(?:(?<=<masked)>[^&#;\s">]*+)*+/$1$2<masked>/g;
+    } catch () {
+        return sprintf("<masked: string of %d bytes>", size);
+    }
+    return str;
+}
+
+# returns True if a key names a header whose value can hold a URL with credentials; see http_mask_value()
+bool sub http_is_url_key(string key) {
+    return key =~ /^(?:location|content-location|refresh|link|referer|destination)$/i;
+}
+
+# masks a value at the given depth; see http_mask_value(); a string or the strings of a list are masked as URLs too
+# if the value is that of a URL-bearing header
+auto sub http_mask_value_intern(auto value, int depth, bool url = False) {
     switch (value.typeCode()) {
         case NT_HASH: {
             if (depth >= 32) {
@@ -2152,7 +2224,7 @@ auto sub http_mask_value_intern(auto value, int depth) {
             foreach hash<auto> item in (value.pairIterator()) {
                 rv{item.key} = http_is_sensitive_key(item.key)
                     ? "<masked>"
-                    : http_mask_value_intern(item.value, depth + 1);
+                    : http_mask_value_intern(item.value, depth + 1, http_is_url_key(item.key));
             }
             return rv;
         }
@@ -2160,11 +2232,11 @@ auto sub http_mask_value_intern(auto value, int depth) {
             if (depth >= 32) {
                 return "<masked: nested too deeply>";
             }
-            return map http_mask_value_intern($1, depth + 1), value;
+            return map http_mask_value_intern($1, depth + 1, url), value;
         }
         case NT_STRING: {
             try {
-                return http_mask_data(value);
+                return http_mask_data(url ? http_mask_url(value) : value);
             } catch () {
                 return sprintf("<masked: string of %d bytes>", value.size());
             }

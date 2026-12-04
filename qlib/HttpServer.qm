@@ -5810,8 +5810,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
     private:internal hash<HttpResponseInfo> noHandlerError(hash<auto> cx, hash<auto> hdr, auto body) {
         string str = "";
+        # the path is logged masked, as its query can hold credentials (qore#8485)
         if (hdr.path)
-            str = sprintf("url=%y", hdr.path);
+            str = sprintf("url=%y", cx.masked_path ?? mask_sensitive_url_query_values(hdr.path));
         else
             str = "<no URL>";
 
@@ -6184,7 +6185,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 string etxt = sprintf("error reading body in %s (Content-Length: %d): %s: %s", hdr.method,
                     content_length, ex.err, ex.desc);
                 string str = sprintf("%s: received from %s via %s (header: %y)", etxt,
-                    cx."peer-info".address_desc, cx."socket-info".address_desc, hdr);
+                    cx."peer-info".address_desc, cx."socket-info".address_desc, http_mask_value(hdr));
                 listener.logError("%s", str);
                 cx.close = True;
                 sendRequestError(listener, \cx, s, 400, etxt, NOTHING, NOTHING, cx."response-encoding",
@@ -6502,7 +6503,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 } else {
                     string etxt = sprintf("unrecognized 'Expect' header: %y", http_get_field(hdr, "expect"));
                     string str = sprintf("%s: received from %s via %s (header: %y)", etxt,
-                        cx."peer-info".address_desc, cx."socket-info".address_desc, hdr);
+                        cx."peer-info".address_desc, cx."socket-info".address_desc, http_mask_value(hdr));
                     listener.logError("%s", str);
                     cx.close = True;
                     sendRequestError(listener, \cx, s, 400, etxt, NOTHING, NOTHING, cx."response-encoding",
