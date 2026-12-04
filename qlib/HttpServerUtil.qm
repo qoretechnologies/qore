@@ -2072,8 +2072,9 @@ public nothing sub http_send_streamed_response(Socket sock, int code, string sta
 
     @return a string with sensitive data removed: the value of every key whose name ends in one of the names in
     @ref http_is_sensitive_key() followed by a colon, an equals sign or \c ">" is replaced by \c "<masked>...", on every
-    line of the string, as is the password of a URL.  A value in matching quotes is replaced alone, so that the values
-    after it remain readable; any other value is replaced up to the end of its line, because its end is not known.
+    line of the string, as is the password of a URL.  A value in matching quotes is replaced alone, so that the
+    values after it remain readable; any other value is replaced up to the end of its line, because its end is not
+    known.  The time taken is linear in the size of the string.
 
     A string with invalid UTF-8 cannot be processed and is replaced by a message giving its size.
 
@@ -2092,7 +2093,16 @@ public string sub http_mask_data(string msg) {
     # a quantifier here must be possessive, because a value can be many megabytes long; a value already masked is kept,
     # with what follows it
     msg =~ s/((?:(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[-_]?key|authorization|cookie|credentials?|private[-_]?key|bearer|jwt|auth|sensitive(?:_data)?)\\*["']?\s*[=:>]+|pass(?:word)?\s)\s*+)(?!"?<masked>(?:\.\.\.)?(?:"|[,;&})\]\s]|$))(?:\\*"[^"\\\n]*+(?:\\.[^"\\\n]*+)*+"(?=\s*(?:[,;&})\]\n]|$))|'[^'\\\n]*+(?:\\.[^'\\\n]*+)*+'(?=\s*(?:[,;&})\]\n]|$))|.*)/$1<masked>.../gi;
-    msg =~ s/(:\/\/[^\/\s:@]*:)[^\s@"']+@/$1<masked>@/g;
+    # the password of a URL, which can have "/" and ":" (as parse_url() accepts), in two passes, so that the time
+    # taken is linear in the size of the string; it was quadratic, as each URL start scanned to the end of the
+    # password run (#8498)
+    # 1: a URL whose user part has no quote: a password run that does not end at "@" ends at white space, a quote or
+    # the end of the string, where a URL of this pass that starts in it cannot have a password end either, so the next
+    # attempt starts at the end of the run ((*SKIP))
+    msg =~ s/(:\/\/[^\/\s:@"']*+:)[^\s@"']++(*SKIP)@/$1<masked>@/g;
+    # 2: a URL whose user part has a quote (as "o'brien"): its user part and password run reach past the quote, which
+    # only the last URL start before it can, so the scans of successive attempts do not overlap, and need no skip
+    msg =~ s/(:\/\/[^\/\s:@"']*+["'][^\/\s:@]*+:)[^\s@"']++@/$1<masked>@/g;
     return msg;
 }
 
