@@ -233,9 +233,9 @@ class FetchTest(unittest.TestCase):
         rc, report = self.run_fetch(api)
         self.assertEqual(cbw.WARNINGS_FOUND, rc)
         data = json.loads(report.with_suffix(".json").read_text())
-        self.assertEqual({"ubuntu-amd64-debug", "ubuntu-arm64-debug", "macos-release", "ubuntu-amd64-non-scu-debug",
-                          "ubuntu-amd64-release"}, set(data))
-        self.assertEqual([], data["ubuntu-arm64-debug"])
+        self.assertEqual({"ubuntu-amd64-debug", "ubuntu-arm64-clang-debug", "macos-release",
+                          "ubuntu-amd64-non-scu-debug", "ubuntu-amd64-release"}, set(data))
+        self.assertEqual([], data["ubuntu-arm64-clang-debug"])
         self.assertEqual(["lib/QoreLib.cpp", "include/qore/intern/QoreLibIntern.h"],
                          [w["file"] for w in data["macos-release"]])
         self.assertEqual(["include/qore/intern/QoreHttp1ClientConnection.h"],
