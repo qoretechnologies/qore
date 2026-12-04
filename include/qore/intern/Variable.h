@@ -686,7 +686,61 @@ struct ObjCountRec {
     DLLLOCAL int getDifference();
 };
 
-typedef std::vector<ObjCountRec> ocvec_t;
+//! The current thread's spare block for one ObjCountRec (#5578): see ObjCountRecAllocator
+DLLLOCAL extern constinit thread_local void* qore_objcount_rec_block;
+
+//! Frees the current thread's spare ObjCountRec block (when the thread's data is deleted)
+DLLLOCAL void qore_free_objcount_rec_block();
+
+//! The allocator of the object-count records of an lvalue path, which keeps one block for one record per thread
+/** Most lvalue paths have one container (a list, a hash or an object holding the lvalue), whose record took an
+    allocation and a release of its own for each lvalue operation; the block of a single record is now kept for the
+    thread's next path instead (#5578).  Unlike a record stored in LValueHelper itself, this leaves the size of
+    LValueHelper, and so the frames of the functions that hold one (QoreIRInterpreter::execute()), unchanged.
+*/
+template <typename T>
+class ObjCountRecAllocator {
+    // the spare block has the size of one ObjCountRec: no other type may use the allocator (ex: by a rebind)
+    static_assert(std::is_same_v<T, ObjCountRec>, "ObjCountRecAllocator allocates ObjCountRec only");
+
+public:
+    typedef T value_type;
+
+    DLLLOCAL ObjCountRecAllocator() noexcept = default;
+
+    template <typename U>
+    DLLLOCAL ObjCountRecAllocator(const ObjCountRecAllocator<U>&) noexcept {
+    }
+
+    DLLLOCAL T* allocate(size_t n) {
+        if (n == 1 && qore_objcount_rec_block) {
+            void* p = qore_objcount_rec_block;
+            qore_objcount_rec_block = nullptr;
+            return static_cast<T*>(p);
+        }
+        return std::allocator<T>().allocate(n);
+    }
+
+    DLLLOCAL void deallocate(T* p, size_t n) noexcept {
+        if (n == 1 && !qore_objcount_rec_block) {
+            qore_objcount_rec_block = p;
+            return;
+        }
+        std::allocator<T>().deallocate(p, n);
+    }
+
+    template <typename U>
+    DLLLOCAL bool operator==(const ObjCountRecAllocator<U>&) const noexcept {
+        return true;
+    }
+
+    template <typename U>
+    DLLLOCAL bool operator!=(const ObjCountRecAllocator<U>&) const noexcept {
+        return false;
+    }
+};
+
+typedef std::vector<ObjCountRec, ObjCountRecAllocator<ObjCountRec>> ocvec_t;
 
 #ifdef DEBUG
 //! returns the number of recursive-reference scans started by lvalue operations in the current thread
