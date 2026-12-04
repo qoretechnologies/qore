@@ -195,6 +195,7 @@ struct qore_number_private : public qore_number_private_intern {
         // as "%.17g" in the C locale: the decimal point does not depend on the locale (qore#8421)
         QoreString str;
         q_concat_float_g(str, f, 17);
+        QoreClassicLocaleHelper classic;
         mpfr_set_str(num, str.c_str(), 10, QORE_MPFR_RND);
     }
 
@@ -302,13 +303,17 @@ struct qore_number_private : public qore_number_private_intern {
     }
 
     DLLLOCAL qore_number_private(const char* str) : qore_number_private_intern(getDecimalStringPrec(str)) {
-        if (!str[0])
+        if (!str[0]) {
             mpfr_set_sj(num, 0, QORE_MPFR_RND);
-        else
+        } else {
+            // MPFR also accepts the decimal point of the locale; only '.' is one (qore#8421)
+            QoreClassicLocaleHelper classic;
             mpfr_set_str(num, str, 10, QORE_MPFR_RND);
+        }
     }
 
     DLLLOCAL qore_number_private(const char* str, unsigned prec) : qore_number_private_intern(QORE_MAX(QORE_DEFAULT_PREC, prec)) {
+        QoreClassicLocaleHelper classic;
         mpfr_set_str(num, str, 10, QORE_MPFR_RND);
     }
 

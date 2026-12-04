@@ -79,9 +79,9 @@ class NumericLocaleSerializationTest inherits QUnit::Test {
         auto in_c = c();
         # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
         hash<auto> h = call_function("dbg_set_numeric_locale", locale);
-        assertEq(",", h.decimal_point, "the locale " + locale + " is set");
         # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
         on_exit call_function("dbg_set_numeric_locale", "C");
+        assertEq(",", h.decimal_point, "the locale " + locale + " is set");
         return (in_c, c());
     }
 
@@ -115,6 +115,10 @@ class NumericLocaleSerializationTest inherits QUnit::Test {
             assertEq(str.toFloat(), f, "float(\"" + str + "\") in the C locale");
             same(number sub () { return number(str); }, "number(\"" + str + "\")");
         }
+        # a comma is not a decimal point when a string is parsed as a number, as when it is parsed as a float
+        assertEq(1n, same(number sub () { return number("1,25"); }, "number(\"1,25\")"));
+        assertEq(1n, same(number sub () { return "1,25".toNumber(); }, "\"1,25\".toNumber()"));
+        assertEq(1.0, same(float sub () { return float("1,25"); }, "float(\"1,25\")"));
         # a string held in the value itself (an inline short string) converts as a string node does
         # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
         assertEq(1.25, same(float sub () { return float(call_function("dbg_make_short_string", "1.25")); },

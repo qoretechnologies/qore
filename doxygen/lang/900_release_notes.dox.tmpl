@@ -3469,9 +3469,9 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
-    - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data" and from
-      @ref Qore::sprintf() "sprintf()", floats converted from short strings and float constants of AOT modules no
-      longer depend on a numeric locale that an embedding application or a module sets with \c setlocale()
+    - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
+      @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an
+      embedding application or a module sets with \c setlocale()
       (<a href="https://github.com/qoretechnologies/qore/issues/8421">issue 8421</a>)
 
     - @ref integer_overflow "integer arithmetic wraps at 64 bits and shift counts are taken modulo 64". A
