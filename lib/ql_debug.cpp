@@ -29951,12 +29951,37 @@ static QoreValue f_dbg_standard_refill_set_manager(const QoreListNode* params, R
     return rv.release();
 }
 
+//! Returns the record of the last reopening of the standard descriptors as a list of hashes (qore#8533)
+/** One hash per standard descriptor: \c state (\c "unchecked", \c "open", \c "reopened" or \c "closed"), and
+    \c dev and \c ino, the device and inode of the file of a descriptor found open (0 otherwise)
+*/
+static QoreListNode* dbg_standard_refill_record_list(ExceptionSink* xsink) {
+    static const char* states[] = {"unchecked", "open", "reopened", "closed"};
+    QoreDbgStandardRefillRecord rec = qore_dbg_last_standard_refill();
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
+    for (int fd = 0; fd < 3; ++fd) {
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+        h->setKeyValue("state", new QoreStringNode(states[rec.state[fd]]), xsink);
+        h->setKeyValue("dev", rec.dev[fd], xsink);
+        h->setKeyValue("ino", rec.ino[fd], xsink);
+        rv->push(h.release(), xsink);
+    }
+    return rv.release();
+}
+
+//! Returns the record of the last reopening of the standard descriptors in the process (qore#8533)
+/** See dbg_standard_refill_record_list()
+*/
+static QoreValue f_dbg_standard_refill_last(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return dbg_standard_refill_record_list(xsink);
+}
+
 //! Runs qore_refill_standard_descriptors() with a plan of faults and concurrent changes of the descriptor table
 //! (qore#8347)
 /** The keys of \a plan are the members of QoreDbgStandardRefillPlan (\c open_fails, \c setfd_fails, \c getfd_eintr,
     \c open_eintr, \c race_fd, \c race_path, \c race_close_mask).  Returns a hash with \c rc, \c err and \c desc (the
-    exception raised, if any; it is not raised), \c race_opened_fd, and the faults left unused (\c getfd_eintr,
-    \c open_eintr, \c race_fd)
+    exception raised, if any; it is not raised), \c race_opened_fd, the faults left unused (\c getfd_eintr,
+    \c open_eintr, \c race_fd), and \c record (see dbg_standard_refill_record_list())
 */
 static QoreValue f_dbg_standard_refill_run(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     const QoreHashNode* h = get_param_value(params, 0).get<const QoreHashNode>();
@@ -29991,6 +30016,7 @@ static QoreValue f_dbg_standard_refill_run(const QoreListNode* params, RuntimeCo
     rv->setKeyValue("getfd_eintr", plan.getfd_eintr, xsink);
     rv->setKeyValue("open_eintr", plan.open_eintr, xsink);
     rv->setKeyValue("race_fd", plan.race_fd, xsink);
+    rv->setKeyValue("record", dbg_standard_refill_record_list(xsink), xsink);
     return rv.release();
 }
 
@@ -50021,6 +50047,8 @@ void init_debug_functions(QoreNamespace& qns) {
         boolTypeInfo, QORE_PARAM_NO_ARG, "fail");
     qns.addBuiltinVariant("dbg_standard_refill_run", f_dbg_standard_refill_run, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 1, hashTypeInfo, QORE_PARAM_NO_ARG, "plan");
+    qns.addBuiltinVariant("dbg_standard_refill_last", f_dbg_standard_refill_last, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        listTypeInfo);
     // no functional domain: it does no I/O and changes nothing, so that sandboxed code whose uncontrolled APIs are
     // refused (its policy cannot be resolved) can still describe a capture of its sandbox
     qns.addBuiltinVariant("dbg_sandbox_capture_policy", f_dbg_sandbox_capture_policy, QCF_NO_FLAGS,

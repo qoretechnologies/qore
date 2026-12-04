@@ -2143,6 +2143,8 @@ int SocketQuicClientPollOperation::migrateConnection(ExceptionSink* xsink, bool*
 #else
     int new_fd = ::socket(remote_addr_.ss_family, SOCK_DGRAM, 0);
 #endif
+    // never on a standard descriptor number (qore#8533)
+    new_fd = qore_move_from_standard_descriptor(new_fd);
     if (new_fd < 0) {
         xsink->raiseErrnoException("QUIC-MIGRATION-ERROR", errno,
             "failed to create new UDP socket for migration");

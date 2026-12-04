@@ -20,6 +20,9 @@
 # - branch-race, branch-restart, branch-eintr, branch-setfd: no activation; the reopening runs alone with a debug plan
 #   of a concurrent change of the descriptor table or of a fault (debug builds)
 # - unauthorized: the code of a sandboxed Program tries to replace the manager of another Program, which is refused
+# - transient: another thread of the host holds a descriptor on the closed standard descriptor across the activation
+#   of a restricting manager and closes it afterwards; the code of the Program then creates one descriptor with the
+#   API given as the fourth argument, or the host creates a socket ("host-socket") (qore#8533)
 
 %modern
 %no-child-restrictions
@@ -57,6 +60,60 @@ auto sub open_case(string api) {
 #! the sockets created by the cases
 list<auto> Kept;
 
+#! returns a listening socket for the \"accept\", \"poll-accept\" and \"connect\" cases of the transient context
+Socket sub transient_listener() {
+    Socket s();
+    s.bind(\"127.0.0.1:0\");
+    s.listen();
+    return s;
+}
+
+#! creates a descriptor with the given API in the transient context and returns the object that holds it, or the
+#! error code
+auto sub transient_case(string api, *Socket listener, string dir) {
+    try {
+        switch (api) {
+            case \"socket\": return open_case(api);
+            case \"udp-socket\": {
+                Socket s();
+                Kept += s;
+                s.bindINET(\"127.0.0.1\", 0, False, AF_INET, SOCK_DGRAM);
+                return s;
+            }
+            case \"unix-socket\": {
+                Socket s();
+                Kept += s;
+                s.bindUNIX(dir + \"/transient.sock\");
+                return s;
+            }
+            case \"connect\": {
+                Socket s();
+                Kept += s;
+                s.connect(sprintf(\"127.0.0.1:%d\", listener.getSocketInfo().port));
+                return s;
+            }
+            case \"accept\": {
+                Socket s = listener.accept();
+                Kept += s;
+                return s;
+            }
+            case \"poll-accept\": {
+                SocketPollOperation op = listener.startPollAccept();
+                op.continuePoll();
+                Socket s = op.getOutput();
+                Kept += s;
+                return s;
+            }
+            case \"pipe\":
+            case \"file\":
+                return open_case(api);
+        }
+        return \"UNKNOWN-API\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 #! gives a Program a new manager and returns the error code of its exception, or \"done\"
 string sub replace_manager(Program pgm) {
     try {
@@ -71,6 +128,8 @@ string sub replace_manager(Program pgm) {
 string out_path = ARGV[0];
 string run_ctx = ARGV[1];
 list<int> closed = ARGV[2] == "all" ? (0, 1, 2) : (ARGV[2].toInt(),);
+# the API of the transient context
+*string transient_api = ARGV[3];
 
 list<string> lines;
 
@@ -183,11 +242,38 @@ list<string> sub run_branch(hash<auto> plan) {
         sprintf("branch race-opened %d", r.race_opened_fd),
         sprintf("branch unused %d %d %d", r.getfd_eintr, r.open_eintr, r.race_fd),
     );
-    # the host's next descriptor: a descriptor that the reopening left open would take the baseline number
-    File nf();
-    nf.open2("/dev/null", O_RDONLY);
-    rv += sprintf("branch next %s", nf.getPollableDescriptor() == baseline ? "baseline" : "other");
+    # a descriptor that the reopening left open above the standard descriptors would be open on the null device,
+    # which no other descriptor above them is now; the number of the host's next descriptor would not show it
+    # reliably, as other threads of the process (the async I/O threads, for example) open and close descriptors at any
+    # time (qore#8533); a descriptor that is not open on the null device is left as it is
+    list<int> left = select range(3, baseline + 64), cpp_api_fd_write_and_close($1, "/dev/null", "").same_file;
+    rv += sprintf("branch next %s", left ? "left " + (foldl $1 + " " + $2, (map $1.toString(), left)) : "none");
+    rv += record_lines("record", r.record);
     return rv;
+}
+
+#! returns the record of a reopening of the standard descriptors (dbg_standard_refill_last()) as result lines:
+#! "<prefix> <fd> <state>", where a descriptor found open is "open-null" (on the null device) or "open-other"
+list<string> sub record_lines(string prefix, list<hash<auto>> rec) {
+    hash<StatInfo> null_info = hstat("/dev/null");
+    list<string> rv;
+    foreach hash<auto> h in (rec) {
+        string state = h.state;
+        if (state == "open") {
+            state = (h.dev == null_info.dev && h.ino == null_info.inode) ? "open-null" : "open-other";
+        }
+        rv += sprintf("%s %d %s", prefix, $#, state);
+    }
+    return rv;
+}
+
+#! returns the record of the last reopening of the standard descriptors as result lines (see record_lines()), or no
+#! lines without a debug build
+list<string> sub refill_record(string prefix) {
+    if (!Option::HAVE_LIBRARY_DEBUGGING) {
+        return ();
+    }
+    return record_lines(prefix, call_function("dbg_standard_refill_last"));
 }
 
 try {
@@ -246,20 +332,75 @@ try {
             hash<auto> h = call_function("dbg_standard_refill_set_manager", p2, sm, "void", True);
             lines += sprintf("activation cpp-void %s", h.threw ? "threw" : "done");
             lines += sprintf("activation cpp-void-manager %s", exists p2.getSandboxManager() ? "set" : "none");
+            # what the failed reopening found and did: the descriptors are left closed; the host's next descriptor
+            # would not show it reliably, as other threads of the process open and close descriptors at any time
+            # (qore#8533)
+            lines += refill_record("refill-void");
             foreach string api in (("socket", "file")) {
                 auto v = p2.callFunction("open_case", api);
                 held += v;
                 lines += sprintf("activation cpp-void-%s %s", api, v.typeCode() == NT_STRING ? v : "opened");
             }
         }
-        # the closed descriptors are still closed: the lowest one is the next descriptor of the host
-        {
-            File f();
-            f.open2("/dev/null", O_RDONLY);
-            lines += sprintf("activation still-closed %y", f.getPollableDescriptor() == closed[0]);
-        }
     }
-    if (sm && run_ctx != "unauthorized") {
+    if (run_ctx == "transient") {
+        # another thread of the host opens a descriptor, which takes the lowest closed standard descriptor, and holds
+        # it across the activation: the reopening finds the descriptor open and leaves it to the thread
+        Queue to_thread();
+        Queue from_thread();
+        background sub () {
+            try {
+                # the file that another thread opens in the "branch-" contexts, so that the record of the reopening
+                # shows that it found the thread's descriptor
+                File tf();
+                tf.open2(race_path, O_RDONLY);
+                from_thread.push(tf.getPollableDescriptor());
+                # held until the sandbox is active
+                to_thread.get();
+                tf.close();
+                from_thread.push("closed");
+            } catch (hash<ExceptionInfo> ex) {
+                from_thread.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        auto transient_fd = from_thread.get();
+        lines += sprintf("transient fd %s", transient_fd);
+        p.setSandboxManager(sm);
+        lines += refill_record("refill");
+        # the accepted connection is made while the thread still holds the descriptor, so that only the descriptor
+        # created by the case can take the number
+        *Socket listener;
+        *Socket client;
+        if (transient_api =~ /accept|connect/) {
+            listener = p.callFunction("transient_listener");
+            if (transient_api =~ /accept/) {
+                client = new Socket();
+                client.connect(sprintf("127.0.0.1:%d", listener.getSocketInfo().port));
+            }
+        }
+        # the thread closes its descriptor with the sandbox active
+        to_thread.push(True);
+        lines += sprintf("transient close %s", from_thread.get());
+        # "host-socket" is a socket of the host, which takes no standard descriptor number either once a sandbox was
+        # activated in the process (a File of the host can: see stdio-std-descriptor-sandbox.qtest); the others are
+        # created by the code of the Program; the parent's directory of the results file is the child's own
+        auto v;
+        switch (transient_api) {
+            case "host-socket": {
+                Socket s();
+                s.bind("127.0.0.1:0");
+                v = s;
+                break;
+            }
+            default:
+                v = p.callFunction("transient_case", transient_api, listener, dirname(out_path));
+                break;
+        }
+        held += v;
+        lines += sprintf("pgm %s %s", transient_api, descriptors(v));
+    }
+
+    if (sm && run_ctx != "unauthorized" && run_ctx != "transient") {
         switch (run_ctx) {
             # the C++ API variants
             case "cpp":
@@ -274,9 +415,12 @@ try {
                 p.setSandboxManager(sm);
                 break;
         }
+        # what the reopening found and did (debug builds): another thread of the process can hold a descriptor on a
+        # closed standard number at that moment, which is then left to it (qore#8533)
+        lines += refill_record("refill");
     }
 
-    if (!branch && run_ctx != "unauthorized") {
+    if (!branch && run_ctx != "unauthorized" && run_ctx != "transient") {
         # the code of the Program opens a socket first, as the lowest closed descriptor is the next one given out
         foreach string api in (("socket", "pipe", "file")) {
             auto v = p.callFunction("open_case", api);
