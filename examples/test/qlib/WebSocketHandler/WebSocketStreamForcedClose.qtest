@@ -329,7 +329,8 @@ class WebSocketStreamForcedCloseTest inherits QUnit::Test {
     }
 
     #! a client of the given HTTP version whose closed connections are pushed to the given Queue
-    /** @param msgs if given, gets the messages that the client receives
+    /** @param msgs if given, gets the messages that the client receives (only the answer of syncDirectSends() is
+        read)
     */
     private WebSocketClient makeClient(string ver, Queue closed, *Queue msgs) {
         return new WebSocketClient(sub (*data msg) {
@@ -351,7 +352,8 @@ class WebSocketStreamForcedCloseTest inherits QUnit::Test {
         its sends are buffered until the thread that sets it up enables direct sends, which stages them then: a send
         staged later than the test expects lets a check of the stream's send buffer see it empty (qore#8511).  The
         handler's answer to "sync" reaches the client only once direct sends are enabled (they are enabled before
-        the buffered sends are staged), so after it every send is staged by the handler's thread
+        the buffered sends are staged), so after it every send is staged by the handler's thread (unless a close of
+        the stream flushes the buffered sends first, which these cases do not do)
     */
     private syncDirectSends(WebSocketClient wsc, Queue msgs) {
         wsc.send("sync");
@@ -360,7 +362,8 @@ class WebSocketStreamForcedCloseTest inherits QUnit::Test {
 
     testForcedClose(string ver) {
         Queue closed();
-        WebSocketClient wsc = makeClient(ver, closed);
+        Queue msgs();
+        WebSocketClient wsc = makeClient(ver, closed, msgs);
         on_exit {
             try {
                 wsc.disconnect();
@@ -375,6 +378,8 @@ class WebSocketStreamForcedCloseTest inherits QUnit::Test {
         }
         wsc.connect();
         assertEq(ver == "3.0", wsc.isHttp3(), "the connection uses the HTTP version");
+        # the sends are made by the handler's thread, not by the thread that enables direct sends (qore#8511)
+        syncDirectSends(wsc, msgs);
         wsc.send("send");
 
         # the server drops the connection after the send timeout
