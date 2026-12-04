@@ -1343,7 +1343,9 @@ it replaces in the size reference mode and record the reduction in its
 `prepareBoxedExitCleanupArray()` and `prepareIteratorCleanupArray()` record a table
 that the size reference mode would not take (`getExitPhiBudget()` is
 `getCleanupPhiBudget()` there); nested lowerings inherit the mode
-(`lowerNestedFunction()`).
+(`lowerNestedFunction()`). The budget bounds what LLVM's own per-pass limits do
+not: those limits, and the passes that have none (SROA), are listed in
+[`jit-compile-cost-budget.md`](jit-compile-cost-budget.md#llvms-per-pass-limits).
 
 `prepareIteratorCleanupArray()` applies the identical treatment to
 `iterator_cleanup_allocas` and `qore_rt_iterator_cleanup_frame()`. Iterator
@@ -1531,6 +1533,40 @@ of at most 8 bytes keeps the inline form (the invoke and exit tables stop at
 it), and a finalization that finds one anyway refuses the function. Only the
 allocas of the tables that are read move, so every ordinary function, which
 uses no table, keeps its allocas and their promotion.
+
+**The frame is made after the optimizer (qore#8380).** As an alloca, the frame
+had a user for each slot address, the memset and each helper call given it
+(about 5,600 in a function of 800 statements), and SROA, which has no limit on
+the uses that it walks, walked all of them on each of its runs before giving up
+on the escaping alloca. So `finalizeCleanupFrame()` makes the frame with a call
+of `qore.frame.new(i64 <slots>)` (`getCleanupFrameFunction()`: `nounwind
+willreturn memory(inaccessiblemem: readwrite)`; the call's result is `nonnull
+align 8 dereferenceable(8 * slots)`, not `noalias`), and the slots stay constant
+GEPs of its result, so that alias analysis still tells the slots apart (store
+forwarding and dead-store elimination between slots work as before).
+`QoreIRToLLVM::lowerCleanupFrames()` makes each call an alloca after the
+optimization passes, before `sinkFrameSlotAddresses()` (the two JIT compile
+paths, `optimizeModule()`'s callers in `QoreJIT.cpp`, and `emitObjectFile()` of
+qcc), at every optimization level: in the call's place in the entry block,
+after the allocas that the inliner moved there, so the stack frame has the
+layout of the alloca. TailCallElim marks a call `tail` only if it cannot reach an
+alloca of its caller, and it does not see the call as one, so it marks the
+memset of the frame and could mark the calls given the frame or made after it
+escapes; the lowering clears those markers with the walk of TailCallElim
+(`AllocaDerivedValueTracker`) on the new alloca, so a sibling call never runs
+after the stack frame that holds the slots is released. The optimized code is
+then that of the alloca (the machine code of the lab functions and of the bench
+loops is identical; `ir/JITCleanupFrameIntrinsic.qtest` compares the optimized
+IR of the JIT and of qcc with and without the intrinsic). A module that still
+declares `qore.frame.new` at code generation (a call would be an unresolved
+symbol) is refused (`checkCleanupFramesLowered()`, before `addIRModule()` and in
+`codegenModuleToObjectOnce()`): the JIT keeps the function on the IR tier and
+qcc fails. `QORE_JIT_DISABLE_FRAME_INTRINSIC` makes the alloca at once in the
+JIT and in qcc, for diagnosis only. `QORE_IR_OPT_STATS` prints
+`cleanup-frame ... frame=intrinsic|alloca` at the finalization and
+`cleanup-frame-lowered function=... slots=... untailed=...` for each lowered
+frame. The compile cost and the LLVM limits that matter here are in
+[`jit-compile-cost-budget.md`](jit-compile-cost-budget.md#the-cleanup-frame).
 
 Two details matter for correctness. The runtime helper releases slots in LIFO
 order, so the slots are recorded in order and the values are released in

@@ -1,0 +1,223 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qore and qcc in child processes that set their own execution modes
+# test-platform: macos - exceptions unwinding through native code that releases its temporaries, iterators and handler locals through the lowered cleanup frame (JIT and qcc)
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class JITCleanupFrameUnwindTest
+
+#! exceptions thrown deep in a large function release what its cleanup frame holds, in every execution mode (qore#8380)
+/** The landing pads and exits of native code release the temporaries, the iterators and the locals of the handlers
+    of a function through the slots of its cleanup frame (QoreIRToLLVM::finalizeCleanupFrame()), a call of
+    \c qore.frame.new until the optimizer is done and an alloca after it (QoreIRToLLVM::lowerCleanupFrames()).  The
+    function throws from each kind of statement in turn, some of the exceptions are caught in the function and
+    some rethrown, and objects log their destruction: the output, the order of the destructors included, is that of
+    the AST interpreter in every execution mode, at each optimization level of the JIT, and with qcc.
+*/
+class JITCleanupFrameUnwindTest inherits QUnit::Test {
+    public {
+        #! the statements of big()
+        const Stmts = 64;
+
+        #! the arguments of big(): no exception, then exceptions from each kind of statement, deep in the function
+        const Args = (1, -5, -6, -7, -11, -12, -33, -46, -55, -62);
+    }
+
+    private {
+        string qore_bin;
+        string qore;
+        string libdir;
+        string qcc;
+    }
+
+    constructor() : QUnit::Test("JIT cleanup frame unwind", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qore = realpath(qore_bin);
+        libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
+        addTestCase("every execution mode gives the output of the AST", \testModes());
+        addTestCase("the JIT at each optimization level gives the output of the AST", \testJitLevels());
+        addTestCase("qcc gives the output of the AST", \testAot());
+        set_return_value(main());
+    }
+
+    testModes() {
+        string ast = getAst();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            if (mode == "ast") {
+                continue;
+            }
+            hash<ExecModeHarness::ModeRunResult> r = run(sprintf("%s --enable-debug --exec-mode=%s", qore_bin, mode));
+            assertEq(ast, r.stdout, mode);
+            if (mode == "jit" || mode == "tiered") {
+                checkBigCompiled(r, mode);
+            }
+        }
+    }
+
+    testJitLevels() {
+        string ast = getAst();
+        foreach int level in ((0, 1, 2, 3)) {
+            hash<ExecModeHarness::ModeRunResult> r = run(sprintf("QORE_IR_OPT_STATS=1 QORE_JIT_OPT_LEVEL=%d %s --enable-debug "
+                "--exec-mode=jit", level, qore_bin));
+            assertEq(ast, r.stdout, "O" + level);
+            checkBigCompiled(r, "O" + level);
+            # the frame of big() was made with the intrinsic and lowered
+            assertRegex("IR-OPT-LLVM: cleanup-frame-lowered function=big@[^ ]+ slots=[0-9]+ ", r.stderr,
+                "O" + level + ": the frame of big() was lowered");
+        }
+    }
+
+    testAot() {
+        string ast = getAst();
+        TmpDir dir("qore-frame-unwind-");
+        string source = dir.path + "/unwind.qr";
+        File f();
+        f.open2(source, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(getCode());
+        f.close();
+        foreach int level in ((0, 3)) {
+            string exe = dir.path + "/unwind" + level;
+            int status;
+            string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -O%d --strip-source -o %s %s "
+                "2>&1", quote(libdir), quote(libdir), quote(qcc), level, quote(exe), quote(source)), \status);
+            assertEq(0, status, out.substr(-2000));
+            out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s 2>&1", quote(libdir), quote(libdir),
+                quote(exe)), \status);
+            assertEq(0, status, out);
+            assertEq(ast, out, "AOT O" + level);
+        }
+    }
+
+    #! big() was compiled to native code: a function whose frame was not lowered would have been refused
+    private checkBigCompiled(hash<ExecModeHarness::ModeRunResult> r, string lbl) {
+        assertTrue((select r.trace, $1 =~ /(compiled|batch-promoted callee) 'big@[^']*'/).size() >= 1, lbl + ": big() was compiled: "
+            + r.trace.join("\n"));
+    }
+
+    #! returns the output of the AST interpreter, which runs every kind of statement and exception
+    private string getAst() {
+        hash<ExecModeHarness::ModeRunResult> r = run(sprintf("%s --enable-debug --exec-mode=ast", qore_bin));
+        foreach int c in (Args) {
+            assertRegex(sprintf("\nrv[^\n]*:%d:", c), "\n" + r.stdout, "the result line of " + c);
+        }
+        # each kind of exit
+        assertRegex(":1:[0-9]+:", r.stdout, "a normal return");
+        assertRegex(":NEG:", r.stdout, "an exception out of the function");
+        assertRegex("r7", r.stdout, "a rethrow");
+        assertRegex("c11", r.stdout, "a caught exception");
+        assertRegex("~d6", r.stdout, "an object released by the exception");
+        assertRegex("E", r.stdout, "the on_error handler ran");
+        return r.stdout;
+    }
+
+    #! runs the script with \a command and returns its result; the run must succeed
+    private hash<ExecModeHarness::ModeRunResult> run(string command) {
+        TmpFile tmp(NOTHING, ".qr");
+        tmp.file.write(getCode());
+        tmp.file.close();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("QORE_JIT_SPLIT_MIN_INSTS=0 "
+            "QORE_JIT_MAX_IR_INSTRUCTIONS=0 QORE_JIT_MAX_LLVM_INSTRUCTIONS=0 %s %s", command, tmp.path));
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, command + ": " + r.stderr.substr(-2000));
+        # nothing but the statistics of QORE_IR_OPT_STATS
+        assertEq((), (select r.stderr.split("\n"), $1 && $1 !~ /^IR-OPT/), command);
+        return r;
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! Returns a script whose function big() has four kinds of statements that can throw with something to release
+    /** Statement \c i throws when \c n + \c i is 0: kind 0 with temporaries in an expression, kind 1 in a \c foreach
+        over a hash key iterator (an iterator and the key), kind 2 with an object local whose destructor logs, kind 3 in a
+        \c try block whose \c catch block has a local and an \c on_exit handler and rethrows every second time.  The
+        function has \c on_exit, \c on_error and \c on_success handlers that use its locals; ten locals whose
+        references are taken stay on the runtime stack.
+    */
+    private static string getCode() {
+        string code = "%modern
+string log;
+
+class D {
+    private { string n; }
+    constructor(string n) { self.n = n; }
+    destructor() { log += \"~\" + n; }
+    string get() { return n; }
+}
+
+int sub may_throw(int i) { if (!i) { throw \"NEG\", \"zero\"; } return i + 1; }
+sub touch(reference<auto> z) {}
+
+string sub big(int n) {
+    auto r = 0;
+    string s = \"\";
+    on_exit { log += \"X\" + (r % 97); }
+    on_error { log += \"E\"; }
+    on_success { log += \"S\"; }
+";
+        for (int i = 0; i < 10; ++i) {
+            code += sprintf("    auto l%d = 0; touch(\\l%d);\n", i, i);
+        }
+        for (int i = 0; i < Stmts; ++i) {
+            switch (i % 4) {
+                case 0:
+                    code += sprintf("    l%d += may_throw(n + %d) + (\"x\" + string(r) + s).size(); r += l%d;\n",
+                        i % 10, i, i % 10);
+                    break;
+                case 1:
+                    code += sprintf("    foreach string k in (new HashKeyIterator({\"a%d\": r, \"b%d\": 2})) {
+        r += may_throw(n + %d) + (k + string(r)).size();
+    }
+", i, i, i);
+                    break;
+                case 2:
+                    code += sprintf("    {
+        D d = new D(\"d%d\");
+        r += may_throw(n + %d) + (d.get() + \"y\").size();
+    }
+", i, i);
+                    break;
+                case 3:
+                    code += sprintf("    try {
+        r += may_throw(n + %d) + (\"z\" + string(r)).size();
+    } catch (hash<ExceptionInfo> ex) {
+        auto c%d = ex.err + string(r);
+        D h%d = new D(\"h%d\");
+        on_exit { log += \"c%d\"; }
+        if (%d %% 8 == 7) {
+            log += \"r%d\";
+            rethrow;
+        }
+        r += c%d.size() + h%d.get().size();
+    }
+", i, i, i, i, i, i, i, i, i);
+                    break;
+            }
+        }
+        code += "    s = sprintf(\"%d\", r);
+    return s;
+}
+
+foreach int c in (" + (map string($1), Args).join(", ") + ") {
+    log = \"\";
+    try {
+        printf(\"rv:%d:%s:%s\\n\", c, big(c), log);
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"rv:%d:%s:%s\\n\", c, ex.err, log);
+    }
+}
+";
+        return code;
+    }
+}

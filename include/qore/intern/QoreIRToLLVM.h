@@ -196,6 +196,28 @@ public:
     */
     static size_t sinkFrameSlotAddresses(llvm::Module& module);
 
+    //! Makes the cleanup frame of each function of the optimized module an alloca (qore#8380)
+    /** Called on the optimized module before sinkFrameSlotAddresses() and code generation (JIT and AOT, at every
+        optimization level).  Until then the cleanup frame of a function (see finalizeCleanupFrame()) is the result of
+        a call of \c qore.frame.new, given the number of its 8-byte slots: the optimizer does not see an alloca with a
+        user for each slot address, the memset and each helper call given it, which some function passes walk on every
+        run, at a cost that grew with the size of the function (SROA has no limit on the uses it walks).  Each call
+        becomes an alloca of the slots in the entry block, in its place there (the allocas that the inliner moves
+        there come before it, as they did before the frame), and the tail markers that TailCallElim gave the calls
+        because it did not see an alloca are cleared (the calls given the frame and those that can run after it
+        escapes), so that the code is that of the alloca.  The function is then removed from the module.
+        @return false with \a error set if a use of the function is not a call with a constant size, which cannot
+        be lowered: the module must not be compiled to code
+    */
+    DLLLOCAL static bool lowerCleanupFrames(llvm::Module& module, std::string& error);
+
+    //! Returns true if \a module has no cleanup frame left to lower (lowerCleanupFrames())
+    /** Checked before the code generation of a module: a call of \c qore.frame.new that reached it would be an
+        unresolved symbol when the code is linked.  Asserts in a debug build.
+        @return false with \a error set if the module still declares \c qore.frame.new: the module must be refused
+    */
+    DLLLOCAL static bool checkCleanupFramesLowered(const llvm::Module& module, std::string& error);
+
     //! Expands the scalar llvm.fptosi.sat.i64.f64 calls of createFloatToInt() for an x86-64 target
     /** Called on the optimized module before code generation (JIT and AOT).  On x86-64 the saturating conversion
         costs six instructions more than cvttsd2si, which gives 0x8000000000000000 for every value that does not fit
@@ -1049,6 +1071,13 @@ private:
 
     //! Returns the cleanup frame of the function, making it if it has none
     llvm::AllocaInst* getCleanupFrame(llvm::Function* llvm_func);
+    //! Returns the declaration of \c qore.frame.new in \a module, adding it if it has none (qore#8380)
+    /** The function that stands for the cleanup frame of a function from finalizeCleanupFrame() to
+        lowerCleanupFrames(): \c nounwind, \c willreturn, and accessing only memory that the code cannot reach, so that
+        the optimizer keeps its calls and orders nothing around them; never defined, so a call left in the code would
+        be an unresolved symbol (checkCleanupFramesLowered())
+    */
+    DLLLOCAL llvm::Function* getCleanupFrameFunction(llvm::Module& module);
     //! Returns the global that the calls of \a table reference, making it if it has none
     llvm::GlobalVariable* getCleanupFrameTable(llvm::Module& module, CleanupFrameTable& table, const char* name);
     //! Returns true if \a slot can be a slot of the cleanup frame: an alloca of one element of at most 8 bytes in the
