@@ -152,7 +152,7 @@ The size reference mode releases inline what the PHI operand budget of the exits
 leaves to calls, so the budget counts the operands of the inline form. The 450
 nested closure call arguments of `qore/stack/CallStackGuard-3.qtest` lower to 51040 instructions (qore#8411 made them
 about 1700 smaller than the 52759 before it, under the level-3 cap of 52000) and have 72032 PHI operands in that form
-(32 temporaries x 2248 edges, and the return), 55648 over the budget: with them, 123078, they stay on the IR tier,
+(32 temporaries x 2248 edges, and the return), 55648 over the budget: with them, 106694, they stay on the IR tier,
 as they did before qore#8411. Their native compilation took 5.7 s with the operands and over 60 s on a CI runner. The
 functions of the perf rows have at most 2480 operands (`pv`, `pl`, `pt`), and their sizes are as they were.
 
