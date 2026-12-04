@@ -725,7 +725,7 @@ try {
     private compileModule(string libqore_dir, string dir, string src, string qmod) {
         string out = backquote(sprintf("QORE_MODULE_DIR=%s QORE_LIBDIR=%s LD_LIBRARY_PATH=%s %s -m --depfile=%s -o %s "
             "%s 2>&1", shellQuote(dir + ":" + (ENV.QORE_MODULE_DIR ?? "")), shellQuote(libqore_dir),
-            shellQuote(libqore_dir), shellQuote(TestInterpreter::qcc_compiler() ?? "qcc"), shellQuote(qmod + ".d"),
+            shellQuote(libqore_dir), shellQuote(TestInterpreter::require_qcc_compiler()), shellQuote(qmod + ".d"),
             shellQuote(qmod), shellQuote(src)));
         assertTrue(is_file(qmod), "compiled " + qmod + ": " + out);
     }
