@@ -649,6 +649,8 @@ struct QoreTypeRetirementInfo {
     size_t pending_derived_types = 0;
     //! the number of those declarations whose grace period has passed: no thread runs Qore code since before them
     size_t freeable_declarations = 0;
+    //! the number of those declarations that are kept until library cleanup (type_owner_unfreeable)
+    size_t unfreeable_declarations = 0;
     //! the number of those derived types whose grace period has passed
     size_t freeable_derived_types = 0;
     //! the epoch of the oldest item retired and not freed, or 0 if there is none

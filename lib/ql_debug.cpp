@@ -1121,6 +1121,7 @@ static QoreValue f_dbg_type_retirement_info(const QoreListNode* params, RuntimeC
     h->setKeyValue("pending declarations", static_cast<int64>(info.pending_declarations), xsink);
     h->setKeyValue("pending derived types", static_cast<int64>(info.pending_derived_types), xsink);
     h->setKeyValue("freeable declarations", static_cast<int64>(info.freeable_declarations), xsink);
+    h->setKeyValue("unfreeable declarations", static_cast<int64>(info.unfreeable_declarations), xsink);
     h->setKeyValue("freeable derived types", static_cast<int64>(info.freeable_derived_types), xsink);
     h->setKeyValue("oldest pending epoch", static_cast<int64>(info.oldest_pending_epoch), xsink);
     h->setKeyValue("newest pending epoch", static_cast<int64>(info.newest_pending_epoch), xsink);

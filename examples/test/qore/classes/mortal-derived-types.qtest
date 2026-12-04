@@ -734,12 +734,17 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
         free();
         assertEq(0, call_function("dbg_type_retirement_fail_alloc_at", QRAP_HANDOFF_START, 0), "the hand-off failed");
         hash<auto> after = info();
-        # the other declarations of the Program are freed; Foo's is kept
-        assertEq(base."pending declarations" + 1, after."pending declarations",
+        # Foo's declaration is kept until library cleanup; the counts of pending declarations are not compared, as a
+        # declaration that an earlier case retired can be held back by a thread in Qore code when the base is read
+        # and freed by these scans
+        assertEq(base."unfreeable declarations" + 1, after."unfreeable declarations",
             "the declaration of Foo is kept: " + sprintf("%y", after));
+        assertGe(1, after."pending declarations", "the declaration of Foo is pending");
         free();
-        assertEq(base."pending declarations" + 1, info()."pending declarations",
+        hash<auto> later0 = info();
+        assertEq(base."unfreeable declarations" + 1, later0."unfreeable declarations",
             "the declaration of Foo is kept by later scans");
+        assertGe(1, later0."pending declarations", "the declaration of Foo is still pending");
         assertTrue(call_function("dbg_type_mortality", nested).immortal, "the type is still immortal");
         # the frees of this thread go on
         {

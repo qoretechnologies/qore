@@ -3997,6 +3997,9 @@ void qore_type_retirement_info(QoreTypeRetirementInfo& info) {
         for (QoreTypeOwner* o : retired_type_owners) {
             // 0 while its derived types are orphaned: pending, not freeable
             owner_epochs.push_back(o->type_owner_retire_epoch);
+            if (o->type_owner_unfreeable) {
+                ++info.unfreeable_declarations;
+            }
         }
         derived_epochs = retired_derived_type_epochs;
     }
