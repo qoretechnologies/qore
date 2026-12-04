@@ -8,7 +8,7 @@
           "message": "Połączenie z REST API inferencyjnym LPU [Groq](https://groq.com).\n\nGroq oferuje modele z otwartym wagi z wyjątkowo wysoką przepustowością na swoim własnym sprzęcie LPU poprzez powierzchnię API kompatybilną z OpenAI; zobacz [dokumentację modeli Groq](https://console.groq.com/docs/models) aby zobaczyć aktualnie dostępne modele.\n\nWymaga klucza API do uwierzytelniania typu Bearer. Pobierz swój klucz API z [konsoli Groq](https://console.groq.com/keys)."
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Groq REST Connection",
+          "source": "Groq REST connection",
           "message": "Połączenie REST Groq"
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {

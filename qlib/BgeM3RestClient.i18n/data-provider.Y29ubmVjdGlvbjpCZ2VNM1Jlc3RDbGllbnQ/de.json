@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu einem [BGE-M3](https://huggingface.co/BAAI/bge-m3) FastAPI-Embedding-Sidecar.\n\nBGE-M3 ist ein mehrsprachiges Text-Embedding-Modell, das dichte, spärliche und mehrdimensionale Darstellungen unterstützt. Der Sidecar bietet:\n- `POST /embed` — Erzeugung dichter und/oder spärlicher Embeddings\n- `GET /health` — Erreichbarkeit mit Host-Memory-Druck-Informationen\n- `GET /metrics` — Prometheus-Textformat-Metriken\n\nDer Sidecar dient einem einzigen Modell; die `model`-Option ist standardmäßig auf `bge-m3` gesetzt und wird über `getModel()` für die Sammlungs-Metadaten-Verwaltung zurückgemeldet.\n\nFalls die Bereitstellung Authentifizierung erfordert, setzen Sie `apikey`; er wird als `Authorization: Bearer`-Header gesendet.\n\nDie Verbindung verwendet das `bge-m3://`-Protokoll; `bge-m3-fastapi://` wird als Alias akzeptiert."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "BGE-M3 FastAPI Connection",
+          "source": "BGE-M3 FastAPI connection",
           "message": "BGE-M3 FastAPI-Verbindung"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

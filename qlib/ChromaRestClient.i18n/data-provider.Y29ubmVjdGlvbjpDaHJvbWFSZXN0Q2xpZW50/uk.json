@@ -8,7 +8,7 @@
           "message": "Підключення до векторної бази даних [Chroma](https://www.trychroma.com).\n\nChroma — це легка, локально-орієнтована векторна база даних, що добре поєднується з локальними вкладеннями Ollama для самостійної реалізації RAG.\n\nЛокальні розгортання не потребують автентифікації; для Chroma Cloud або розгортань із зворотним проксі вкажіть `apikey`.\n\nПідключення використовує схему URL `chroma://` для звичайного HTTP і `chromas://` для серверів під TLS."
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chroma Vector Store Connection",
+          "source": "Chroma vector store connection",
           "message": "Підключення до векторного сховища Chroma"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

@@ -8,7 +8,7 @@
           "message": "고객 데이터 플랫폼 워크스페이스를 관리하기 위한 Twilio Segment 공개 API에 연결.\n\nSegment는 고객 데이터를 수집, 정제, 제어하는 데 도움을 줍니다.\n\n**지원되는 작업:**\n- 소스: 데이터 수집 지점 관리\n- 목적지: 통합 대상 구성\n- 웨어하우스: 데이터 웨어하우스 연결 관리\n- 추적 계획: 이벤트 스키마 정의 및 강제 적용\n- 레이블: 리소스 조직 및 태그 지정"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Segment REST Connection",
+          "source": "Segment REST connection",
           "message": "Segment REST 연결"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

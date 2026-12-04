@@ -37,14 +37,14 @@ public class DeelWorkerDataType inherits HashDataType {
             },
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The worker's first name",
                 "desc": "The worker's given (first) name",
                 "example_value": "John",
             },
             "last_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The worker's last name",
                 "desc": "The worker's family (last) name",
                 "example_value": "Smith",
@@ -58,7 +58,7 @@ public class DeelWorkerDataType inherits HashDataType {
             },
             "country_code": {
                 "type": StringOrNothingType,
-                "display_name": "Country Code",
+                "display_name": "Country code",
                 "short_desc": "The worker's country",
                 "desc": "The ISO 3166-1 alpha-2 country code of the worker's location",
                 "example_value": "US",
@@ -81,7 +81,7 @@ public class DeelWorkerDataType inherits HashDataType {
             },
             "job_title": {
                 "type": StringOrNothingType,
-                "display_name": "Job Title",
+                "display_name": "Job title",
                 "short_desc": "The worker's job title",
                 "desc": "The job title of the worker",
                 "example_value": "Software Engineer",
@@ -101,13 +101,13 @@ public class DeelWorkerDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the worker was created",
                 "desc": "The timestamp when the worker was added to Deel (ISO 8601 format)",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the worker was last updated",
                 "desc": "The timestamp when the worker was last updated (ISO 8601 format)",
             },

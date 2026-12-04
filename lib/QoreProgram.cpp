@@ -1148,7 +1148,8 @@ qore_program_private::CallerCreationRestrictions qore_program_private::getCaller
     return cr;
 }
 
-thread_local const qore_program_private::CallerCreationRestrictions* qore_program_private::precomputed_cr = nullptr;
+thread_local constinit const qore_program_private::CallerCreationRestrictions*
+    qore_program_private::precomputed_cr = nullptr;
 
 int qore_program_private::checkCallerParseRestrictions(ExceptionSink* xsink) {
     QoreParseOptions restrictions;
@@ -1327,7 +1328,7 @@ std::atomic<qore_program_private_base::dbg_thread_container_hook_t>
 std::atomic<qore_program_private_base::dbg_record_hook_t> qore_program_private_base::dbg_record_hook{nullptr};
 #endif
 
-thread_local QoreForkCountedHold* QoreForkCountedHold::top = nullptr;
+thread_local constinit QoreForkCountedHold* QoreForkCountedHold::top = nullptr;
 
 namespace {
 class QoreProgramTeardownScope;
@@ -2875,7 +2876,7 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
 }
 
 // see InheritAllUserCodeHelper
-thread_local bool q_inherit_all_user_code = false;
+thread_local constinit bool q_inherit_all_user_code = false;
 
 namespace {
 //! a copy of the external data of a Program made by the current thread in copyExternalData()
@@ -3859,51 +3860,64 @@ void qore_program_private::addStatement(AbstractStatement* s, const QoreNativePa
     }
 }
 
-void qore_program_private::runtimeImportSystemClassesIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
-    assert(&spgm != pgm->priv);
-    if (!(pwo.parse_options & PO_NO_INHERIT_SYSTEM_CLASSES)) {
+int qore_program_private::liftImportSystemOptions(const QoreParseOptions& options, ExceptionSink* xsink) {
+    // the checks and the change are one step: the write lock of the options is held throughout, as in
+    // disableParseOptions(), and po_mutex only in changeIfNotLocked(), so that no exception is raised under it
+    std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
+    QoreParseOptions current = pwo.parse_options.loadShared();
+    // definitions imported already, in the order in which importSystemApi() imports them
+    if ((options & PO_NO_INHERIT_SYSTEM_CLASSES) && !(current & PO_NO_INHERIT_SYSTEM_CLASSES)) {
         xsink->raiseException("IMPORT-SYSTEM-CLASSES-ERROR", "cannot import system classes in a Program container "
             "where system classes have already been imported");
-        return;
+        return -1;
     }
-    pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_CLASSES;
+    if ((options & PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS) && !(current & PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS)) {
+        xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "cannot import system functions in a Program container "
+            "where system functions have already been imported");
+        return -1;
+    }
+    if ((options & PO_NO_INHERIT_SYSTEM_CONSTANTS) && !(current & PO_NO_INHERIT_SYSTEM_CONSTANTS)) {
+        xsink->raiseException("IMPORT-SYSTEM-CONSTANTS-ERROR", "cannot import system constants in a Program "
+            "container where system constants have already been imported");
+        return -1;
+    }
+    if ((options & PO_NO_INHERIT_SYSTEM_HASHDECLS) && !(current & PO_NO_INHERIT_SYSTEM_HASHDECLS)) {
+        xsink->raiseException("IMPORT-SYSTEM-CLASSES-ERROR", "cannot import system hashdecls in a Program container "
+            "where system hashdecls have already been imported");
+        return -1;
+    }
+    // lifting an option that keeps system definitions from the Program removes a restriction, which the lock
+    // refuses as for Program::disableParseOptions() (qore#8325); a change of the Program's own options, also when the
+    // thread parses code of the Program with scoped options: the frame's code sees it, as a change of
+    // Program::setParseOptions() (qore#8080)
+    SharedParseOptionsWrite spw;
+    if (changeIfNotLocked(options, false)) {
+        xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "parse options have been locked on this program object");
+        return -1;
+    }
+    return 0;
+}
+
+// the options that keep the definitions from the Program were lifted before (liftImportSystemOptions()); they are not
+// checked here, as Program::setParseOptions() may set them again in another thread meanwhile, which does not keep the
+// definitions from being imported
+void qore_program_private::runtimeImportSystemClassesIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
+    assert(&spgm != pgm->priv);
     qore_root_ns_private::runtimeImportSystemClasses(*RootNS, *spgm.RootNS, xsink);
 }
 
 void qore_program_private::runtimeImportSystemHashDeclsIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
     assert(&spgm != pgm->priv);
-    if (!(pwo.parse_options & PO_NO_INHERIT_SYSTEM_HASHDECLS)) {
-        xsink->raiseException("IMPORT-SYSTEM-CLASSES-ERROR", "cannot import system classes in a Program container "
-            "where system classes have already been imported");
-        return;
-    }
-    pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_HASHDECLS;
     qore_root_ns_private::runtimeImportSystemHashDecls(*RootNS, *spgm.RootNS, xsink);
 }
 
 void qore_program_private::runtimeImportSystemConstantsIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
     assert(&spgm != pgm->priv);
-    if (!(pwo.parse_options & PO_NO_INHERIT_SYSTEM_CONSTANTS)) {
-        xsink->raiseException("IMPORT-SYSTEM-CONSTANTS-ERROR", "cannot import system constants in a Program "
-            "container where system constants have already been imported");
-        return;
-    }
-    pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_CONSTANTS;
     qore_root_ns_private::runtimeImportSystemConstants(*RootNS, *spgm.RootNS, xsink);
 }
 
 void qore_program_private::runtimeImportSystemFunctionsIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
     assert(&spgm != pgm->priv);
-    if (!(pwo.parse_options & PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS)) {
-        xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "cannot import system functions in a Program container "
-            "where system functions have already been imported");
-        return;
-    }
-    if (po_locked) {
-        xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "parse options have been locked on this program object");
-        return;
-    }
-    pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS;
     qore_root_ns_private::runtimeImportSystemFunctions(*RootNS, *spgm.RootNS, xsink);
 }
 
@@ -3916,7 +3930,7 @@ void qore_program_private::runtimeImportSystemClasses(ExceptionSink* xsink) {
     // must acquire current program before setting program context below
     const QoreProgram* spgm = getProgram();
     ProgramRuntimeParseContextHelper pch(xsink, pgm);
-    if (*xsink) {
+    if (*xsink || liftImportSystemOptions(QoreParseOptions(PO_NO_INHERIT_SYSTEM_CLASSES), xsink)) {
         return;
     }
     RuntimeNamespaceMergeLocker rnml(*RootNS, *spgm->priv->RootNS);
@@ -3930,7 +3944,7 @@ void qore_program_private::runtimeImportSystemHashDecls(ExceptionSink* xsink) {
     // must acquire current program before setting program context below
     const QoreProgram* spgm = getProgram();
     ProgramRuntimeParseContextHelper pch(xsink, pgm);
-    if (*xsink) {
+    if (*xsink || liftImportSystemOptions(QoreParseOptions(PO_NO_INHERIT_SYSTEM_HASHDECLS), xsink)) {
         return;
     }
     RuntimeNamespaceMergeLocker rnml(*RootNS, *spgm->priv->RootNS);
@@ -3947,7 +3961,7 @@ void qore_program_private::runtimeImportSystemConstants(ExceptionSink* xsink) {
     // must acquire current program before setting program context below
     const QoreProgram* spgm = getProgram();
     ProgramRuntimeParseContextHelper pch(xsink, pgm);
-    if (*xsink) {
+    if (*xsink || liftImportSystemOptions(QoreParseOptions(PO_NO_INHERIT_SYSTEM_CONSTANTS), xsink)) {
         return;
     }
     RuntimeNamespaceMergeLocker rnml(*RootNS, *spgm->priv->RootNS);
@@ -3961,7 +3975,7 @@ void qore_program_private::runtimeImportSystemFunctions(ExceptionSink* xsink) {
     // must acquire current program before setting program context below
     const QoreProgram* spgm = getProgram();
     ProgramRuntimeParseContextHelper pch(xsink, pgm);
-    if (*xsink) {
+    if (*xsink || liftImportSystemOptions(QoreParseOptions(PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS), xsink)) {
         return;
     }
     RuntimeNamespaceMergeLocker rnml(*RootNS, *spgm->priv->RootNS);
@@ -3975,7 +3989,10 @@ void qore_program_private::runtimeImportSystemApi(ExceptionSink* xsink) {
     // must acquire current program before setting program context below
     const QoreProgram* spgm = getProgram();
     ProgramRuntimeParseContextHelper pch(xsink, pgm);
-    if (*xsink) {
+    // every option is checked and lifted before anything is imported (qore#8325)
+    if (*xsink || liftImportSystemOptions(QoreParseOptions(PO_NO_INHERIT_SYSTEM_CLASSES
+            | PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS | PO_NO_INHERIT_SYSTEM_CONSTANTS | PO_NO_INHERIT_SYSTEM_HASHDECLS),
+            xsink)) {
         return;
     }
     RuntimeNamespaceMergeLocker rnml(*RootNS, *spgm->priv->RootNS);

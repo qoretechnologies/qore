@@ -17,14 +17,14 @@ public class EasyPostCreateWebhookRequestDataType inherits HashDataType {
                 "example_value": "https://example.com/easypost-webhook",
             },
             "webhook_secret": {
-                "display_name": "Webhook Secret",
+                "display_name": "Webhook secret",
                 "short_desc": "Optional shared secret",
                 "desc": "Optional shared secret used to sign webhook payloads (HMAC-SHA-256)",
                 "type": SoftStringOrNothingType,
                 "sensitive": True,
             },
             "custom_headers": {
-                "display_name": "Custom Headers",
+                "display_name": "Custom headers",
                 "short_desc": "Custom HTTP headers",
                 "desc": "Custom HTTP headers to send with webhook callbacks",
                 "type": new ListDataType("EasyPostCreateWebhookHeaderList", new EasyPostCustomHeaderType(), True),

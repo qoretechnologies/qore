@@ -129,7 +129,7 @@ static bool qore_get_http_header_value(const QoreValue& v, std::string& out) {
             str.sprintf(QLLD, v.getAsBigInt());
             break;
         case NT_FLOAT:
-            str.sprintf("%f", v.getAsFloat());
+            q_concat_float_printf(str, "%f", v.getAsFloat());
             // issue 1556: external modules that call setlocale() can change the decimal point character
             q_fix_decimal(&str, 0);
             break;
@@ -6309,12 +6309,19 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
     SSL_set_options(ssl, SSL_OP_IGNORE_UNEXPECTED_EOF);
 
     // set verification mode
-    if (qs.ssl_verify_mode != SSL_VERIFY_NONE
-            && setVerifyMode(qs.ssl_verify_mode, qs.ssl_accept_all_certs, qs.client_target)) {
-        sslError(xsink, mname, qs.getEffectiveTrustStore() ? "SSL_set1_verify_cert_store" : "SSL_CTX_load_verify_locations", true,
-            SslCall::Setup);
-        assert(*xsink);
-        return -1;
+    if (qs.ssl_verify_mode != SSL_VERIFY_NONE) {
+        int rc = setVerifyMode(qs.ssl_verify_mode, qs.ssl_accept_all_certs, qs.client_target);
+        if (rc == VERIFY_HOST_ERROR) {
+            xsink->raiseException("SOCKET-SSL-ERROR", "error in Socket::%s(): OpenSSL cannot set the host name '%s' "
+                "as the host that the certificate of the peer must be valid for", mname, qs.client_target.c_str());
+            return -1;
+        }
+        if (rc) {
+            sslError(xsink, mname, qs.getEffectiveTrustStore() ? "SSL_set1_verify_cert_store"
+                : "SSL_CTX_load_verify_locations", true, SslCall::Setup);
+            assert(*xsink);
+            return -1;
+        }
     }
 
     if (qore_library_options & QLO_MINIMUM_TLS_13) {
@@ -7032,7 +7039,7 @@ int my_socket_priv::checkOpenAndNotSsl(ExceptionSink* xsink) {
     return 0;
 }
 
-thread_local qore_socket_private* qore_socket_private::current_socket;
+thread_local constinit qore_socket_private* qore_socket_private::current_socket;
 
 static int q_ssl_verify_accept_all(int preverify_ok, X509_STORE_CTX* x509_ctx) {
     //printd(5, "q_ssl_verify_accept_all() preverify_ok: %d x509_ctx: %p\n", preverify_ok, x509_ctx);
@@ -7110,9 +7117,11 @@ int SSLSocketHelper::setVerifyMode(int mode, bool accept_all_certs, const std::s
         // accepted, even if the hostname does not match; see:
         // https://gist.github.com/theopolis/aeaa8e4808f6b09328dd6996a2ed6c34
         SSL_set_hostflags(ssl, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
-        if (!SSL_set1_host(ssl, target.c_str())) {
-            // FIXME: openssl docs do not specify what can cause the SSL_set1_host() call to fail
-            printd(0, "DEBUG: SSL_set1_host() %s failed\n", target.c_str());
+        if (!qore_ssl_set1_host(ssl, target.c_str()) && !rc) {
+            // the name is not a valid DNS name or IP address for OpenSSL (OpenSSL 4.0 refuses some names that earlier
+            // versions take, such as a fully qualified name with its trailing dot); the connection must fail, as
+            // without the expected host any certificate issued by a trusted CA would be accepted (qore#8464)
+            rc = VERIFY_HOST_ERROR;
         }
     }
 
@@ -15215,7 +15224,7 @@ int qore_socket_check_unix_path(const char* path, const char* err, ExceptionSink
 
     @return 0 if allowed, -1 if denied (an exception is raised)
 */
-int qore_socket_check_unix_sandbox_rules(QoreSandboxManager& sm, const char* path, bool bind,
+DLLLOCAL int qore_socket_check_unix_sandbox_rules(QoreSandboxManager& sm, const char* path, bool bind,
         ExceptionSink* xsink, const char* canon) {
     if (qore_socket_check_unix_path(path, bind ? "SOCKET-BIND-ERROR" : "SOCKET-CONNECT-ERROR", xsink)) {
         return -1;

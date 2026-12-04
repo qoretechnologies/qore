@@ -71,13 +71,13 @@ public class LinearCycleDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the cycle was created",
                 "desc": "The date and time when the cycle was created",
             },
             "updatedAt": {
                 "type": DateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the cycle was last updated",
                 "desc": "The date and time when the cycle was last updated",
             },

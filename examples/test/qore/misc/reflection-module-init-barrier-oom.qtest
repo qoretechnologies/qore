@@ -59,14 +59,12 @@ exit: 0
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string script = get_script_dir() + "/reflection-module-init-barrier-oom/barrier-oom.q";
     }
 
     constructor() : QUnit::Test("reflection module init barrier oom test", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         addTestCase("an unrecorded module initialization barrier fails closed in every execution mode and in AOT",
             \testBarrierOom());
         set_return_value(main());
@@ -90,6 +88,7 @@ exit: 0
         }
         TmpDir tmp("qore-reflection-module-init-barrier-oom-");
         string exe = tmp.path + DirSep + "script";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s QORE_LIBDIR=%s %s -o %s %s 2>&1", env, libqore_dir, qcc_bin, exe, script));
         assertTrue(is_file(exe), "compiled the executable: " + out);
         foreach hash<auto> i in (Cases.pairIterator()) {

@@ -46,19 +46,19 @@ public class MistralChatMessageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "name": {
-                "display_name": "Author Name",
+                "display_name": "Author name",
                 "short_desc": "Optional name of the author",
                 "desc": "Optional author identifier.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_call_id": {
-                "display_name": "Tool Call ID",
+                "display_name": "Tool call ID",
                 "short_desc": "ID of the tool call this message responds to",
                 "desc": "Required when `role` is `tool`.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_calls": {
-                "display_name": "Tool Calls",
+                "display_name": "Tool calls",
                 "short_desc": "Tool invocations emitted by the assistant",
                 "desc": "List of tool calls emitted by the assistant.",
                 "type": AbstractDataProviderTypeMap."*softlist",
@@ -99,13 +99,13 @@ public class MistralChatCompletionRequestDataType inherits HashDataType {
                 "example_value": 0.3,
             },
             "max_tokens": {
-                "display_name": "Max Tokens",
+                "display_name": "Max tokens",
                 "short_desc": "Maximum tokens to emit",
                 "desc": "Maximum number of tokens to generate.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "top_p": {
-                "display_name": "Top-P",
+                "display_name": "Top-p",
                 "short_desc": "Nucleus sampling cutoff",
                 "desc": "Nucleus sampling cutoff (0-1).",
                 "type": AbstractDataProviderTypeMap."*softfloat",
@@ -123,7 +123,7 @@ public class MistralChatCompletionRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "tool_choice": {
-                "display_name": "Tool Choice",
+                "display_name": "Tool choice",
                 "short_desc": "Tool invocation mode",
                 "desc": "Tool invocation mode: `none`, `auto`, or `any` (Mistral's "
                     "equivalent of `required`).",
@@ -138,7 +138,7 @@ public class MistralChatCompletionRequestDataType inherits HashDataType {
                 ),
             },
             "response_format": {
-                "display_name": "Response Format",
+                "display_name": "Response format",
                 "short_desc": "Force structured output (e.g. JSON)",
                 "desc": "Hash that forces a structured response shape, e.g. "
                     "`{type: \"json_object\"}`.",
@@ -146,13 +146,13 @@ public class MistralChatCompletionRequestDataType inherits HashDataType {
                 "example_value": {"type": "json_object"},
             },
             "safe_prompt": {
-                "display_name": "Safe Prompt",
+                "display_name": "Safe prompt",
                 "short_desc": "Inject Mistral's safety preamble",
                 "desc": "When `True`, Mistral injects its safety preamble.",
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "random_seed": {
-                "display_name": "Random Seed",
+                "display_name": "Random seed",
                 "short_desc": "Deterministic sampling seed",
                 "desc": "Integer seed for deterministic sampling.",
                 "type": AbstractDataProviderTypeMap."*softint",
@@ -179,7 +179,7 @@ public class MistralChatChoiceDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "finish_reason": {
-                "display_name": "Finish Reason",
+                "display_name": "Finish reason",
                 "desc": "Why generation stopped.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -192,17 +192,17 @@ public class MistralUsageDataType inherits HashDataType {
     private {
         const Fields = {
             "prompt_tokens": {
-                "display_name": "Prompt Tokens",
+                "display_name": "Prompt tokens",
                 "desc": "Prompt tokens consumed.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "completion_tokens": {
-                "display_name": "Completion Tokens",
+                "display_name": "Completion tokens",
                 "desc": "Completion tokens emitted.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "total_tokens": {
-                "display_name": "Total Tokens",
+                "display_name": "Total tokens",
                 "desc": "Total tokens processed.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
@@ -220,7 +220,7 @@ public class MistralChatCompletionResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Object type discriminator.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -274,7 +274,7 @@ public class MistralEmbeddingRequestDataType inherits HashDataType {
                 "example_value": ("Hello, world!",),
             },
             "encoding_format": {
-                "display_name": "Encoding Format",
+                "display_name": "Encoding format",
                 "short_desc": "Wire format for vectors",
                 "desc": "`float` (default) or `base64`.",
                 "type": AbstractDataProviderTypeMap."*softstring",
@@ -296,12 +296,12 @@ public class MistralEmbeddingItemDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Object type discriminator.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "embedding": {
-                "display_name": "Embedding Vector",
+                "display_name": "Embedding vector",
                 "desc": "The embedding vector as a list of floats.",
                 "type": AbstractDataProviderTypeMap."*list",
             },
@@ -319,7 +319,7 @@ public class MistralEmbeddingResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Object type discriminator (typically 'list').",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -377,20 +377,20 @@ public class MistralOcrRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "include_image_base64": {
-                "display_name": "Include Image Base64",
+                "display_name": "Include image Base64",
                 "short_desc": "Embed images inline as base64 in the response",
                 "desc": "When `True`, embedded images are returned as base64 in the "
                     "response.  When `False` (default), images are referenced by URL.",
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "image_limit": {
-                "display_name": "Image Limit",
+                "display_name": "Image limit",
                 "short_desc": "Maximum number of images to extract",
                 "desc": "Cap on the number of images extracted from the document.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "image_min_size": {
-                "display_name": "Image Min Size",
+                "display_name": "Image min size",
                 "short_desc": "Minimum image size (pixels) to extract",
                 "desc": "Skip images smaller than this size in pixels.",
                 "type": AbstractDataProviderTypeMap."*softint",
@@ -407,7 +407,7 @@ public class MistralOcrPageDataType inherits HashDataType {
     private {
         const Fields = {
             "index": {
-                "display_name": "Page Index",
+                "display_name": "Page index",
                 "desc": "0-indexed page number.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
@@ -447,7 +447,7 @@ public class MistralOcrResponseDataType inherits HashDataType {
                     new MistralOcrPageDataType(), True),
             },
             "usage_info": {
-                "display_name": "Usage Info",
+                "display_name": "Usage info",
                 "desc": "Mistral OCR usage hash (`pages_processed`, `doc_size_bytes`).",
                 "type": AbstractDataProviderTypeMap."*hash",
             },

@@ -273,7 +273,7 @@ public class SmartSheetSheetDataProvider inherits SmartSheetDataProviderBase {
 
         record_info.record_type.createdAt = new QoreDataField({
             "name": "createdAt",
-            "display_name": "Created At",
+            "display_name": "Created at",
             "type": SoftDateOrNothingType,
             "short_desc": "Row creation date",
             "desc": "The date and time the row was created",

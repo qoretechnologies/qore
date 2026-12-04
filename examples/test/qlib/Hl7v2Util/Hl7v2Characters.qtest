@@ -198,6 +198,8 @@ public class Hl7v2CharactersTest inherits QUnit::Test {
     }
 
     private schemaLengthTest() {
+        assertEq("File path",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("HL7v2", "read").options{"path"}.display_name);
         Hl7v2Schema schema({
             "version": "2.5.1",
             "segments": {

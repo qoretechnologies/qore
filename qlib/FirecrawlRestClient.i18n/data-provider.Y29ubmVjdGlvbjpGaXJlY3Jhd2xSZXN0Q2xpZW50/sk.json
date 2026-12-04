@@ -8,7 +8,7 @@
           "message": "Spojenie s REST rozhraním Firecrawl pre scrapovanie, prehľadávanie a extrakciu dát"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Firecrawl REST Connection",
+          "source": "Firecrawl REST connection",
           "message": "Spojenie Firecrawl REST"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

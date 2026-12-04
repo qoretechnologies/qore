@@ -34,6 +34,7 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/CallReferenceNode.h"
+#include "qore/intern/FunctionCallNode.h"
 #include "qore/intern/typed_hash_decl_private.h"
 
 QoreString QoreDotEvalOperatorNode::name("dot eval expression");
@@ -166,11 +167,65 @@ QoreValue QoreDotEvalOperatorNode::evalWithBase(QoreValue base, ExceptionSink* x
 
 //! the check of a call reference or closure in a hash member called as a method of the hash: as
 //! ResolvedCallReferenceNode::invoke(), which raises the error of a method call reference whose object has been
-//! deleted before it evaluates the arguments (issue #6225); a closure is always callable
+//! deleted before it evaluates the arguments (issue #6225), and that of the lookup of the method of a reference to a
+//! method of an object by name, which the call makes before the arguments as well (qore#8371): that of a call with
+//! positional arguments, as the parser accepts no named arguments for a call of a hash member; a closure is always
+//! callable
 static int qore_check_hash_call_ref(const AbstractQoreNode* ref, ExceptionSink* xsink) {
     return ref->getType() == NT_FUNCREF
-        ? qore_call_reference_check_target(static_cast<const ResolvedCallReferenceNode*>(ref), xsink)
+        ? qore_call_reference_check_target(static_cast<const ResolvedCallReferenceNode*>(ref), xsink, true)
         : 0;
+}
+
+//! the lookup by name of the method of a call on @a obj, whose class is neither the call's parse-time class nor that
+//! of its method, before the arguments are evaluated, as AbstractMethodCallNode::exec() looks it up: it can find a
+//! private method or no method (issue #5824)
+/** @tparam SelfCall true for an unqualified call through self (@a self_call), which looks the method up from its class
+    context as it is (qore#8359), false for a call on another object, which looks it up from the current class context
+    if it has private access to the object's class, else from none
+
+    The cache is keyed by the current class context in both cases, as the tests of the cache before this check (the IR
+    interpreter, JIT and AOT code, qore_call_target_cache_hit()) read it; the class context that a self call looks the
+    method up from is its own, which is the same for every run of the call, or the current one, so the key gives the
+    lookup of a call site.
+*/
+template <bool SelfCall>
+static QORE_INTERN_ALWAYS_INLINE int qore_check_method_lookup_by_name(QoreObject* obj, const QoreClass* obj_class,
+        const char* name, const QoreCallTargetCheckCache* cache, const SelfFunctionCallNode* self_call,
+        ExceptionSink* xsink) {
+    const qore_class_private* obj_class_priv = qore_class_private::get(*obj_class);
+    const qore_class_private* runtime_class = runtime_get_class();
+    // a lookup that found a method for the object's class from the same class context finds it again
+    const bool cacheable = cache && obj_class_priv->runtimeMethodLookupIsStable();
+    if (cacheable && cache->hit(obj_class, runtime_class)) {
+        return 0;
+    }
+    const qore_class_private* class_ctx;
+    if constexpr (SelfCall) {
+        // as SelfFunctionCallNode::evalImpl(): from the call's class context, read only here, or the current one, as
+        // it is: self is an object of that class or of a subclass, also one that inherits it through a
+        // private:internal parent class, to which the class context has no private access (qore#8359)
+        assert(self_call);
+        class_ctx = self_call->getClassContext();
+        if (!class_ctx) {
+            class_ctx = runtime_class;
+        }
+    } else {
+        // as MethodCallNode::exec()
+        assert(!self_call);
+        class_ctx = runtime_class;
+        if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*obj_class, class_ctx)) {
+            class_ctx = nullptr;
+        }
+    }
+    // read before the lookup: a change of the method tables during the lookup makes the entry stale
+    const uint64_t epoch = cacheable ? qore_get_method_dispatch_epoch() : 0;
+    bool found_method = false;
+    int rc = obj_class_priv->checkMethodForEval(obj, name, class_ctx, xsink, &found_method);
+    if (!rc && found_method && cacheable) {
+        cache->set(obj_class, runtime_class, epoch);
+    }
+    return rc;
 }
 
 int qore_check_object_method_call(QoreObject* obj, const char* name, const QoreClass* qc, const QoreMethod* method,
@@ -181,31 +236,30 @@ int qore_check_object_method_call(QoreObject* obj, const char* name, const QoreC
         return -1;
     }
     // the method resolved at parse time is called on an object of the parse-time class or of the method's class
-    if (qc && method && (obj->getClass() == qc || obj->getClass() == method->getClass())) {
-        return 0;
-    }
-    // otherwise the method is looked up by name, which can find a private method or no method (issue #5824), as
-    // MethodCallNode::exec() looks it up
     const QoreClass* obj_class = obj->getClass();
-    const qore_class_private* obj_class_priv = qore_class_private::get(*obj_class);
-    const qore_class_private* runtime_class = runtime_get_class();
-    // a lookup that found a method for the object's class from the same class context finds it again
-    const bool cacheable = cache && obj_class_priv->runtimeMethodLookupIsStable();
-    if (cacheable && cache->hit(obj_class, runtime_class)) {
+    if (qc && method && (obj_class == qc || obj_class == method->getClass())) {
         return 0;
     }
-    const qore_class_private* class_ctx = runtime_class;
-    if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*obj_class, class_ctx)) {
-        class_ctx = nullptr;
+    return qore_check_method_lookup_by_name<false>(obj, obj_class, name, cache, nullptr, xsink);
+}
+
+int qore_check_self_method_call(QoreObject* obj, const SelfFunctionCallNode* self_call, ExceptionSink* xsink) {
+    // as AbstractMethodCallNode::exec(), which SelfFunctionCallNode::evalImpl() calls, up to the evaluation of the
+    // arguments
+    if (!obj->isValid()) {
+        qore_raise_deleted_method_call(xsink, obj, self_call->getMethodName(), self_call->getClass(),
+            self_call->getMethod(), self_call->getVariant());
+        return -1;
     }
-    // read before the lookup: a change of the method tables during the lookup makes the entry stale
-    const uint64_t epoch = cacheable ? qore_get_method_dispatch_epoch() : 0;
-    bool found_method = false;
-    int rc = obj_class_priv->checkMethodForEval(obj, name, class_ctx, xsink, &found_method);
-    if (!rc && found_method && cacheable) {
-        cache->set(obj_class, runtime_class, epoch);
+    // the method resolved at parse time is called on an object of the parse-time class or of the method's class
+    const QoreClass* obj_class = obj->getClass();
+    const QoreClass* qc = self_call->getClass();
+    const QoreMethod* method = self_call->getMethod();
+    if (qc && method && (obj_class == qc || obj_class == method->getClass())) {
+        return 0;
     }
-    return rc;
+    return qore_check_method_lookup_by_name<true>(obj, obj_class, self_call->getMethodName(), &self_call->check_cache,
+        self_call, xsink);
 }
 
 int qore_check_method_call_receiver(QoreValue base, const char* name, const QoreClass* qc,

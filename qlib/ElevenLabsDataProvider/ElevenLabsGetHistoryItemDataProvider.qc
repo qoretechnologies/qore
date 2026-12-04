@@ -140,7 +140,7 @@ public class ElevenLabsGetHistoryItemResponseType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "content_type": {
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "short_desc": "The MIME type of the generated audio",
                 "desc": "The MIME type of the generated audio content",
                 "type": AbstractDataProviderTypeMap."string",

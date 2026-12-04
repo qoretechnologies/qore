@@ -45,7 +45,7 @@ public class GoogleDocumentAiProcessDocumentRequestDataType inherits HashDataTyp
                     "with `document_path` and the `gcs_*` fields.",
             },
             "document_path": {
-                "display_name": "Document Path",
+                "display_name": "Document path",
                 "short_desc": "Local file path to read and upload as bytes",
                 "type": AbstractDataProviderTypeMap."*string",
                 "sensitive": True,
@@ -53,7 +53,7 @@ public class GoogleDocumentAiProcessDocumentRequestDataType inherits HashDataTyp
                     "`document_bytes` and the `gcs_*` fields.",
             },
             "mime_type": {
-                "display_name": "MIME Type",
+                "display_name": "MIME type",
                 "short_desc": "MIME type of the document",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "MIME type of the document — required when using "
@@ -116,7 +116,7 @@ public class GoogleDocumentAiDocumentDataType inherits HashDataType {
     public {
         const Fields = {
             "mimeType": {
-                "display_name": "MIME Type",
+                "display_name": "MIME type",
                 "desc": "MIME type of the source document.",
                 "type": AbstractDataProviderTypeMap."*string",
             },

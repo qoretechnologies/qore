@@ -2127,7 +2127,7 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("SmtpClient",
             "SmtpConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "SMTP Connection",
+            "display_name": "SMTP connection",
             "short_desc": "A connection to an SMTP server",
             "desc": "A connection to an SMTP server",
             "cls": Class::forName("SmtpConnection"),

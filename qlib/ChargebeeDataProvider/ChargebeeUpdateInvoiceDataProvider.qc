@@ -38,13 +38,13 @@ public class ChargebeeUpdateInvoiceRequestDataType inherits HashDataType {
             },
             "po_number": {
                 "type": StringOrNothingType,
-                "display_name": "PO Number",
+                "display_name": "PO number",
                 "short_desc": "Purchase order number",
                 "desc": "The purchase order number for this invoice",
             },
             "vat_number": {
                 "type": StringOrNothingType,
-                "display_name": "VAT Number",
+                "display_name": "VAT number",
                 "short_desc": "VAT registration number",
                 "desc": "The VAT/tax registration number for this invoice",
             },

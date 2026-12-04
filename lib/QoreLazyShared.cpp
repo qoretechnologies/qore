@@ -102,7 +102,8 @@ private:
 };
 
 QoreLazySharedWaits& lazy_shared_waits() {
-    static QoreLazySharedWaits waits;
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static QoreLazySharedWaits& waits = *new QoreLazySharedWaits;
     return waits;
 }
 }

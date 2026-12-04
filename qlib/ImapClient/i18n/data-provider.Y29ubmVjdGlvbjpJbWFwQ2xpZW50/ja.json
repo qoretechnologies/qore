@@ -8,7 +8,7 @@
           "message": "メールの読み取りおよび管理に使用する IMAP4rev1 サーバーへの接続。\n\nIMAP ではメッセージはサーバー上に保持されるため、ダウンロードや削除せずに検索、取得、フラグ付け、移動が可能です。これは、独自の API を公開していないメールプロバイダーと統合する標準的な方法です"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.display_name": {
-          "source": "IMAP Connection",
+          "source": "IMAP connection",
           "message": "IMAP 接続"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

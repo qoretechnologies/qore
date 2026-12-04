@@ -60,7 +60,7 @@ public class MemcachedStatsResponseDataType inherits DataProvider::HashDataType 
             },
             "total_items": {
                 "type": StringOrNothingType,
-                "display_name": "Total Items",
+                "display_name": "Total items",
                 "short_desc": "Total items ever stored",
                 "desc": "Total number of items stored since server started",
             },

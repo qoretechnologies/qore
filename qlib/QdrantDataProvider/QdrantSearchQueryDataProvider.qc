@@ -202,7 +202,7 @@ public class QdrantSearchQueryRequestDataType inherits DataProvider::HashDataTyp
             },
             "lookup_from": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Lookup From",
+                "display_name": "Lookup from",
                 "short_desc": "Lookup vectors from another collection",
                 "desc": "Configuration to look up vectors from another collection for the search",
             },

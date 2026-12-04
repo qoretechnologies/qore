@@ -118,7 +118,7 @@ public class Cin7CoreAddSaleAttachmentRequestDataType inherits HashDataType {
             },
             "FileName": {
                 "type": StringType,
-                "display_name": "File Name",
+                "display_name": "File name",
                 "short_desc": "Attachment file name",
                 "desc": "The name of the file being attached",
                 "required": True,
@@ -158,19 +158,19 @@ public class Cin7CoreSaleAttachmentDataType inherits HashDataType {
             },
             "FileName": {
                 "type": StringOrNothingType,
-                "display_name": "File Name",
+                "display_name": "File name",
                 "short_desc": "File name",
                 "desc": "The name of the attached file",
             },
             "ContentType": {
                 "type": StringOrNothingType,
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "short_desc": "MIME type",
                 "desc": "The MIME type of the attachment",
             },
             "ContentLength": {
                 "type": IntOrNothingType,
-                "display_name": "Content Length",
+                "display_name": "Content length",
                 "short_desc": "File size",
                 "desc": "The size of the attachment in bytes",
             },

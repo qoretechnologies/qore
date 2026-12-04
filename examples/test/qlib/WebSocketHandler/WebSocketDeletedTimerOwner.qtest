@@ -1,0 +1,146 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - checks timer dispatch and owner teardown on async I/O worker threads
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires WebSocketHandler
+%requires DiscordWebSocketClient
+
+%exec-class WebSocketDeletedTimerOwnerTest
+
+class WatchdogClient inherits DiscordWebSocketClient {
+    constructor(*hash<auto> opts) : DiscordWebSocketClient({"url": "wss://localhost", "token": "test"} + opts) {
+    }
+
+    armWatchdogs(bool resume = True) {
+        armHelloWatchdog();
+        if (resume) {
+            armResumeWatchdog();
+        }
+    }
+}
+
+#! Keeps last-reference destruction in progress until the test has released the timer callbacks
+class DepartingClient inherits WatchdogClient {
+    private {
+        Counter started;
+        Counter finish;
+    }
+
+    constructor(Counter started, Counter finish) : WatchdogClient({"call_wrapper": sub (code callback) {
+        throw "DISPATCH-DURING-TEARDOWN", "entered the service wrapper during last-reference destruction";
+    }}) {
+        self.started = started;
+        self.finish = finish;
+    }
+
+    destructor() {
+        started.dec();
+        finish.waitForZero(60000);
+    }
+}
+
+class TimerErrorLog inherits LoggerInterfaceBase {
+    public {
+        Queue errors();
+    }
+
+    bool isEnabledFor(int level) {
+        return True;
+    }
+
+    logArgs(int level, string message, *softlist<auto> args) {
+        if (level == LoggerLevel::ERROR) {
+            errors.push(vsprintf(message, args));
+        }
+    }
+}
+
+class WebSocketDeletedTimerOwnerTest inherits QUnit::Test {
+    constructor() : QUnit::Test("WebSocketDeletedTimerOwner", "1.0", \ARGV) {
+        addTestCase("callbacks already due when the stream and Discord client are deleted", \deletedOwners());
+        set_return_value(main());
+    }
+
+    deletedOwners() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug hook that holds timer callbacks before dispatch");
+        }
+        TimerErrorLog log();
+        *LoggerInterfaceBase previous = AsyncIoController::getLogger();
+        AsyncIoController::setLogger(log);
+        on_exit AsyncIoController::setLogger(previous);
+
+        call_function("dbg_async_io_hold_timer_callbacks", True);
+        on_exit {
+            call_function("dbg_async_io_hold_timer_callbacks", False);
+            call_function("dbg_async_io_release_held_timer_callbacks");
+        }
+
+        WatchdogClient client();
+        client.armWatchdogs();
+
+        # The same exception from the service wrapper of a live client must reach the dispatcher logger.
+        WatchdogClient live({"call_wrapper": sub (code callback) {
+            throw "OBJECT-ALREADY-DELETED", "live service wrapper control";
+        }});
+        live.armWatchdogs(False);
+
+        Counter started(1);
+        Counter finish(1);
+        Counter destroyed(1);
+        *WatchdogClient departing = new DepartingClient(started, finish);
+        departing.armWatchdogs(False);
+
+        WebSocketHandler handler(NOTHING, {"heartbeat": 1});
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        Socket socket();
+        socket.connect("127.0.0.1:" + listener.getSocketInfo().port, 5s);
+        Socket peer = listener.accept(5s);
+        *object processor;
+        hash<auto> cx = {
+            "id": 1,
+            "peer-info": {"hostname_desc": "test", "port": 1},
+            "header-info": {
+                "http2": True,
+                "is_websocket_connect": True,
+                "stream_id": 1,
+                "stream_data_queue": new Queue(),
+                "register_stream_listener": sub (object stream) { processor = stream; },
+                "ws_end": sub () {},
+                "ws_submit": sub (code<nothing()> end) { end(); },
+                "ws_accept_end": sub () {},
+            },
+        };
+        assertTrue(handler.startImpl("1", cx, {"method": "CONNECT", ":protocol": "websocket"}, peer));
+        assertTrue(exists processor);
+        assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 5, 60000),
+            "the heartbeat and all four watchdogs are due before teardown");
+        processor.forceClose();
+        delete processor;
+        delete client;
+
+        background sub () {
+            on_exit destroyed.dec();
+            remove departing;
+        }();
+        on_exit {
+            finish.dec();
+            destroyed.waitForZero(60000);
+        }
+        assertEq(0, started.waitForZero(60000), "the last reference was released on another thread");
+
+        assertEq(5, call_function("dbg_async_io_release_held_timer_callbacks"));
+        list<string> errors();
+        while (log.errors.size()) {
+            errors += log.errors.get();
+        }
+        assertEq(1, errors.size(), sprintf("callback errors: %y", errors));
+        assertRegex("live service wrapper control", errors[0]);
+    }
+}

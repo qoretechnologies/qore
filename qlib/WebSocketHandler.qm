@@ -861,11 +861,33 @@ public class WebSocketConnection {
         not stall a broadcast or have frames silently dropped — closing is the only stream-safe response).  When no
         limit is set, @ref AsyncSocketIo::AbstractStreamContext::sendDataWithTimeout() "sendDataWithTimeout()" waits
         for a full stream send buffer to drain, and the connection is closed once the peer has taken none of the
-        stream's data for the send timeout.
+        stream's data for the send timeout.  A frame that cannot be sent because the client's QUIC connection is closed
+        or the client stopped the stream (\c QUIC-STREAM-CLOSED) closes the connection too, without an error for the
+        sender.
 
         @since %WebSocketHandler 2.8
     */
     private streamSendOrDrop(binary encoded) {
+        try {
+            streamSendOrDropIntern(encoded);
+        } catch (hash<ExceptionInfo> ex) {
+            # the client's connection is closed, or it stopped the stream: the frame cannot be sent, and the
+            # connection is stopped as for a client that takes nothing, so that a broadcast goes on to the other
+            # connections (qore#8432)
+            if (ex.err != "QUIC-STREAM-CLOSED") {
+                rethrow;
+            }
+            handler.logInfo("WebSocket stream closed by the client or its connection; disconnecting: %s", ex.desc);
+            try {
+                forceStop();
+            } catch (hash<ExceptionInfo> ex1) {
+                handler.logError("error disconnecting the WebSocket client: %s", get_exception_string(ex1));
+            }
+        }
+    }
+
+    #! Sends an encoded frame on the HTTP/2 or HTTP/3 stream; see @ref streamSendOrDrop()
+    private streamSendOrDropIntern(binary encoded) {
         if (handler.getMaxQueueSize() > 0) {
             if (!stream_ctx.trySendData(encoded)) {
                 handler.logWarn("WebSocket stream outbound send buffer is full (backpressure); dropping the slow "
@@ -1958,6 +1980,7 @@ class WebSocketStreamProcessor {
         the end of the process does not then wait for them
     */
     destructor() {
+        cancelHeartbeatTimer();
         foreach int handle in (pending_cleanup_work) {
             AsyncIoController::releaseModuleCleanupWork(handle);
         }
@@ -2577,7 +2600,7 @@ class WebSocketStreamProcessor {
         try {
             # the static API: no controller wrapper per frame (issue #6836)
             heartbeat_timer_id = Qore::AsyncIoController::addTimerDelay(milliseconds(delay_ms),
-                sub () { self.handleHeartbeatTimer(generation); });
+                heartbeatCallback(\handleHeartbeatTimer(), generation));
         } catch (hash<ExceptionInfo> ex) {
             # at the end of the process, the work of the module cleanup cannot add timers after its deadline (see
             # @ref Qore::AsyncIoController::submit() "AsyncIoController::submit()"): the stream goes on without its
@@ -2605,7 +2628,23 @@ class WebSocketStreamProcessor {
         }
     }
 
-    private handleHeartbeatTimer(int generation) {
+    #! Calls the weak method reference from outside the processor's object scope
+    private static code<nothing()> heartbeatCallback(code callback, int generation) {
+        return sub () {
+            bool entered = False;
+            try {
+                callback(generation, \entered);
+            } catch (hash<ExceptionInfo> ex) {
+                # A timer can already be dispatched when it is canceled. Preserve exceptions from a running handler.
+                if (entered || ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
+        };
+    }
+
+    private handleHeartbeatTimer(int generation, reference<bool> entered) {
+        entered = True;
         bool send_ping = False;
         bool close_idle = False;
         bool close_dead = False;

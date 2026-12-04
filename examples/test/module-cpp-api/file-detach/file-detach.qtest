@@ -19,8 +19,8 @@
 /** A detach hands the File's descriptor to the caller: the File is left closed and without a descriptor, so it never
     closes the descriptor the caller now owns, neither in File::close() nor when it is destroyed.  Special files
     (stdin, stdout, stderr) are never detached.  For code that the rule of the standard I/O objects restricts, a File
-    whose descriptor shares the open file description of a standard stream is not detached either: the detach returns
-    -1 and leaves the File unchanged (qore#8347).
+    whose descriptor is numbered 0, 1 or 2, or shares the open file description of a standard stream, is not detached
+    either: the detach returns -1 and leaves the File unchanged (qore#8347).
 
     Each case takes the detached descriptor back with cpp_api_fd_write_and_close() before making any assertion, so
     that a failing assertion leaves no descriptor open.  That function writes to and closes the descriptor only if it
@@ -37,6 +37,8 @@ class FileDetachFdTest inherits QUnit::Test {
         addTestCase("only a File can be detached", \testNotAFile());
         addTestCase("a File that shares a standard stream is not detached for restricted code",
             \testStandardStreamShare());
+        addTestCase("a File whose descriptor is a standard descriptor is not detached for restricted code",
+            \testStandardDescriptor());
         set_return_value(main());
     }
 
@@ -179,11 +181,12 @@ class FileDetachFdTest inherits QUnit::Test {
             int still_fd = g.getPollableDescriptor();
             # the code that the rule allows detaches it
             hash<auto> allowed = cpp_api_file_detach_fd(g);
-            hash<auto> w = cpp_api_fd_write_and_close(allowed.fd, "/dev/stderr", "");
+            # compared with descriptor 2 itself: the stat(2) of /dev/stderr is not its file's on macOS
+            hash<auto> w = cpp_api_fd_write_and_close(allowed.fd, "/dev/stderr", "", 2);
             # a descriptor that the refused detach handed over all the same is closed before the assertions
             *hash<auto> wrongly_detached;
             if (refused.fd >= 0) {
-                wrongly_detached = cpp_api_fd_write_and_close(refused.fd, "/dev/stderr", "");
+                wrongly_detached = cpp_api_fd_write_and_close(refused.fd, "/dev/stderr", "", 2);
             }
 
             assertEq({"fd": -1, "is_open": True, "get_fd": gfd, "second_fd": -1}, refused,
@@ -208,6 +211,50 @@ class FileDetachFdTest inherits QUnit::Test {
             # the standard I/O objects keep their descriptors, as for any caller
             assertEq({"fd": 2, "is_open": True, "get_fd": 2, "second_fd": 2}, p.callFunction("detach", stderr),
                 ctx + ": stderr returns its descriptor and keeps it");
+        }
+    }
+
+    testStandardDescriptor() {
+        # descriptor 0 is the null device during the case, and again after it whatever happens
+        File null();
+        null.open2("/dev/null", O_RDONLY);
+        stdin.redirect(null);
+        File f();
+        on_exit {
+            f.close();
+            stdin.redirect(null);
+        }
+
+        foreach string ctx in (("restricting", "isolation")) {
+            Program p = sandboxed(ctx);
+            # native code closes descriptor 0, as a module can after startup; a File of the host then takes it
+            hash<auto> c = cpp_api_fd_write_and_close(0, "/dev/null", "");
+            assertEq(0, c.close_rc, ctx + ": descriptor 0 is closed");
+            f.open2("/dev/null", O_RDONLY);
+            int ffd = f.getPollableDescriptor();
+            hash<auto> refused = p.callFunction("detach", f);
+            bool still_open = f.isOpen();
+            int still_fd = f.getPollableDescriptor();
+            # the code that the rule allows detaches it
+            hash<auto> allowed = cpp_api_file_detach_fd(f);
+            hash<auto> w = cpp_api_fd_write_and_close(allowed.fd, "/dev/null", "");
+            # a descriptor that the refused detach handed over all the same is closed before the assertions
+            *hash<auto> wrongly_detached;
+            if (refused.fd >= 0) {
+                wrongly_detached = cpp_api_fd_write_and_close(refused.fd, "/dev/null", "");
+            }
+            # descriptor 0 is the null device again
+            stdin.redirect(null);
+
+            assertEq(0, ffd, ctx + ": the File of the host has descriptor 0");
+            assertEq({"fd": -1, "is_open": True, "get_fd": 0, "second_fd": -1}, refused,
+                ctx + ": the detach is refused and the File keeps its descriptor");
+            assertTrue(still_open, ctx + ": the File is still open");
+            assertEq(0, still_fd, ctx + ": the File still has its descriptor");
+            assertEq({"fd": 0, "is_open": False, "get_fd": -1, "second_fd": -1}, allowed,
+                ctx + ": code that the rule allows detaches the descriptor");
+            assertNothing(wrongly_detached, ctx + ": no descriptor was handed over to the restricted code");
+            assertEq(0, w.close_rc, ctx + ": the caller closes the detached descriptor");
         }
     }
 

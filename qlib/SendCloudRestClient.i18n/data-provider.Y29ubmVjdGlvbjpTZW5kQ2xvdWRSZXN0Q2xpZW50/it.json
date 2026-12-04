@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di SendCloud per l'automazione delle spedizioni.\n\nSendCloud è una piattaforma di spedizioni utilizzata da commercianti e-commerce europei per gestire pacchi, vettori, etichette di spedizione, resi e tracciamento. L'API pubblica di SendCloud è autenticata con **HTTP Basic Auth**, dove il nome utente è il tuo **public_key** e la password è il relativo **secret_key**.\n\n**Importante:** SendCloud **non** fornisce un ambiente di sandbox. Quando scrivi test di integrazione, usa l'ID metodo spedizione `8` (*Lettera non timbrata*) in modo che non venga prodotto né addebitato alcun pacco reale.\n\nInvece dell'autenticazione HTTP Basic, la connessione può autenticarsi con **OAuth2** (client credentials): imposta l'ID client e il segreto OAuth2 sulle chiavi pubblica e segreta dell'integrazione; un token di accesso viene richiesto con l'ambito `api` e rinnovato alla scadenza."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "SendCloud REST Connection",
+          "source": "SendCloud REST connection",
           "message": "Connessione REST di SendCloud"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

@@ -8,7 +8,7 @@
           "message": "Připojení k REST API EasyPost pro generování štítků, sledování, ověřování adres, porovnávání cen a plnění přes více dopravců.\n\nEasyPost poskytuje jednotný API přes 100+ dopravců (USPS, UPS, FedEx, DHL a další).\n\n**Autentizace:** Používá se jediný API klíč jako uživatelské jméno pro HTTP Basic Auth (s prázdným heslem).\n\n**Testovací vs. produkční klíče:**\n- Testovací klíče (předpona `EZTK...`) vrací pouze simulovaná data štítků/sledování a jsou zdarma\n- Produkční klíče (předpona `EZAK...`) účtují peníze z peněženky EasyPost za skutečné zásilky"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "EasyPost REST Connection",
+          "source": "EasyPost REST connection",
           "message": "Připojení k EasyPost REST API"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

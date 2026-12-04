@@ -68,14 +68,14 @@ public class BaseLinkerOrdersDataProvider inherits BaseLinkerDataProviderBase {
                     "converted to Unix seconds before being passed to the BaseLinker API.",
             },
             "date_from": <DataProviderOptionInfo>{
-                "display_name": "Date From",
+                "display_name": "Date from",
                 "short_desc": "Filter by creation date/time",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return orders created at or after this date/time. The date is "
                     "converted to Unix seconds before being passed to the BaseLinker API.",
             },
             "id_from": <DataProviderOptionInfo>{
-                "display_name": "ID From",
+                "display_name": "ID from",
                 "short_desc": "Starting order ID for cursor pagination",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Pagination cursor: return orders with `order_id` greater than or "
@@ -103,7 +103,7 @@ public class BaseLinkerOrdersDataProvider inherits BaseLinkerDataProviderBase {
                 "ref_data": "order_statuses",
             },
             "filter_email": <DataProviderOptionInfo>{
-                "display_name": "Filter Email",
+                "display_name": "Filter email",
                 "short_desc": "Filter by customer email",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Return orders whose customer email matches the given value.",
@@ -122,7 +122,7 @@ public class BaseLinkerOrdersDataProvider inherits BaseLinkerDataProviderBase {
                 ),
             },
             "filter_order_source_id": <DataProviderOptionInfo>{
-                "display_name": "Filter Order Source ID",
+                "display_name": "Filter order source ID",
                 "short_desc": "Filter by specific source ID",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Return orders from a specific source instance ID.",
@@ -134,7 +134,7 @@ public class BaseLinkerOrdersDataProvider inherits BaseLinkerDataProviderBase {
                 "desc": "Return the order(s) whose shop-side identifier matches this value.",
             },
             "filter_external_order_id": <DataProviderOptionInfo>{
-                "display_name": "Filter External Order ID",
+                "display_name": "Filter external order ID",
                 "short_desc": "Filter by marketplace/shop original order ID",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Return orders whose external (marketplace/shop) order identifier "

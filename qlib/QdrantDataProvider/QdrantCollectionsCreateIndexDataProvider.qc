@@ -134,14 +134,14 @@ public class QdrantCollectionsCreateIndexRequestDataType inherits DataProvider::
             },
             "field_name": {
                 "type": StringType,
-                "display_name": "Field Name",
+                "display_name": "Field name",
                 "short_desc": "Payload field name to index",
                 "desc": "The name of the payload field to create an index for",
                 "example_value": "city",
             },
             "field_schema": {
                 "type": StringOrNothingType,
-                "display_name": "Field Schema",
+                "display_name": "Field schema",
                 "short_desc": "Field index schema type",
                 "desc": "The type name for the field index",
                 "example_value": "keyword",

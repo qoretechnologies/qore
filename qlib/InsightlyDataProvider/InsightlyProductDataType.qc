@@ -13,11 +13,11 @@ public class InsightlyProductDataType inherits HashDataType {
                 "desc": "The unique identifier of the product",
             },
             "PRODUCT_NAME": {
-                "type": SoftStringOrNothingType, "display_name": "Product Name",
+                "type": SoftStringOrNothingType, "display_name": "Product name",
                 "short_desc": "The product name", "desc": "The name of the product",
             },
             "PRODUCT_CODE": {
-                "type": SoftStringOrNothingType, "display_name": "Product Code",
+                "type": SoftStringOrNothingType, "display_name": "Product code",
                 "short_desc": "Product code", "desc": "The product code or SKU identifier",
             },
             "PRODUCT_SKU": {
@@ -36,7 +36,7 @@ public class InsightlyProductDataType inherits HashDataType {
                 "desc": "The product family this product belongs to",
             },
             "PRODUCT_IMAGE_URL": {
-                "type": SoftStringOrNothingType, "display_name": "Product Image URL",
+                "type": SoftStringOrNothingType, "display_name": "Product image URL",
                 "short_desc": "Product image URL",
                 "desc": "The URL of the product image",
             },
@@ -60,12 +60,12 @@ public class InsightlyProductDataType inherits HashDataType {
             "CUSTOMFIELDS": {
                 "type": new ListDataType("InsightlyProdRespCustomFieldList",
                     new InsightlyCustomFieldDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "A list of custom field values for the product",
             },
             "DATE_CREATED_UTC": {
-                "type": SoftDateOrNothingType, "display_name": "Date Created",
+                "type": SoftDateOrNothingType, "display_name": "Date created",
                 "short_desc": "Creation timestamp (UTC)",
                 "desc": "The UTC timestamp when the product was created",
             },
@@ -83,13 +83,13 @@ public class InsightlyCreateProductRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "PRODUCT_NAME": {
-                "type": SoftStringType, "display_name": "Product Name",
+                "type": SoftStringType, "display_name": "Product name",
                 "required": True, "short_desc": "The product name",
                 "desc": "The name of the product (required)",
                 "example_value": "Enterprise License",
             },
             "PRODUCT_CODE": {
-                "type": SoftStringOrNothingType, "display_name": "Product Code",
+                "type": SoftStringOrNothingType, "display_name": "Product code",
                 "short_desc": "Product code",
                 "desc": "The product code or SKU identifier",
                 "preselected": True,
@@ -131,7 +131,7 @@ public class InsightlyCreateProductRequestDataType inherits HashDataType {
             "CUSTOMFIELDS": {
                 "type": new ListDataType("InsightlyProdCustomFieldList",
                     new InsightlyCustomFieldDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "A list of custom field values",
             },

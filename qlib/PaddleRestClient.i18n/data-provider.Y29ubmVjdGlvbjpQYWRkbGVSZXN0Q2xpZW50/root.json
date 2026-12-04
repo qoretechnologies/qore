@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Paddle REST Connection",
-          "message": "Paddle REST Connection"
+          "source": "Paddle REST connection",
+          "message": "Paddle REST connection"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Paddle REST API",

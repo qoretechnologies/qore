@@ -142,7 +142,10 @@ printf("%d %d %d %d %d %d\n", privateOwner(7), capturedOwner(7), mixedOwner(7),
     call_function("mixedOwner", 8), sample.byReference(7), handlerOwner(7));
 
 if (ARGV[0] == "count") {
-    hash<auto> input = {"a": 17};
+    # untyped, so that no call takes the fast entry for a narrower container, which a callee that only reads its parameter
+    # does (qore#8015, step 2b) and would then have no variable for it on the stack of local variables: the control
+    # and the private copy must be bound the same way for their stack sizes to be compared
+    auto input = {"a": 17};
     code privateRef = \countPrivate();
     code controlRef = \countControl();
     code closureControl = int sub (hash<auto> h) {

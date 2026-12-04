@@ -300,7 +300,7 @@ public class PerplexityChatCompletionRequestType inherits HashDataType {
                 "type": new ListDataType("Messages", PerplexityMessageDataType),
             },
             "max_tokens": {
-                "display_name": "Max Tokens",
+                "display_name": "Max tokens",
                 "short_desc": "The maximum number of tokens to generate",
                 "desc": "The maximum number of tokens that can be generated in the chat completion. Up to 128,000 "
                     "tokens supported",
@@ -426,7 +426,7 @@ public class PerplexityChatCompletionRequestType inherits HashDataType {
                 ),
             },
             "response_format": {
-                "display_name": "Response Format",
+                "display_name": "Response format",
                 "short_desc": "Specify the output format (e.g., JSON schema)",
                 "desc": "An object specifying the format that the model must output. Set `type` to `json_schema` and "
                     "provide a `json_schema` object to enable structured JSON output",
@@ -607,7 +607,7 @@ public class PerplexityChoiceDataType inherits HashDataType {
                 "type": PerplexityCompletionMessageDataType,
             },
             "finish_reason": {
-                "display_name": "Finish Reason",
+                "display_name": "Finish reason",
                 "short_desc": "The reason the model stopped generating tokens",
                 "desc": "The reason the model stopped generating tokens. This will be `stop` if the model hit a "
                     "natural stop point or a provided stop sequence, `length` if the maximum number of tokens "
@@ -633,19 +633,19 @@ public class PerplexityUsageDataType inherits HashDataType {
         #! fields
         const Fields = {
             "prompt_tokens": {
-                "display_name": "Prompt Tokens",
+                "display_name": "Prompt tokens",
                 "short_desc": "Number of tokens in the prompt",
                 "desc": "Number of tokens in the prompt",
                 "type": AbstractDataProviderTypeMap."int",
             },
             "completion_tokens": {
-                "display_name": "Completion Tokens",
+                "display_name": "Completion tokens",
                 "short_desc": "Number of tokens in the generated completion",
                 "desc": "Number of tokens in the generated completion",
                 "type": AbstractDataProviderTypeMap."int",
             },
             "total_tokens": {
-                "display_name": "Total Tokens",
+                "display_name": "Total tokens",
                 "short_desc": "Total number of tokens used in the request",
                 "desc": "Total number of tokens used in the request (prompt + completion)",
                 "type": AbstractDataProviderTypeMap."int",
@@ -692,7 +692,7 @@ public class PerplexityChatSearchResultDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "last_updated": {
-                "display_name": "Last Updated",
+                "display_name": "Last updated",
                 "short_desc": "When the result was last updated",
                 "desc": "The date when the search result page was last updated",
                 "type": AbstractDataProviderTypeMap."*string",

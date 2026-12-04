@@ -8,7 +8,7 @@
           "message": "Una connessione a un server Redis usando i protocolli `redis` o `rediss` (TLS)"
         },
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.display_name": {
-          "source": "Redis Connection",
+          "source": "Redis connection",
           "message": "Connessione Redis"
         },
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.Y29ubmVjdF90aW1lb3V0.desc": {

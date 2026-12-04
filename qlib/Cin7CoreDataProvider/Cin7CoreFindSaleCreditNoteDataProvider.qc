@@ -216,7 +216,7 @@ public class Cin7CoreCreditNoteDataType inherits HashDataType {
             },
             "TotalTax": {
                 "type": FloatOrNothingType,
-                "display_name": "Total Tax",
+                "display_name": "Total tax",
                 "short_desc": "Total tax",
                 "desc": "The total tax on the credit note",
             },

@@ -48,19 +48,19 @@ public class ConstantContactSegmentDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the segment was created",
                 "desc": "The timestamp when the segment was created (ISO-8601 format)",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the segment was last updated",
                 "desc": "The timestamp when the segment was last updated (ISO-8601 format)",
             },
             "contact_count": {
                 "type": IntOrNothingType,
-                "display_name": "Contact Count",
+                "display_name": "Contact count",
                 "short_desc": "Number of contacts in the segment",
                 "desc": "The approximate number of contacts that match the segment criteria",
             },

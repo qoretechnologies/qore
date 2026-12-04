@@ -44,6 +44,12 @@
 - C++ code uses 4-space indentation and braces on the same line; follow nearby file style.
 - File naming is consistent by type: `.cpp`/`.h` for C++, `.q`/`.qm`/`.qc` for Qore, `.qtest` for tests.
 - No formatter is mandated; keep changes minimal and match local conventions.
+- A `thread_local` variable that other source files use (an `extern` declaration or a static data member in a header)
+  is declared and defined `constinit` when it can be: its type is trivially destructible and its initializer is a
+  constant expression (one initialized by a run-time call, even an `int`, cannot be).  Without it, code in another
+  source file reaches it through a TLS init function (`_ZTH...`) that is never defined; with x86-64 clang 21 and GNU
+  ld libqore fails to link (a hidden symbol in a PC32 relocation), while AArch64 Debian clang 21 links both forms
+  (qore#8406).
 - **Documentation tables use the Qore pipe format, never Markdown** — `|!Header|!Header` then
   `|cell|cell`, no trailing `|`, no `|---|---|` alignment row, literal pipes escaped as `\|`.
   A Markdown table renders as literal text in the generated HTML. See `design/doc-tables.md`;

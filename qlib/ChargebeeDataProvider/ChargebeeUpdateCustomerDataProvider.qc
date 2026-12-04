@@ -38,13 +38,13 @@ public class ChargebeeUpdateCustomerRequestDataType inherits HashDataType {
             },
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Customer's first name",
                 "desc": "The first name of the customer",
             },
             "last_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Customer's last name",
                 "desc": "The last name of the customer",
             },
@@ -85,7 +85,7 @@ public class ChargebeeUpdateCustomerRequestDataType inherits HashDataType {
             },
             "vat_number": {
                 "type": StringOrNothingType,
-                "display_name": "VAT Number",
+                "display_name": "VAT number",
                 "short_desc": "Customer's VAT number",
                 "desc": "The VAT/tax registration number of the customer",
             },

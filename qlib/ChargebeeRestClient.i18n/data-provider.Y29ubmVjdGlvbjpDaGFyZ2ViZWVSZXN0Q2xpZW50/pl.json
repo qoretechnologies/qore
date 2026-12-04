@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem API REST Chargebee do zarządzania fakturacją subskrypcyjną i przychodami.\n\nChargebee to platforma do zarządzania fakturacją subskrypcyjną i przychodami, pomagająca firmom w zarządzaniu przychodami powtarzalnymi. Integracja ta umożliwia zarządzanie subskrypcjami, klientami, fakturami, kuponami oraz odbieranie powiadomień o zdarzeniach.\n\n**Limitowanie szybkości:**\n- Około 150 żądań na minutę dla środowisk testowych\n- Limity zależne od planu dla środowisk produkcyjnych\n- Kod HTTP 429 z nagłówkiem Retry-After, gdy zostaną przekroczone"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chargebee REST Connection",
+          "source": "Chargebee REST connection",
           "message": "Połączenie REST Chargebee"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

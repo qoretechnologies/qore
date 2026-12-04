@@ -8,7 +8,7 @@
           "message": "Une connexion à l’API REST Chargebee pour la facturation abonnée et la gestion des revenus.\n\nChargebee est une plateforme de gestion de la facturation abonnée et des revenus qui aide les entreprises à gérer leurs revenus récurrents. Cette intégration permet de gérer les abonnements, les clients, les factures, les codes promo et de recevoir des notifications d’événements.\n\n**Limites de débit :**\n- Environ 150 requêtes par minute pour les sites de test\n- Limites dépendantes du plan pour les sites en production\n- HTTP 429 avec en-tête Retry-After en cas de dépassement"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chargebee REST Connection",
+          "source": "Chargebee REST connection",
           "message": "Connexion REST Chargebee"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

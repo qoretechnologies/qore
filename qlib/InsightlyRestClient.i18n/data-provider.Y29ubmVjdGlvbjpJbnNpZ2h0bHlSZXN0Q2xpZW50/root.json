@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Insightly CRM REST Connection",
-          "message": "Insightly CRM REST Connection"
+          "source": "Insightly CRM REST connection",
+          "message": "Insightly CRM REST connection"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Insightly CRM REST API",

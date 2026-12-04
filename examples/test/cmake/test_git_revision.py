@@ -5,6 +5,7 @@
 import io
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
@@ -13,6 +14,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 CMAKE = os.environ.get("CMAKE_EXECUTABLE", "cmake")
+# what git archive expands in .git-archive-revision (export-subst)
+ARCHIVE_PLACEHOLDER = "$Format:%H$"
 
 
 def extract_archive(bundle, target):
@@ -31,6 +34,54 @@ def extract_archive(bundle, target):
         if not (member.isfile() or member.isdir()):
             raise ValueError(f"archive member {member.name!r} is not a regular file or directory")
     bundle.extractall(target)
+
+
+def archive_revision_template(path):
+    """Returns the .git-archive-revision text that git archive expands, from the file at path.
+
+    The file of this source tree is already expanded when the tree was extracted from a git archive (as in a
+    package build): its revision line is put back to the placeholder, so that the fixtures are archived and read as
+    a working tree's file is.
+    """
+    lines = path.read_text().splitlines(keepends=True)
+    # the lines that cmake/UpdateGitRevision.cmake reads as the revision: file(STRINGS ... REGEX "^[^#].+")
+    revisions = [index for index, line in enumerate(lines) if re.match(r"[^#\n].", line.rstrip("\n"))]
+    if len(revisions) != 1:
+        raise ValueError(f"{path}: expected one revision line, found {len(revisions)}")
+    lines[revisions[0]] = ARCHIVE_PLACEHOLDER + "\n"
+    return "".join(lines)
+
+
+class ArchiveRevisionTemplateTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="qore-archive-template-")
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name) / ".git-archive-revision"
+
+    def template(self, text):
+        self.path.write_text(text)
+        return archive_revision_template(self.path)
+
+    def test_source_tree_template_is_unexpanded(self):
+        text = (ROOT / ".git-archive-revision").read_text()
+        template = archive_revision_template(ROOT / ".git-archive-revision")
+        self.assertIn(ARCHIVE_PLACEHOLDER + "\n", template)
+        # comments are kept, only the revision line may differ
+        self.assertEqual([line for line in text.splitlines() if line.startswith("#")],
+                         [line for line in template.splitlines() if line.startswith("#")])
+
+    def test_expanded_revision_is_put_back_to_the_placeholder(self):
+        revision = "6c72325edb25775c619a0f8f55d9b093e6856e88"
+        self.assertEqual("# comment\n" + ARCHIVE_PLACEHOLDER + "\n", self.template(f"# comment\n{revision}\n"))
+
+    def test_placeholder_is_kept(self):
+        text = "# comment\n" + ARCHIVE_PLACEHOLDER + "\n"
+        self.assertEqual(text, self.template(text))
+
+    def test_invalid_revision_lines_are_rejected(self):
+        for text in ("# comment only\n", "# comment\nabc\ndef\n", "# comment\nx\n", "# comment\n  \nabc\n"):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "expected one revision line"):
+                self.template(text)
 
 
 class GitRevisionTest(unittest.TestCase):
@@ -53,12 +104,14 @@ class GitRevisionTest(unittest.TestCase):
                             "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args,
                             cwd=source).stdout.strip()
 
-    def source(self, name, git=True):
+    def source(self, name, git=True, archive_revision=ROOT / ".git-archive-revision"):
+        """Makes a source tree of the build-time revision files; archive_revision is the .git-archive-revision it is
+        made from, which an extracted archive has expanded."""
         source = self.root / name
         (source / "cmake").mkdir(parents=True)
-        for name in (".gitattributes", ".git-archive-revision", "cmake/UpdateGitRevision.cmake",
-                     "cmake/QoreMacrosIntern.cmake"):
+        for name in (".gitattributes", "cmake/UpdateGitRevision.cmake", "cmake/QoreMacrosIntern.cmake"):
             shutil.copyfile(ROOT / name, source / name)
+        (source / ".git-archive-revision").write_text(archive_revision_template(archive_revision))
         (source / "CMakeLists.txt").write_text('cmake_minimum_required(VERSION 3.14)\n'
             'project(SourceRevision NONE)\ninclude(cmake/QoreMacrosIntern.cmake)\ncreate_git_revision()\n')
         if git:
@@ -122,6 +175,30 @@ class GitRevisionTest(unittest.TestCase):
         self.command(CMAKE, "-S", extracted, "-B", build)
         self.command(CMAKE, "--build", build)
         self.header(build / "include/qore/intern/git-revision.h", expected)
+
+    def test_fixture_from_an_expanded_archive_file_is_archived_with_its_own_revision(self):
+        # as in a source tree extracted from a git archive, where export-subst has expanded the file (qore#8425)
+        stale = "6c72325edb25775c619a0f8f55d9b093e6856e88"
+        expanded = self.root / "expanded .git-archive-revision"
+        # from the template: this tree's file may itself be expanded (an archive build)
+        expanded.write_text(archive_revision_template(ROOT / ".git-archive-revision").replace(ARCHIVE_PLACEHOLDER,
+                                                                                               stale))
+        self.assertIn(stale, expanded.read_text())
+        source = self.source("from expanded", archive_revision=expanded)
+        self.assertIn(ARCHIVE_PLACEHOLDER, (source / ".git-archive-revision").read_text())
+        self.assertNotIn(stale, (source / ".git-archive-revision").read_text())
+        expected = self.git(source, "rev-parse", "HEAD")
+        archive = subprocess.check_output(["git", "archive", "HEAD"], cwd=source)
+        extracted = self.root / "expanded archive"
+        with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
+            extract_archive(bundle, extracted)
+        self.assertIn(expected, (extracted / ".git-archive-revision").read_text())
+        output, _ = self.update(extracted, None, True, "-DCMAKE_DISABLE_FIND_PACKAGE_Git=TRUE")
+        self.header(output, expected)
+        # without a repository, the fixture is an unversioned copy: not the stale revision of the file it came from
+        unversioned = self.source("unversioned from expanded", git=False, archive_revision=expanded)
+        output, _ = self.update(unversioned)
+        self.header(output, "unknown")
 
     def test_unversioned_copy_does_not_borrow_parent_head_or_keep_stale_identity(self):
         outer = self.source("parent")

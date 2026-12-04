@@ -52,7 +52,7 @@ public class AzureDocumentIntelligenceDataProviderCommon
                     "Use instead of `apikey`; the caller replaces expiring tokens.",
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("AzureDocumentIntelligenceRestClient::AzureDocumentIntelligenceRestClientIo"),

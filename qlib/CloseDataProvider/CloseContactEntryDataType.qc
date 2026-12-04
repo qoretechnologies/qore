@@ -52,7 +52,7 @@ public class CloseContactEntryDataType inherits HashDataType {
             },
             "phones": {
                 "type": new SoftListDataType("Phones", new ClosePhoneEntryDataType(), True),
-                "display_name": "Phone Numbers",
+                "display_name": "Phone numbers",
                 "short_desc": "The contact phone numbers",
                 "desc": "A list of phone number objects, each with `type` and `phone` fields",
             },

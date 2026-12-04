@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "BGE-M3 FastAPI Connection",
-          "message": "BGE-M3 FastAPI Connection"
+          "source": "BGE-M3 FastAPI connection",
+          "message": "BGE-M3 FastAPI connection"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to a BGE-M3 FastAPI embedding sidecar",

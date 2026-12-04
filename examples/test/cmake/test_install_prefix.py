@@ -9,7 +9,8 @@ apply to them.  The build tree's components that hold the core installation (qor
 library, the headers, the CMake package files, the module sources, the catalogs and the metadata; and the unnamed
 component: aot-link.conf) are installed into a temporary prefix, and every file installed, as the install manifests
 and the install log name them, must be below it.  aot-link.conf must name the library directory of the install-time
-prefix, and the installed QoreConfig.cmake must take its paths from its own location, not from the configured prefix.
+prefix, and the installed QoreConfig.cmake must take its paths from its own location. With install RPATH enabled,
+the installed executables must find libqore in that prefix and a consumer must extract metadata from a sample module.
 The AOT-compiled modules (qore-qlib-aot) use the same relative directories; they are not installed here, as they are
 large.
 
@@ -23,10 +24,12 @@ root directory, below which the temporary prefix always is, so the checks agains
 The test needs a configured and built Qore build tree (QORE_TEST_BUILD_DIR, or build/ in this tree), and is skipped
 without one.
 """
+import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -47,6 +50,9 @@ class InstallPrefixTest(unittest.TestCase):
         cache = (BUILD_DIR / "CMakeCache.txt").read_text(errors="replace")
         paths = dict(re.findall(r"^(CMAKE_INSTALL_PREFIX|CMAKE_HOME_DIRECTORY|CMAKE_CACHEFILE_DIR):[^=\n]+=(.*)$",
                                 cache, re.M))
+        # Distro packages deliberately omit install RPATH and resolve libqore through the system loader cache.
+        self.skip_rpath = bool(re.search(r"^CMAKE_SKIP_(?:INSTALL_)?RPATH:BOOL=(?:ON|YES|TRUE|1)$",
+                                        cache, re.M | re.I))
         configured = paths["CMAKE_INSTALL_PREFIX"]
         self.project_trees = {BUILD_DIR.resolve(), Path(paths["CMAKE_HOME_DIRECTORY"]),
                               Path(paths["CMAKE_CACHEFILE_DIR"])}
@@ -103,14 +109,17 @@ class InstallPrefixTest(unittest.TestCase):
         self.assertEqual(1, len(confs), f"one aot-link.conf: {confs}")
         libdir = [line for line in confs[0].read_text().splitlines() if line.startswith("libdir=")]
         self.assertEqual(1, len(libdir))
-        self.assertTrue(libdir[0][len("libdir="):].startswith(root), libdir[0])
-        self.assertTrue(Path(libdir[0][len("libdir="):]).is_dir(), "the library directory exists")
+        installed_libdir = Path(libdir[0][len("libdir="):])
+        self.assertIn(self.prefix, installed_libdir.parents)
+        self.assertTrue(installed_libdir.is_dir(), "the library directory exists")
 
         # the installed QoreConfig.cmake takes its paths from its location, not from the configured prefix
         configs = list(self.prefix.glob("**/cmake/Qore/QoreConfig.cmake"))
         self.assertEqual(1, len(configs), f"one QoreConfig.cmake: {configs}")
         text = configs[0].read_text()
         self.assertIn('get_filename_component(_qore_install_prefix "${CMAKE_CURRENT_LIST_DIR}/', text)
+        # loaded through a linked directory, it looks for its headers to find its real prefix (qore#8403)
+        self.assertIn('/qore/Qore.h")', text)
         for tree in self.project_trees:
             # Match the directory itself or one of its children, allowing similarly named sibling directories.
             tree_path = r"""(?<![^"'(=;\s])""" + re.escape(tree.as_posix()) + r"""(?=[/;"')\s]|$)"""
@@ -123,6 +132,12 @@ class InstallPrefixTest(unittest.TestCase):
         probe.write_text('''cmake_minimum_required(VERSION 3.14)
 project(CheckInstalledQore NONE)
 include("${config}")
+if(expect_metadata)
+    if(NOT QORE_QM_METADATA_EXECUTABLE)
+        message(FATAL_ERROR "The relocated QoreApiMetadata::toJson() probe failed")
+    endif()
+    qore_extract_qm_metadata(prefix-test PrefixTest.qm)
+endif()
 foreach(var QORE_INCLUDE_DIR QORE_LIBRARY QORE_EXECUTABLE QORE_QPP_EXECUTABLE QORE_QCC_EXECUTABLE
             QORE_CMAKE_DIR QORE_MODULES_DIR QORE_USER_MODULES_DIR QORE_CATALOG_DIR QORE_METADATA_DIR)
     file(RELATIVE_PATH rel "${prefix}" "${${var}}")
@@ -131,10 +146,43 @@ foreach(var QORE_INCLUDE_DIR QORE_LIBRARY QORE_EXECUTABLE QORE_QPP_EXECUTABLE QO
     endif()
 endforeach()
 ''')
+        (self.tmp / "PrefixTest.qm").write_text("public namespace PrefixTest { public const Answer = 42; }\n")
+        env = os.environ.copy()
+        # The Unix module directories are compiled paths. Supply only the staged SDK modules, while letting the
+        # executable find its shared library without help from the build environment.
+        native = next(self.prefix.rglob("astparser-api-*.qmod")).parent
+        sources = next(self.prefix.rglob("QoreApiMetadata.qm")).parent.parent
+        env.update(QORE_MODULE_DIR=os.pathsep.join(map(str, (native, sources))), QORE_MODULE_DIR_ONLY="1")
+        if sys.platform.startswith("linux"):
+            env.pop("LD_LIBRARY_PATH", None)
+        elif sys.platform == "darwin":
+            env.pop("DYLD_LIBRARY_PATH", None)
+            env.pop("DYLD_FALLBACK_LIBRARY_PATH", None)
+        if not self.skip_rpath:
+            for name in ("qore", "qcc"):
+                exe = next(Path(f) for f in installed if Path(f).name == name and Path(f).is_file())
+                if sys.platform.startswith("linux"):
+                    libs = subprocess.check_output(["ldd", exe], env=env, text=True)
+                    match = re.search(r"^\s*libqore\.so[^ ]* => (.+?) \(", libs, re.M)
+                    self.assertIsNotNone(match, libs)
+                    self.assertEqual(installed_libdir.resolve(), Path(match[1]).resolve().parent, str(exe))
+                elif sys.platform == "darwin":
+                    commands = subprocess.check_output(["otool", "-l", exe], text=True)
+                    rel = os.path.relpath(installed_libdir, exe.parent)
+                    expected = "@loader_path" if rel == "." else f"@loader_path/{rel}"
+                    self.assertIn(expected, re.findall(r"^\s*path (.+) \(offset \d+\)$", commands, re.M), str(exe))
         result = subprocess.run(["cmake", "-S", str(self.tmp), "-B", str(self.tmp / "consumer-build"),
-                                 f"-Dconfig={configs[0]}", f"-Dprefix={self.prefix}"],
-                                text=True, capture_output=True, timeout=60)
+                                 f"-Dconfig={configs[0]}", f"-Dprefix={self.prefix}",
+                                 f"-Dexpect_metadata={'OFF' if self.skip_rpath else 'ON'}"],
+                                text=True, capture_output=True, timeout=60, env=env)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        if not self.skip_rpath:
+            build = self.tmp / "consumer-build"
+            result = subprocess.run(["cmake", "--build", build, "--target", "prefix-test-qm-metadata"],
+                                    text=True, capture_output=True, timeout=60, env=env)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            metadata = json.loads((build / "PrefixTest.qm.meta.json").read_text())
+            self.assertIn("PrefixTest", [ns["name"] for ns in metadata["data"]["namespaces"]])
 
 
 if __name__ == "__main__":

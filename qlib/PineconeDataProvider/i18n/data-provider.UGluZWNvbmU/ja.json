@@ -27,7 +27,7 @@
           "message": "構成済み接続の認証を使用して、**Pinecone** に対してカスタムの HTTP / REST API 呼び出しを行います。\n\nHTTP メソッド、URI パス（接続の API ベース URL からの相対パス）、任意のクエリパラメータ、ヘッダー、リクエストボディを指定します。レスポンスは、ステータスコード、レスポンスヘッダー、レスポンスボディを含むハッシュとして返されます。\n\nこのアプリでまだ専用アクションとして公開されていないエンドポイントには、このアクションを使用してください。"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "HTTPメソッド"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
@@ -135,7 +135,7 @@
           "message": "HTTP `TRACE`"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
+          "source": "URI path",
           "message": "URIパス"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
@@ -147,7 +147,7 @@
           "message": "接続のAPIベースURLに対する相対URIパス。`path_vars`から置換される`{name}`プレースホルダーを含めることができます。例: `/users/{id}/comments`。"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
+          "source": "Body type",
           "message": "ボディタイプ"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
@@ -155,7 +155,7 @@
           "message": "ボディのシリアライズ方法および送信されるContent-Type"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
           "message": "ボディのシリアライズモードと対応する`Content-Type`ヘッダーを選択します。このフィールドを変更すると`body`エディターの形状が変わります。JSONを選択するとJSONエディターが表示され、マルチパートフォームを選択するとファイルピッカーが表示される、などです。"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -195,7 +195,7 @@
           "message": "フォームフィールドのハッシュを`application/x-www-form-urlencoded`としてシリアライズします。ボディは値がスカラー（文字列/数値/ブール値）のハッシュである必要があります。"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
+          "source": "Multipart form",
           "message": "マルチパートフォーム"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
@@ -231,7 +231,7 @@
           "message": "ボディをYAMLとして送信します。ボディがハッシュの場合はYAMLにシリアライズされ、文字列の場合はそのまま送信されます。`Content-Type: application/x-yaml`を設定します。"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "プレーンテキスト"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
@@ -243,7 +243,7 @@
           "message": "ボディをプレーンテキストとして送信します。ボディは文字列である必要があります。`Content-Type: text/plain`を設定します。"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
+          "source": "Raw binary",
           "message": "生バイナリ"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
@@ -267,7 +267,7 @@
           "message": "リクエストボディ。有効な型は`body_type`に依存します。JSON/form/YAMLはハッシュを期待し、XML/textは文字列を期待し、multipartはファイル構造を期待し、binaryは生バイトを期待します。"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
+          "source": "Path variables",
           "message": "パス変数"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
@@ -279,7 +279,7 @@
           "message": "URIパス内の `{name}` プレースホルダーに置換される値のハッシュ。例: `path = /users/{id}` と `path_vars = {id: 123}` を指定すると、フレームワークは `/users/123` を送信します。値はURLエンコードされます。"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "クエリ引数"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -291,7 +291,7 @@
           "message": "URIパスに追加するクエリ文字列パラメータのハッシュ。値はURLエンコードされます。リスト値は `,` で結合されます。"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "カスタムヘッダー"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
@@ -303,7 +303,7 @@
           "message": "リクエストに追加されるカスタムヘッダーのハッシュ。これらは`body_type`によって設定されたデフォルトヘッダーをオーバーライドします（例：ここで`Content-Type`を指定すると、ボディタイプのデフォルトより優先されます）。"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
+          "source": "Expected status codes",
           "message": "期待されるステータスコード"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
@@ -315,7 +315,7 @@
           "message": "成功として扱われるHTTPステータスコードのオプションリスト。設定されていてレスポンスステータスがこのリストに含まれない場合、アクションは`REST-STATUS-ERROR`をスローします。未設定の場合、RESTクライアントのデフォルト動作が適用されます（通常：2xxは成功、2xx以外はスロー）。"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
+          "source": "Return errors as data",
           "message": "エラーをデータとして返す"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -327,7 +327,7 @@
           "message": "`True`の場合、2xx以外のHTTPレスポンスは`REST-RESPONSE-ERROR`を発生させる代わりに（実際のステータスコードを含む）通常のレスポンスハッシュとして返されます。リソースが存在するかどうかの確認など、4xx/5xxをデータとして処理する場合に便利です。この呼び出しに限り、接続の`error_passthru`設定をオーバーライドします。"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
+          "source": "Include debug info",
           "message": "デバッグ情報を含める"
         },
         "app.UGluZWNvbmU.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
@@ -919,7 +919,7 @@
           "message": "Azure `eastus2`（バージニア）。"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bW9kZWw.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "埋め込みモデル"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.bW9kZWw.short_desc": {
@@ -1519,7 +1519,7 @@
           "message": "すべてのインデックスにわたって、プロジェクト内のすべてのバックアップを一覧表示します。  1 つのインデックスのバックアップには **インデックスのバックアップを一覧表示** を使用します。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXBz.option.bGltaXQ.short_desc": {
@@ -1567,7 +1567,7 @@
           "message": "対象のインデックス（名前で指定）。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "削除済みを含める"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -1579,7 +1579,7 @@
           "message": "この名前をこれまでに使用したすべてのインデックス（削除済みを含む）のバックアップも一覧表示します。  これを指定しない場合、アクティブなインデックスがない名前は 404 を返します。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbmRleC1iYWNrdXBz.option.bGltaXQ.short_desc": {
@@ -1939,7 +1939,7 @@
           "message": "対象のインデックス（名前で指定）。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.option.bGltaXQ.short_desc": {
@@ -2259,7 +2259,7 @@
           "message": "バックアップスケジュールの ID。所属するインデックスに対する **バックアップスケジュールを一覧表示** が返す値です。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGUtaGlzdG9yeQ.option.bGltaXQ.short_desc": {
@@ -2295,7 +2295,7 @@
           "message": "プロジェクトの復元ジョブを、それぞれの進捗とともに一覧表示します。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.UGluZWNvbmU.action.bGlzdC1yZXN0b3JlLWpvYnM.option.bGltaXQ.short_desc": {
@@ -3063,7 +3063,7 @@
           "message": "対象となるレコードを選択するメタデータフィルター。Pinecone 独自のフィルター言語で記述します — フィールド名から条件へのハッシュです:\n\n```json\n{\"genre\": {\"$in\": [\"comedy\", \"drama\"]}, \"year\": {\"$eq\": 2019}}\n```\n\n演算子は `$eq`、`$ne`、`$gt`、`$gte`、`$lt`、`$lte`、`$in`、`$nin`、`$exists`、および `$and` / `$or` です。  [Understanding metadata](https://docs.pinecone.io/guides/index-data/indexing-overview#metadata) を参照してください。"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtdmVjdG9ycy1ieS1tZXRhZGF0YQ.option.bGltaXQ.short_desc": {
@@ -3135,7 +3135,7 @@
           "message": "照合する ID プレフィックス。ID がこの値で始まるレコードのみが返されます。"
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.UGluZWNvbmU.action.bGlzdC12ZWN0b3ItaWRz.option.bGltaXQ.short_desc": {
@@ -3195,7 +3195,7 @@
           "message": "一覧表示する名前空間のプレフィックス。このプレフィックスで始まる名前空間のみを返すフィルターとして機能します。\n\nフィルター対象の名前空間名と同様に、ASCII である必要があり、NUL 文字を含めることはできません。空のプレフィックスはすべての名前空間に一致します。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.UGluZWNvbmU.action.bGlzdC1uYW1lc3BhY2Vz.option.bGltaXQ.short_desc": {
@@ -4015,7 +4015,7 @@
           "message": "返すドキュメントのフィールド。  空にするとすべてのフィールドが返されます。`[\"*\"]` も同様です。"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.UGluZWNvbmU.action.ZmV0Y2gtZG9jdW1lbnRz.option.bGltaXQ.short_desc": {
@@ -4267,7 +4267,7 @@
           "message": "ドキュメント ID をフィルタリングするプレフィックス。ID がこのプレフィックスで始まるドキュメントのみが返されます。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.UGluZWNvbmU.action.bGlzdC1kb2N1bWVudHM.option.bGltaXQ.short_desc": {
@@ -4315,7 +4315,7 @@
           "message": "このリクエストがデータを読み書きするインデックス。\n\nPinecone は各インデックスのデータを **そのインデックス専用のホスト** から提供し、そのホストはコントロールプレーンだけが知っています。そのためこの値はリクエストとともに送信されず、リクエストの送信先を決定します。  ホストはインデックスごとに 1 回だけ解決され、再利用されます。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.UGluZWNvbmU.action.bGlzdC1pbXBvcnRz.option.bGltaXQ.short_desc": {
@@ -4607,7 +4607,7 @@
           "message": "並べ替えるドキュメント。それぞれ **ランク付けフィールド** で指定したフィールドを少なくとも 1 つ含むハッシュです。"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmFua19maWVsZHM.display_name": {
-          "source": "Rank Fields",
+          "source": "Rank fields",
           "message": "ランク付けフィールド"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmFua19maWVsZHM.short_desc": {
@@ -4631,7 +4631,7 @@
           "message": "再ランク付けされたドキュメントのうち返す数。  既定ではすべてです。"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.display_name": {
-          "source": "Return Documents",
+          "source": "Return documents",
           "message": "ドキュメントを返す"
         },
         "app.UGluZWNvbmU.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.short_desc": {
@@ -4667,7 +4667,7 @@
           "message": "Pinecone がホストするモデルを、それぞれがサポートするベクトルの種類、次元数、パラメータとともに一覧表示します。\n\nこれは埋め込み、再ランク付け、統合埋め込みインデックスの各アクションにあるモデルのドロップダウンにも使用されます。そのため、提示される選択肢は本モジュール作成時点で固定されたリストではなく、Pinecone が現在提供しているものになります。"
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dHlwZQ.display_name": {
-          "source": "Model Type",
+          "source": "Model type",
           "message": "モデルの種類"
         },
         "app.UGluZWNvbmU.action.bGlzdC1tb2RlbHM.option.dHlwZQ.short_desc": {

@@ -8,7 +8,7 @@
           "message": "連線至 Close CRM REST API，用於管理潛在客戶、聯絡人、商機、任務與活動"
         },
         "connection.Q2xvc2VSZXN0Q2xpZW50.scheme.Q2xvc2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Close CRM REST Connection",
+          "source": "Close CRM REST connection",
           "message": "關閉 CRM REST 連接"
         },
         "connection.Q2xvc2VSZXN0Q2xpZW50.scheme.Q2xvc2VSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

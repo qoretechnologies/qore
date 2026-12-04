@@ -66,10 +66,24 @@
 
 #ifdef DEBUG
 std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_fd_wait_hook{nullptr};
+std::atomic<qore_dbg_fd_wait_hook_t> qore_dbg_fd_wait_hold_hook{nullptr};
 std::atomic<qore_dbg_file_read_ready_hook_t> qore_dbg_file_read_ready_hook{nullptr};
 
 void qore_dbg_fd_wait(int fd) {
     if (qore_dbg_fd_wait_hook_t hook = qore_dbg_fd_wait_hook.load()) {
+        hook(fd);
+    }
+}
+
+void qore_dbg_file_read_wait(int fd) {
+    qore_dbg_fd_wait(fd);
+    if (qore_dbg_fd_wait_hook_t hook = qore_dbg_fd_wait_hold_hook.load()) {
+        hook(fd);
+    }
+}
+
+void qore_dbg_file_read_no_data(int fd) {
+    if (qore_dbg_fd_wait_hook_t hook = qore_dbg_fd_wait_hold_hook.load()) {
         hook(fd);
     }
 }
@@ -330,13 +344,15 @@ public:
                     bin->preallocate(bin->size() + diff);
                 }
             }
+            // the ends recorded before the read (see qore_qf_private::clearFifoEndRead())
+            uint64_t seq = qore_qf_private::fifoSeqBeforeRead();
             ssize_t rc = ::read(file->fd,
                 reinterpret_cast<void*>(const_cast<char*>(reinterpret_cast<const char*>(bin->getPtr()) + received)),
                 std::min(to_read, QORE_FD_IO_MAX_SIZE));
 
             if (rc >= 0) {
                 // the end of a named pipe is recorded for the file's later waits (see qore_qf_private::fifo_end_read)
-                file->noteReadResult(rc, to_read);
+                file->noteReadResult(rc, to_read, seq);
                 received += rc;
                 if (received == size || !rc) {
                     bin->setSize(received);
@@ -362,7 +378,7 @@ public:
     #endif
             ) {
                 // a named pipe whose end a read returned has a writer again
-                file->clearFifoEndRead();
+                file->clearFifoEndRead(seq);
                 return SOCK_POLLIN;
             }
             xsink->raiseErrnoException("FILE-READ-ERROR", errno, "error while executing non-blocking read");
@@ -922,6 +938,15 @@ int qore_qf_private::openUnnamed(const char* dir, int flags, int mode, const Qor
         }
         return -1;
     }
+    // a descriptor created for code that the standard-stream rule restricts never takes the number of a standard
+    // descriptor that the process has closed (qore#8347); the duplicate shares the open file description, so the file
+    // stays unnamed and can be linked through it
+    nfd = moveFromStandardDescriptor(nfd);
+    if (nfd < 0) {
+        xsink->raiseErrnoException("FILE-OPEN2-ERROR", errno, "cannot create an unnamed file in '%s'",
+            qore_msg_path(dir).c_str());
+        return -1;
+    }
     // the descriptor is closed unless the object takes it
     struct QoreUnnamedFdGuard {
         int fd;
@@ -1242,11 +1267,14 @@ bool qore_qf_private::classifyReadWait() const {
     }
     // a named pipe (an anonymous pipe has no device) or a socket: the reads of both go through soreceive(); see
     // read_wait
-    read_wait = qore_stat_poll_misses_hangup(st) || S_ISSOCK(st.st_mode) ? 1 : 0;
+    read_wait = qore_stat_poll_misses_hangup(st) ? QFRW_NAMED_PIPE : (S_ISSOCK(st.st_mode) ? QFRW_SOCKET : 0);
     return read_wait;
 }
 
 int qore_qf_private::waitReadable(ExceptionSink* xsink) const {
+    // the end that a read of another File of the pipe has returned is taken as this one's, as no wait reports it
+    // (qore#8413)
+    adoptFifoEndRead();
     if (fifo_end_read) {
         int flags = fcntl(fd, F_GETFL, 0);
         if (flags >= 0 && (flags & O_NONBLOCK)) {
@@ -1257,12 +1285,69 @@ int qore_qf_private::waitReadable(ExceptionSink* xsink) const {
         }
         return fifoEndReadReady();
     }
+    // a nonblocking descriptor is read at once, as readData() reads it: its read cannot miss the end by sleeping
+    // (read_wait), and returns the end of a named pipe that has no writer, which no wait reports once a read of
+    // another descriptor has returned it, also when this file was opened after that (qore#8413); a read that finds no
+    // data (EAGAIN) waits in read()
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0 && (flags & O_NONBLOCK)) {
+        return 1;
+    }
     // data that is there already, or the end of the input, is read without the cancellable wait
     int ready = qore_fd_readable_now(fd);
     if (ready) {
         return ready;
     }
-    return qore_fd_wait_ready(fd, true, xsink, "file read") ? -1 : 1;
+    return waitFifoRegistered(xsink);
+}
+
+int qore_qf_private::waitFifoRegistered(ExceptionSink* xsink) const {
+    while (true) {
+        // a wait for a named pipe ends when a read of another File of the pipe returns its end (qore#8413)
+        int notify_fd;
+        int wrc = qore_fifo_wait_register(fd, fifo_since, notify_fd);
+        if (wrc == QORE_FIFO_WAIT_ERROR) {
+            return -1;
+        }
+        if (wrc == QORE_FIFO_WAIT_END) {
+            adoptFifoEndRead();
+            if (fifo_end_read) {
+                return fifoEndReadReady();
+            }
+            // the end was forgotten meanwhile (a read returned data): the wait is registered again
+            continue;
+        }
+        if (wrc != QORE_FIFO_WAIT_REGISTERED) {
+            return qore_fd_wait_ready(fd, true, xsink, "file read") ? -1 : 1;
+        }
+        // the registration ends with the wait, also with an exception
+        QoreFifoWaitHelper wait_helper(true);
+#ifdef DEBUG
+        qore_dbg_file_read_wait(fd);
+#endif
+        pollfd fds[2] = {{fd, POLLIN, 0}, {notify_fd, POLLIN, 0}};
+        int rc;
+        if (xsink) {
+            rc = qore_quiescent_cancellable_poll(fds, 2, -1, xsink, "file read");
+            if (rc == QORE_POLL_CANCELLED) {
+                return -1;
+            }
+        } else {
+            while ((rc = qore_poll_compat(fds, 2, -1)) < 0 && errno == EINTR) {
+            }
+        }
+        if (rc < 0) {
+            return -1;
+        }
+        if (fds[0].revents) {
+            return 1;
+        }
+        // signalled: a read of another File of the pipe has returned its end
+        adoptFifoEndRead();
+        if (fifo_end_read) {
+            return fifoEndReadReady();
+        }
+    }
 }
 #endif
 

@@ -140,7 +140,7 @@ public class MongoDbDeleteResponseDataType inherits HashDataType {
     public {
         const Fields = {
             "deleted_count": {
-                "display_name": "Deleted Count",
+                "display_name": "Deleted count",
                 "short_desc": "Number of documents deleted",
                 "type": IntType,
                 "desc": "The number of documents that were deleted",

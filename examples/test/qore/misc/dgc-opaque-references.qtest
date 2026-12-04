@@ -122,6 +122,13 @@ public class DgcOpaqueReferencesTest inherits QUnit::Test {
         assertEq(3, holder.l.size(), "size() reaches the target");
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     #! The collector follows an ordinary edge and does not follow an opaque one
     /** This is the whole point of the operator: with '=' on both edges the cycle is collected, and
         with '@=' on one of them it is not, because the scan cannot see that edge.  The pair of
@@ -129,6 +136,7 @@ public class DgcOpaqueReferencesTest inherits QUnit::Test {
         collectable cycle, so the second is about the edge and not about the shape.
     */
     opaqueCycleNotCollected() {
+        requireGc();
         Node::destroyed = 0;
         {
             Node a("a");
@@ -174,6 +182,7 @@ public class DgcOpaqueReferencesTest inherits QUnit::Test {
         through it was never collected.
     */
     readBackIsOrdinary() {
+        requireGc();
         Node::destroyed = 0;
         {
             Holder holder();

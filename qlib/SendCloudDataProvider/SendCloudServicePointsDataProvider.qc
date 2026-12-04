@@ -51,7 +51,7 @@ public class SendCloudServicePointsDataProvider inherits SendCloudDataProviderBa
                 "ref_data": "countries",
             },
             "postal_code": <DataProviderOptionInfo>{
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "Postal code to search near",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Postal code used as a search origin",

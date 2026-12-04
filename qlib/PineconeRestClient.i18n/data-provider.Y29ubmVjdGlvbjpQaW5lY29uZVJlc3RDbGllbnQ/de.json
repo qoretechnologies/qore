@@ -8,7 +8,7 @@
           "message": "Verbinde dich mit [Pinecone Admin](https://docs.pinecone.io/guides/organizations/manage-service-accounts) zum Bereitstellen von Projekten und Verwalten von Zugriffen.\n\n- Verwendet die **Client-ID** und das **Client-Geheimnis** des Dienstkontos\n- Erhält und aktualisiert OAuth2-Bearertoken automatisch\n- Überprüft die Anmeldeinformationen, indem es die zugänglichen Projekte auflistet\n\nErstelle das Dienstkonto in deiner Pinecone-Organisation und gewähre den Rollen die benötigten Berechtigungen."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Pinecone Admin Connection",
+          "source": "Pinecone Admin connection",
           "message": "Pinecone Admin-Verbindung"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9pZA.desc": {
@@ -40,7 +40,7 @@
           "message": "Eine Verbindung zu [Pinecone](https://www.pinecone.io) – einem verwalteten Vektordatenbank für semantische Suche, hybride Suche und retrievalgestützte Generierung.\n\nErfordert einen API-Schlüssel, der als `Api-Key`-Header gesendet wird (NICHT `Authorization: Bearer`). Erstelle einen im [Pinecone-Konsole](https://app.pinecone.io/); ein Schlüssel ist auf ein einzelnes Projekt beschränkt, sodass die Verbindung nur auf die Indizes dieses Projekts zugreifen kann.\n\nPinecone verfügt über eine **zweiplanige Architektur**, und diese Verbindung erreicht beide Ebenen. Die Steuerungsebene unter `https://api.pinecone.io` erstellt und beschreibt Indizes, Backups und Sammlungen. Die Datenebene – Suchen, Einfügen und Abrufen, also die Operationen, die Pinecone ausmachen – befindet sich auf einem **eigenen Host pro Index**, den nur die Steuerungsebene kennt. Aktionen, die sie erreichen, nehmen den Index als Option an, und der Host wird automatisch aufgelöst und zwischengespeichert, sodass hier nichts pro Index konfiguriert werden muss.\n\nDie veraltete API-Version wird durch dieses Modul festgelegt und bei jedem Aufruf gesendet, sodass eine Änderung des Server-Standardverhaltens das Verhalten eines bereits laufenden Workflows nicht beeinflusst."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Pinecone Vector Database Connection",
+          "source": "Pinecone vector database connection",
           "message": "Pinecone-Vektor-Datenbank-Verbindung"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

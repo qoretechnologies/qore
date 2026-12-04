@@ -8,7 +8,7 @@
           "message": "SendCloud REST APIによる配送自動化の接続。\n\nSendCloudは、欧州のEC事業者が荷物、運送会社、配送ラベル、返品および追跡を管理するために使用する配送プラットフォームです。SendCloudの公開APIは**HTTP Basic認証**で認証され、ユーザー名には統合用の**public_key**、パスワードには関連する**secret_key**が使用されます。\n\n**重要：** SendCloudは**サンドボックス環境を提供していません**。統合テストを記述する際は、実際の荷物が発送されたり請求されたりしないように、配送方法ID `8`（未スタンプ付き封筒）を使用してください。\n\nHTTP Basic 認証の代わりに、**OAuth2**（クライアントクレデンシャル）で認証することもできます。OAuth2 のクライアント ID とシークレットに統合の公開キーと秘密キーを設定してください。アクセストークンは `api` スコープで要求され、有効期限が切れると更新されます。"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "SendCloud REST Connection",
+          "source": "SendCloud REST connection",
           "message": "SendCloud REST接続"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

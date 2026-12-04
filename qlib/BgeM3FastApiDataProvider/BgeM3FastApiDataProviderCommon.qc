@@ -39,7 +39,7 @@ public class BgeM3FastApiDataProviderCommon inherits DataProvider::AbstractDataP
         #! Constructor options
         const ConstructorOptions = {
             "model": <DataProviderOptionInfo>{
-                "display_name": "Model Name",
+                "display_name": "Model name",
                 "short_desc": "Name reported back via getModel()",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The model name reported back via `getModel()`.  The BGE-M3 "
@@ -49,7 +49,7 @@ public class BgeM3FastApiDataProviderCommon inherits DataProvider::AbstractDataP
                 "default_value": "bge-m3",
             },
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "Optional API key for sidecars with authentication enabled",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "API key for sidecar deployments that enable authentication; "
@@ -65,7 +65,7 @@ public class BgeM3FastApiDataProviderCommon inherits DataProvider::AbstractDataP
                 "default_value": DefaultUrl,
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo"), NOTHING, {
@@ -74,7 +74,7 @@ public class BgeM3FastApiDataProviderCommon inherits DataProvider::AbstractDataP
                 "desc": "The REST client object to use.",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "The options to use when creating a REST client",
                 "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
                     DTT_ClientOnly: True,

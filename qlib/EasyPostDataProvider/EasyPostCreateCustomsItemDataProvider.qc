@@ -37,14 +37,14 @@ public class EasyPostCreateCustomsItemRequestDataType inherits HashDataType {
                 "required": True,
             },
             "hs_tariff_number": {
-                "display_name": "HS Tariff Number",
+                "display_name": "HS tariff number",
                 "short_desc": "HS tariff number",
                 "desc": "Six-digit Harmonized System tariff number",
                 "type": SoftStringType,
                 "required": True,
             },
             "origin_country": {
-                "display_name": "Origin Country",
+                "display_name": "Origin country",
                 "short_desc": "ISO 2-letter origin country",
                 "desc": "ISO 2-letter country code of origin",
                 "type": SoftStringType,
@@ -75,7 +75,7 @@ public class EasyPostCreateCustomsItemRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "printed_commodity_identifier": {
-                "display_name": "Printed Commodity Identifier",
+                "display_name": "Printed commodity identifier",
                 "short_desc": "Identifier printed on label",
                 "desc": "Optional identifier printed on customs forms",
                 "type": SoftStringOrNothingType,

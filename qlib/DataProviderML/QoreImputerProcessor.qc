@@ -47,7 +47,7 @@ public class QoreImputerProcessor inherits AbstractDataProviderMLProcessor {
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Fields to Fill",
+                "display_name": "Fields to fill",
                 "short_desc": "Which numeric fields may have missing values",
                 "desc": "The numeric fields from your data that may have gaps (missing values). "
                     "For example, select `temperature`, `humidity`, and `pressure` if some "
@@ -58,7 +58,7 @@ public class QoreImputerProcessor inherits AbstractDataProviderMLProcessor {
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Batch Size",
+                "display_name": "Batch size",
                 "short_desc": "How many records to collect before processing",
                 "desc": "How many records to collect before processing them as a batch. The "
                     "first batch is used to learn what values to fill in (e.g., the average "
@@ -70,7 +70,7 @@ public class QoreImputerProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": 100,
             },
             "strategy": <DataProviderOptionInfo>{
-                "display_name": "Fill Method",
+                "display_name": "Fill method",
                 "short_desc": "How to decide what value to fill in for gaps",
                 "desc": "How missing values are filled in. The method is learned from the "
                     "first batch of records and applied consistently to all data",
@@ -79,14 +79,14 @@ public class QoreImputerProcessor inherits AbstractDataProviderMLProcessor {
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "mean",
-                        "display_name": "Average Value",
+                        "display_name": "Average value",
                         "desc": "Fill gaps with the average (mean) of the available values. "
                             "Best for data that is roughly symmetric, like daily temperatures "
                             "or response times",
                     },
                     <AllowedValueInfo>{
                         "value": "median",
-                        "display_name": "Middle Value",
+                        "display_name": "Middle value",
                         "desc": "Fill gaps with the middle value (median). Better than the "
                             "average when your data has extreme values — for example, "
                             "transaction amounts where a few large purchases would skew "
@@ -94,14 +94,14 @@ public class QoreImputerProcessor inherits AbstractDataProviderMLProcessor {
                     },
                     <AllowedValueInfo>{
                         "value": "most_frequent",
-                        "display_name": "Most Common Value",
+                        "display_name": "Most common value",
                         "desc": "Fill gaps with the most frequently occurring value. Best for "
                             "data that tends to cluster around a specific value, like status "
                             "codes or rating scores",
                     },
                     <AllowedValueInfo>{
                         "value": "constant",
-                        "display_name": "Fixed Value",
+                        "display_name": "Fixed value",
                         "desc": "Fill gaps with a specific number you choose (set in the "
                             "\"Constant Fill Value\" option). Use this when you want a "
                             "sentinel value like `0` or `-1` to mark where data was missing",
@@ -109,7 +109,7 @@ public class QoreImputerProcessor inherits AbstractDataProviderMLProcessor {
                 ),
             },
             "constant_value": <DataProviderOptionInfo>{
-                "display_name": "Constant Fill Value",
+                "display_name": "Constant fill value",
                 "short_desc": "The specific number to use when Fill Method is Fixed Value",
                 "desc": "The number to use for filling gaps when the fill method is set to "
                     "\"Fixed Value\". For example, `0` to fill with zero, or `-1` as a "

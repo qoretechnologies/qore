@@ -43,7 +43,7 @@ public class QoreDataProfileProcessor inherits AbstractDataProviderMLProcessor {
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Fields to Profile",
+                "display_name": "Fields to profile",
                 "short_desc": "Which fields to analyze for data quality",
                 "desc": "The fields from your data to profile. For each field, the processor "
                     "computes missing rates, type distribution, value ranges, cardinality, and "
@@ -54,7 +54,7 @@ public class QoreDataProfileProcessor inherits AbstractDataProviderMLProcessor {
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Batch Size",
+                "display_name": "Batch size",
                 "short_desc": "How many records to profile per batch",
                 "desc": "How many records to collect before computing a profile report. All "
                     "records in the batch are analyzed together.\n\n"

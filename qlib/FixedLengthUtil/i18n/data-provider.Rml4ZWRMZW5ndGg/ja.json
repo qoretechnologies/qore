@@ -64,7 +64,7 @@
           "message": "固定長データの入力ストリーム。「path」と排他です"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "日付形式"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -148,7 +148,7 @@
           "message": "`true` の場合、空行はスキップされます。`false`（デフォルト）の場合、空行はレコードとして読み取られ、仕様に一致するレコードタイプがなければ失敗します"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "数値形式"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -220,7 +220,7 @@
           "message": "固定長データの出力ストリーム。「path」と排他です"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "日付形式"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.short_desc": {

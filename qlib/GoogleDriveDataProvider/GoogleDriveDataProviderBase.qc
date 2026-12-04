@@ -34,7 +34,7 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
         #! Constructor options
         const ConstructorOptions = {
             "oauth2_client_id": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client ID",
+                "display_name": "OAuth2 client ID",
                 "short_desc": "The OAuth2 client ID for the Google Drive API",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The OAuth2 client ID from the Google Cloud project used to reach Drive",
@@ -47,7 +47,7 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
                 "sensitive": True,
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(new Type("RestClientIo::RestClientIo"), NOTHING, {
                     DTT_ClientOnly: True,
@@ -55,7 +55,7 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
                 "desc": "The REST client object to use",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Options used when creating a REST client",
                 "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
                     DTT_ClientOnly: True,

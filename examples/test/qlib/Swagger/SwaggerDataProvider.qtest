@@ -148,6 +148,8 @@ public class SwaggerDataProviderTest inherits QUnit::Test {
     }
 
     testSwaggerDataProvider() {
+        assertEq("Schema location",
+            SwaggerDataProvider::SwaggerDataProvider::ConstructorOptions{"schema_location"}.display_name);
         bool set = AbstractDataProvider::setDynamicValueCallbacks(
             bool sub (auto uri_path) { return uri_path =~ /\$/; },
             auto sub (auto uri_path) { uri_path =~ s/\$id/1/; return uri_path; });

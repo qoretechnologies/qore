@@ -8,7 +8,7 @@
           "message": "[MongoDB](https://www.mongodb.com) サーバーまたは [MongoDB Atlas](https://www.mongodb.com/atlas) クラスタへの接続。ドキュメントの格納、取得、集計、Atlas Vector Search に使用。\n\nホストが既知のサーバーまたはレプリカセットには `mongodb://` URL を、DNS からホストを検出する Atlas には `mongodb+srv://` URL を使用してください。Atlas 接続文字列は `mongodb+srv://cluster0.abcde.mongodb.net` のようになります。\n\n認証情報を URL ではなく `username` および `password` オプションで指定してください。これにより、認証情報は接続オプションとして保存され、パスワードはパスワードとして扱われ、クライアント作成時に URL エンコードされます。そのため、`@`、`:`、`/` を含むパスワードも、呼び出し元がエンコードする必要なく動作します。"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.display_name": {
-          "source": "MongoDB Connection",
+          "source": "MongoDB connection",
           "message": "MongoDB 接続"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

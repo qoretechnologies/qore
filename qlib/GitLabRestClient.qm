@@ -342,7 +342,7 @@ public class GitLabRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("GitLabRestClient",
             "GitLabRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "GitLab REST Connection",
+            "display_name": "GitLab REST connection",
             "short_desc": "A connection to a GitLab instance",
             "desc": "A connection to [GitLab](https://gitlab.com) for source code, issues, merge "
                 "requests, CI/CD variables and wikis.\n\n"

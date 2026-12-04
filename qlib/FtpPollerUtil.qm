@@ -90,26 +90,26 @@ public class FtpPollerFileEventInfoDataType inherits HashDataType {
                     "set, file data is not included in the event but is rather transferred to the local directory",
             },
             "filepath":  {
-                "display_name": "File Path",
+                "display_name": "File path",
                 "short_desc": "The remote file path",
                 "desc": "The remote file path: the file name for the login directory (`.`), otherwise the absolute "
                     "path of the file",
                 "example_value": "/incoming/example-file.txt",
             },
             "transfer_time":  {
-                "display_name": "Transfer Time",
+                "display_name": "Transfer time",
                 "short_desc": "The relative date/time value giving the time taken to transfer the file",
                 "desc": "The relative date/time value giving the time taken to transfer the file",
                 "example_value": 0.154947s,
             },
             "local_path":  {
-                "display_name": "Local Path",
+                "display_name": "Local path",
                 "short_desc": "The target path for the file if applicable",
                 "desc": "Only included when `local_dir` is set; the target path for the file where the file will "
                     "be moved to in the post event action",
             },
             "remote_status":  {
-                "display_name": "Remote Status",
+                "display_name": "Remote status",
                 "short_desc": "The status of the remote file after processing",
                 "desc": "The status of the remote file after processing",
                 "allowed_values": (

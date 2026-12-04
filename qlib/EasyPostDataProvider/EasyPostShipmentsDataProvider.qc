@@ -33,7 +33,7 @@ public class EasyPostShipmentsDataProvider inherits EasyPostDataProviderBase {
                 "preselected": True,
             },
             "include_children": <DataProviderOptionInfo>{
-                "display_name": "Include Children",
+                "display_name": "Include children",
                 "short_desc": "Include child shipments",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "Whether to include child shipments in the result",

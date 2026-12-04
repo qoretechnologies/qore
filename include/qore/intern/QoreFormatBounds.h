@@ -217,7 +217,7 @@ public:
     }
 
 private:
-    DLLLOCAL static thread_local QoreFormatBoundsHelper* graph;
+    DLLLOCAL static thread_local constinit QoreFormatBoundsHelper* graph;
     QoreFormatBoundsHelper* previous = nullptr;
     const QoreString* output = nullptr;
     using ObjectIds = std::unordered_map<const QoreObject*, size_t>;

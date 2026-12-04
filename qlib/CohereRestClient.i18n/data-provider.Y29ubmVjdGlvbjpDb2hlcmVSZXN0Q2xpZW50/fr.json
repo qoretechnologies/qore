@@ -8,7 +8,7 @@
           "message": "Une connexion à l’API REST [Cohere](https://cohere.com) pour le chat, les embeddings, le reranking et la classification.\n\nNécessite une clé API pour l’authentification Bearer. Obtenez votre clé API depuis le [tableau de bord Cohere](https://dashboard.cohere.com/api-keys).\n\nLes modèles utilisés lorsque cette connexion est sélectionnée pour le chat, les embeddings et le reranking sont définis indépendamment avec les options `chat-model`, `embedding-model` et `rerank-model`.\n\nLes sondes vérifient la clé API sans générer de contenu. Une réponse positive ne signifie pas qu’une clé d’essai a encore une quota d’inférence disponible."
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Cohere REST Connection",
+          "source": "Cohere REST connection",
           "message": "Connexion REST Cohere"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

@@ -436,6 +436,9 @@ public class DropboxDataProviderTest inherits QUnit::Test {
     }
 
     actionCatalogTest() {
+        assertEq("Order by",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Dropbox", "search")
+                .options{"order_by"}.display_name);
         hash<DataProviderAppInfo> app = DataProviderActionCatalog::getAppEx(App);
         assertEq("Dropbox", app.name);
         assertEq("en", app.presentation_source_locale,

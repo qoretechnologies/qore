@@ -102,7 +102,7 @@ public class AnthropicStreamEventDataType inherits HashDataType {
     public {
         const Fields = {
             "type": {
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "The stream event type",
                 "desc": "The stream event type from the Anthropic API: `message_start`, `content_block_start`, "
                     "`content_block_delta`, `content_block_stop`, `message_delta`, `message_stop`, `ping`, or "

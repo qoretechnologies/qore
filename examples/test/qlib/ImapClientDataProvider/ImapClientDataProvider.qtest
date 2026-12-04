@@ -607,6 +607,9 @@ public class ImapClientDataProviderTest inherits QUnit::Test {
     }
 
     actionCatalogTests() {
+        assertEq("Internal date",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("IMAP", "append-message")
+                .options{"internal_date"}.display_name);
         # the app must be registered with a logo and be in the Email group
         *hash<DataProviderAppInfo> app = DataProviderActionCatalog::getApp("IMAP");
         assertTrue(exists app, "IMAP app registered");

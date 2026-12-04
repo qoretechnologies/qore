@@ -42,6 +42,16 @@ nothing sub host_runner(Program p, Queue q, Counter parked, Counter done) {
     p.callFunction("park_in", q, parked);
 }
 
+#! runs tenant code on a thread of the host as host_runner() does, and reports the locked entries of its first call
+#! into the tenant's Program (debug builds): 0 when the thread enters it with a fast entry (qore#5702)
+nothing sub host_runner_fast(Program p, Queue q, Counter parked, Counter done, Queue locked) {
+    on_exit done.dec();
+    int before = call_function("dbg_program_locked_entries");
+    p.callFunction("mytid");
+    locked.push(call_function("dbg_program_locked_entries") - before);
+    p.callFunction("park_in", q, parked);
+}
+
 #! parks in a call that the host's code makes
 nothing sub host_park(Queue q, Counter parked) {
     parked.dec();
@@ -214,6 +224,7 @@ list<string> sub stack_tids() { return ThreadVisLib::stack_tids(); }
         addTestCase("shared workers that a tenant's call starts", \sharedWorkerTest());
         addTestCase("threads, counts, names and call stacks", \threadTest());
         addTestCase("a thread of the host that runs a tenant's code", \hostThreadTest());
+        addTestCase("a thread of the host in a tenant's code with a fast entry", \hostFastEntryTest());
         addTestCase("cancel and join", \cancelJoinTest());
         addTestCase("library code for a Program restricted from thread information", \libraryTest());
         addTestCase("async I/O controller information", \aioInfoTest());
@@ -333,6 +344,35 @@ list<string> sub stack_tids() { return ThreadVisLib::stack_tids(); }
         assertFalse(inlist(ht, b.callFunction("tl")), "B");
         assertFalse(inlist(ht.toString(), keys b.callFunction("stacks")), "B: call stacks");
         assertFalse(inlist(ht, a2.callFunction("tl")), "A2");
+    }
+
+    #! a thread of the host in the tenant's code that entered the tenant's Program with a fast entry, which no lock
+    #! of the Program records (qore#5702): the tenant sees it, with its own frames, and cancels it; another tenant
+    #! does not see it
+    hostFastEntryTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the count of the locked entries requires a debug build");
+        }
+        Queue q();
+        Counter parked(1);
+        Counter done(1);
+        Queue locked();
+        int ht = background host_runner_fast(a, q, parked, done, locked);
+        on_exit {
+            q.push(1);
+            done.waitForZero(HangGuard);
+            thread_join(ht, HangGuard);
+        }
+        assertEq(0, locked.get(HangGuard), "the thread enters the tenant's Program with fast entries");
+        assertEq(0, parked.waitForZero(HangGuard));
+        int own = gettid();
+
+        assertEq(sort((own, ht)), sort(a.callFunction("tl")), "A sees the thread in its code");
+        assertTrue(inlist("park_helper", map $1.function, a.callFunction("stacks"){ht} ?? ()), "A: its own frames");
+        assertFalse(inlist(ht, b.callFunction("tl")), "B does not see it");
+        assertFalse(b.callFunction("tcancel", ht), "B cannot cancel it");
+        assertTrue(a.callFunction("tcancel", ht), "A cancels it");
+        assertEq(0, done.waitForZero(HangGuard), "the canceled thread ends");
     }
 
     cancelJoinTest() {

@@ -76,7 +76,7 @@
           "message": "Eine Ganzzahl, die das Mindestalter der Datei in Sekunden angibt, bevor die Datei abgefragt wird; dies dient dazu, nicht-atomare Dateiübertragungsvorgänge zu umgehen.\n\nFalls diese Option erforderlich ist, stellen Sie sie auf einen Wert ein, der größer ist als die längste Dauer, die eine Dateiübertragung in Anspruch nehmen sollte"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Absteigend sortieren; falls nicht angegeben, wird bei Angabe von `sort_type` eine aufsteigende Sortierung angenommen"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF90eXBl.display_name": {
-          "source": "Sort Type",
+          "source": "Sort type",
           "message": "Sortiertyp"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF90eXBl.short_desc": {

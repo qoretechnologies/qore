@@ -184,14 +184,12 @@ class ReferenceReadsTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string cases;
     }
 
     constructor() : QUnit::Test("ReferenceReads", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         cases = get_script_dir() + DirSep + "cases.q";
 
         addTestCase("every execution mode gives the expected result", \testModes());
@@ -210,6 +208,7 @@ class ReferenceReadsTest inherits QUnit::Test {
         TmpDir tmp("qore-reference-reads-");
         foreach string opt in (("-O0", "-O3")) {
             string exe = tmp.path + DirSep + "cases" + opt;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("QORE_LIBDIR=%s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s %s -o %s %s 2>&1",
                 libqore_dir, libqore_dir, libqore_dir, qcc_bin, opt, exe, cases));
             assertTrue(is_file(exe), sprintf("%s compiled the executable: %s", opt, out));

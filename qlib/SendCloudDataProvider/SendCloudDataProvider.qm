@@ -95,14 +95,14 @@ module SendCloudDataProvider {
             },
             "options": {
                 "order_number": <ActionOptionInfo>{
-                    "display_name": "Order Number",
+                    "display_name": "Order number",
                     "short_desc": "Filter by merchant order number",
                     "desc": "Filter parcels by the merchant-provided order number",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                 },
                 "tracking_number": <ActionOptionInfo>{
-                    "display_name": "Tracking Number",
+                    "display_name": "Tracking number",
                     "short_desc": "Filter by carrier tracking number",
                     "desc": "Filter parcels by the carrier tracking number",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -305,7 +305,7 @@ module SendCloudDataProvider {
                     ),
                 },
                 "is_return": <ActionOptionInfo>{
-                    "display_name": "Is Return",
+                    "display_name": "Is return",
                     "short_desc": "Filter return methods",
                     "desc": "If `True`, only return-capable shipping methods are returned",
                     "type": AbstractDataProviderTypeMap."*bool",
@@ -401,7 +401,7 @@ module SendCloudDataProvider {
                     "ref_data": "countries",
                 },
                 "postal_code": <ActionOptionInfo>{
-                    "display_name": "Postal Code",
+                    "display_name": "Postal code",
                     "short_desc": "Postal code to search near",
                     "desc": "Postal code used as a search origin",
                     "type": AbstractDataProviderTypeMap."*string",

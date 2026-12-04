@@ -1,0 +1,86 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qore in each execution mode, qcc and its executables in child processes
+# test-platform: macos - the JIT and AOT code generation of stores to native float and bool locals
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class IRNativeScalarAssignmentTest
+
+/*  Native code stores an immediate float or bool into a native local of exactly that builtin type as it is, and
+    checks and converts only any other value with the assignment's coercion, as it already did for an int (#5578 port
+    of 1c1ad06800; QORE_DISABLE_NATIVE_SCALAR_ASSIGN_GUARD), and int() converts a boxed float inline (0fa6c51db6).
+    The fixture's stores of immediate, wide, converted and rejected values, which reuse the cleanup slots of the check,
+    and its int() of floats out of the range of an int must give the AST interpreter's results in each mode and in qcc
+    executables.
+*/
+class IRNativeScalarAssignmentTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        # the build's qcc (TestInterpreter: the environment's, the one next to the interpreter, or the PATH's)
+        *string qcc = TestInterpreter::qcc_compiler();
+        string source = get_script_dir() + "/IRNativeScalarAssignment.qr";
+        const Expected = "native-scalar-assignment: ok\n";
+    }
+
+    constructor() : Test("Native scalar assignment guard", "1.0", \ARGV) {
+        addTestCase("stores in each mode", \checkModes());
+        addTestCase("qcc executables", \checkQcc());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command, checks that it succeeds and returns its standard output
+    private string run(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        return r.out;
+    }
+
+    private checkModes() {
+        foreach string prefix in (("", "QORE_DISABLE_NATIVE_SCALAR_ASSIGN_GUARD=1 ")) {
+            foreach string mode in (("ast", "ir", "jit", "tiered")) {
+                assertEq(Expected, run((qore, "--exec-mode=" + mode, source), prefix), prefix + mode);
+            }
+        }
+    }
+
+    private checkQcc() {
+        if (!qcc) {
+            testSkip("no qcc: none in the environment, next to the interpreter or in the PATH");
+        }
+        string compiler = qcc;
+        TmpDir dir("qore-native-scalar-assignment-");
+        foreach string prefix in (("", "QORE_DISABLE_NATIVE_SCALAR_ASSIGN_GUARD=1 ", "QORE_AOT_EH=1 ")) {
+            bool guarded = !prefix.startsWith("QORE_DISABLE_");
+            foreach string level in (("-O0", "-O3")) {
+                string executable = dir.path + "/fixture";
+                string ir = run((compiler, level, "--strip-source", "-o", executable, source),
+                    prefix + "QORE_DUMP_LLVM_IR=1 ");
+                # the float and bool stores of an untyped value are guarded; the check stays for any other value
+                foreach string fn in (("storeFloat", "storeBool")) {
+                    assertEq(guarded, regex(ir, "(?s)\ndefine [^\n]*@\"?" + fn + "_[^\n]*\\{(?:(?!\n\\}).)*?"
+                        "native_store_immediate"), prefix + level + ": " + fn + "() guard");
+                }
+                assertRegex("qore_rt_coerce_value_by_type_path_aot", ir, prefix + level + ": check retained");
+                # the checked int() of a float converts it inline
+                assertTrue(regex(ir, "(?s)\ndefine [^\n]*@\"?toInt_[^\n]*\\{(?:(?!\n\\}).)*?"
+                    "checked_conv_float(?:(?!\n\\}).)*?@qore_rt_float_to_int\\("), prefix + level + ": toInt() inline");
+                assertEq(Expected, run((executable,)), prefix + level);
+            }
+        }
+    }
+}

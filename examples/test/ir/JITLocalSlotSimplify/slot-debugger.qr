@@ -1,0 +1,88 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# a debugger that attaches to native code in the middle of the top-level block and reads its locals at each step
+# (qore#8317): the values that it reads, and the order of the destructors, are those of the AST
+
+%allow-debugger
+
+string log;
+
+class D {
+    private {
+        string n;
+    }
+    constructor(string n) {
+        self.n = n;
+    }
+    destructor() {
+        log += "~" + n + ";";
+    }
+    string get() {
+        return n;
+    }
+}
+
+class LocalsRecorder inherits DebugProgram {
+    public {
+        list<string> steps = ();
+    }
+    onAttach(ProgramControl pgm, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+    onDetach(ProgramControl pgm, reference rs, reference rts) {
+        rs = DebugDetach;
+    }
+    onStep(ProgramControl pgm, int blk, *int sid, *int bid, reference flow, reference rs, reference rts) {
+        hash<auto> vars = get_local_vars(1) ?? {};
+        list<string> l = ();
+        foreach string k in (keys vars) {
+            auto v = vars{k}.value;
+            # the locals of the blocks that have not been entered or have been left are not compared: native code
+            # gives them with no value, the AST not at all
+            if (k =~ /^v[0-9]$/ && exists v) {
+                l += sprintf("%s=%s", k, v instanceof D ? v.get() : sprintf("%y", v));
+            }
+        }
+        steps += sort(l).join(",");
+        rs = DebugStep;
+    }
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+    onFunctionExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {
+    }
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {
+    }
+    onExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {
+    }
+}
+
+our LocalsRecorder dbg = new LocalsRecorder();
+ProgramControl pc = ProgramControl::getProgram();
+dbg.addProgram(pc);
+auto v1 = new D("one");
+string v2 = v1.get() + "-x";
+auto v3 = 1;
+v3 = "three";
+{
+    D v4("four");
+    v2 += v4.get();
+}
+try {
+    D v5("five");
+    throw "ERR", v5.get();
+} catch (hash<ExceptionInfo> ex) {
+    v2 += ex.desc;
+}
+for (int v6 = 0; v6 < 2; ++v6) {
+    D v7("seven" + v6);
+    if (v6) {
+        break;
+    }
+}
+v1 = NOTHING;
+dbg.removeProgram(pc);
+printf("RESULT:%s:%y log=%s\n", v2, v3, log);
+map printf("STEP:%s\n", $1), dbg.steps;

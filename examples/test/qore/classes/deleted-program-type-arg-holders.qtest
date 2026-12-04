@@ -30,7 +30,6 @@ class DeletedProgramTypeArgHoldersTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string worker;
         string expected;
     }
@@ -38,7 +37,6 @@ class DeletedProgramTypeArgHoldersTest inherits QUnit::Test {
     constructor() : QUnit::Test("DeletedProgramTypeArgHoldersTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         worker = get_script_dir() + DirSep + "deleted-program-types" + DirSep + "type-arg-holders.q";
         string counts = Option::HAVE_LIBRARY_DEBUGGING
             ? "declarations kept while held: 1, released: yes"
@@ -69,6 +67,7 @@ class DeletedProgramTypeArgHoldersTest inherits QUnit::Test {
     testQcc(string opt) {
         TmpDir tmp("qore-type-arg-holders-");
         string exe = tmp.path + DirSep + "type-arg-holders" + opt;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe, worker));
         assertTrue(is_file(exe), sprintf("qcc %s compiled the executable: %s", opt, out));
         check(exe, "qcc " + opt);

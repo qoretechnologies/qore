@@ -37,13 +37,13 @@ public class UnleashedProductDataType inherits HashDataType {
             },
             "ProductCode": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Product Code",
+                "display_name": "Product code",
                 "short_desc": "Product code",
                 "desc": "The unique product code (required for create, cannot be modified after creation)",
             },
             "ProductDescription": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Product Description",
+                "display_name": "Product description",
                 "short_desc": "Product name/description",
                 "desc": "The product's description/name",
             },
@@ -175,7 +175,7 @@ public class UnleashedProductDataType inherits HashDataType {
             },
             "UnitOfMeasure": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Unit of Measure",
+                "display_name": "Unit of measure",
                 "short_desc": "Unit of measure",
                 "desc": "The base unit of measure for this product",
             },

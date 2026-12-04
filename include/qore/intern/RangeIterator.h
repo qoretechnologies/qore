@@ -39,12 +39,19 @@ extern QoreClass* QC_RANGEITERATOR;
 class RangeIterator : public QoreIteratorBase {
 private:
     int64 m_start;
-    int64 m_stop;
     int64 m_step;
 
-    int64 m_position;
+    //! the index of the last element, if the range has any (see m_empty)
+    /** The indices and the values are computed as unsigned, where an overflow is defined, so a range can end at the
+        smallest or the largest integer, and a step can pass it (qore#8330)
+    */
+    uint64_t m_last = 0;
+    //! the index of the current element, if m_valid
+    uint64_t m_position = 0;
 
     bool m_increasing;
+    //! true if the range has no elements
+    bool m_empty = true;
     bool m_valid;
 
     QoreValue val{};
@@ -54,35 +61,38 @@ public:
         : RangeIterator(start, stop, step, v, qore_get_native_semantic_policy().brokenRange(), xsink) {
     }
 
-    //! AST operations supply their captured endpoint policy; the iterator retains the resolved bounds.
-    DLLLOCAL RangeIterator(int64 start, int64 stop, int64 step, const QoreValue v, bool broken_range,
+    //! Creates the iterator of the range from \a start to \a stop
+    /** @param inclusive true if \a stop is an element of the range (the range operator \c .., and range() and
+        xrange() with %broken-range: issue #4031), false if the range ends before it
+    */
+    DLLLOCAL RangeIterator(int64 start, int64 stop, int64 step, const QoreValue v, bool inclusive,
             ExceptionSink* xsink)
         : QoreIteratorBase(),
             m_start(start),
-            m_stop(stop),
             m_step(step),
-            m_position(-1),
             m_increasing(start < stop),
             m_valid(false),
             val((!v.isNothing() && step >= 0) ? v.refSelf() : QoreValue()) {
         if (step < 1) {
             xsink->raiseException("RANGEITERATOR-ERROR", "Value of the 'step' argument has to be greater than 0 " \
                 "(value passed: " QLLD ")", step);
+            return;
         }
-        // issue #4031
-        if (broken_range) {
-            if (m_increasing) {
-                ++m_stop;
-            } else {
-                --m_stop;
-            }
+        // the distance from the start to the end
+        uint64_t span = m_increasing ? static_cast<uint64_t>(stop) - static_cast<uint64_t>(start)
+            : static_cast<uint64_t>(start) - static_cast<uint64_t>(stop);
+        if (inclusive) {
+            m_last = span / static_cast<uint64_t>(step);
+            m_empty = false;
+        } else if (span) {
+            m_last = (span - 1) / static_cast<uint64_t>(step);
+            m_empty = false;
         }
     }
 
     DLLLOCAL RangeIterator(const RangeIterator& old)
-        : m_start(old.m_start), m_stop(old.m_stop), m_step(old.m_step),
-            m_position(old.m_position), m_increasing(old.m_increasing),
-            m_valid(old.m_valid), val(old.val.refSelf()) {
+        : m_start(old.m_start), m_step(old.m_step), m_last(old.m_last), m_position(old.m_position),
+            m_increasing(old.m_increasing), m_empty(old.m_empty), m_valid(old.m_valid), val(old.val.refSelf()) {
     }
 
     DLLLOCAL virtual ~RangeIterator() {
@@ -102,10 +112,15 @@ public:
     }
 
     DLLLOCAL bool next() {
-        ++m_position;
-        m_valid = m_increasing ? (calculateCurrent() < m_stop) : (calculateCurrent() > m_stop);
-        if (!m_valid)
-            m_position = -1;
+        if (!m_valid) {
+            // the first element, also after the end, where the iterator starts again
+            m_position = 0;
+            m_valid = !m_empty;
+        } else if (m_position == m_last) {
+            m_valid = false;
+        } else {
+            ++m_position;
+        }
         return m_valid;
     }
 
@@ -125,7 +140,6 @@ public:
     }
 
     DLLLOCAL void reset() {
-        m_position = -1;
         m_valid = false;
     }
 
@@ -141,12 +155,10 @@ public:
     QORE_NATIVE_FAST_PATH_DEFAULT()
 
 private:
-    DLLLOCAL int64 calculateCurrent() {
-        if (m_increasing) {
-            return m_start + (m_position * m_step);
-        } else {
-            return m_start - (m_position * m_step);
-        }
+    DLLLOCAL int64 calculateCurrent() const {
+        uint64_t offset = m_position * static_cast<uint64_t>(m_step);
+        return static_cast<int64>(m_increasing ? static_cast<uint64_t>(m_start) + offset
+            : static_cast<uint64_t>(m_start) - offset);
     }
 };
 

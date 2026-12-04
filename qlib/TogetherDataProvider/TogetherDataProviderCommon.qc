@@ -30,7 +30,7 @@ public class TogetherDataProviderCommon inherits DataProvider::AbstractDataProvi
 
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "Together API Key",
+                "display_name": "Together API key",
                 "short_desc": "Together API key for Bearer authentication",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Together API key.",
@@ -44,7 +44,7 @@ public class TogetherDataProviderCommon inherits DataProvider::AbstractDataProvi
                 "default_value": DefaultTogetherUrl,
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo"), NOTHING, {
@@ -53,7 +53,7 @@ public class TogetherDataProviderCommon inherits DataProvider::AbstractDataProvi
                 "desc": "The REST client object to use",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "The options to use when creating a REST client",
                 "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
                     DTT_ClientOnly: True,
@@ -61,12 +61,12 @@ public class TogetherDataProviderCommon inherits DataProvider::AbstractDataProvi
                 "desc": "Options to the RestClientIo constructor.",
             },
             "api": <DataProviderOptionInfo>{
-                "display_name": "API Version",
+                "display_name": "API version",
                 "short_desc": "Together API version segment",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Retained for compatibility; each action selects its documented API version.",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "v1", "display_name": "V1"},
+                    <AllowedValueInfo>{"value": "v1", "display_name": "v1"},
                 ),
                 "default_value": DefaultTogetherApiVersion,
             },

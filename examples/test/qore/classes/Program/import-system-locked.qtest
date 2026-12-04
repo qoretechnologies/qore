@@ -1,0 +1,216 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+# a Program created here with PO_NO_CHILD_PO_RESTRICTIONS is not locked; one created with explicit options without it
+# is locked with the restrictions it was created with (design/locked-parse-options.md)
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class ImportSystemLockedTest
+
+#! Tests that the runtime imports of the system API honour the lock of the parse options (qore#8325)
+/** Each import lifts the option that keeps its system definitions from the Program; on a Program whose parse options
+    are locked, such an option that the lock keeps (one inherited from the parent or given to a child when it is
+    created, one taken from restricted code that creates an independent or evaluation Program, or one held when
+    Program::lockOptions() is called) is a restriction that may not be lifted, as with Program::disableParseOptions(),
+    and the import refuses before anything is changed
+*/
+class ImportSystemLockedTest inherits QUnit::Test {
+    public {
+        #! the imports tested: the method, the option it lifts, code that parses only with the definitions imported,
+        #! and the error raised when the definitions were imported already
+        const Imports = {
+            "classes": {
+                "method": "importSystemClasses",
+                "option": PO_NO_INHERIT_SYSTEM_CLASSES,
+                "use": "sub use_classes() { Mutex m(); }",
+                "again": "IMPORT-SYSTEM-CLASSES-ERROR",
+            },
+            "hashdecls": {
+                "method": "importSystemHashDecls",
+                "option": PO_NO_INHERIT_SYSTEM_HASHDECLS,
+                "use": "sub use_hashdecls() { hash<ExceptionInfo> h; }",
+                "again": "IMPORT-SYSTEM-CLASSES-ERROR",
+            },
+            "constants": {
+                "method": "importSystemConstants",
+                "option": PO_NO_INHERIT_SYSTEM_CONSTANTS,
+                "use": "int sub use_constants() { return PO_NEW_STYLE; }",
+                "again": "IMPORT-SYSTEM-CONSTANTS-ERROR",
+            },
+            "functions": {
+                "method": "importSystemFunctions",
+                "option": PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS,
+                "use": "string sub use_functions() { return sprintf(\"%d\", 1); }",
+                "again": "IMPORT-SYSTEM-API-ERROR",
+            },
+        };
+
+        #! the options of the system API that importSystemApi() lifts
+        const SystemApiOptions = PO_NO_INHERIT_SYSTEM_CLASSES | PO_NO_INHERIT_SYSTEM_HASHDECLS
+            | PO_NO_INHERIT_SYSTEM_CONSTANTS | PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS;
+    }
+
+    constructor() : QUnit::Test("ImportSystemLockedTest", "1.0", \ARGV) {
+        addTestCase("an import into a Program that is not locked lifts its option", \unlocked());
+        addTestCase("an import into a Program locked when it was created is refused", \lockedAtCreation());
+        addTestCase("an import into a Program locked with lockOptions() is refused", \lockedWithLockOptions());
+        addTestCase("an import of an option inherited from the parent is refused", \inheritedFromParent());
+        addTestCase("an import of an option taken from the creating code is refused", \takenFromCreator());
+        addTestCase("an import of an option added after the lock is not refused by it", \addedAfterLock());
+        addTestCase("importSystemApi() with one option locked in changes nothing", \apiOneLocked());
+        addTestCase("importSystemApi() into a locked Program changes nothing", \apiLocked());
+        addTestCase("importSystemApi() refuses before it imports anything", \apiRefusedBeforeChange());
+        addTestCase("importSystemApi() into a Program that is not locked imports the whole API", \apiUnlocked());
+        addTestCase("an import of definitions imported already raises the error of its kind", \importedAgain());
+        set_return_value(main());
+    }
+
+    unlocked() {
+        foreach string kind in (keys Imports) {
+            hash<auto> imp = Imports{kind};
+            Program p(PO_NEW_STYLE | imp.option | PO_NO_CHILD_PO_RESTRICTIONS);
+            assertParseRefused(p, imp.use, kind + ": the code needs the definitions");
+            call_object_method(p, imp.method);
+            assertEq(0, p.getParseOptions() & imp.option, kind + ": the option is lifted");
+            p.parse(imp.use, kind);
+            assertTrue(p.existsFunction("use_" + kind), kind + ": the code parses with the definitions imported");
+        }
+    }
+
+    lockedAtCreation() {
+        foreach string kind in (keys Imports) {
+            hash<auto> imp = Imports{kind};
+            Program p(PO_NEW_STYLE | imp.option);
+            checkRefused(p, imp, kind);
+        }
+    }
+
+    lockedWithLockOptions() {
+        foreach string kind in (keys Imports) {
+            hash<auto> imp = Imports{kind};
+            Program p(PO_NEW_STYLE | imp.option | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.lockOptions();
+            checkRefused(p, imp, kind);
+        }
+    }
+
+    inheritedFromParent() {
+        # the parent creates the child with no options of its own; the child inherits the parent's restrictions and
+        # is locked; a parent without the system classes cannot create a Program, so classes are not tested here
+        foreach string kind in ("hashdecls", "constants", "functions") {
+            hash<auto> imp = Imports{kind};
+            Program parent(PO_NEW_STYLE | imp.option);
+            parent.parse("Program sub make() { return new Program(); }", "parent");
+            Program child = parent.callFunction("make");
+            assertEq(imp.option, child.getParseOptions() & imp.option, kind + ": the child inherits the option");
+            checkRefused(child, imp, kind);
+        }
+    }
+
+    takenFromCreator() {
+        # restricted code (a locked Program with the option) creates an independent Program, which takes the
+        # restriction of the code and locks it; the creator cannot parse the code with the classes, so classes are not
+        # tested here
+        foreach string kind in ("hashdecls", "constants", "functions") {
+            hash<auto> imp = Imports{kind};
+            Program creator(PO_NEW_STYLE | imp.option);
+            creator.parse("Program sub make(int opts) { return new Program(opts, True); }", "creator");
+            Program independent = creator.callFunction("make", PO_NEW_STYLE);
+            assertEq(imp.option, independent.getParseOptions() & imp.option,
+                kind + ": the independent Program takes the option");
+            checkRefused(independent, imp, kind);
+        }
+    }
+
+    addedAfterLock() {
+        # the lock keeps the restrictions that the Program had when it was locked: an option added after it may be
+        # lifted, as with Program::disableParseOptions(); the definitions are in the Program already, so the import
+        # then fails on the first one that it finds there
+        foreach string kind in (keys Imports) {
+            hash<auto> imp = Imports{kind};
+            Program p(PO_NEW_STYLE);
+            assertThrows("OPTIONS-LOCKED", \p.setParseOptions(), PO_NO_CHILD_PO_RESTRICTIONS,
+                kind + ": the Program is locked");
+            p.setParseOptions(imp.option);
+            assertEq(imp.option, p.getParseOptions() & imp.option, kind + ": the option is added");
+            assertThrows("IMPORT-SYSTEM-API-ERROR", "cannot import system .* due to", \call_object_method(),
+                (p, imp.method), kind + ": the import is not refused by the lock");
+            assertEq(0, p.getParseOptions() & imp.option, kind + ": the option is lifted");
+        }
+    }
+
+    apiOneLocked() {
+        # only the constants are locked in; the other options are added after the lock and could be lifted alone
+        Program p(PO_NEW_STYLE | PO_NO_INHERIT_SYSTEM_CONSTANTS);
+        p.setParseOptions(SystemApiOptions);
+        assertThrows("IMPORT-SYSTEM-API-ERROR", "parse options have been locked", \p.importSystemApi());
+        assertEq(SystemApiOptions, p.getParseOptions() & SystemApiOptions, "no option is lifted");
+    }
+
+    apiLocked() {
+        Program p(PO_NEW_STYLE | PO_NO_SYSTEM_API);
+        assertThrows("OPTIONS-LOCKED", \p.disableParseOptions(), PO_NO_INHERIT_SYSTEM_CLASSES,
+            "the restrictions are locked in");
+        assertThrows("IMPORT-SYSTEM-API-ERROR", "locked", \p.importSystemApi());
+        assertEq(SystemApiOptions, p.getParseOptions() & SystemApiOptions, "no option is lifted");
+        # the classes, imported first, are not imported either
+        foreach string kind in (keys Imports) {
+            assertParseRefused(p, Imports{kind}.use, "importSystemApi(): " + kind + " are not imported");
+        }
+    }
+
+    apiRefusedBeforeChange() {
+        Program p(PO_NEW_STYLE | PO_NO_SYSTEM_API | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.importSystemFunctions();
+        # the functions are imported already: the import of the whole API is refused before it imports the classes
+        assertThrows("IMPORT-SYSTEM-API-ERROR", "system functions have already been imported", \p.importSystemApi());
+        int remaining = SystemApiOptions & ~PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS;
+        assertEq(remaining, p.getParseOptions() & SystemApiOptions, "no other option is lifted");
+        assertParseRefused(p, Imports.classes.use, "the classes are not imported");
+    }
+
+    apiUnlocked() {
+        Program p(PO_NEW_STYLE | PO_NO_SYSTEM_API | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.importSystemApi();
+        assertEq(0, p.getParseOptions() & SystemApiOptions, "every option is lifted");
+        # a Program is parsed once: the code of every kind together
+        string code = foldl $1 + "\n" + $2, (map $1.use, Imports.iterator());
+        p.parse(code, "api");
+        foreach string kind in (keys Imports) {
+            assertTrue(p.existsFunction("use_" + kind), kind + ": the code parses with the definitions imported");
+        }
+        assertEq(PO_NEW_STYLE, p.callFunction("use_constants"), "an imported constant has its value");
+    }
+
+    importedAgain() {
+        foreach string kind in (keys Imports) {
+            hash<auto> imp = Imports{kind};
+            Program p(PO_NEW_STYLE | imp.option | PO_NO_CHILD_PO_RESTRICTIONS);
+            call_object_method(p, imp.method);
+            assertThrows(imp.again, "already been imported", \call_object_method(), (p, imp.method));
+        }
+        # the error of a second import of the hashdecls names them
+        Program p(PO_NEW_STYLE | PO_NO_INHERIT_SYSTEM_HASHDECLS | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.importSystemHashDecls();
+        assertThrows("IMPORT-SYSTEM-CLASSES-ERROR", "system hashdecls have already been imported",
+            \p.importSystemHashDecls());
+    }
+
+    private checkRefused(Program p, hash<auto> imp, string kind) {
+        # the option is locked in: Program::disableParseOptions() refuses to lift it, and so does the import
+        assertThrows("OPTIONS-LOCKED", \p.disableParseOptions(), imp.option, kind + ": the option is locked in");
+        assertThrows("IMPORT-SYSTEM-API-ERROR", "parse options have been locked", \call_object_method(),
+            (p, imp.method), kind + ": the import is refused");
+        assertEq(imp.option, p.getParseOptions() & imp.option, kind + ": the option is not lifted");
+        assertParseRefused(p, imp.use, kind + ": the definitions are not imported");
+    }
+
+    private assertParseRefused(Program p, string code, string label) {
+        assertThrows("PARSE-EXCEPTION", sub () { p.parse(code, label); }, NOTHING, label);
+    }
+}

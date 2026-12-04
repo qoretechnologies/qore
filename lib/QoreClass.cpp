@@ -2079,6 +2079,7 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         constlist(old.constlist, 0, this),    // committed constants
         member_write_gate(old.member_write_gate),
         member_write_gate_classid(old.member_write_gate_classid),
+        variant_callable_check(old.variant_callable_check.load(std::memory_order_acquire)),
         has_member_accessors(old.has_member_accessors),
         serializer(old.serializer),
         deserializer(old.deserializer),
@@ -3633,8 +3634,9 @@ int qore_class_private::enterSourceProgramForInitSlow(QoreDeclaringProgramHelper
             if (current_pgm && released == current_pgm->getProgramId()) {
                 return 0;
             }
-        } else if (ns || !ns_deleted) {
-            // a class without a source Program, such as a builtin class
+        } else if (!ns_deleted.load(std::memory_order_acquire)) {
+            // a class without a source Program, such as a builtin class (the namespace pointer is cleared only with
+            // ns_deleted set, which is read instead of it, as the thread that clears it runs meanwhile)
             return 0;
         }
     }
@@ -7242,6 +7244,10 @@ int qore_class_private::checkExternalMemberCode(const qore_class_private& code_c
     return code_cls.domain ? qore_check_builtin_member_code_domain(code_cls.domain, *code_cls.cls, mem, xsink) : 0;
 }
 
+void QoreClass::setVariantCallableCheck(q_external_variant_callable_t f) {
+    priv->variant_callable_check.store(f, std::memory_order_release);
+}
+
 QoreValue qore_class_private::evalMemberWriteGate(QoreObject* self, const char* member, QoreValue value,
         QoreMemberWriteOp operation, ExceptionSink* xsink) const {
     assert(member_write_gate);
@@ -9566,9 +9572,15 @@ int qore_class_private::addMemberApi(const char* mem, ExceptionSink* xsink, cons
 
 int QoreClass::addMember(const char* mname, ClassAccess access, const QoreTypeInfo* n_typeInfo,
         QoreValue initial_value, ExceptionSink* xsink) {
-    return priv->addMemberApi(mname, xsink, [&] () {
+    int rc = priv->addMemberApi(mname, xsink, [&] () {
         priv->addMember(mname, access, n_typeInfo, initial_value);
     });
+    // the class takes the reference of the initial value in every case: the value is released if the member is not
+    // added (qore#8390)
+    if (rc) {
+        initial_value.discard(xsink);
+    }
+    return rc;
 }
 
 void QoreClass::addMember(const char* mname, ClassAccess access, const QoreTypeInfo* n_typeInfo,
@@ -10293,7 +10305,8 @@ int qore_class_private::runtimeCheckObjectCallOwner(const char* nme, ExceptionSi
         if (current_pgm && released == current_pgm->getProgramId()) {
             return 0;
         }
-    } else if (ns || !ns_deleted) {
+    } else if (!ns_deleted.load(std::memory_order_acquire)) {
+        // the namespace pointer is cleared only with ns_deleted set (see namespaceDeleted())
         return 0;
     }
     raiseDeletedOwnerMethodCall(nme, xsink);
@@ -10341,7 +10354,7 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
         // a source Program being deleted (see QoreSourceProgramHolder::sourceDeleted()) cannot run the method either
         if (entry.source_pgm_holder.sourceDeleted()
                 || (released ? (!current_pgm || released != current_pgm->getProgramId())
-                    : (!source_pgm && !ns && ns_deleted))) {
+                    : (!source_pgm && ns_deleted.load(std::memory_order_acquire)))) {
             // the error is raised before the entry is released, as the source Program reference released with it
             // can be the last one (qore#8207)
             raiseDeletedOwnerMethodCall(nme, xsink);
@@ -11068,6 +11081,11 @@ int qore_class_private::checkMethodForEval(const QoreObject* self, const char* n
         }
         return 0;
     }
+    return checkMissingMethodForEval(self, nme, class_ctx, xsink);
+}
+
+int qore_class_private::checkMissingMethodForEval(const QoreObject* self, const char* nme,
+        const qore_class_private* class_ctx, ExceptionSink* xsink) const {
     if (const QoreMemberInfo* mi = runtimeGetCallableMemberInfo(nme, class_ctx)) {
         const qore_class_private* member_class_ctx = mi->getClassContext(class_ctx);
         qore_object_private* obj_priv = qore_object_private::get(*const_cast<QoreObject*>(self));
@@ -12651,6 +12669,11 @@ int qore_class_private::parseInit() {
         err = -1;
     }
 
+    // issue #8386: every @override method variant must match an accessible inherited variant
+    if (parseCheckOverrideHierarchy() && !err) {
+        err = -1;
+    }
+
     // qore#6027: a generic parent class that is inherited through two paths has the same type arguments in both
     if (!err && parseCheckGenericParentInstantiations()) {
         err = -1;
@@ -13206,6 +13229,151 @@ int qore_class_private::parseCheckFinalHierarchy() const {
         }
     }
     return 0;
+}
+
+bool MethodFunctionBase::hasOverrideVariant() const {
+    for (vlist_t::const_iterator vi = vlist.begin(), ve = vlist.end(); vi != ve; ++vi) {
+        if (METHVB_const(*vi)->isOverride()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int MethodFunctionBase::checkOverride(const std::vector<const MethodFunctionBase*>& ancestors, bool has_bases) const {
+    int err = 0;
+    const char* mname = getName();
+    for (vlist_t::const_iterator vi = vlist.begin(), ve = vlist.end(); vi != ve; ++vi) {
+        MethodVariantBase* cv = const_cast<MethodVariantBase*>(METHVB_const(*vi));
+        if (!cv->isOverride()) {
+            continue;
+        }
+        cv->parseResolveUserSignature();
+        const AbstractFunctionSignature* csig = cv->getSignature();
+        const UserSignature* usig = dynamic_cast<const UserSignature*>(csig);
+        const QoreProgramLocation* loc = usig ? usig->getParseLocation() : &loc_builtin;
+        if (!has_bases) {
+            parse_error(*loc, "method '%s::%s(%s)' is declared @override, but class '%s' has no base classes",
+                qc->getName(), mname, csig->getSignatureText(), qc->getName());
+            err = -1;
+            continue;
+        }
+        bool matched = false;
+        unsigned csig_np = csig->numParams();
+        bool csig_varargs = csig->hasVarargs();
+        const UserSignature* cusig = csig->declaresTypeParameters() ? usig : nullptr;
+        const qore_class_private& cls = *qore_class_private::get(*qc);
+        for (const MethodFunctionBase* am : ancestors) {
+            const QoreTypeInfo* receiver = cls.findParameterizedBaseTypeInfo(nullptr, am->getClass(), false);
+            for (vlist_t::const_iterator avi = am->vlist.begin(), ave = am->vlist.end(); avi != ave; ++avi) {
+                MethodVariantBase* bv = const_cast<MethodVariantBase*>(METHVB_const(*avi));
+                if (bv->getAccess() == Internal && !bv->isAbstract()) {
+                    continue;
+                }
+                bv->parseResolveUserSignature();
+                const AbstractFunctionSignature* bsig = bv->getSignature();
+                if (bsig->numParams() != csig_np || bsig->hasVarargs() != csig_varargs) {
+                    continue;
+                }
+                const UserSignature* busig = bsig->declaresTypeParameters()
+                    ? dynamic_cast<const UserSignature*>(bsig) : nullptr;
+                QoreTypeParamInstantiation b_inst;
+                if (cusig || busig) {
+                    if (!cusig || !busig || cusig->getTypeParameterCount() != busig->getTypeParameterCount()) {
+                        continue;
+                    }
+                    b_inst.owner = busig;
+                    for (size_t i = 0, e = cusig->getTypeParameterCount(); i < e; ++i) {
+                        b_inst.type_args.push_back(cusig->getTypeParameterType(i));
+                    }
+                    bool bounds_ok = true;
+                    for (size_t i = 0, e = cusig->getTypeParameterCount(); i < e; ++i) {
+                        const QoreTypeInfo* cb = cusig->getTypeParameterBoundTypeInfo(i);
+                        const QoreTypeInfo* bb = qore_substitute_type_params_if_needed(
+                            busig->getTypeParameterBoundTypeInfo(i), receiver, &b_inst);
+                        if (!QoreTypeInfo::equal(cb, bb)) {
+                            bounds_ok = false;
+                            break;
+                        }
+                    }
+                    if (!bounds_ok) {
+                        continue;
+                    }
+                }
+                bool sig_match = true;
+                for (unsigned pi = 0; pi < csig_np; ++pi) {
+                    const QoreTypeInfo* bti = bsig->getParamTypeInfo(pi);
+                    if (receiver || busig) {
+                        bti = qore_substitute_type_params_if_needed(bti, receiver, busig ? &b_inst : nullptr);
+                    }
+                    if (!QoreTypeInfo::isInputIdentical(csig->getParamTypeInfo(pi), bti)) {
+                        sig_match = false;
+                        break;
+                    }
+                }
+                if (sig_match) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (matched) {
+                break;
+            }
+        }
+        if (!matched) {
+            if (ancestors.empty()) {
+                parse_error(*loc, "method '%s::%s(%s)' is declared @override, but no base class defines method '%s()'",
+                    qc->getName(), mname, csig->getSignatureText(), mname);
+            } else {
+                parse_error(*loc, "method '%s::%s(%s)' is declared @override, but does not match any inherited "
+                    "variant of '%s()'", qc->getName(), mname, csig->getSignatureText(), mname);
+            }
+            err = -1;
+        }
+    }
+    return err;
+}
+
+int qore_class_private::parseCheckOverrideHierarchy() const {
+    // a hierarchy that was rejected (a class that is its own ancestor) has its parse error already
+    if (scl && !scl->valid) {
+        return 0;
+    }
+    int err = 0;
+    for (const auto& entry : hm) {
+        const QoreMethod* qm = entry.second;
+        if (!qm || is_special_method_name(entry.first.c_str())) {
+            continue;
+        }
+        const MethodFunctionBase* func = qore_method_private::get(*qm)->getFunction();
+        if (!func || !func->hasOverrideVariant()) {
+            continue;
+        }
+        const char* mname = entry.first.c_str();
+        std::vector<const MethodFunctionBase*> ancestors;
+        if (scl) {
+            std::unordered_set<const qore_class_private*> visited;
+            visited.insert(this);
+            walk_parent_classes(*this, true, [&](const BCNode& n, qore_class_private& pcp,
+                    const qore_class_private& child) {
+                // a private:internal inheritance edge is visible only to the direct child that declared it
+                if (n.access == Internal && &child != this) {
+                    return ParentWalk::Skip;
+                }
+                if (!visited.insert(&pcp).second) {
+                    return ParentWalk::Skip;
+                }
+                if (const QoreMethod* bm = pcp.parseFindLocalMethod(mname)) {
+                    ancestors.push_back(qore_method_private::get(*bm)->getFunction());
+                }
+                return ParentWalk::Descend;
+            });
+        }
+        if (func->checkOverride(ancestors, scl != nullptr) && !err) {
+            err = -1;
+        }
+    }
+    return err;
 }
 
 void qore_class_private::parseWarnAmbiguousOverloads() {
@@ -16822,6 +16990,69 @@ const qore_class_private* MethodVariantBase::getClassPriv() const {
     return qore_class_private::get(*(qmethod->getClass()));
 }
 
+#ifdef DEBUG
+std::atomic<uint64_t> qore_variant_callable_check_exception_count{0};
+
+//! counts an exception that escaped a variant callable check, and reports the first one of the process (qore#8463)
+/** @param qmethod the method of the variant that was checked
+    @param what the message of the exception, or a description of it
+*/
+static void qore_variant_callable_check_raised(const QoreMethod* qmethod, const char* what) noexcept {
+    if (qore_variant_callable_check_exception_count.fetch_add(1, std::memory_order_relaxed)) {
+        return;
+    }
+    // the report allocates: no exception (std::bad_alloc) may leave the variant search
+    try {
+        printd(0, "%s::%s(): an exception escaped the variant callable check of the class (%s); the variant is taken "
+            "as one that cannot be called now (only the first such exception of the process is reported)\n",
+            qmethod->getClass()->getName(), qmethod->getName(), what);
+    } catch (...) {
+    }
+}
+#endif
+
+//! calls the check that the class registered with QoreClass::setVariantCallableCheck(), if any (qore#8285)
+/** the check's type has no exception specification, so that the public header is the same for every C++ standard
+    (qore#8463); an exception that escapes the check is caught here, and the variant is then taken as one that cannot
+    be called now (fails closed: the search takes another variant, or calls this one so that its module raises its
+    own error), as no exception can propagate from a variant search.  Debug builds count these exceptions and report
+    the first one of the process, so that the author of a module sees that its check raises
+*/
+static bool qore_external_variant_callable_now(const QoreMethod* qmethod, const void* ptr) noexcept {
+    assert(qmethod);
+    const QoreClass* qc = qmethod->getClass();
+    q_external_variant_callable_t f
+        = qore_class_private::get(*qc)->variant_callable_check.load(std::memory_order_acquire);
+    if (!f) {
+        return true;
+    }
+    try {
+        return f(*qc, ptr);
+    } catch (const std::exception& e) {
+#ifdef DEBUG
+        qore_variant_callable_check_raised(qmethod, e.what());
+#endif
+        return false;
+    } catch (...) {
+#ifdef DEBUG
+        qore_variant_callable_check_raised(qmethod, "not a std::exception");
+#endif
+        return false;
+    }
+}
+
+bool BuiltinExternalNormalMethodValueVariant::isCallableNow() const {
+    return qore_external_variant_callable_now(qmethod, ptr);
+}
+
+bool BuiltinExternalStaticMethodValueVariant::isCallableNow() const {
+    return qore_external_variant_callable_now(qmethod, ptr);
+}
+
+bool BuiltinExternalConstructorValueVariant::isCallableNow() const {
+    return qore_external_variant_callable_now(qmethod, ptr);
+}
+
 const char* MethodVariantBase::getAbstractSignature() {
     if (!asig_set) {
         std::string key;
@@ -16845,7 +17076,7 @@ void MethodVariantBase::parseResolveAbstractSignature() {
     asig_remade = true;
 }
 
-thread_local const QoreLexicalMethodRegistrationHelper* QoreLexicalMethodRegistrationHelper::active = nullptr;
+thread_local constinit const QoreLexicalMethodRegistrationHelper* QoreLexicalMethodRegistrationHelper::active = nullptr;
 
 QoreLexicalMethodRegistrationHelper::QoreLexicalMethodRegistrationHelper(const Entry* entries, size_t count)
         : entries(entries), count(count), previous(active) {

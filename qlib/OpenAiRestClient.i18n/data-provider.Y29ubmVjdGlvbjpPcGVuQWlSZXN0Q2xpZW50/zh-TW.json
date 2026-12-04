@@ -8,7 +8,7 @@
           "message": "連接到 OpenAi REST API"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "OpenAi REST Connection",
+          "source": "OpenAi REST connection",
           "message": "OpenAI REST 連接"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

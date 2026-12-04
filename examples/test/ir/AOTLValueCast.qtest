@@ -17,10 +17,7 @@ class AOTLValueCastTest inherits QUnit::Test {
     }
 
     private checkCompiled(int opt) {
-        string qcc = ENV.QCC_BIN ?? dirname(TestInterpreter::qore_interpreter()) + "/qcc";
-        if (!is_file(qcc)) {
-            testSkip("qcc is unavailable");
-        }
+        string qcc = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-aot-lvalue-cast-");
         string binary = tmp.path + "/cast";
         string source = get_script_dir() + "/../qore/misc/cast.qtest";

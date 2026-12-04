@@ -39,7 +39,7 @@ public class LemlistCreateContactRequestDataType inherits HashDataType {
             },
             "firstName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Contact first name",
                 "desc": "The first name of the contact",
                 "preselected": True,
@@ -47,7 +47,7 @@ public class LemlistCreateContactRequestDataType inherits HashDataType {
             },
             "lastName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Contact last name",
                 "desc": "The last name of the contact",
                 "preselected": True,
@@ -55,7 +55,7 @@ public class LemlistCreateContactRequestDataType inherits HashDataType {
             },
             "companyName": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "Contact company name",
                 "desc": "The name of the company the contact works for",
                 "example_value": "Acme Corp",

@@ -108,7 +108,7 @@ public class VoyageRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("voyage");
-        assertEq("Voyage AI REST Connection", info.display_name);
+        assertEq("Voyage AI REST connection", info.display_name);
         assertTrue(info.schemes.voyage);
         assertEq("apikey", info.required_options);
 

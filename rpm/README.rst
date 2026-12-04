@@ -51,12 +51,26 @@ collects the corresponding sources. The RPM integration test builds in two
 different roots and verifies identical installed ELF files, retained AOT
 module metadata, separate debug information and packaged source files.
 
-LLVM emits synthetic ``<aot>`` compilation units for Qore modules, so RPM's
-``debugedit`` cannot discover their Qore input files. Call
-``%qore_install_aot_sources qlib`` in ``%install`` to include those inputs in
-the same debug-source directory. The helper preserves their paths and
+RPM's ``debugedit`` finds the Qore sources that compiled code refers to in the
+DWARF, but not the others, such as a module's files without code or the
+sources of a module compiled without debug information. Call
+``%qore_install_aot_sources qlib`` in ``%install`` to include all Qore sources
+in the same debug-source directory. The helper preserves their paths and
 timestamps, excludes generated binaries, and rejects paths outside the source
 tree or build root.
+
+find-debuginfo copies the sources that debugedit found with ``cpio``, which
+does not replace a file that is already there and warns about it. So when the
+post-install hook is the wrapper of ``%qore_enable_aot_post``, the macro only
+validates the sources in ``%install``, creates their debug-source directory
+(which find-debuginfo then packages, also when it found no source itself) and
+records them in ``.qore-aot-sources.queue`` in the build root; the wrapper
+installs them after find-debuginfo and removes the queue before RPM checks for
+unpackaged files. Otherwise, without ``%qore_enable_aot_post`` or when a spec
+replaces the hook after it, the macro installs them at once. The core spec
+uses the same macro. ``rpm/tests/test_debug_source_order.py`` builds real RPMs
+with the core spec's hook and the SDK macros, also without DWARF sources and
+with a replaced hook, and rejects any ``cpio`` warning.
 
 The integration test creates and extracts real runtime and debuginfo RPMs and
 checks both the retained metadata and separated ELF debug sections. Run it in

@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur [ElevenLabs](https://elevenlabs.io) REST-API für KI-Sprachsynthese, Text-zu-Sprache und Audioverarbeitungsdienste.\n\nEin API-Schlüssel ist zur Authentifizierung erforderlich. Um einen zu erhalten, melden Sie sich bei Ihrem ElevenLabs-Konto an und navigieren Sie im Menü unten links zu **Profil + API-Schlüssel** auf [elevenlabs.io](https://elevenlabs.io)"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "ElevenLabs REST Connection",
+          "source": "ElevenLabs REST connection",
           "message": "ElevenLabs REST-Verbindung"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

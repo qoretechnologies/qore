@@ -401,8 +401,8 @@ struct AioTimerRestriction {
 };
 
 //! the application that the code of a callback of an operation runs for (qore#7010)
-DLLLOCAL extern thread_local qore_program_id_t aio_callback_app_id;
-DLLLOCAL extern thread_local bool aio_callback_app_set;
+DLLLOCAL extern thread_local constinit qore_program_id_t aio_callback_app_id;
+DLLLOCAL extern thread_local constinit bool aio_callback_app_set;
 
 //! Sets the application that the code of a callback of an operation runs for while it exists (qore#7010)
 /** The callback (the operation's step, completion, abort, stream data or result, or a timer's code) runs on a

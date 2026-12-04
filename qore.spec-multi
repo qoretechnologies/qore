@@ -47,6 +47,14 @@ BuildRequires: flex >= 2.5.35
 BuildRequires: bison
 BuildRequires: git
 BuildRequires: python3 >= 3.11
+%if !0%{?suse_version}
+# debugedit 5.0 stops at the indexed DWARF 5 forms that LLVM writes in AOT modules
+# ("Unknown DWARF DW_FORM_0x25", DW_FORM_strx1) and skips their debug units.
+# Leap 16 ships 5.0, which does no harm there: qcc records the final debug-source
+# paths (the -ffile-prefix-map of rpm/build-env.sh) and install-aot-sources.py
+# installs the AOT sources, so those units need no rewriting.
+BuildRequires: debugedit >= 5.1
+%endif
 %if %{with tests}
 BuildRequires: gdb
 %endif
@@ -66,8 +74,7 @@ BuildRequires: pkgconfig(libnghttp2) >= 1.70.0
 BuildRequires: pkgconfig(libngtcp2) >= 1.25.0
 BuildRequires: pkgconfig(libngtcp2_crypto_ossl) >= 1.25.0
 BuildRequires: pkgconfig(libnghttp3) >= 1.18.0
-BuildRequires: pkgconfig(libcares) >= 1.34.8
-BuildRequires: c-ares(qore-query-lifecycle-fixes) = 1
+BuildRequires: pkgconfig(libcares) >= 1.34.9
 BuildRequires: pkgconfig(libbrotlienc)
 BuildRequires: pkgconfig(libbrotlidec)
 BuildRequires: pkgconfig(libzstd)
@@ -135,7 +142,6 @@ compiler, and a standard library for enterprise integration and general use.
 %package -n %{libname}
 Summary: Qore runtime shared library
 Provides: qore-module(abi)%{?_isa} = %{module_api}
-Requires: c-ares(qore-query-lifecycle-fixes)%{?_isa} = 1
 # iconv loads these converters dynamically; ELF dependency discovery cannot
 # detect them. Minimal installations otherwise lose non-Unicode encodings.
 %if 0%{?suse_version}
@@ -150,11 +156,15 @@ Requires: libnghttp2-14%{?_isa} >= 1.70.0
 Requires: libngtcp2-16%{?_isa} >= 1.25.0
 Requires: libngtcp2_crypto_ossl0%{?_isa} >= 1.25.0
 Requires: libnghttp3-9%{?_isa} >= 1.18.0
+# 1.34.9 is a security release with the query life cycle fixes that Qore needs.
+Requires: libcares2%{?_isa} >= 1.34.9
 %else
 Requires: libnghttp2%{?_isa} >= 1.70.0
 Requires: ngtcp2%{?_isa} >= 1.25.0
 Requires: ngtcp2-crypto-ossl%{?_isa} >= 1.25.0
 Requires: libnghttp3%{?_isa} >= 1.18.0
+# 1.34.9 is a security release with the query life cycle fixes that Qore needs.
+Requires: c-ares%{?_isa} >= 1.34.9
 %endif
 %if ! 0%{?suse_version}
 Provides: libqore%{soname}%{?_isa} = %{version}-%{release}
@@ -249,7 +259,9 @@ API reference for embedding Qore and writing native modules.
 # Keep this block identical to rpm/macros.qore's implementation. Core Qore
 # bootstraps the macro package and cannot BuildRequire itself.
 %global qore_rpm_helper rpm/preserve-aot-metadata.py
+%global qore_aot_sources_helper rpm/install-aot-sources.py
 %global qore_debug_source_dir %{lua:local p = rpm.expand("/usr/src/debug/%{name}-%{version}"); if (tonumber(rpm.expand("%{?_unique_debug_srcs}")) or 0) > 0 then p = p .. rpm.expand("-%{release}.%{_arch}") end; print(p)}
+%define qore_install_aot_sources() /usr/bin/python3 "%{qore_aot_sources_helper}" %{lua:if string.find(rpm.expand("%{macrobody:__spec_install_post}"), "--run-queue", 1, true) then print("--queue ") end}"%{buildroot}" "%{qore_debug_source_dir}" %{*}
 %{lua:
   -- Preserve LLVM's .debug_names without requesting a second GDB index.
   rpm.undefine("_include_gdb_index")
@@ -262,6 +274,7 @@ cat > qore-rpm-post.sh <<'QORE_RPM_POST_EOF'
 %{qore_original_install_post}
 QORE_RPM_POST_EOF
 /usr/bin/python3 "%{qore_rpm_helper}" "%{buildroot}" /bin/sh -e qore-rpm-post.sh
+/usr/bin/python3 "%{qore_aot_sources_helper}" --run-queue "%{buildroot}"
 ]=]
   rpm.define("__spec_install_post " .. wrapper:gsub(newline, continuation))
 }
@@ -309,7 +322,7 @@ cmake --build build --target docs -- %{?_smp_mflags}
 
 %install
 DESTDIR=%{buildroot} cmake --install build
-python3 rpm/install-aot-sources.py "%{buildroot}" "%{qore_debug_source_dir}" qlib
+%qore_install_aot_sources qlib
 install -dm755 %{buildroot}%{_libdir}/qore
 mv %{buildroot}%{_bindir}/qcc-format.stamp %{buildroot}%{_libdir}/qore/
 sed -i 's|%{_bindir}/qcc-format.stamp|%{_libdir}/qore/qcc-format.stamp|' \
@@ -351,6 +364,7 @@ python3 -B -W error -m unittest discover -s rpm/tests -p 'test_examples.py' -v
 python3 -B -W error -m unittest discover -s rpm/tests -p 'test_licenses.py' -v
 python3 -B -W error -m unittest discover -s rpm/tests -p 'test_build_env.py' -v
 python3 -B -W error -m unittest discover -s rpm/tests -p 'test_aot_sources.py' -v
+python3 -B -W error -m unittest discover -s rpm/tests -p 'test_debug_source_order.py' -v
 QORE_RPM_VERIFY_INSTALLED_DEPS=1 python3 -B -W error -m unittest discover -s rpm/tests -p 'test_spec_metadata.py' -v
 QORE_TEST_QCC=$PWD/build/qcc QORE_TEST_QORE=$PWD/build/qore \
     python3 -B -W error rpm/tests/qcc-rpm-integration.py -v

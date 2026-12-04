@@ -33,6 +33,8 @@
 
 #include "qore/intern/QC_ColumnarResult.h"
 #include "qore/intern/SqlMutationContext.h"
+#include "qore/intern/QC_Datasource.h"
+#include "qore/intern/QC_DatasourcePool.h"
 
 // the private data of AbstractDatasource; it has no state, as the methods implemented by AbstractDatasource only use
 // the object, but a builtin method can only be called on an object with the private data of its class.  Datasource
@@ -678,6 +680,58 @@ string str = ds.getConfigString();
     @since %Qore 0.8.8
  */
 abstract string AbstractDatasource::getConfigString();
+
+//! Returns a new datasource with the configuration of this object
+/** @ref Qore::SQL::Datasource::newDatasource() "Datasource::newDatasource()" and
+    @ref Qore::SQL::DatasourcePool::newDatasource() "DatasourcePool::newDatasource()" keep the code that chose the
+    connection; this base implementation, for other subclasses, creates the datasource from getConfigHash(), so that
+    the calling code is the code that chose its target (see @ref sandbox_raw_datasources)
+
+    @return a new @ref Qore::SQL::Datasource "Datasource", not connected
+
+    @since %Qore 3.0
+*/
+AbstractDatasource AbstractDatasource::newDatasource() {
+    ValueHolder conf(self->evalMethod("getConfigHash", nullptr, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreListNode> cargs(new QoreListNode(autoTypeInfo), xsink);
+    cargs->push(conf.release(), xsink);
+    return QC_DATASOURCE->execConstructor(*cargs, xsink);
+}
+
+//! Returns a new pool with the configuration of this object
+/** As newDatasource(), for a @ref Qore::SQL::DatasourcePool "DatasourcePool" with the given limits
+
+    @param min the minimum number of connections of the pool
+    @param max the maximum number of connections of the pool
+
+    @return a new @ref Qore::SQL::DatasourcePool "DatasourcePool"
+
+    @since %Qore 3.0
+*/
+AbstractDatasource AbstractDatasource::newPool(softint min = 3, softint max = 10) [flags=NAMED_ARGS] {
+    ValueHolder conf(self->evalMethod("getConfigHash", nullptr, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    if (conf->getType() != NT_HASH) {
+        xsink->raiseException("ABSTRACT-DATASOURCE-ERROR", "getConfigHash() returned type '%s', expecting a hash",
+            conf->getTypeName());
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(conf->get<QoreHashNode>()->copy(), xsink);
+    QoreValue ov = h->getKeyValue("options");
+    ReferenceHolder<QoreHashNode> opts(ov.getType() == NT_HASH ? ov.get<const QoreHashNode>()->copy()
+        : new QoreHashNode(autoTypeInfo), xsink);
+    opts->setKeyValue("min", min, xsink);
+    opts->setKeyValue("max", max, xsink);
+    h->setKeyValue("options", opts.release(), xsink);
+    ReferenceHolder<QoreListNode> cargs(new QoreListNode(autoTypeInfo), xsink);
+    cargs->push(h.release(), xsink);
+    return QC_DATASOURCEPOOL->execConstructor(*cargs, xsink);
+}
 
 //! Should return @ref True "True" if the current thread is in a transaction with this object, must be re-implemented in subclasses to provide the desired functionality
 /** @note

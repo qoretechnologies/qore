@@ -62,7 +62,7 @@ public class SquareOrderDataType inherits HashDataType {
             },
             "line_items": {
                 "type": AutoListOrNothingType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "The order line items",
                 "desc": "List of line items in the order, each with uid, name, quantity, "
                     "base_price_money, total_money, etc.",
@@ -87,13 +87,13 @@ public class SquareOrderDataType inherits HashDataType {
             },
             "total_tax_money": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Total Tax",
+                "display_name": "Total tax",
                 "short_desc": "The total tax amount",
                 "desc": "The total tax amount of the order (hash with amount in cents and currency)",
             },
             "total_discount_money": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Total Discount",
+                "display_name": "Total discount",
                 "short_desc": "The total discount amount",
                 "desc": "The total discount amount of the order (hash with amount in cents and currency)",
             },
@@ -105,13 +105,13 @@ public class SquareOrderDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the order was created",
                 "desc": "The timestamp when the order was created (RFC 3339 format)",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the order was last updated",
                 "desc": "The timestamp when the order was last updated (RFC 3339 format)",
             },

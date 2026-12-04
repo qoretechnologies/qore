@@ -44,7 +44,7 @@ public class QoreMinMaxScalerProcessor inherits AbstractDataProviderMLProcessor 
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Fields to Normalize",
+                "display_name": "Fields to normalize",
                 "short_desc": "Which numeric fields to convert to the target range",
                 "desc": "The numeric fields from your data to normalize. For example, select "
                     "`temperature`, `humidity`, and `wind_speed` to convert them all to the "
@@ -55,7 +55,7 @@ public class QoreMinMaxScalerProcessor inherits AbstractDataProviderMLProcessor 
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Batch Size",
+                "display_name": "Batch size",
                 "short_desc": "How many records to collect before processing",
                 "desc": "How many records to collect before processing them as a batch. The "
                     "first batch is used to learn the minimum and maximum of each field; all "
@@ -67,7 +67,7 @@ public class QoreMinMaxScalerProcessor inherits AbstractDataProviderMLProcessor 
                 "example_value": 100,
             },
             "feature_min": <DataProviderOptionInfo>{
-                "display_name": "Target Minimum",
+                "display_name": "Target minimum",
                 "short_desc": "Lowest value in the output range",
                 "desc": "The lowest value that normalized output will have. For example, set "
                     "to `0.0` to have all values start at zero, or `-1.0` for a range centered "
@@ -76,7 +76,7 @@ public class QoreMinMaxScalerProcessor inherits AbstractDataProviderMLProcessor 
                 "example_value": 0.0,
             },
             "feature_max": <DataProviderOptionInfo>{
-                "display_name": "Target Maximum",
+                "display_name": "Target maximum",
                 "short_desc": "Highest value in the output range",
                 "desc": "The highest value that normalized output will have. For example, set "
                     "to `1.0` for a 0-to-1 range, or `100.0` for a percentage scale; must be "
@@ -85,7 +85,7 @@ public class QoreMinMaxScalerProcessor inherits AbstractDataProviderMLProcessor 
                 "example_value": 1.0,
             },
             "output_mode": <DataProviderOptionInfo>{
-                "display_name": "Output Mode",
+                "display_name": "Output mode",
                 "short_desc": "How to return normalized results",
                 "desc": "Controls the output representation. `events` preserves the existing "
                     "one-event-per-record structure with nested `record_values` and "
@@ -96,12 +96,12 @@ public class QoreMinMaxScalerProcessor inherits AbstractDataProviderMLProcessor 
                 "default_value": "events",
                 "example_value": "dataframe",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "events", "display_name": "Event Records"},
-                    <AllowedValueInfo>{"value": "dataframe", "display_name": "DataFrame Columns"},
+                    <AllowedValueInfo>{"value": "events", "display_name": "Event records"},
+                    <AllowedValueInfo>{"value": "dataframe", "display_name": "DataFrame columns"},
                 ),
             },
             "include_input_fields": <DataProviderOptionInfo>{
-                "display_name": "Include Input Fields",
+                "display_name": "Include input fields",
                 "short_desc": "Whether DataFrame output includes original feature columns",
                 "desc": "When `output_mode` is `dataframe`, include the original input fields "
                     "alongside the `scaled_<field>` columns. Disable this when downstream "

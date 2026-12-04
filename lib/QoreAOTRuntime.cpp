@@ -992,8 +992,16 @@ static const AbstractQoreFunctionVariant* resolveAOTConstructorVariant(const Qor
     }
 
     ExceptionSink xsink;
-    const AbstractQoreFunctionVariant* variant = qore_method_private::get(*constructor)->getFunction()
-        ->runtimeFindVariant(&xsink, args, false, nullptr);
+    // a variant resolved from the values of the arguments is bound only if the result depends on nothing else: when
+    // the search can have depended on whether a variant with QCF_CONDITIONAL_ACCESS can be called now, the call is
+    // left to the search made when it runs, as its module tells then whether the variant can be called (qore#8285)
+    bool content_dependent = false;
+    const QoreFunction* ctor_func = qore_method_private::get(*constructor)->getFunction();
+    const AbstractQoreFunctionVariant* variant = ctor_func->runtimeFindVariant(&xsink, args, false, nullptr, nullptr,
+        nullptr, nullptr, &content_dependent);
+    if (!xsink && ctor_func->searchDependsOnCallableCheck(content_dependent)) {
+        return nullptr;
+    }
     if (xsink) {
         error = "exception resolving constructor variant for class '";
         error += class_path ? class_path : qc->getName();
@@ -6615,7 +6623,8 @@ static QoreAOTContext* buildContextFromSlotMap(
             }
             case AOTExprKind::CONST_FLOAT: {
                 const char* sv = reader.readStringRef(ptr);
-                ctx->exprs[i] = toBitsNB(QoreValue(strtod(sv ? sv : "0", nullptr)));
+                // the text is that of "%.17g" in the C locale (qore#8421)
+                ctx->exprs[i] = toBitsNB(QoreValue(q_strtod(sv ? sv : "0")));
                 continue;
             }
             case AOTExprKind::CONST_BOOL: {
@@ -7775,13 +7784,15 @@ static std::unique_ptr<QoreIRInstruction> deserializeIRInstruction(
     value of IR read from an AOT module must be defined by the instruction that creates the object (qore#6451)
 */
 static const std::vector<QoreIROpcode>* qore_aot_ir_handle_definers(QoreIROpcode opcode) {
-    static const std::vector<QoreIROpcode> iterators = {QoreIROpcode::IteratorCreate,
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    using opcodes_t = std::vector<QoreIROpcode>;
+    static const opcodes_t& iterators = *new opcodes_t{QoreIROpcode::IteratorCreate,
         QoreIROpcode::IteratorCreateIterate, QoreIROpcode::IteratorCreateSelectors, QoreIROpcode::IteratorCreateSource,
         QoreIROpcode::IteratorCreateReverse};
-    static const std::vector<QoreIROpcode> selector_iterators = {QoreIROpcode::IteratorCreateSelectors};
-    static const std::vector<QoreIROpcode> contexts = {QoreIROpcode::Context};
-    static const std::vector<QoreIROpcode> ref_foreach = {QoreIROpcode::RefForeachInit};
-    static const std::vector<QoreIROpcode> exceptions = {QoreIROpcode::ExceptionSuspend};
+    static const opcodes_t& selector_iterators = *new opcodes_t{QoreIROpcode::IteratorCreateSelectors};
+    static const opcodes_t& contexts = *new opcodes_t{QoreIROpcode::Context};
+    static const opcodes_t& ref_foreach = *new opcodes_t{QoreIROpcode::RefForeachInit};
+    static const opcodes_t& exceptions = *new opcodes_t{QoreIROpcode::ExceptionSuspend};
     switch (opcode) {
         case QoreIROpcode::IteratorNext:
         case QoreIROpcode::IteratorNextSelectors:
@@ -11074,7 +11085,8 @@ QoreModuleInnerLockHelper::~QoreModuleInnerLockHelper() {
 }
 
 static QoreThreadLock& get_aot_module_state_lock() {
-    static QoreThreadLock lock;
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static QoreThreadLock& lock = *new QoreThreadLock;
     return lock;
 }
 
@@ -11093,7 +11105,8 @@ static QoreThreadLock& get_aot_module_state_lock() {
 // the barrier in runAOTModuleInitForProgram() -- so that a stalled or lost population can never wedge
 // an entire Program.
 static QoreCondition& get_aot_shadow_init_cond() {
-    static QoreCondition cond;
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static QoreCondition& cond = *new QoreCondition;
     return cond;
 }
 
@@ -11114,7 +11127,8 @@ static std::map<std::pair<const qore_program_private*, std::string>, int> aot_mo
 
 //! Signaled whenever a module initialization claim is released; used with get_aot_module_state_lock()
 static QoreCondition& get_aot_module_init_claim_cond() {
-    static QoreCondition cond;
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static QoreCondition& cond = *new QoreCondition;
     return cond;
 }
 
@@ -11162,7 +11176,8 @@ static std::map<const qore_program_private*, uint64_t> aot_test_foreign_init_pas
 
 //! Test hook: signaled when an import passes the pending-initialization point of a module Program
 static QoreCondition& get_aot_test_foreign_init_pass_cond() {
-    static QoreCondition cond;
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static QoreCondition& cond = *new QoreCondition;
     return cond;
 }
 
@@ -14098,7 +14113,8 @@ struct AOTPendingConstantInit {
 };
 
 static QoreThreadLock& aotPendingConstantInitLock() {
-    static QoreThreadLock lck;
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static QoreThreadLock& lck = *new QoreThreadLock;
     return lck;
 }
 
@@ -14114,7 +14130,9 @@ static QoreForkThreadLock aot_pending_constant_init_fork_handler(aotPendingConst
     a compiled execution context.
 */
 static std::vector<std::unique_ptr<AOTPendingConstantInit>>& aotPendingConstantInitRecords() {
-    static std::vector<std::unique_ptr<AOTPendingConstantInit>> records;
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static std::vector<std::unique_ptr<AOTPendingConstantInit>>& records
+        = *new std::vector<std::unique_ptr<AOTPendingConstantInit>>;
     return records;
 }
 
@@ -14179,7 +14197,8 @@ static bool aotDeferConstantInitTestHook() {
 /** Only take it with AotLazyConstantInitLockHelper
 */
 static QoreRecursiveThreadLock& aotLazyConstantInitLock() {
-    static QoreRecursiveThreadLock lck;
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static QoreRecursiveThreadLock& lck = *new QoreRecursiveThreadLock;
     return lck;
 }
 
@@ -15483,7 +15502,8 @@ struct QoreAOTFastEntryRegistry {
     std::unordered_map<AotFunctionPtr, const QoreAOTFastEntry*> entries;
 
     static QoreAOTFastEntryRegistry& get() {
-        static QoreAOTFastEntryRegistry registry;
+        // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+        static QoreAOTFastEntryRegistry& registry = *new QoreAOTFastEntryRegistry;
         return registry;
     }
 };

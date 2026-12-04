@@ -5255,6 +5255,14 @@ private:
     }
 };
 
+#ifdef DEBUG
+//! Debug builds: asserts that no AOT function outliner holds the IR function \a func that is being freed
+/** An outliner's undo reads the function (AOTFunctionOutliner in QoreAOT.cpp), so its function must outlive the
+    outliner's hold on it (qore#8318, qore#8332); called by ~QoreIRFunction()
+*/
+DLLLOCAL void qore_aot_dbg_assert_not_outlined(const QoreIRFunction* func);
+#endif
+
 class QoreIRFunction {
 public:
     explicit QoreIRFunction(std::string n_name, std::string n_display_name = {})
@@ -5956,6 +5964,16 @@ public:
 
     //! true once computeIROnlyLocals() has filled unreferenced_param_locals
     bool unreferenced_params_computed = false;
+
+    //! the parameters of the type hash<auto> or list<auto> (LocalVar*, as void*) whose every use is a read that cannot
+    //! tell a container with a complex type from a plain one (qore#8015, step 2b)
+    /** Binding a hash<auto> or list<auto> parameter converts nothing, so a call can pass a narrower container
+        (hash<string, int>) as it is when the body only reads it: every use of every value loaded from the parameter is
+        one of a short list (qore_ir_collect_insensitive_read_params()), the parameter is not stored, written through
+        an lvalue path, captured, referenced, seen by a handler or the AST, or weakly assigned, and no Phi, call,
+        return, copy or other use takes the value.  Filled by computeIROnlyLocals() with unreferenced_param_locals
+    */
+    std::unordered_set<const void*> insensitive_read_param_locals;
 
     // Map from call instruction pointer → set of LocalVar* live immediately after
     // Used by liveness analysis to determine which locals need reloading after each call

@@ -23,7 +23,8 @@ class DebugCommandLineRemote inherits DebugLinenoiseCommandLine {
         ResponseSync sync();
         int pendingUid;
         WebSocketClient wsc;
-        timeout wscTimeout;
+        #! how long to wait for an answer of the debug server; @ref nothing: until it arrives or the connection ends
+        *timeout wscTimeout;
         bool connecting;
         string serverName;
         string url;
@@ -34,7 +35,12 @@ class DebugCommandLineRemote inherits DebugLinenoiseCommandLine {
     }
 
     constructor(hash<auto> opts) : DebugLinenoiseCommandLine() {
-        wscTimeout = opts.response_timeout ?? WSC_TIMEOUT;
+        # a negative response timeout waits for the answer until it arrives or the connection ends
+        if (!exists opts.response_timeout) {
+            wscTimeout = WSC_TIMEOUT;
+        } else if (opts.response_timeout >= 0) {
+            wscTimeout = opts.response_timeout;
+        }
         opts.logger = logger;
         url = opts.url;
         if (opts.header) {
@@ -72,6 +78,11 @@ class DebugCommandLineRemote inherits DebugLinenoiseCommandLine {
             wsc.send(d);
             ret = sync.waitForResponse(wscTimeout);
         }
+        if (!exists ret && sync.isClosed()) {
+            # on_error above ends the wait for a stop
+            throw "QORE-DEBUG", sprintf("the debug server %y closed the connection without an answer to the command",
+                url);
+        }
         if (resumes) {
             if (!ret || ret.type == DebugResponseType::Error) {
                 cancelStop();
@@ -97,6 +108,9 @@ class DebugCommandLineRemote inherits DebugLinenoiseCommandLine {
         }
         *auto resp = sync.waitForResponse(wscTimeout);
         if (!exists resp) {
+            if (sync.isClosed()) {
+                throw "QORE-DEBUG", sprintf("the debug server %y closed the connection without a welcome", url);
+            }
             throw "QORE-DEBUG", "No response from debug server";
         } else {
             serverName = resp.result;
@@ -106,6 +120,10 @@ class DebugCommandLineRemote inherits DebugLinenoiseCommandLine {
     public wscEvent(*data msg) {
         debug("received: %y", msg);
         if (!exists msg) {
+            # the connection ended: a wait for an answer ends at once, and so does every later one, and so does a wait
+            # for a thread to stop, which the server can no longer report
+            sync.close();
+            cancelStop();
             return;
         }
         try {
@@ -355,7 +373,8 @@ class DebugWrapper {
             "                               milliseconds\n"
             "  -c, --conn-timeout=<ms>      how long opening the connection may take, in milliseconds\n"
             "  -w, --resp-timeout=<ms>      how long to wait for the answer of the debug server to a command, in\n"
-            "                               milliseconds; the default is %d\n"
+            "                               milliseconds; the default is %d; a negative value waits until the\n"
+            "                               answer arrives or the connection ends\n"
             "  -y, --history=file           the file of the commands that the up and down arrow keys recall; the\n"
             "                               default is %s in the home folder; \".\" keeps no history\n"
             "  -s, --session=file           load the breakpoints and settings that \"session save\" saved to a file\n"

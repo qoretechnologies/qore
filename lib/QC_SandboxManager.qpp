@@ -663,6 +663,11 @@ hashdecl SandboxConfigInfo {
     /** @since %Qore 3.0
     */
     bool uncontrolled_api_policy;
+    //! Whether code that the sandbox governs may choose the connection target of a datasource: the stored setting of
+    //! SandboxManager::setRawDatasourcePolicy(), without the effect of the uncontrolled-API policy
+    /** @since %Qore 3.0
+    */
+    bool raw_datasource_policy;
     //! The enforcement level of the sandbox (see SandboxManager::setEnforcementLevel())
     /** @ref QSEL_TENANT_ISOLATION or @ref QSEL_CODE_SAFETY
 
@@ -1554,6 +1559,55 @@ nothing SandboxManager::setUncontrolledApiPolicy(bool allow) [flags=NAMED_ARGS] 
     sm->setUncontrolledApiPolicy(allow);
 }
 
+//! Sets whether code that the sandbox governs may choose the connection target of a datasource
+/** Code that a sandbox governs may always use the datasources and pools that trusted code created and lent it; this
+    policy decides whether it may also choose a connection target itself: construct a
+    @ref Qore::SQL::Datasource "Datasource" or @ref Qore::SQL::DatasourcePool "DatasourcePool" from a driver and
+    parameters, a connection string or an option hash, deserialize one, or change the target of one with a connection
+    value (user, password, database, host, port) or an option that chooses the target.  A sandbox that denies it (the
+    default) refuses such a connection when it is opened, also when trusted code opens it later
+    (\c DATASOURCE-ACCESS-DENIED), and refuses the setters of such code at once.  A sandbox that allows uncontrolled
+    APIs (setUncontrolledApiPolicy()) allows raw datasources effectively, as uncontrolled APIs reach any database.
+    When more than one sandbox governs the code, raw datasources are allowed only if every one of them allows them.
+    See @ref sandbox_raw_datasources.
+
+    @param allow @ref Qore::True "True" to allow code that the sandbox governs to choose connection targets,
+    @ref Qore::False "False" (the default) to let it use only the datasources and pools that trusted code lends it
+
+    @par Example:
+    @code{.py}
+SandboxManager sm();
+# the sandboxed code connects only through the pools that the host lends it
+sm.setRawDatasourcePolicy(False);
+pgm.setSandboxManager(sm);
+    @endcode
+
+    @throw SANDBOX-ACCESS-ERROR sandboxed code, or code whose functional domains are restricted, tried to allow raw
+    datasources for a sandbox that its own Program did not create
+
+    @note use @ref Qore::Option::HAVE_SANDBOX_RAW_DATASOURCE_POLICY "HAVE_SANDBOX_RAW_DATASOURCE_POLICY" to check for
+    this feature
+
+    @since %Qore 3.0
+*/
+nothing SandboxManager::setRawDatasourcePolicy(bool allow) [flags=NAMED_ARGS] {
+    // denying only adds restrictions (see qore_sandbox_manager_check_change())
+    if (allow && qore_sandbox_manager_check_change(sm, "SandboxManager::setRawDatasourcePolicy()", xsink)) {
+        return QoreValue();
+    }
+    sm->setRawDatasourcePolicy(allow);
+}
+
+//! Returns whether code that the sandbox governs may choose the connection target of a datasource
+/** @return @ref Qore::True "True" if the stored setting allows it (setRawDatasourcePolicy()) or the sandbox allows
+    uncontrolled APIs; for a composition, @ref Qore::True "True" only if every member does
+
+    @since %Qore 3.0
+*/
+bool SandboxManager::getRawDatasourcePolicy() [flags=RET_VALUE_ONLY] {
+    return sm->getRawDatasourcePolicy();
+}
+
 //! Returns whether code that the sandbox governs may use uncontrolled APIs
 /** @return @ref Qore::True "True" if code that the sandbox governs may use uncontrolled APIs, @ref Qore::False
     "False" if they are refused (the default)
@@ -1984,6 +2038,8 @@ static auto SandboxManager::callWithFilesystemRoot(string root, int access_modes
     ReferenceHolder<QoreSandboxManager> confinement(new QoreSandboxManager, xsink);
     confinement->network().setDefaultPolicy(true);
     confinement->setUncontrolledApiPolicy(true);
+    // trusted code inside a confinement keeps raw datasources (qore#8320)
+    confinement->setRawDatasourcePolicy(true);
     confinement->filesystem().setDefaultPolicy(false);
     if (confinement->filesystem().addAllowedPath(root->c_str(), access_modes, xsink)) {
         return QoreValue();
@@ -4163,6 +4219,22 @@ static bool SandboxManager::isTerminalIoAllowed() [flags=RET_VALUE_ONLY] {
 */
 static bool SandboxManager::isUncontrolledApiAllowed() [flags=RET_VALUE_ONLY] {
     return qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy);
+}
+
+//! Returns @ref Qore::True "True" if the current thread's code may choose the connection target of a datasource
+/** Resolves the sandboxes that govern the code as isUncontrolledApiAllowed() does; raw datasources are allowed if no
+    sandbox governs the code or every governing sandbox allows them (setRawDatasourcePolicy()), and the code is not
+    restricted with @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE" (see isCallerRestricted()).  Library code uses it for an
+    early, clear error before it creates a datasource from a target that its caller gave; the check when the
+    datasource connects is the boundary.
+
+    Like isSandboxed(), it reveals only whether the calling code is restricted, so it is not restricted itself.
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isRawDatasourceCreationAllowed() [flags=RET_VALUE_ONLY] {
+    return qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Policy)
+        && !qore_caller_restricts_domain(QDOM_DATABASE);
 }
 
 //! Returns @ref True if a sandbox that does not trust the current thread's code governs it, also inside a policy barrier

@@ -8,7 +8,7 @@
           "message": "用於發票與計費的 Zoho Invoice REST API 連線"
         },
         "connection.Wm9ob0ludm9pY2VSZXN0Q2xpZW50.scheme.Wm9ob0ludm9pY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Zoho Invoice REST Connection",
+          "source": "Zoho Invoice REST connection",
           "message": "Zoho發票 REST 連接"
         },
         "connection.Wm9ob0ludm9pY2VSZXN0Q2xpZW50.scheme.Wm9ob0ludm9pY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

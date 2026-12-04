@@ -32,7 +32,7 @@ public class GeminiInlineDataDataType inherits HashDataType {
     public {
         const Fields = {
             "mime_type": {
-                "display_name": "MIME Type",
+                "display_name": "MIME type",
                 "short_desc": "The MIME type of the inline data",
                 "desc": "The IANA standard MIME type of the source data",
                 "type": AbstractDataProviderTypeMap."string",
@@ -226,7 +226,7 @@ public class GeminiGenerationConfigDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "responseMimeType": {
-                "display_name": "Response MIME Type",
+                "display_name": "Response MIME type",
                 "short_desc": "Output MIME type",
                 "desc": "The MIME type of the generated candidate text",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -249,7 +249,7 @@ public class GeminiGenerationConfigDataType inherits HashDataType {
                 ),
             },
             "responseSchema": {
-                "display_name": "Response Schema",
+                "display_name": "Response schema",
                 "short_desc": "Schema for structured output",
                 "desc": "Output schema for the generated candidate text when `responseMimeType` is "
                     "`application/json`. Uses OpenAPI 3.0 Schema format with uppercase type names "
@@ -349,7 +349,7 @@ public class GeminiCandidateDataType inherits HashDataType {
     public {
         const Fields = {
             "finishReason": {
-                "display_name": "Finish Reason",
+                "display_name": "Finish reason",
                 "short_desc": "The reason the model stopped generating",
                 "desc": "The reason the model stopped generating tokens",
                 "allowed_values": (
@@ -420,7 +420,7 @@ public class GeminiUsageMetadataDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "totalTokenCount": {
-                "display_name": "Total Token Count",
+                "display_name": "Total token count",
                 "short_desc": "Total number of tokens",
                 "desc": "Total token count for the generation request (prompt + candidates)",
                 "type": AbstractDataProviderTypeMap."*softint",
@@ -636,7 +636,7 @@ public class GeminiSimpleChatResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "finishReason": {
-                "display_name": "Finish Reason",
+                "display_name": "Finish reason",
                 "short_desc": "The reason generation stopped",
                 "desc": "The reason the model stopped generating",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -654,7 +654,7 @@ public class GeminiSimpleChatResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "totalTokenCount": {
-                "display_name": "Total Token Count",
+                "display_name": "Total token count",
                 "short_desc": "Total number of tokens",
                 "desc": "Total token count (prompt + response)",
                 "type": AbstractDataProviderTypeMap."*softint",
@@ -828,7 +828,7 @@ public class GeminiCountTokensResponseDataType inherits HashDataType {
     public {
         const Fields = {
             "totalTokens": {
-                "display_name": "Total Tokens",
+                "display_name": "Total tokens",
                 "short_desc": "The total number of tokens",
                 "desc": "The number of tokens that the model tokenizes the content to",
                 "type": AbstractDataProviderTypeMap."softint",
@@ -901,7 +901,7 @@ public class GeminiModelInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "displayName": {
-                "display_name": "Display Name",
+                "display_name": "Display name",
                 "short_desc": "The human-readable name",
                 "desc": "The human-readable name of the model",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -919,13 +919,13 @@ public class GeminiModelInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "inputTokenLimit": {
-                "display_name": "Input Token Limit",
+                "display_name": "Input token limit",
                 "short_desc": "Maximum number of input tokens",
                 "desc": "Maximum number of input tokens allowed for this model",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "outputTokenLimit": {
-                "display_name": "Output Token Limit",
+                "display_name": "Output token limit",
                 "short_desc": "Maximum number of output tokens",
                 "desc": "Maximum number of output tokens available for this model",
                 "type": AbstractDataProviderTypeMap."*softint",
@@ -957,13 +957,13 @@ public class GeminiFileInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "displayName": {
-                "display_name": "Display Name",
+                "display_name": "Display name",
                 "short_desc": "The human-readable display name",
                 "desc": "The human-readable display name for the file",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "mimeType": {
-                "display_name": "MIME Type",
+                "display_name": "MIME type",
                 "short_desc": "MIME type of the file",
                 "desc": "MIME type of the file",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -987,7 +987,7 @@ public class GeminiFileInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "expirationTime": {
-                "display_name": "Expiration Time",
+                "display_name": "Expiration time",
                 "short_desc": "The timestamp when the file will be deleted",
                 "desc": "The timestamp when the file will be automatically deleted",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -1047,7 +1047,7 @@ public class GeminiCachedContentInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "displayName": {
-                "display_name": "Display Name",
+                "display_name": "Display name",
                 "short_desc": "The human-readable display name",
                 "desc": "The human-readable display name for the cached content",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -1097,7 +1097,7 @@ public class GeminiFileUploadRequestDataType inherits HashDataType {
                 "required": True,
             },
             "display_name": {
-                "display_name": "Display Name",
+                "display_name": "Display name",
                 "short_desc": "Display name for the uploaded file",
                 "desc": "Optional display name for the uploaded file. If not provided, the file name from the "
                     "uploaded file is used",
@@ -1138,7 +1138,7 @@ public class GeminiCachedContentCreateRequestDataType inherits HashDataType {
                 },
             },
             "displayName": {
-                "display_name": "Display Name",
+                "display_name": "Display name",
                 "short_desc": "Display name for the cached content",
                 "desc": "Optional human-readable display name",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -1226,7 +1226,7 @@ public class GeminiFileSearchStoreInfoDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "displayName": {
-                "display_name": "Display Name",
+                "display_name": "Display name",
                 "short_desc": "The human-readable display name",
                 "desc": "The human-readable display name for the store",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -1245,7 +1245,7 @@ public class GeminiFileSearchStoreCreateRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "displayName": {
-                "display_name": "Display Name",
+                "display_name": "Display name",
                 "short_desc": "Display name for the store",
                 "desc": "The human-readable display name for the new file search store",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -1444,7 +1444,7 @@ public class GeminiStreamEventDataType inherits HashDataType {
     public {
         const Fields = {
             "type": {
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "The stream event type",
                 "desc": "The stream event type",
                 "type": AbstractDataProviderTypeMap."*string",

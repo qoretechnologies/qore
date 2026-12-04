@@ -20,7 +20,6 @@ class AOTOutlinedLocalReleaseTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
 
         #! forces the outliner onto any function
         const ForceOutlining = "QORE_AOT_DEBUG=1 QORE_AOT_OUTLINE_FN_MIN_INSTS=1 ";
@@ -152,6 +151,7 @@ class AOTOutlinedLocalReleaseTest inherits QUnit::Test {
             foreach string prefix in (Prefixes) {
                 foreach string level in (Levels) {
                     string config = sprintf("%s: %starget %d %s", name, prefix, target, level);
+                    string qcc = TestInterpreter::require_qcc_compiler();
                     string compile = run((qcc, level, "--strip-source", "-o", executable, source),
                         prefix + ForceOutlining + "QORE_AOT_OUTLINE_FN_TARGET_INSTS=" + target + " ");
                     # the test is only meaningful if the function was outlined

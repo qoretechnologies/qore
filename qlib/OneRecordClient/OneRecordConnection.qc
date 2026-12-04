@@ -43,7 +43,7 @@ public class OneRecordConnection inherits ConnectionProvider::HttpBasedConnectio
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("OneRecordClient",
             "OneRecordConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "ONE Record Connection",
+            "display_name": "ONE Record connection",
             "short_desc": "A connection to an IATA ONE Record server",
             "desc": "A connection to an IATA ONE Record server for air cargo data sharing via "
                 "REST/JSON-LD",

@@ -707,7 +707,7 @@ module BigCommerceDataProvider {
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
                 "payment_method": <ActionOptionInfo>{
-                    "display_name": "Payment Method",
+                    "display_name": "Payment method",
                     "short_desc": "Filter by payment method",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -851,7 +851,7 @@ module BigCommerceDataProvider {
             "action_val": EVENT_CART_ABANDONED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -874,7 +874,7 @@ module BigCommerceDataProvider {
             "action_val": EVENT_CART_CREATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -897,7 +897,7 @@ module BigCommerceDataProvider {
             "action_val": EVENT_CUSTOMER_CREATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -920,7 +920,7 @@ module BigCommerceDataProvider {
             "action_val": EVENT_CUSTOMER_ADDRESS_CREATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -943,7 +943,7 @@ module BigCommerceDataProvider {
             "action_val": EVENT_ORDER_CREATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -966,7 +966,7 @@ module BigCommerceDataProvider {
             "action_val": EVENT_PRODUCT_CREATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -989,7 +989,7 @@ module BigCommerceDataProvider {
             "action_val": EVENT_SHIPMENT_CREATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1012,7 +1012,7 @@ module BigCommerceDataProvider {
             "action_val": EVENT_CUSTOMER_UPDATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1035,7 +1035,7 @@ module BigCommerceDataProvider {
             "action_val": EVENT_CUSTOMER_ADDRESS_UPDATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1058,7 +1058,7 @@ module BigCommerceDataProvider {
             "action_val": EVENT_ORDER_UPDATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1081,7 +1081,7 @@ module BigCommerceDataProvider {
             "action_val": EVENT_ORDER_STATUS_UPDATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",

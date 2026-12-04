@@ -397,7 +397,8 @@ Two kinds of entries take the fast entry:
 
 - the entries without the Program's context (`enterWithoutContext()`): the use of a lvalue through a reference held by
   a global variable or a member, the release of a thread's thread_local values, the declaring Program of a member
-  initializer, and the hold of a native call of a closure (`QoreNativeCallProgramPin`);
+  initializer, and the hold of a native call of a closure or of a function through a reference, of a module's Program
+  or of the reference's own Program (`QoreNativeCallProgramPin`, qore#8239, qore#8241, qore#8342);
 - the counted entries with the context (`incThreadCount()`, `enterForNativeCode()`): every call into another Program
   (a function, a call reference, a closure, a method or a static method, the dynamic method lookup that hands its entry
   over to the call, `ProgramThreadCountContextHelper::setOtherProgram()`) and the resolution of a reference held by a
@@ -418,7 +419,10 @@ Fast entries and exits allocate nothing and cannot throw; an entry is left by th
 (`QoreReferenceProgramHelper`, `QoreLValueReferencePrograms`, `QoreNativeCallProgramPin`, ...), as before, also when a
 C++ exception or a cancellation unwinds the thread.  A thread whose data is deleted has no record left (an assertion;
 a release build clears one without calling its Program, which nothing keeps allocated any more,
-`QoreFastProgramEntries::unregisterThread()`).  A thread that deletes a Program while it holds a fast entry into it and
+`QoreFastProgramEntries::unregisterThread()`).  That fallback wakes no waiter of the Program, as waking one would mean
+touching a Program that may have been freed: a teardown that waits for such a stray record (a bug that the assertion
+reports in a debug build) is not woken by its clear and can wait for ever, which is chosen over the risk of a
+use-after-free.  A thread that deletes a Program while it holds a fast entry into it and
 cannot count the entry (out of memory, `deferDerefIfRunning()`) keeps its reference: the Program is leaked, not cleared
 under the thread.
 
@@ -458,8 +462,11 @@ thread that take it (`dbg_program_locked_entries()`, also those refused) and can
   unspecified order: those with a fast entry come first, as the order of their entries relative to the counted ones is
   not recorded),
   `Program::getThreadCount()` (the depth of each record, an adopted record counted once), `Program::waitForThreads()`,
-  `Program::cancelThread()`, the threads that the debugger sees (`getThreadsInProgram()`), and the check of a reparse
-  with `PO_ALLOW_REPARSE` (`checkParseIntern()`, under a `FastEntryWatch` that lasts until the parse is marked).
+  `Program::cancelThread()`, the threads that the debugger sees (`getThreadsInProgram()`), the candidates of the
+  restricted view of the threads of the process (`getThreadTids()` for `qore_get_thread_visibility()`, qore#6750: a
+  snapshot under `plock`, whose threads are then confirmed by a walk of their stacks, so a thread that calls into the
+  Program is visible to its sandboxed code and can be canceled by it), and the check of a reparse with
+  `PO_ALLOW_REPARSE` (`checkParseIntern()`, under a `FastEntryWatch` that lasts until the parse is marked).
 
 The checks of the records (`qore_fast_entry_scan()`) take the registry's lock, one process-wide mutex that thread start
 and end take as well, and walk the 8 records of every registered thread: the teardown on each wakeup of its waits, the

@@ -45,6 +45,44 @@ static inline const QoreProgramLocation& get_runtime_location_safe() {
     return loc ? *loc : loc_builtin;
 }
 
+//! The string values that the hashes describing exceptions and call stacks share
+/** An ExceptionInfo or CallStackInfo hash holds a reference to one of these strings instead of a copy of its own: a
+    string value is never changed in place while it has another reference (each operator that changes a string makes
+    it unique first), so a shared value cannot be told apart from a copy.
+
+    The strings exist from init() (called by qore_init() once the default character encoding is set and the builtin
+    hashdecls exist) until del() (called by qore_cleanup()); outside of that time each function returns a new string
+    with the value.
+*/
+class qore_exception_strings {
+public:
+    //! Creates the shared strings; in debug builds, also checks the member initializers of the builtin hashdecls that
+    //! the hashes are built for (see qore_new_call_stack_info_hash())
+    DLLLOCAL static void init();
+
+    //! Releases the shared strings
+    DLLLOCAL static void del();
+
+    //! Returns a reference to the \c "type" value of a CallStackInfo hash for the given call type, or nullptr for
+    //! CT_UNUSED
+    DLLLOCAL static QoreStringNode* getCallType(qore_call_t type);
+
+    //! Returns a reference to a \c "lang" value: the shared string for \c "Qore", a new string otherwise
+    DLLLOCAL static QoreStringNode* getLanguage(const char* lang);
+
+    //! Returns a reference to the \c "type" value of an ExceptionInfo hash: \c "User" or \c "System"
+    DLLLOCAL static QoreStringNode* getExceptionType(bool user);
+};
+
+//! Returns a new CallStackInfo hash with the members that the hashdecl initializes, in the order and with the values
+//! that its initialization gives them, without evaluating the initializers
+/** CallStackInfo initializes \c end_column and \c start_column (to -1), so a hash made with
+    QoreHashNode(hashdeclCallStackInfo, ...) has these two members first, in this order (the order of the hashdecl's
+    members); the hash returned has them with the values given, and the caller adds each other member without looking
+    it up first (debug builds check the hashdecl's initializers in qore_exception_strings::init())
+*/
+DLLLOCAL QoreHashNode* qore_new_call_stack_info_hash(int64 start_column, int64 end_column);
+
 struct QoreExceptionBase {
     qore_call_t type;
     QoreListNode* callStack = new QoreListNode(autoTypeInfo);

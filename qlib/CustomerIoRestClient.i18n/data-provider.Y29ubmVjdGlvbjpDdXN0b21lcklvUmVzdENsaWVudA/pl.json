@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem API REST Customer.io do automatyzacji marketingowej, komunikacji i zaangażowania klientów.\n\nCustomer.io pomaga wysyłać spersonalizowane e-maile, powiadomienia push, wiadomości SMS i więcej na podstawie zachowań i atrybutów klientów.\n\n**Interfejsy API:**\n- Interfejs App API (token Bearer): odczyt danych, uruchamianie rozsyłek i wiadomości transakcyjnych\n- Interfejs Track API (uwierzytelnianie podstawowe): tworzenie/aktualizacja klientów, śledzenie zdarzeń\n\n**Limitowanie szybkości:**\n- App API: 10 żądań/sekundę (standard)\n- Track API: 100 żądań/sekundę"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Customer.io REST Connection",
+          "source": "Customer.io REST connection",
           "message": "Połączenie REST Customer.io"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

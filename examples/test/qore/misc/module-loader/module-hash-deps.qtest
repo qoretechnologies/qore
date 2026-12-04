@@ -138,7 +138,6 @@ foreach string m in (\"HashDepsMain\", \"HashDepsRe\", \"HashDepsPlain\", \"Hash
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         #! the directory of the fixtures, the child and the qmods
         TmpDir tmp("qore-module-hash-deps-");
         string src_dir;
@@ -148,8 +147,6 @@ foreach string m in (\"HashDepsMain\", \"HashDepsRe\", \"HashDepsPlain\", \"Hash
     constructor() : QUnit::Test("ModuleHashDepsTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         src_dir = tmp.path + DirSep + "src";
         mkdir(src_dir);
         foreach hash<auto> i in (Modules.pairIterator()) {
@@ -173,6 +170,7 @@ foreach string m in (\"HashDepsMain\", \"HashDepsRe\", \"HashDepsPlain\", \"Hash
         # each qmod is compiled against the sources of its requirements
         foreach string mod in (keys Modules) {
             string qmod = aot_dir + DirSep + mod + ".qmod";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s --module -o %s "
                 "%s 2>&1", libqore_dir, libqore_dir, src_dir, qcc_bin, qmod, src_dir + DirSep + mod + ".qm"));
             assertTrue(is_file(qmod), "qcc compiled " + mod + ": " + out);

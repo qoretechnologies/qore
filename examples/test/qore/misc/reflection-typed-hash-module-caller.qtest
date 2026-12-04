@@ -103,14 +103,12 @@ trusted initializer calls: 6
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string script = get_script_dir() + "/reflection-typed-hash-module-caller/typed-hash-module-caller.q";
     }
 
     constructor() : QUnit::Test("reflection typed hash module caller test", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         addTestCase("module callers decide on the calling Program in every execution mode and in AOT",
             \testModuleCaller());
         set_return_value(main());
@@ -132,6 +130,7 @@ trusted initializer calls: 6
         }
         TmpDir tmp("qore-reflection-typed-hash-module-caller-");
         string exe = tmp.path + DirSep + "script";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s QORE_LIBDIR=%s %s -o %s %s 2>&1", env, libqore_dir, qcc_bin, exe, script));
         assertTrue(is_file(exe), "compiled the executable: " + out);
         checkExecutable(sprintf("%s %s", env, exe), Expected, "executable");

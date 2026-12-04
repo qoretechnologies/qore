@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu einem IMAP4rev1-Server zum Lesen und Verwalten von E-Mails.\n\nIMAP speichert Nachrichten auf dem Server, sodass E-Mails gesucht, abgerufen, markiert und verschoben werden können, ohne sie herunterzuladen und zu löschen. Dies ist die Standardmethode zur Integration mit E-Mail-Anbietern, die keine eigene API veröffentlichen"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.display_name": {
-          "source": "IMAP Connection",
+          "source": "IMAP connection",
           "message": "IMAP-Verbindung"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

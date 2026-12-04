@@ -46,6 +46,28 @@
     protobuf v22 or later; with an earlier version, ProtobufSchema::toJson() raises \c PROTOBUF-JSON-ERROR for a
     message with an extension field set, instead of leaving it out, and ProtobufSchema::fromJson() refuses one.
 
+    @section protobuflibraryconflict Other Versions of the protobuf Library
+
+    The protobuf library does not version its symbols: when another version of it is loaded in the same process
+    (ex: for Apache Arrow in the \c grpc module on some Linux distributions), the code of each version can be bound to
+    the other's, and run on objects laid out for the other version.  The module is therefore loaded with its own
+    libraries isolated from those of the rest of the process where %Qore can do so (Linux with glibc; see
+    \c QORE_MODULE_ISOLATED_DEPENDENCIES in the %Qore C++ API), and where it cannot, a
+    schema is not created while another version of the library is loaded: the constructors of
+    @ref Qore::Protobuf::ProtobufSchema "ProtobufSchema" and @ref Qore::Protobuf::ProtobufSchema::fromContent()
+    "ProtobufSchema::fromContent()" raise \c PROTOBUF-LIBRARY-CONFLICT, which names the libraries.
+
+    The check where the module is not isolated has these limits:
+    - it is made when a schema is created: a schema created before another version of the library is loaded is not
+      checked again, nor is the loading of the module itself
+    - it finds the libraries loaded as shared libraries by their file names (\c libprotobuf and
+      \c libprotobuf-lite, with the version in the name of the file that a link leads to); a protobuf library linked
+      statically into another library (ex: into a static build of Apache Arrow), or one renamed in its build, is not
+      found
+    - in a process where %Qore cannot isolate modules (see \c QORE_MODULE_ISOLATED_DEPENDENCIES: ex: with an
+      allocator preloaded with \c LD_PRELOAD, or a host program with copy relocations of the data of the %Qore
+      library), the module is loaded without isolation, and the check is made as on other platforms
+
     @section protobufclasses protobuf Module Classes
 
     - @ref Qore::Protobuf::ProtobufSchema "ProtobufSchema" — the core class for

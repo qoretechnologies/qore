@@ -62,13 +62,13 @@ public class SquareChangeInventoryRequestDataType inherits HashDataType {
             },
             "from_state": {
                 "type": StringOrNothingType,
-                "display_name": "From State",
+                "display_name": "From state",
                 "short_desc": "Starting inventory state",
                 "desc": "The starting inventory state for ADJUSTMENT type (e.g. NONE, IN_STOCK)",
             },
             "to_state": {
                 "type": StringOrNothingType,
-                "display_name": "To State",
+                "display_name": "To state",
                 "short_desc": "Ending inventory state",
                 "desc": "The ending inventory state for ADJUSTMENT type (e.g. IN_STOCK, SOLD)",
             },

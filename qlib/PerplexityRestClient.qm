@@ -305,7 +305,7 @@ public class PerplexityRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("PerplexityRestClient",
             "PerplexityRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Perplexity AI REST Connection",
+            "display_name": "Perplexity AI REST connection",
             "short_desc": "A connection to the Perplexity AI REST API",
             "desc": "A connection to the Perplexity AI REST API",
             "cls": Class::forName("PerplexityRestConnection"),

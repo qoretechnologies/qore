@@ -293,6 +293,11 @@ public class KatanaDataProviderTest inherits QUnit::Test {
             "KatanaDataProvider::KatanaWebhookDataType",
         );
 
+        KatanaDataProvider::KatanaCustomerDataType customer();
+        hash<string, AbstractDataField> customer_fields = customer.getFields();
+        assertEq("First name", customer_fields.first_name.getDisplayName());
+        assertEq("Default billing address ID", customer_fields.default_billing_id.getDisplayName());
+
         foreach string cls_name in (type_class_names) {
             try {
                 Class cls = Class::forName(cls_name);

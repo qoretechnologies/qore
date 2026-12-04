@@ -24,7 +24,6 @@
 class ModuleExportIsolationTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
 
         #! expected probe results
@@ -63,8 +62,6 @@ class ModuleExportIsolationTest inherits QUnit::Test {
     constructor() : QUnit::Test("module export isolation test", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("source modules export only their own declarations", \sourceTest());
         addTestCase("AOT modules export only their own declarations", \aotTest());
@@ -85,6 +82,7 @@ class ModuleExportIsolationTest inherits QUnit::Test {
                 "ExtLeakHost")) {
             string src = tmp.path + DirSep + mod_name + ".qm";
             string qmod = tmp.path + DirSep + mod_name + ".qmod";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s --module "
                 "--strip-source -o %s %s 2>&1", libqore_dir, libqore_dir, tmp.path, qcc_bin, qmod, src));
             if (!is_file(qmod)) {

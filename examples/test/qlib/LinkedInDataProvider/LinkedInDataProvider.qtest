@@ -364,6 +364,9 @@ public class LinkedInDataProviderTest inherits QUnit::Test {
 
     #! Every action the application declares must exist, be described, and resolve to a provider
     appRegistrationTest() {
+        assertEq("Alt text",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("LinkedIn", "create-image-post")
+                .options{"alt_text"}.display_name);
         hash<auto> app = DataProviderActionCatalog::getAppEx(LinkedInDataProvider::AppName);
         assertEq("LinkedIn", app.name);
         assertEq("linkedin", app.scheme);

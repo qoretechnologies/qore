@@ -338,6 +338,8 @@ public class LemlistDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Due date",
+            (new LemlistTaskDataType()).getFields(){"dueDate"}.getDisplayName());
         checkJson();
 
         # Test campaign data type
@@ -452,7 +454,7 @@ public class LemlistDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify connection scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("lemlist");
-        assertEq("Lemlist REST Connection", scheme.display_name);
+        assertEq("Lemlist REST connection", scheme.display_name);
         assertTrue(scheme.options.hasKey("apikey"));
         assertTrue(scheme.options."apikey".sensitive);
 

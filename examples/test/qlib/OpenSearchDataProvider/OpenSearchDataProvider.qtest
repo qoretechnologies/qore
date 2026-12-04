@@ -51,6 +51,8 @@ public class OpenSearchDataProviderTest inherits QUnit::Test {
     }
 
     private connectionDataProviderTest() {
+        assertEq("REST client",
+            SearchIndexDataProvider::getRestConstructorOptions("OpenSearch").restclient.display_name);
         # the provider is created without any I/O, so a server that is not running does not prevent it
         OpenSearchRestConnection conn("test", "test", "http://localhost:1", {"monitor": False});
         AbstractDataProvider prov = conn.getDataProvider();
@@ -564,6 +566,8 @@ public class OpenSearchDataProviderTest inherits QUnit::Test {
     }
 
     semanticActionMetadataTest() {
+        assertEq("Method name",
+            (new OpenSearchVectorIndexCreateRequestDataType()).getFields(){"method_name"}.getDisplayName());
         assertTrue(OpenSearchKnnSearchRequestDataType::Fields.hasKey("vector"));
         assertTrue(OpenSearchKnnSearchRequestDataType::Fields.hasKey("method_parameters"));
         assertTrue(OpenSearchNeuralSearchRequestDataType::Fields.hasKey("query_text"));

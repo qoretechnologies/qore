@@ -38,7 +38,7 @@ public class AnthropicFileResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "type": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "Object type",
                 "desc": "Object type, always `file`",
                 "type": AbstractDataProviderTypeMap."string",
@@ -50,7 +50,7 @@ public class AnthropicFileResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "mime_type": {
-                "display_name": "MIME Type",
+                "display_name": "MIME type",
                 "short_desc": "File MIME type",
                 "desc": "The MIME type of the file",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -62,7 +62,7 @@ public class AnthropicFileResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the file was uploaded",
                 "desc": "RFC 3339 datetime when the file was uploaded",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -134,7 +134,7 @@ public class AnthropicDeleteResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "type": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "Object type",
                 "desc": "Object type, always `file_deleted`",
                 "type": AbstractDataProviderTypeMap."string",

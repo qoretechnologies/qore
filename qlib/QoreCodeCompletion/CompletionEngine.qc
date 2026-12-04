@@ -61,7 +61,7 @@ public const QoreKeywords = (
     "break", "continue", "return", "throw", "rethrow", "try", "catch",
     # Declarations
     "class", "inherits", "abstract", "final", "public", "private", "static",
-    "synchronized", "deprecated", "namespace", "sub", "new", "delete",
+    "synchronized", "deprecated", "@override", "namespace", "sub", "new", "delete",
     # Threading
     "background", "thread_exit",
     # On-block

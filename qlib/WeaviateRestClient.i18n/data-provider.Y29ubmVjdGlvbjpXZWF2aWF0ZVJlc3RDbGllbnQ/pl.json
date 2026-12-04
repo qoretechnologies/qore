@@ -8,7 +8,7 @@
           "message": "Połączenie z [Weaviate](https://weaviate.io) — otwartoźródłową bazą danych wektorową obsługującą wyszukiwanie hybrydowe (wektorowe + słowa kluczowe), wielodostępność i szeroki zakres modułów do generowania wektorów.\n\nUwierzytelnianie: opcjonalny token typu Bearer (Weaviate Cloud Services / WCD) lub anonimowe (wdrożenia lokalne).\n\nPołączenie używa schematu `weaviate://` dla zwykłego HTTP i `weaviates://` dla serwerów zabezpieczonych przez TLS."
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Weaviate Vector DB Connection",
+          "source": "Weaviate vector DB connection",
           "message": "Połączenie z bazą danych Weaviate Vector DB"
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

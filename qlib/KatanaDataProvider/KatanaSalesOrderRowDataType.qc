@@ -16,7 +16,7 @@ public class KatanaSalesOrderRowDataType inherits HashDataType {
             },
             "sales_order_id": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Sales Order ID",
+                "display_name": "Sales order ID",
                 "short_desc": "Parent sales order ID",
                 "desc": "The ID of the sales order this row belongs to",
                 "ref_data": "sales_orders",
@@ -38,13 +38,13 @@ public class KatanaSalesOrderRowDataType inherits HashDataType {
             },
             "price_per_unit": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Price Per Unit",
+                "display_name": "Price per unit",
                 "short_desc": "Unit price",
                 "desc": "Price per unit; defaults to the variant's sales price if omitted",
             },
             "tax_rate_id": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Tax Rate ID",
+                "display_name": "Tax rate ID",
                 "short_desc": "Tax rate ID",
                 "desc": "The ID of the tax rate applied to this row",
                 "ref_data": "tax_rates",
@@ -58,7 +58,7 @@ public class KatanaSalesOrderRowDataType inherits HashDataType {
             },
             "total_discount": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Total Discount",
+                "display_name": "Total discount",
                 "short_desc": "Total discount amount",
                 "desc": "Total discount applied to this row",
             },

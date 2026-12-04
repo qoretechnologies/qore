@@ -8,7 +8,7 @@
           "message": "Połącz się z [Pinecone Admin](https://docs.pinecone.io/guides/organizations/manage-service-accounts) w celu aprowizowania projektów i zarządzania dostępem.\n\n- Używa **ID klienta** i **tajnego klucza klienta** konta usługi\n- Automatycznie uzyskuje i odnawia tokeny nośne OAuth2\n- Weryfikuje dane uwierzytelniające poprzez wyświetlenie dostępnych projektów\n\nUtwórz konto usługi w organizacji Pinecone i przydziel mu role wymagane przez jego przepływy pracy."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Pinecone Admin Connection",
+          "source": "Pinecone Admin connection",
           "message": "Połączenie z Pinecone Admin"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9pZA.desc": {
@@ -40,7 +40,7 @@
           "message": "Połączenie z [Pinecone](https://www.pinecone.io) — zarządzaną bazą danych wektorów do wyszukiwania semantycznego, hybrydowego i generowania opartego na wyciąganiu.\n\nWymaga klucza API, wysyłanego w nagłówku `Api-Key` (NIE `Authorization: Bearer`). Utwórz go w [konsoli Pinecone](https://app.pinecone.io/); klucz jest skojarzony z jednym projektem, więc połączenie ma dostęp tylko do indeksów tego projektu.\n\nPinecone ma **architekturę dwupłaszczyznową**, a to połączenie dotyczy obu płaszczyzn. Płaszczyzna sterowania na `https://api.pinecone.io` tworzy i opisuje indeksy, kopie zapasowe i kolekcje. Płaszczyzna danych — wyszukiwanie, wstawianie i pobieranie, czyli operacje, które *są* Pinecone — znajduje się na **oddzielnym hoście na każdy indeks**, który znany jest tylko płaszczyźnie sterowania. Operacje docierające do niej wymagają indeksu jako opcji, a host jest rozpoznawany i buforowany automatycznie, więc nie trzeba konfigurować go na każdy indeks osobno.\n\nStare wersje API są zablokowane przez ten moduł i wysyłane przy każdym wywołaniu, więc zmiana domyślnej wersji po stronie serwera nie zmieni zachowania już działającego przepływu."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Pinecone Vector Database Connection",
+          "source": "Pinecone vector database connection",
           "message": "Połączenie z bazą danych wektorową Pinecone"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

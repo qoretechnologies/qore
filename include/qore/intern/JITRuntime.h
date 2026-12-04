@@ -780,7 +780,17 @@ uint8_t qore_rt_value_is_reference(uint64_t value);
 /** Takes the reference of \a value and returns a reference: a container with a complex type is copied with a plain
     one, as QoreTypeInfo::acceptInputParam() does for an `any` parameter; any other value is returned as it is
 */
-uint64_t qore_rt_strip_any_param(uint64_t value);
+uint64_t qore_rt_strip_any_param(uint64_t value, ExceptionSink* xsink);
+
+//! Takes the reference of \a value and returns a reference: a hash (\a is_list zero) or list given to a parameter of the
+//! plain type hash (list) is bound as binding on the runtime stack binds it, which copies a container with a complex type
+//! (also a hashdecl) with a plain one at every level of nesting; any other value is returned as it is (qore#8015)
+uint64_t qore_rt_strip_plain_container_param(uint64_t value, int32_t is_list, ExceptionSink* xsink);
+
+//! As qore_rt_strip_plain_container_param(), for an entry that borrows its argument (it holds no reference of its own to
+//! it): returns NOTHING if the argument is bound as it is, otherwise the copy with a reference that the entry owns
+//! (qore#8015)
+uint64_t qore_rt_strip_plain_borrowed_param(uint64_t value, int32_t is_list, ExceptionSink* xsink);
 
 //! As qore_rt_load_local(), except that a reference held by the variable is returned itself
 uint64_t qore_rt_load_local_raw(LocalVar* var, ExceptionSink* xsink);
@@ -804,6 +814,8 @@ void qore_rt_object_slot_release(uint64_t value, ExceptionSink* xsink);
 //! Takes the real reference that the native cache of an object local gave the object it held, which the remove
 //! operator moved out of the cache (qore#7791)
 void qore_rt_object_slot_unmark(uint64_t value);
+//! Marks the object of an object parameter of a fast entry with a real reference (qore#8337)
+void qore_rt_object_param_mark(uint64_t value);
 //! Stores a value in the native cache of an object local, marking its object with a real reference
 void qore_rt_object_slot_replace(uint64_t old_value, uint64_t value, ExceptionSink* xsink);
 
@@ -1079,6 +1091,15 @@ uint64_t qore_rt_list_push_in_place_throwing(uint64_t list_bits, uint64_t val_bi
 //! The compiler must prove that the list is valid, exclusively owned, and has the matching element type.
 uint64_t qore_rt_list_push_float_in_place_unchecked(uint64_t list_bits, double value);
 uint64_t qore_rt_list_push_bool_in_place_unchecked(uint64_t list_bits, int64_t value);
+
+//! Append an exact native integer to a proven fresh, assigned list<int>.
+/** @param list_bits borrowed list; the compiler proves exclusive ownership and exact element type
+    @param value full-width signed integer, not NaN-boxed bits
+    @return the unchanged borrowed list bits; the list owns the appended value
+    @note This does not replace copy-on-write or type checks for unproven lists.  AOT native code references it weakly
+    (see design/module-api-version.md).
+*/
+uint64_t qore_rt_list_push_int_in_place_unchecked_v1(uint64_t list_bits, int64_t value);
 
 // --- Statement execution helpers ---
 

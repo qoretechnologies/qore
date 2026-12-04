@@ -19,7 +19,6 @@ class InPlaceListPushTypeErrorTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = ENV.QCC ?? libdir + "/qcc";
         string source = get_script_dir() + "/IRInPlaceListPushTypeError.qr";
         string expected = "";
     }
@@ -86,6 +85,7 @@ class InPlaceListPushTypeErrorTest inherits QUnit::Test {
         TmpDir dir("qore-in-place-list-push-type-error-");
         foreach string level in (("-O0", "-O3")) {
             string executable = dir.path + "/fixture";
+            string qcc = TestInterpreter::require_qcc_compiler();
             run((qcc, level, "--strip-source", "-o", executable, source));
             assertEq(expected, runProgram((executable,)), level);
         }

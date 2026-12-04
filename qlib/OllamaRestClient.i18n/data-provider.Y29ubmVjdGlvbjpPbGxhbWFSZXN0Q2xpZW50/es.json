@@ -8,7 +8,7 @@
           "message": "Una conexión con una ejecución local [Ollama](https://ollama.com) que sirve modelos LLM de peso abierto desde la máquina local.\n\nOllama se ejecuta localmente de forma predeterminada en `http://localhost:11434`. No se requiere autenticación para despliegues locales; pase un `apikey` solo para despliegues de Ollama Cloud hospedados o con proxy inverso.\n\nLa conexión utiliza el esquema de URL `ollama://` para HTTP plano y `ollamas://` para servidores detrás de TLS."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Ollama Local LLM Connection",
+          "source": "Ollama local LLM connection",
           "message": "Conexión local a Ollama para LLM"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

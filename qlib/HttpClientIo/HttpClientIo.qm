@@ -663,7 +663,9 @@ public namespace HttpClientIo {
 
         #! Connect timeout: the bound of the TCP/TLS (or QUIC) establishment of each connection
         /** It bounds a connection's own connect phase; a request's wait for a connection is bounded by the request's
-            timeout as well (see @ref HttpClientConnectionManager::request()).
+            timeout as well (see @ref HttpClientConnectionManager::request()). When another caller is creating the
+            connection, a positive timeout includes a 30-second grace period for the creator to report its result.
+            Zero takes over creation immediately. A negative value waits for the creator without a separate limit.
 
             It is not a stale-connection detector.  Dead connections where the server sent FIN/RST are detected
             instantly by the async I/O thread (epoll/kqueue + recv(MSG_PEEK)) and evicted before reuse.  A reused

@@ -1,0 +1,15 @@
+factorymap:
+  ? 'alpha
+
+    beta'
+  : "QoreTestRoutingChecksumModule"
+appmap:
+  App:
+    QoreTestRoutingChecksumModule: true
+schememap: {}
+appinfomap:
+  App:
+    name: "App"
+actioninfomap:
+  App: {}
+altmap: {}

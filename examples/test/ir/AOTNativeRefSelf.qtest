@@ -1,0 +1,98 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qore in each execution mode, qcc and its executables in child processes
+# test-platform: macos - the AOT code generation of native float and bool snapshots and their cleanup in qcc executables
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class AOTNativeRefSelfTest
+
+/*  The RefSelf of a native double or bool in AOT code keeps the native value, which holds no reference, instead of
+    boxing it and taking a reference that a cleanup slot releases (#5578 port of 59fc3ecf4f;
+    QORE_DISABLE_AOT_NATIVE_REFSELF).  The fixture's snapshots of float and bool locals across on_exit, catch, a
+    reference parameter, an optional type, a fold and failing cleanup must give the AST interpreter's results in each
+    mode and in qcc executables, and the snapshots of a native float or bool local must take no reference.
+*/
+class AOTNativeRefSelfTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        # the build's qcc (TestInterpreter: the environment's, the one next to the interpreter, or the PATH's)
+        *string qcc = TestInterpreter::qcc_compiler();
+        string source = get_script_dir() + "/AOTNativeRefSelf.qr";
+        const Expected = "native-refself: ok\n";
+    }
+
+    constructor() : Test("AOT native scalar snapshots", "1.0", \ARGV) {
+        addTestCase("native and boxed snapshots across cleanup in each mode", \checkModes());
+        addTestCase("qcc executables", \checkQcc());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command, checks that it succeeds and returns its standard output
+    private string run(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        return r.out;
+    }
+
+    private checkModes() {
+        foreach string prefix in (("", "QORE_DISABLE_AOT_NATIVE_REFSELF=1 ")) {
+            foreach string mode in (("ast", "ir", "jit", "tiered")) {
+                assertEq(Expected, run((qore, "--exec-mode=" + mode, source), prefix), prefix + mode);
+            }
+        }
+    }
+
+    private checkQcc() {
+        if (!qcc) {
+            testSkip("no qcc: none in the environment, next to the interpreter or in the PATH");
+        }
+        string compiler = qcc;
+        TmpDir dir("qore-native-refself-");
+        foreach string prefix in (("", "QORE_DISABLE_AOT_NATIVE_REFSELF=1 ", "QORE_AOT_EH=1 ",
+                "MAKEFLAGS= QCC_JOBS=4 QCC_SPLIT_THRESHOLD=1 ")) {
+            bool disabled = prefix.startsWith("QORE_DISABLE_");
+            foreach string level in (("-O0", "-O3")) {
+                string executable = dir.path + "/fixture";
+                string ir = run((compiler, level, "--strip-source", "-o", executable, source),
+                    prefix + "QORE_DUMP_IR_AFTER_OPT=1 ");
+                if (level == "-O3") {
+                    # the snapshot of a native float or bool local takes no reference, unless disabled; that of an
+                    # int or of an untyped local still does
+                    foreach string name in (("localFloat", "localBool", "nativeFloatLoop", "localInt", "boxedCopy")) {
+                        bool native = name == "localFloat" || name == "localBool" || name == "nativeFloatLoop";
+                        int found = 0;
+                        bool referenced = False;
+                        foreach string definition in (ir.split("\ndefine ")) {
+                            string body = definition.split("\n}")[0];
+                            if (!body.split("\n")[0].contains("@" + name + "_")) {
+                                continue;
+                            }
+                            ++found;
+                            if (body.contains("@qore_rt_refself(")) {
+                                referenced = True;
+                            }
+                        }
+                        assertTrue(found > 0, prefix + name + " is in the IR");
+                        assertEq(disabled || !native, referenced, prefix + name + " takes a reference");
+                    }
+                }
+                assertEq(Expected, run((executable,)), prefix + level);
+            }
+        }
+    }
+}

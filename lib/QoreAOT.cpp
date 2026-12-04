@@ -5289,6 +5289,40 @@ private:
     }
 };
 
+#ifdef DEBUG
+//! Debug builds: the IR functions that an outliner holds (see qore_aot_dbg_assert_not_outlined())
+/** Allocated once and never freed: an IR function can be freed during the destruction of static objects at exit,
+    after a static registry would have been destroyed (as for the JIT singleton in QoreJIT.cpp)
+*/
+struct AOTDbgOutlinedRegistry {
+    std::mutex lock;
+    std::unordered_set<const QoreIRFunction*> funcs;
+};
+
+static AOTDbgOutlinedRegistry& aot_dbg_outlined() {
+    static AOTDbgOutlinedRegistry* registry = new AOTDbgOutlinedRegistry;
+    return *registry;
+}
+
+void qore_aot_dbg_assert_not_outlined(const QoreIRFunction* func) {
+    AOTDbgOutlinedRegistry& registry = aot_dbg_outlined();
+    std::lock_guard<std::mutex> lg(registry.lock);
+    // the IR function of an outliner is freed before the outliner has undone or committed the transform
+    assert(!registry.funcs.count(func));
+}
+
+//! Debug builds: records that an outliner holds \a func (\a held true) or no longer does
+static void aot_dbg_set_outlined(const QoreIRFunction* func, bool held) {
+    AOTDbgOutlinedRegistry& registry = aot_dbg_outlined();
+    std::lock_guard<std::mutex> lg(registry.lock);
+    if (held) {
+        registry.funcs.insert(func);
+    } else {
+        registry.funcs.erase(func);
+    }
+}
+#endif
+
 //! Performs the outline transform on a function and exactly reverses it.
 class AOTFunctionOutliner {
 public:
@@ -5334,6 +5368,9 @@ public:
             }
         }
         fn = func;
+#ifdef DEBUG
+        aot_dbg_set_outlined(fn, true);
+#endif
         // the largest value id of the function, which the values that the transform creates raise, is restored by
         // undo(), whose function is serialized as it was (#6201); the ids of those values are not given again
         saved_max_value_id = fn->max_value_id;
@@ -5534,6 +5571,9 @@ public:
         }
         // the debug IR serialized after this is that of the function as it was (#6201)
         assert(shapeOf(*fn) == original_shape);
+#ifdef DEBUG
+        aot_dbg_set_outlined(fn, false);
+#endif
         fn = nullptr;
     }
 
@@ -5554,6 +5594,9 @@ public:
         all_body_locals_saved = false;
         saved_local_sets = {};
         local_sets_saved = false;
+#ifdef DEBUG
+        aot_dbg_set_outlined(fn, false);
+#endif
         fn = nullptr;
     }
 
@@ -6087,6 +6130,7 @@ private:
             for (auto& inst_ptr : b->instructions) {
                 if (inst_ptr && (inst_ptr->opcode == QoreIROpcode::Return
                         || inst_ptr->opcode == QoreIROpcode::ReturnNothing)) {
+                    assert(qore_ir_inst_cast<QoreIRReturnInstruction*>(inst_ptr.get()));
                     auto* r = static_cast<QoreIRReturnInstruction*>(inst_ptr.get());
                     r->outline_signal = true;
                     signaled_returns.push_back(r);
@@ -6323,6 +6367,31 @@ private:
         undo_records.push_back(rec);
         helpers.push_back(std::move(h));
     }
+};
+
+//! Frees the IR function of an AOTFunctionOutliner when it goes out of scope, after undoing its outlining
+/** The undo reads the function, so the function is freed only after it (qore#8318, qore#8332).  Declared after the
+    outliner, it is destroyed before it, on every exit of the scope.  Code that takes the function over sets the
+    pointer to null.
+*/
+class AOTOutlinedIRFunctionOwner {
+public:
+    AOTOutlinedIRFunctionOwner(QoreIRFunction*& func, AOTFunctionOutliner& outliner)
+            : func(func), outliner(outliner) {
+    }
+
+    ~AOTOutlinedIRFunctionOwner() {
+        outliner.undo();
+        delete func;
+        func = nullptr;
+    }
+
+    AOTOutlinedIRFunctionOwner(const AOTOutlinedIRFunctionOwner&) = delete;
+    AOTOutlinedIRFunctionOwner& operator=(const AOTOutlinedIRFunctionOwner&) = delete;
+
+private:
+    QoreIRFunction*& func;
+    AOTFunctionOutliner& outliner;
 };
 
 //! Lower every outlined function-body helper into the module before the
@@ -8435,8 +8504,10 @@ static bool qore_aot_fast_entry_is_context_independent(const AbstractQoreFunctio
 }
 
 bool qore_ir_body_is_context_free(const AbstractQoreFunctionVariant* variant, const QoreIRFunction& ir_func) {
-    // no batch callees: a body that makes a call is not proven free of the context
-    static const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo> no_callees;
+    // no batch callees: a body that makes a call is not proven free of the context; never destroyed: code run by static
+    // destructors and atexit handlers can still use it (qore#8424)
+    static const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>& no_callees
+        = *new std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>;
     return qore_aot_fast_entry_is_context_independent(variant, ir_func, no_callees, nullptr,
         &BatchCalleeInfo::context_free_body);
 }
@@ -21582,7 +21653,9 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
             if (!closure_capture_count
                     || qore_ir_get_readonly_scalar_closure_captures(*ir_func, closure_captures, leaf_captures)) {
                 std::unordered_set<const LocalVar*> leaf_capture_set(leaf_captures.begin(), leaf_captures.end());
-                static const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo> no_callees;
+                // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+                static const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>& no_callees
+                    = *new std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>;
                 callref_leaf_body = qore_aot_fast_entry_is_context_independent(variant, *ir_func, no_callees,
                     leaf_capture_set.empty() ? nullptr : &leaf_capture_set);
             }
@@ -21590,8 +21663,9 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
         if ((dispatch || native_dispatch || native_guarded_dispatch || callref_candidate) && !metadata_only
                 && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_DIRECT_CLOSURE_FAST_ENTRY")
                 && sig && closure_fast_eligible) {
-            static const std::unordered_map<const AbstractQoreFunctionVariant*,
-                BatchCalleeInfo> empty_batch_callees;
+            // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+            static const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>& empty_batch_callees
+                = *new std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>;
             const auto& batch_callees = aot_batch_callee_map
                 ? *aot_batch_callee_map : empty_batch_callees;
             BatchCalleeReturnKind return_kind = qore_ir_get_fast_entry_return_kind(
@@ -21731,7 +21805,12 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                         fast_error);
                 }
                 if (!fast_lowered) {
-                    direct_fast_fn->eraseFromParent();
+                    // a failed lowering may have erased the function already (the cleanup in
+                    // QoreIRToLLVM::lowerFunctionIntern() erases a function that nothing calls), so it is looked up
+                    // again by its name
+                    if (llvm::Function* f = module.getFunction(fast_name)) {
+                        f->eraseFromParent();
+                    }
                     direct_fast_fn = nullptr;
                     if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
                         fprintf(stderr,
@@ -21741,7 +21820,8 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                 } else if (callref_candidate) {
                     // the call-reference entry of the closure, which the image registers with the closure's standard
                     // native entry once that has been lowered (emitAOTCallRefEntries())
-                    static const std::vector<const LocalVar*> no_capture_locals;
+                    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+                    static const std::vector<const LocalVar*>& no_capture_locals = *new std::vector<const LocalVar*>;
                     bool emitted = emitAOTClosureCallRefAdapter(ctx, module, direct_fast_fn, llvm_symbol,
                         param_kinds, entry_capture_kinds,
                         closure_info ? closure_info->capture_locals : no_capture_locals, return_kind);
@@ -21904,6 +21984,19 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
 */
 static bool aotTestFailOutlinedVariant(const std::string& variant_key) {
     QoreEnvironmentValue name_holder("QORE_AOT_TEST_FAIL_OUTLINED_VARIANT");
+    const char* name = name_holder.c_str();
+    if (!name || !*name) {
+        return false;
+    }
+    size_t len = strlen(name);
+    return variant_key.size() > len && variant_key[len] == '(' && !variant_key.compare(0, len, name);
+}
+
+//! Test hook of debug builds (qore#8332): the standard entry's native code generation of the function variant named
+//! by \c QORE_AOT_TEST_CODEGEN_ASSIGN_SLOT (as for aotTestFailOutlinedVariant()) assigns a slot that the AOT slot map
+//! walk did not (QoreIRToLLVM::setAOTTestAssignSlot())
+static bool aotTestCodegenAssignSlot(const std::string& variant_key) {
+    QoreEnvironmentValue name_holder("QORE_AOT_TEST_CODEGEN_ASSIGN_SLOT");
     const char* name = name_holder.c_str();
     if (!name || !*name) {
         return false;
@@ -23915,12 +24008,15 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 // namespace-qualified `variant_key` stays the AOT function
                 // table entry's `name` so runtime variant reconstruction via
                 // `getVariantKey(qualified_name, variant)` still matches.
+                // the outliner of the function body (see below), and the owner that frees the IR function on every
+                // exit from here, also by an exception, after undoing its outlining, which reads the function
+                AOTFunctionOutliner fn_outliner;
+                AOTOutlinedIRFunctionOwner ir_func_owner(ir_func, fn_outliner);
                 ir_func->name = aotLLVMSymbolName(compile_module, variant_key);
 
                 // Skip if another variant with the same LLVM function name was already compiled
                 llvm::Function* existing = module.getFunction(ir_func->name);
                 if (existing && !existing->empty()) {
-                    delete ir_func;
                     continue;
                 }
 
@@ -23944,7 +24040,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                     if (!debug_ir_func) {
                         ++failed_count;
                         setAOTCompileFatal(fatal_error, "function", variant_key, "debug IR lowering", debug_error);
-                        delete ir_func;
                         return;
                     }
                 }
@@ -23964,10 +24059,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 // Automatic function-body outlining for pathological
                 // functions (see design/aot-function-outlining.md).  The
                 // transform is reversed after LLVM lowering so metadata and
-                // debug-IR serialization see the original function.
-                // an exit that deletes ir_func undoes the outlining first, as the destructor's undo() reads the
-                // function (qore#8318)
-                AOTFunctionOutliner fn_outliner;
+                // debug-IR serialization see the original function; ir_func_owner undoes it on every exit before
+                // it frees the function (qore#8318)
                 if (!metadata_only) {
                     fn_outliner.run(ir_func);
                 }
@@ -24017,7 +24110,14 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         specialized_fast_ir.reset(specialized_ir);
                         specialized_fast_ir->name = ir_func->name;
                         refine_interprocedural(*specialized_fast_ir);
-                        buildAOTSlotMap(*specialized_fast_ir, slots);
+                        std::string slot_error;
+                        if (!buildAOTCodegenOnlySlotMap(*specialized_fast_ir, slots, slot_error)) {
+                            fn_outliner.undo();
+                            ++failed_count;
+                            setAOTCompileFatal(fatal_error, "function", variant_key, "slot map construction",
+                                slot_error);
+                            return;
+                        }
                         fast_ir_func = specialized_fast_ir.get();
                     } else {
                         delete specialized_ir;
@@ -24026,7 +24126,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             variant_key, "generic fast-entry IR lowering",
                             specialization_error);
                         fn_outliner.undo();
-                        delete ir_func;
                         return;
                     }
                 }
@@ -24080,7 +24179,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             setAOTCompileFatal(fatal_error, "function", variant_key,
                                 "fast-entry parameter type setup", "cancelled");
                             fn_outliner.undo();
-                            delete ir_func;
                             return;
                         }
                         BatchCalleeParamKind kind = i < fast_entry_param_kinds.size()
@@ -24214,6 +24312,9 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         }
                     }
 
+#ifdef DEBUG
+                    lowerer.setAOTTestAssignSlot(aotTestCodegenAssignSlot(variant_key));
+#endif
                     std_entry_ok = lowerer.lowerFunction(*ir_func, module, llvm_error);
 
                     if (!std_entry_ok && fn_outliner.active()) {
@@ -24261,7 +24362,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 setAOTCompileFatal(fatal_error, "function", variant_key,
                                     "fast-entry parameter mapping", "cancelled");
                                 fn_outliner.undo();
-                                delete ir_func;
                                 return;
                             }
                             // the argument of a parameter that the caller of a reference parameter fast entry binds
@@ -24325,7 +24425,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             setAOTCompileFatal(fatal_error, "function", variant_key,
                                 "fast-entry LLVM lowering", fast_error);
                             fn_outliner.undo();
-                            delete ir_func;
                             return;
                         }
                     }
@@ -24395,10 +24494,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                     ++failed_count;
                     setAOTCompileFatal(fatal_error, "function", variant_key,
                         "LLVM lowering", llvm_error);
-                    delete ir_func;
                     return;
                 }
-                delete ir_func;
             } else {
                 printd(2, "AOT: IR lowering failed for '%s': %s\n", variant_key.c_str(), lower_error.c_str());
                 if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
@@ -24486,12 +24583,15 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                     // The LLVM symbol is sanitized for object/linker use; the
                     // logical variant key remains in `cf.name` below for
                     // runtime slot-map registration.
+                    // the outliner of the method body (see below), and the owner that frees the IR function on every
+                    // exit from here, also by an exception, after undoing its outlining, which reads the function
+                    AOTFunctionOutliner fn_outliner;
+                    AOTOutlinedIRFunctionOwner ir_func_owner(ir_func, fn_outliner);
                     ir_func->name = aotLLVMSymbolName(compile_module, variant_key);
 
                     // Skip if another variant with the same LLVM function name was already compiled
                     llvm::Function* existing = module.getFunction(ir_func->name);
                     if (existing && !existing->empty()) {
-                        delete ir_func;
                         continue;
                     }
 
@@ -24513,7 +24613,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             ++failed_count;
                             setAOTCompileFatal(fatal_error, "method", variant_key, "debug IR lowering",
                                 debug_error);
-                            delete ir_func;
                             return;
                         }
                     }
@@ -24531,10 +24630,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
 
                     // Automatic function-body outlining for pathological
                     // methods (see design/aot-function-outlining.md); the
-                    // transform is reversed after LLVM lowering.
-                    // an exit that deletes ir_func undoes the outlining first, as the destructor's undo() reads the
-                    // function (qore#8318)
-                    AOTFunctionOutliner fn_outliner;
+                    // transform is reversed after LLVM lowering; ir_func_owner undoes it on every exit before it
+                    // frees the function (qore#8318)
                     if (!metadata_only) {
                         fn_outliner.run(ir_func);
                     }
@@ -24580,7 +24677,14 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             specialized_fast_ir.reset(specialized_ir);
                             specialized_fast_ir->name = ir_func->name;
                             refine_interprocedural(*specialized_fast_ir);
-                            buildAOTSlotMap(*specialized_fast_ir, slots);
+                            std::string slot_error;
+                            if (!buildAOTCodegenOnlySlotMap(*specialized_fast_ir, slots, slot_error)) {
+                                fn_outliner.undo();
+                                ++failed_count;
+                                setAOTCompileFatal(fatal_error, "method", variant_key, "slot map construction",
+                                    slot_error);
+                                return;
+                            }
                             fast_ir_func = specialized_fast_ir.get();
                         } else {
                             delete specialized_ir;
@@ -24589,7 +24693,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 variant_key, "generic fast-entry IR lowering",
                                 specialization_error);
                             fn_outliner.undo();
-                            delete ir_func;
                             return;
                         }
                     }
@@ -24638,7 +24741,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 setAOTCompileFatal(fatal_error, "method", variant_key,
                                     "fast-entry parameter type setup", "cancelled");
                                 fn_outliner.undo();
-                                delete ir_func;
                                 return;
                             }
                             BatchCalleeParamKind kind = i < fast_entry_param_kinds.size()
@@ -24669,7 +24771,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                     "the fast entry '" + fast_entry_name + "' is declared with another type than "
                                     "its return kind gives");
                                 fn_outliner.undo();
-                                delete ir_func;
                                 return;
                             }
                             fast_fn->eraseFromParent();
@@ -24806,7 +24907,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                     setAOTCompileFatal(fatal_error, "method", variant_key,
                                         "fast-entry parameter mapping", "cancelled");
                                     fn_outliner.undo();
-                                    delete ir_func;
                                     return;
                                 }
                                 const void* key = reinterpret_cast<const void*>(sig->lv[i]);
@@ -24858,7 +24958,6 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 setAOTCompileFatal(fatal_error, "method", variant_key,
                                     "fast-entry LLVM lowering", fast_error);
                                 fn_outliner.undo();
-                                delete ir_func;
                                 return;
                             }
                         }
@@ -24935,10 +25034,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         ++failed_count;
                         setAOTCompileFatal(fatal_error, "method", variant_key,
                             "LLVM lowering", llvm_error);
-                        delete ir_func;
                         return;
                     }
-                    delete ir_func;
                 } else {
                     printd(2, "AOT: IR lowering failed for '%s': %s\n",
                         variant_key.c_str(), lower_error.c_str());
@@ -25489,6 +25586,10 @@ static int aotSystem(const std::string& cmd) {
 // bulk of compile time (SelectionDAG + MachineInstr passes + RegAlloc + asm emission).
 static bool codegenModuleToObjectOnce(llvm::Module& m, llvm::TargetMachine* tm,
         const std::string& out_o, std::string& error, bool debug_opt) {
+    // no cleanup frame is left to lower: a call of qore.frame.new would be an unresolved symbol (qore#8380)
+    if (!QoreIRToLLVM::checkCleanupFramesLowered(m, error)) {
+        return false;
+    }
     std::error_code EC;
     llvm::raw_fd_ostream dest(out_o, EC, llvm::sys::fs::OF_None);
     if (EC) {
@@ -26809,6 +26910,11 @@ static bool emitObjectFile(llvm::Module& module, const std::string& path, std::s
     }
     // the float to int conversions of an x86-64 target, after the optimization passes (issue #6181)
     QoreIRToLLVM::expandFloatToIntForTarget(module, t);
+    // the cleanup frames as allocas, once the optimizer is done with them (qore#8380)
+    if (!QoreIRToLLVM::lowerCleanupFrames(module, error)) {
+        delete tm;
+        return false;
+    }
     // the addresses of the slots of the cleanup frames in the blocks that use them (qore#6299)
     QoreIRToLLVM::sinkFrameSlotAddresses(module);
 
@@ -36699,6 +36805,85 @@ static void registerLValueBaseVars(const QoreValue& lvalue, AOTSlotMap& slots) {
     }
 }
 
+std::string AOTSlotMap::describeCodegenAllocations(const std::vector<CodegenAllocation>& allocations) {
+    std::string desc;
+    for (size_t i = 0; i < allocations.size(); ++i) {
+        const CodegenAllocation& alloc = allocations[i];
+        if (i) {
+            desc += ", ";
+        }
+        switch (alloc.kind) {
+            case SlotKind::Local: desc += "local variable"; break;
+            case SlotKind::Global: desc += "global variable"; break;
+            case SlotKind::Expression: {
+                desc += "expression";
+                QoreValue expr;
+                static_assert(sizeof(expr) == sizeof(alloc.key), "QoreValue is NaN-boxed in 64 bits");
+                memcpy(&expr, &alloc.key, sizeof(expr));
+                desc += " (";
+                desc += expr.getTypeName();
+                desc += ")";
+                break;
+            }
+            case SlotKind::LValuePath: desc += "lvalue path"; break;
+            case SlotKind::AdditionalMethod: desc += "method call target"; break;
+            case SlotKind::RegexCase: desc += "regex case"; break;
+        }
+        if (!alloc.source.empty()) {
+            desc += " for " + alloc.source;
+        }
+        const char* file = strrchr(alloc.file, '/');
+        desc += std::string(" (assigned at ") + (file ? file + 1 : alloc.file) + ":" + std::to_string(alloc.line)
+            + ")";
+    }
+    return desc;
+}
+
+bool buildAOTCodegenOnlySlotMap(const QoreIRFunction& func, AOTSlotMap& slots, std::string& error) {
+    // the walk seeds the IR slot ids of the function's locals directly, so a seeded local whose slot differs from
+    // the one that the map gave it, or that the map does not have, is found by comparing the maps
+    std::unordered_map<const void*, int32_t> local_slots = slots.local_slots;
+    slots.beginCodegen();
+    try {
+        buildAOTSlotMap(func, slots);
+    } catch (...) {
+        slots.endCodegen();
+        throw;
+    }
+    std::vector<AOTSlotMap::CodegenAllocation> allocations = slots.endCodegen();
+    // the locals that the walk seeded directly: a local that getLocalSlot() assigned is one of the allocations
+    size_t local_changes = 0;
+    for (const auto& [lv, slot] : slots.local_slots) {
+        auto it = local_slots.find(lv);
+        if (it != local_slots.end()) {
+            if (it->second != slot) {
+                ++local_changes;
+            }
+            continue;
+        }
+        uint64_t key = reinterpret_cast<uintptr_t>(lv);
+        if (std::none_of(allocations.begin(), allocations.end(), [key](const AOTSlotMap::CodegenAllocation& alloc) {
+                return alloc.kind == AOTSlotMap::SlotKind::Local && alloc.key == key;
+            })) {
+            ++local_changes;
+        }
+    }
+    if (allocations.empty() && !local_changes) {
+        return true;
+    }
+    error = "internal AOT error: the IR of the generic fast entry of '" + func.name + "' needs slots that the AOT "
+        "slot map walk of a metadata-only compile does not assign, so a module linked from separately compiled "
+        "objects would not have them";
+    if (!allocations.empty()) {
+        error += ": " + AOTSlotMap::describeCodegenAllocations(allocations);
+    }
+    if (local_changes) {
+        error += (allocations.empty() ? ": " : "; ") + std::to_string(local_changes)
+            + " local variable slot" + (local_changes == 1 ? "" : "s") + " assigned or renumbered";
+    }
+    return false;
+}
+
 void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir_local_slots) {
     auto makeOpcodeSource = [](QoreIROpcode opcode) {
         std::string source = "IR opcode ";
@@ -36999,6 +37184,7 @@ void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir
                 case QoreIROpcode::HashMapSelectAny:
                 case QoreIROpcode::CheckCallTarget:
                 case QoreIROpcode::InvokeSimError: {
+                    assert(qore_ir_inst_cast<QoreIRExprInstruction*>(inst.get()));
                     auto* ei = static_cast<QoreIRExprInstruction*>(inst.get());
                     if (shouldSkipExprInstructionExprSlot(ei)) {
                         break;
@@ -37176,11 +37362,18 @@ void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir
                     break;
                 }
                 case QoreIROpcode::Find: {
-                    // the slots themselves are assigned when the instruction is lowered to LLVM
+                    // the expressions take slots in the order that the code uses them; a metadata-only compile does
+                    // not lower the code, so the walk assigns them (qore#8332)
                     auto* fi = static_cast<QoreIRFindInstruction*>(inst.get());
-                    markASTExpr(fi->exp);
-                    markASTExpr(fi->find_exp);
-                    markASTExpr(fi->where);
+                    for (const QoreValue* expr : {&fi->exp, &fi->find_exp, &fi->where}) {
+                        uint64_t bits;
+                        memcpy(&bits, expr, sizeof(bits));
+                        // the code passes an expression whose bits are 0 directly, without a slot
+                        if (bits) {
+                            recordExprSlot(bits, QoreIROpcode::Find);
+                        }
+                        markASTExpr(*expr);
+                    }
                     break;
                 }
                 case QoreIROpcode::OnBlockExit: {
@@ -37486,6 +37679,7 @@ QoreAOTContext* buildAOTContext(const QoreIRFunction& func, int num_locals, int 
                 case QoreIROpcode::HashMapSelectAny:
                 case QoreIROpcode::CheckCallTarget:
                 case QoreIROpcode::InvokeSimError: {
+                    assert(qore_ir_inst_cast<QoreIRExprInstruction*>(inst.get()));
                     auto* ei = static_cast<QoreIRExprInstruction*>(inst.get());
                     if (shouldSkipExprInstructionExprSlot(ei)) {
                         break;
@@ -37993,6 +38187,7 @@ QoreAOTContext* buildAOTContext(const QoreIRFunction& func, int num_locals, int 
                 case QoreIROpcode::HashMapSelectAny:
                 case QoreIROpcode::CheckCallTarget:
                 case QoreIROpcode::InvokeSimError: {
+                    assert(qore_ir_inst_cast<QoreIRExprInstruction*>(inst.get()));
                     auto* ei = static_cast<QoreIRExprInstruction*>(inst.get());
                     if (shouldSkipExprInstructionExprSlot(ei)) {
                         break;
@@ -39524,11 +39719,12 @@ static AOTExprSlotId classifyExpression(uint64_t bits, const AOTSlotMap& slots,
                 return id;
             case NT_FLOAT:
                 id.kind = AOTExprKind::CONST_FLOAT;
-                // Use snprintf with enough precision for round-trip fidelity
+                // with enough precision for round-trip fidelity, as "%.17g" in the C locale: the decimal point does
+                // not depend on the locale (qore#8421)
                 {
-                    char fbuf[64];
-                    snprintf(fbuf, sizeof(fbuf), "%.17g", v.getAsFloat());
-                    id.ref1 = fbuf;
+                    QoreString fbuf;
+                    q_concat_float_g(fbuf, v.getAsFloat(), 17);
+                    id.ref1 = fbuf.c_str();
                 }
                 return id;
             case NT_BOOLEAN:
@@ -39879,9 +40075,10 @@ static AOTExprSlotId classifyExpression(uint64_t bits, const AOTSlotMap& slots,
     }
     if (auto* f = dynamic_cast<const QoreBigFloatNode*>(node)) {
         id.kind = AOTExprKind::CONST_FLOAT;
-        char fbuf[64];
-        snprintf(fbuf, sizeof(fbuf), "%.17g", f->getValue());
-        id.ref1 = fbuf;
+        // as "%.17g" in the C locale: the decimal point does not depend on the locale (qore#8421)
+        QoreString fbuf;
+        q_concat_float_g(fbuf, f->getValue(), 17);
+        id.ref1 = fbuf.c_str();
         return id;
     }
     if (dynamic_cast<const QoreNothingNode*>(node)) {

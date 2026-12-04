@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.SHVlUmVzdENsaWVudA.scheme.SHVlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Philips Hue REST Connection",
-          "message": "Philips Hue REST Connection"
+          "source": "Philips Hue REST connection",
+          "message": "Philips Hue REST connection"
         },
         "connection.SHVlUmVzdENsaWVudA.scheme.SHVlUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Philips Hue REST API",

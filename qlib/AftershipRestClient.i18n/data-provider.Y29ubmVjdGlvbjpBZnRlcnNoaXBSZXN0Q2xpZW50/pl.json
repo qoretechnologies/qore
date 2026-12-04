@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem API REST Aftership do śledzenia przesyłek i zarządzania zwrotami.\n\nWymaga klucza API (ustawionego jako `apikey`) z [Panelu Aftership](https://admin.aftership.com/). Połączenie używa schematu adresu `aftership://` i automatycznie ustawia wymagany nagłówek `as-api-key` we wszystkich żądaniach API"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Aftership REST Connection",
+          "source": "Aftership REST connection",
           "message": "Połączenie REST Aftership"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

@@ -488,7 +488,7 @@ code sub get_closure() {
         assertEq(1500, sm.getWallTimeLimit());
         assertEq(1500, sm.getConfiguration().wall_time_limit, "configuration key");
         assertEq(("filesystem", "network", "max_threads", "wall_time_limit", "cpu_time_limit", "max_stack_size",
-            "memory_limit", "interrupt_requested", "uncontrolled_api_policy", "enforcement_level"),
+            "memory_limit", "interrupt_requested", "uncontrolled_api_policy", "raw_datasource_policy", "enforcement_level"),
             keys sm.getConfiguration(),
             "configuration keys");
         sm.setWallTimeLimit(max_wall_time_ms: 2500);

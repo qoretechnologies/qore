@@ -108,7 +108,7 @@
           "message": "Amazon S3プロトコルを扱うがAmazon S3ではないオブジェクトストレージへの接続、たとえば [MinIO](https://min.io) または [Ceph](https://ceph.io) です。\n\nサービスにアクセスするためのURL、アクセスキーID、シークレットアクセスキーが必要です。リージョンはサービスが設定されたものであり、多くのS3互換サービスは `us-east-1` にデフォルト設定されています。\n\nAmazon S3そのものには **Amazon S3** 接続を使用してください。こちらはリージョンからURLを取得し、URLの指定が不要です"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "S3-Compatible Storage",
+          "source": "S3-compatible storage",
           "message": "S3互換ストレージ"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.desc": {

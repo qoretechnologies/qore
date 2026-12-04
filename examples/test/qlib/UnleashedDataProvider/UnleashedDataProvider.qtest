@@ -318,6 +318,8 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Fax number",
+            (new UnleashedCustomerDataType()).getFields(){"FaxNumber"}.getDisplayName());
         checkJson();
         # Test customer data type
         UnleashedDataProvider::UnleashedCustomerDataType customerType();
@@ -333,6 +335,7 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
         hash<string, AbstractDataField> createCustomerFields = createCustomerType.getFields();
         assertTrue(createCustomerFields.hasKey("CustomerCode"), "Should have CustomerCode field");
         assertTrue(createCustomerFields.hasKey("CustomerName"), "Should have CustomerName field");
+        assertEq("Customer name", createCustomerFields.CustomerName.getDisplayName());
         assertTrue(createCustomerFields.hasKey("Currency"), "Should have Currency field");
         assertTrue(createCustomerFields.hasKey("Addresses"), "Should have Addresses field");
 
@@ -460,7 +463,7 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify connection scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("unleashed");
-        assertEq("Unleashed REST Connection", scheme.display_name);
+        assertEq("Unleashed REST connection", scheme.display_name);
         assertTrue(scheme.options.hasKey("api_id"));
         assertTrue(scheme.options."api_id".sensitive);
         assertTrue(scheme.options.hasKey("apikey"));

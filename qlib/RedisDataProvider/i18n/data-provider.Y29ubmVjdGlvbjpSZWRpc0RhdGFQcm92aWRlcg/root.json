@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.display_name": {
-          "source": "Redis Connection",
-          "message": "Redis Connection"
+          "source": "Redis connection",
+          "message": "Redis connection"
         },
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.short_desc": {
           "source": "A connection to a Redis server",

@@ -8,7 +8,7 @@
           "message": "З’єднання з REST API Shippo для доставки, створення накладних та управління замовленнями.\n\nShippo — це багатоносійний API доставки, який дозволяє підключитися до багатьох перевізників (USPS, UPS, FedEx, DHL та 85+ інших) через один інтеграційний пункт.\n\n**Функції:**\n- Порівнювати тарифи доставки між перевізниками\n- Створювати накладні\n- Відстежувати відправлення\n- Перевіряти адреси\n- Управляти замовленнями\n\n**Автентифікація:**\nВи можете автентифікуватися за допомогою:\n- **API-токену**: Рекомендовано для інтеграцій між серверами\n- **OAuth2**: Для доступу з авторизацією користувача"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Shippo REST Connection",
+          "source": "Shippo REST connection",
           "message": "З’єднання з Shippo REST"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

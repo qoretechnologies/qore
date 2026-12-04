@@ -5674,6 +5674,25 @@ const QoreTypeInfo* qore_get_complex_code_or_nothing_type(const QoreTypeInfo* re
     return qore_get_complex_code_type(return_type, param_types, varargs, true);
 }
 
+static const QoreTypeInfo* get_substituted_or_nothing_arg(const QoreTypeInfo* arg) {
+    if (const QoreTypeParameterTypeInfo* arg_tpi = qore_get_type_parameter_type_info(arg)) {
+        if (arg_tpi->isOrNothing()) {
+            return arg;
+        }
+        if (const QoreClass* oc = arg_tpi->getOwnerClass()) {
+            return qore_get_type_parameter_type(oc, arg_tpi->getIndex(), arg_tpi->getParameterName().c_str(), true);
+        }
+        if (const TypedHashDecl* oh = arg_tpi->getOwnerHashDecl()) {
+            return oh->getTypeParameterType(arg_tpi->getIndex(), arg_tpi->getParameterName().c_str(), true);
+        }
+        if (const UserSignature* os = arg_tpi->getOwnerSignature()) {
+            return os->getTypeParameterType(arg_tpi->getIndex(), true);
+        }
+        return arg;
+    }
+    return get_or_nothing_type_check(arg);
+}
+
 static const QoreTypeInfo* get_substituted_type_param_arg(const QoreTypeParameterTypeInfo* tpi,
         const QoreTypeInfo* receiver_type_info, const QoreTypeParamInstantiation* type_param_inst) {
     // the declaration of the type parameter was destroyed: no receiver or instantiation can be of it (issue #6419)
@@ -5687,7 +5706,7 @@ static const QoreTypeInfo* get_substituted_type_param_arg(const QoreTypeParamete
         }
 
         const QoreTypeInfo* arg = type_param_inst->type_args[tpi->getIndex()];
-        return tpi->isOrNothing() ? get_or_nothing_type_check(arg) : arg;
+        return tpi->isOrNothing() ? get_substituted_or_nothing_arg(arg) : arg;
     }
 
     if (const TypedHashDecl* owner_hashdecl = tpi->getOwnerHashDecl()) {
@@ -5708,7 +5727,7 @@ static const QoreTypeInfo* get_substituted_type_param_arg(const QoreTypeParamete
         }
 
         const QoreTypeInfo* arg = args[tpi->getIndex()];
-        return tpi->isOrNothing() ? get_or_nothing_type_check(arg) : arg;
+        return tpi->isOrNothing() ? get_substituted_or_nothing_arg(arg) : arg;
     }
 
     const QoreParameterizedClassTypeInfo* receiver_pti = QoreTypeInfo::getParameterizedClassType(receiver_type_info);
@@ -5720,7 +5739,7 @@ static const QoreTypeInfo* get_substituted_type_param_arg(const QoreTypeParamete
             const QoreParameterizedClassTypeInfo* owner_pti = QoreTypeInfo::getParameterizedClassType(owner_type);
             if (owner_pti && tpi->getIndex() < owner_pti->getArgCount()) {
                 const QoreTypeInfo* arg = owner_pti->getTypeArgs()[tpi->getIndex()];
-                return tpi->isOrNothing() ? get_or_nothing_type_check(arg) : arg;
+                return tpi->isOrNothing() ? get_substituted_or_nothing_arg(arg) : arg;
             }
         }
         const qore_class_private* owner = qore_class_private::get(*tpi->getOwnerClass());
@@ -5740,7 +5759,7 @@ static const QoreTypeInfo* get_substituted_type_param_arg(const QoreTypeParamete
     }
 
     const QoreTypeInfo* arg = owner_pti->getTypeArgs()[tpi->getIndex()];
-    return tpi->isOrNothing() ? get_or_nothing_type_check(arg) : arg;
+    return tpi->isOrNothing() ? get_substituted_or_nothing_arg(arg) : arg;
 }
 
 const QoreTypeInfo* qore_get_object_receiver_type_info(const QoreObject* self) {
@@ -6330,13 +6349,14 @@ const char* QoreTypeSpec::getSimpleTypeName() const {
 }
 
 static const std::string& getQoreTypeSpecMatchRegistryValidationError() {
-    static const std::string error = []() {
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const std::string& error = *new std::string([]() {
         std::string validation_error;
         if (!qore_type_spec_validate_match_registry(validation_error)) {
             return validation_error;
         }
         return std::string();
-    }();
+    }());
     return error;
 }
 
@@ -10127,14 +10147,21 @@ void map_get_plain_list_lvalue(QoreValue& n, ExceptionSink* xsink, LValueHelper*
     n.assign(copy.release());
 }
 
+// the copy is made first and the value is released only once n holds the copy: a copy that fails (std::bad_alloc)
+// leaves n with the value and its reference, which the caller releases with the other values of the call, as the
+// functions above do (qore#8081); releasing it first left n with a node that had no reference of its own
 void map_get_plain_hash(QoreValue& n, ExceptionSink* xsink) {
-    ReferenceHolder<QoreHashNode> h(n.get<QoreHashNode>(), xsink);
-    n.assign(copy_strip_complex_types(*h));
+    QoreHashNode* h = n.get<QoreHashNode>();
+    AbstractQoreNode* copy = copy_strip_complex_types(h);
+    n.assign(copy);
+    h->deref(xsink);
 }
 
 void map_get_plain_list(QoreValue& n, ExceptionSink* xsink) {
-    ReferenceHolder<QoreListNode> l(n.get<QoreListNode>(), xsink);
-    n.assign(copy_strip_complex_types(*l));
+    QoreListNode* l = n.get<QoreListNode>();
+    AbstractQoreNode* copy = copy_strip_complex_types(l);
+    n.assign(copy);
+    l->deref(xsink);
 }
 
 // Normalize a container stored under a no-narrow lvalue type: hash<auto!> and
@@ -11541,7 +11568,8 @@ bool qore_arith_value_types(const QoreTypeInfo* ti, std::vector<qore_arith_value
 
 // every value type, for an operand whose type does not restrict its values
 const std::vector<qore_arith_value_t>& qore_arith_all_value_types() {
-    static const std::vector<qore_arith_value_t> all = {
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const std::vector<qore_arith_value_t>& all = *new std::vector<qore_arith_value_t>{
         {NT_NOTHING, nothingTypeInfo}, {NT_INT, nullptr}, {NT_FLOAT, nullptr}, {NT_NUMBER, nullptr},
         {NT_STRING, nullptr}, {NT_DATE, nullptr}, {NT_BOOLEAN, nullptr}, {NT_BINARY, nullptr}, {NT_LIST, nullptr},
         {NT_HASH, nullptr}, {NT_OBJECT, nullptr}, {NT_NULL, nullptr}, {NT_BUFFER, nullptr},
@@ -11729,12 +11757,14 @@ QoreArithParseResult qore_arith_parse_result_type(QoreArithParseOp op, const Qor
     // the members are ordered so that a value of each result type is taken by its own member: a union takes a value
     // with its first member that accepts it, and a float accepts an int by converting it, so an int result type comes
     // before a float result type (ex: union<int, float> for *float + int, not union<float, int>, which made 2.0 of 2)
-    static const std::vector<qore_type_t> order = {
+    // a constant array: nothing to destroy (qore#8424)
+    static constexpr qore_type_t order[] = {
         NT_INT, NT_FLOAT, NT_NUMBER, NT_STRING, NT_DATE, NT_BOOLEAN, NT_BINARY, NT_LIST, NT_HASH, NT_OBJECT,
     };
     std::stable_sort(types.begin(), types.end(), [](const std::pair<qore_type_t, const QoreTypeInfo*>& a,
             const std::pair<qore_type_t, const QoreTypeInfo*>& b) {
-        return std::find(order.begin(), order.end(), a.first) < std::find(order.begin(), order.end(), b.first);
+        return std::find(std::begin(order), std::end(order), a.first)
+            < std::find(std::begin(order), std::end(order), b.first);
     });
     type_vec_t result_types;
     result_types.reserve(types.size());

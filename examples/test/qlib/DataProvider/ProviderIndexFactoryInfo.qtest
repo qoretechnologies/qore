@@ -584,8 +584,10 @@ printf(\"%s\\n\", make_json({
             "metadata_cache_sha256": manifest_sha256,
             "altmap": {},
         };
-        routing.routing_sha256 = digest("sha256", make_yaml(routing, BlockStyle)).toHex();
-        writeFile(dir + DirSep + "qore-routing-index.yaml", make_yaml(routing, BlockStyle));
+        # a version 4 checksum is the digest of the YAML of the members in the checksum order, as in the file
+        string yaml = make_yaml(routing, BlockStyle);
+        yaml += sprintf("routing_sha256: \"%s\"\n", digest("sha256", yaml).toHex());
+        writeFile(dir + DirSep + "qore-routing-index.yaml", yaml);
 
         assertEq("QoreTestOrders", ProviderIndexUtil::tryGetAppInfo("QoreTestOrders").name, "the index is read");
         assertEq(("qoretest", "qoretest-noinfo"), ProviderIndexUtil::getIndexedFactories());

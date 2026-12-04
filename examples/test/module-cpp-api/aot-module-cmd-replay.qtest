@@ -204,7 +204,6 @@ string sub own_cmd(string mod, string cmd) {
     private {
         string qore_bin = executablePath(TestInterpreter::qore_interpreter());
         string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? lib_dir + "/qcc";
         TmpDir dir("qore-aot-module-cmd-replay-");
     }
 
@@ -235,9 +234,6 @@ string sub own_cmd(string mod, string cmd) {
     }
 
     compiledTest() {
-        if (!is_executable(qcc_bin)) {
-            testSkip(sprintf("qcc is not available in %y; set QCC to test compiled modules", qcc_bin));
-        }
         compile("src/ReplayProbe.qm", "bin/ReplayProbe.qmod");
         compile("src-dep/ReplayDep.qm", "bin-dep/ReplayDep.qmod");
         compile("obj/ReplayOuter.qm", "bin/ReplayOuter.qmod");
@@ -315,6 +311,7 @@ string sub own_cmd(string mod, string cmd) {
 
     #! compiles a module with qcc
     private compile(string src, string target) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s -O0 -m %s -o %s", quote(qcc_bin), quote(dir.path + "/" + src),
             quote(dir.path + "/" + target)));
         assertTrue(is_file(dir.path + "/" + target), "qcc compiles " + src + ": " + out);

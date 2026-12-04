@@ -94,7 +94,7 @@ public class ElevenLabsListDubbingRequestType inherits HashDataType {
     public {
         const Fields = {
             "page_size": {
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Number of dubbing projects to return per page",
                 "desc": "The number of dubbing projects to return per page (1-200, default: 100)",
                 "type": AbstractDataProviderTypeMap."*int",

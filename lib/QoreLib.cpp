@@ -66,12 +66,14 @@
 #include <cinttypes>
 #include <cctype>
 #include <cerrno>
+#include <charconv>
 #include <climits>
 #include <clocale>
 #include <cstring>
 #include <ctime>
 #include <locale>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -318,7 +320,7 @@ const qore_option_s qore_option_list_l[] = {
 #endif
    },
    { QORE_OPT_DETERMINISTIC_GC,
-     "HAVE_DETEMINISTIC_GC",
+     "HAVE_DETERMINISTIC_GC",
      QO_OPTION,
      true
    },
@@ -521,18 +523,35 @@ int q_add_module_to_blacklist(const char* name, const char* msg) {
     return QMM.addModuleToBlacklist(name, msg);
 }
 
+bool qore_option_runtime_value(const qore_option_s& o) {
+    // the options that also depend on how the library was initialized: the value of the matching constant
+    // (HAVE_DETERMINISTIC_GC, HAVE_SIGNAL_HANDLING; qore#8357)
+    if (!o.value) {
+        return false;
+    }
+    if (!strcmp(o.option, QORE_OPT_DETERMINISTIC_GC)) {
+        return qore_is_gc_enabled();
+    }
+    if (!strcmp(o.option, QORE_OPT_SIGNAL_HANDLING)) {
+        return !(qore_library_options & QLO_DISABLE_SIGNAL_HANDLING);
+    }
+    return true;
+}
+
 bool q_get_option_value(const char* opt) {
     for (unsigned i = 0; i < QORE_OPTION_LIST_SIZE; ++i) {
-        if (!strcasecmp(opt, qore_option_list_l[i].option))
-            return qore_option_list_l[i].value;
+        if (!strcasecmp(opt, qore_option_list_l[i].option)) {
+            return qore_option_runtime_value(qore_option_list_l[i]);
+        }
     }
     return false;
 }
 
 bool q_get_option_constant_value(const char* opt) {
     for (unsigned i = 0; i < QORE_OPTION_LIST_SIZE; ++i) {
-        if (!strcasecmp(opt, qore_option_list_l[i].constant))
-            return qore_option_list_l[i].value;
+        if (!strcasecmp(opt, qore_option_list_l[i].constant)) {
+            return qore_option_runtime_value(qore_option_list_l[i]);
+        }
     }
     return false;
 }
@@ -554,6 +573,33 @@ static int get_number(char** param) {
 #define P_INCLUDE_PLUS      2
 #define P_SPACE_FILL        4
 #define P_ZERO_FILL         8
+
+// writes a NaN for a floating-point conversion of the printf functions as glibc writes it: the sign of a negative NaN,
+// else '+' or ' ' by the flags; "nan" or "NAN" by the conversion; padded with spaces to the width (a '0' flag does not
+// apply); the C library of macOS writes a NaN without any sign, even with the '+' flag (qore#8393)
+static void q_concat_printf_nan(QoreString& str, double val, int opts, int width, bool upper) {
+    assert(std::isnan(val));
+    char buf[4];
+    size_t len = 0;
+    if (std::signbit(val)) {
+        buf[len++] = '-';
+    } else if (opts & P_INCLUDE_PLUS) {
+        buf[len++] = '+';
+    } else if ((opts & P_SPACE_FILL) && width != -1) {
+        // the format has the ' ' flag only with a width
+        buf[len++] = ' ';
+    }
+    memcpy(buf + len, upper ? "NAN" : "nan", 3);
+    len += 3;
+    unsigned pad = (width > 0 && static_cast<size_t>(width) > len) ? static_cast<unsigned>(width - len) : 0;
+    if (pad && !(opts & P_JUSTIFY_LEFT)) {
+        str.addch(' ', pad);
+    }
+    str.concat(buf, len);
+    if (pad && (opts & P_JUSTIFY_LEFT)) {
+        str.addch(' ', pad);
+    }
+}
 
 bool qore_has_debug() {
 #ifdef DEBUG
@@ -598,7 +644,7 @@ bool qore_has_thread_stack_error(const ExceptionSink& xsink) {
 }
 
 #ifndef NDEBUG
-thread_local const AbstractQoreNode* qore_parse_init_entry = nullptr;
+thread_local constinit const AbstractQoreNode* qore_parse_init_entry = nullptr;
 #endif
 
 namespace {
@@ -1007,7 +1053,9 @@ static int process_opt(QoreString *cstr, char* param, QoreValue qv, int type, bo
                 assert(f < fmt_end);
                 double val = qv.getAsFloat();
                 size_t offset = tbuf.size();
-                if (qore_string_private::get(tbuf)->sprintfChecked(fmt, val)) {
+                if (std::isnan(val)) [[unlikely]] {
+                    q_concat_printf_nan(tbuf, val, opts, width, *param >= 'A' && *param <= 'Z');
+                } else if (qore_string_private::get(tbuf)->sprintfChecked(fmt, val)) {
                     process_opt_format_error(str, param, xsink);
                     return static_cast<int>(param - str);
                 }
@@ -1157,7 +1205,7 @@ QoreStringNode* q_vsprintf(const QoreListNode* params, int field, int offset, Ex
     return qore_sprintf_intern(xsink, *fmt, arg_list, arg_offset, field, last_arg, ignore_broken_sprintf);
 }
 
-thread_local QoreFormatBoundsHelper* QoreFormatBoundsHelper::graph = nullptr;
+thread_local constinit QoreFormatBoundsHelper* QoreFormatBoundsHelper::graph = nullptr;
 
 QoreFormatBoundsHelper::~QoreFormatBoundsHelper() {
     if (entered) {
@@ -1842,9 +1890,17 @@ void qore_base64_raise_invalid_char(ExceptionSink* xsink, char c, bool url) {
     xsink->raiseException("BASE64-PARSE-ERROR", desc);
 }
 
-static char get_base64_value(ExceptionSink* xsink, const char* buf, size_t &offset, bool end_ok, bool url = false) {
-    while (buf[offset] == '\n' || buf[offset] == '\r') {
+static char get_base64_value(ExceptionSink* xsink, const char* buf, size_t len, size_t& offset, bool end_ok,
+        bool url = false) {
+    while (offset < len && (buf[offset] == '\n' || buf[offset] == '\r')) {
         ++offset;
+    }
+
+    if (offset >= len) {
+        if (!end_ok) {
+            qore_base64_raise_premature_end(xsink, offset);
+        }
+        return -1;
     }
 
     char c = buf[offset];
@@ -1874,39 +1930,39 @@ static char get_base64_value(ExceptionSink* xsink, const char* buf, size_t &offs
         }
     }
 
-    if (!c) {
-        if (!end_ok) {
-            qore_base64_raise_premature_end(xsink, offset);
-        }
-    } else {
-        qore_base64_raise_invalid_char(xsink, c, url);
-    }
+    qore_base64_raise_invalid_char(xsink, c, url);
     return -1;
 }
 
-static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, int len, bool url) {
+static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, size_t len, bool url) {
     if (!len) {
         return new BinaryNode;
     }
 
-    char* binbuf = (char*)malloc(sizeof(char) * (len + 3));
-    int blen = 0;
+    size_t alloc_len = (len / 4) * 3 + 3;
+    char* binbuf = (char*)malloc(alloc_len);
+    if (!binbuf) {
+        xsink->outOfMemory();
+        return nullptr;
+    }
+    size_t blen = 0;
 
     size_t pos = 0;
-    while (pos < (size_t)len) {
+    while (pos < len) {
         // add first 6 bits
-        char b = get_base64_value(xsink, buf, pos, true, url);
+        char b = get_base64_value(xsink, buf, len, pos, true, url);
         if (xsink->isEvent()) {
             free(binbuf);
             return nullptr;
         }
-        // if we've reached the end of the string here, then exit the loop
-        if (!buf[pos])
+        // if we've reached the end of the buffer here (e.g. trailing CR/LF), then exit the loop
+        if (pos >= len) {
             break;
+        }
 
         // get second 6 bits
         ++pos;
-        char c = get_base64_value(xsink, buf, pos, false, url);
+        char c = get_base64_value(xsink, buf, len, pos, false, url);
         if (xsink->isEvent()) {
             free(binbuf);
             return nullptr;
@@ -1917,10 +1973,10 @@ static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, in
         // check special cases
         ++pos;
         // line breaks can come before the padding as before every character (RFC-2045; qore#8164)
-        while (buf[pos] == '\n' || buf[pos] == '\r') {
+        while (pos < len && (buf[pos] == '\n' || buf[pos] == '\r')) {
             ++pos;
         }
-        if (buf[pos] == '=' || (url && !buf[pos])) {
+        if ((pos < len && buf[pos] == '=') || (url && pos >= len)) {
             break;
         }
 
@@ -1928,7 +1984,7 @@ static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, in
         b = (c & 15) << 4;
 
         // get third 6 bits
-        c = get_base64_value(xsink, buf, pos, false, url);
+        c = get_base64_value(xsink, buf, len, pos, false, url);
         if (xsink->isEvent()) {
             free(binbuf);
             return nullptr;
@@ -1939,10 +1995,10 @@ static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, in
         // check special cases
         ++pos;
         // line breaks can come before the padding as before every character (RFC-2045; qore#8164)
-        while (buf[pos] == '\n' || buf[pos] == '\r') {
+        while (pos < len && (buf[pos] == '\n' || buf[pos] == '\r')) {
             ++pos;
         }
-        if (buf[pos] == '=' || (url && !buf[pos])) {
+        if ((pos < len && buf[pos] == '=') || (url && pos >= len)) {
             break;
         }
 
@@ -1950,7 +2006,7 @@ static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, in
         b = (c & 3) << 6;
 
         // get fourth 6 bits
-        c = get_base64_value(xsink, buf, pos, false, url);
+        c = get_base64_value(xsink, buf, len, pos, false, url);
         if (xsink->isEvent()) {
             free(binbuf);
             return nullptr;
@@ -1962,14 +2018,28 @@ static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, in
     return new BinaryNode(binbuf, blen);
 }
 
+BinaryNode* qore_parse_base64_url(const char* buf, size_t len, ExceptionSink* xsink) {
+    return parse_base64_intern(xsink, buf, len, true);
+}
+
+BinaryNode* qore_parse_base64(const char* buf, size_t len, ExceptionSink* xsink) {
+    return parse_base64_intern(xsink, buf, len, false);
+}
+
 // see: RFC-4648: https://datatracker.ietf.org/doc/html/rfc4648#page-7
 BinaryNode* parseBase64Url(const char* buf, int len, ExceptionSink* xsink) {
-    return parse_base64_intern(xsink, buf, len, true);
+    if (len <= 0) {
+        return new BinaryNode;
+    }
+    return parse_base64_intern(xsink, buf, static_cast<size_t>(len), true);
 }
 
 // see: RFC-1421: http://www.ietf.org/rfc/rfc1421.txt and RFC-2045: http://www.ietf.org/rfc/rfc2045.txt
 BinaryNode* parseBase64(const char* buf, int len, ExceptionSink* xsink) {
-    return parse_base64_intern(xsink, buf, len, false);
+    if (len <= 0) {
+        return new BinaryNode;
+    }
+    return parse_base64_intern(xsink, buf, static_cast<size_t>(len), false);
 }
 
 int get_nibble(char c, ExceptionSink* xsink) {
@@ -4160,42 +4230,56 @@ static locale_t q_get_classic_locale() {
     static locale_t classic = newlocale(LC_ALL_MASK, "C", (locale_t)0);
     return classic;
 }
-
-//! Installs the classic locale on the calling thread for the lifetime of the object.
-/** uselocale() is per-thread, so unlike setlocale() this cannot disturb any other thread.
-*/
-class QoreClassicLocaleHelper {
-public:
-    DLLLOCAL QoreClassicLocaleHelper() {
-        locale_t classic = q_get_classic_locale();
-        if (classic != (locale_t)0) {
-            prev = uselocale(classic);
-        }
-    }
-
-    DLLLOCAL ~QoreClassicLocaleHelper() {
-        if (prev != (locale_t)0) {
-            uselocale(prev);
-        }
-    }
-
-    DLLLOCAL QoreClassicLocaleHelper(const QoreClassicLocaleHelper&) = delete;
-    DLLLOCAL QoreClassicLocaleHelper& operator=(const QoreClassicLocaleHelper&) = delete;
-
-private:
-    locale_t prev = (locale_t)0;
-};
 #endif
+
+QoreClassicLocaleHelper::QoreClassicLocaleHelper() {
+#ifdef HAVE_USELOCALE
+    locale_t classic = q_get_classic_locale();
+    if (classic != (locale_t)0) {
+        prev = static_cast<void*>(uselocale(classic));
+    }
+#endif
+}
+
+QoreClassicLocaleHelper::~QoreClassicLocaleHelper() {
+#ifdef HAVE_USELOCALE
+    if (prev) {
+        uselocale(static_cast<locale_t>(prev));
+    }
+#endif
+}
+
+QoreString& q_concat_float_g(QoreString& str, double f, int precision) {
+    if (std::isnan(f)) [[unlikely]] {
+        // written here so that the text of a NaN does not depend on the C++ library
+        str.concat(std::signbit(f) ? "-nan" : "nan");
+        return str;
+    }
+    if (precision < 0) {
+        precision = 6;
+    }
+    // "%.*g" writes at most the significant digits, a sign, a decimal point and an exponent ("e-308")
+    size_t size = static_cast<size_t>(precision) + 16;
+    char small[64];
+    std::unique_ptr<char[]> large;
+    char* buf = small;
+    if (size > sizeof(small)) {
+        large.reset(new char[size]);
+        buf = large.get();
+    }
+    std::to_chars_result rv = std::to_chars(buf, buf + size, f, std::chars_format::general, precision);
+    assert(rv.ec == std::errc());
+    str.concat(buf, rv.ptr - buf);
+    return str;
+}
 
 double q_strtod(const char* str) {
     if (!str) {
         return 0.0;
     }
-#ifdef HAVE_USELOCALE
     // an external module or embedding application that called setlocale() must not be able to
     // change the decimal point character this conversion accepts (issue 1556)
     QoreClassicLocaleHelper classic;
-#endif
     // strtod() is used rather than a std::istringstream extraction because the set of characters
     // the stream's num_get facet accumulates before conversion is implementation-defined, and
     // libstdc++ and libc++ disagree on it: "1x" converted to 1.0 on one and 0.0 on the other,
@@ -4560,7 +4644,8 @@ double qore_plus_equals_nonfloat_float_operand(const QoreValue v) {
     if (v.isShortString()) {
         char buf[8];
         v.getShortString(buf);
-        return strtod(buf, nullptr);
+        // as for a string node: the decimal point does not depend on the locale (qore#8421)
+        return q_strtod(buf);
     }
     if (v.isFloat()) {
         return v.getDouble();
@@ -5602,6 +5687,36 @@ QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset) {
     return q_fix_decimal_tmpl<QoreStringNode>(str, offset);
 }
 
+QoreString& q_concat_float_printf(QoreString& str, const char* fmt, double f) {
+    // the NaN below is written in lowercase: only a lowercase floating-point conversion is allowed
+    assert(*fmt && strchr("fgea", fmt[strlen(fmt) - 1]));
+    size_t offset = str.size();
+    str.sprintf(fmt, f);
+    if (std::isnan(f)) [[unlikely]] {
+        // the C library of macOS writes a negative NaN without its sign; glibc writes it
+        str.terminate(offset);
+        str.concat(std::signbit(f) ? "-nan" : "nan");
+    }
+    return str;
+}
+
+QoreString& q_concat_float(QoreString& str, double f) {
+    size_t offset = str.size();
+    // the decimal point does not depend on the locale (issue 1556, qore#8421)
+    q_concat_float_g(str, f, 9);
+    // concatenate ".0" to a value without a decimal point or an exponent, as q_fix_decimal() does
+    if (!strchrs(str.c_str() + offset, ".e")) {
+        str.concat(".0");
+    }
+    return str;
+}
+
+QoreStringNode* q_float_to_string_node(double f) {
+    QoreStringNodeHolder rv(new QoreStringNode);
+    q_concat_float(**rv, f);
+    return rv.release();
+}
+
 bool q_yaml_empty_container(const QoreValue v) {
     qore_type_t vtype = v.getType();
     if (vtype == NT_HASH) {
@@ -6189,5 +6304,16 @@ void qore_dbg_fail_aot_parse_ref_alloc(int64 n) {
 
 bool qore_dbg_aot_parse_ref_alloc_fails() {
     return qore_dbg_aot_parse_ref_alloc_fail_countdown && !--qore_dbg_aot_parse_ref_alloc_fail_countdown;
+}
+
+//! the allocations of the state of a copy of a RuntimeConfig left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_runtime_config_copy_fail_countdown = 0;
+
+void qore_dbg_fail_runtime_config_copy(int64 n) {
+    qore_dbg_runtime_config_copy_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_runtime_config_copy_fails() {
+    return qore_dbg_runtime_config_copy_fail_countdown && !--qore_dbg_runtime_config_copy_fail_countdown;
 }
 #endif

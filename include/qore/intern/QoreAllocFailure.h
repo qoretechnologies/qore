@@ -97,6 +97,13 @@ DLLLOCAL void qore_dbg_fail_aot_parse_ref_alloc(int64 n);
 
 //! true if the debug hook armed with qore_dbg_fail_aot_parse_ref_alloc() makes this allocation fail
 DLLLOCAL bool qore_dbg_aot_parse_ref_alloc_fails();
+
+//! Makes the \a n th allocation of the state of a copy of a RuntimeConfig (its copy constructor and copy assignment)
+//! that follows in the current thread fail with std::bad_alloc (debug builds only; PR #5578); 0 disarms it
+DLLLOCAL void qore_dbg_fail_runtime_config_copy(int64 n);
+
+//! true if the debug hook armed with qore_dbg_fail_runtime_config_copy() makes this allocation fail
+DLLLOCAL bool qore_dbg_runtime_config_copy_fails();
 #endif
 
 //! Throws std::bad_alloc; out of line, so that the allocation functions below add only a test to the code that calls

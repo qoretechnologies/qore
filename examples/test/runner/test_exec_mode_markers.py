@@ -244,6 +244,7 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   execution mode
         # - aot-dependency-domains (#6351): its checks load modules from source and compiled with qcc in child
         #   processes, as a module is loaded once in a process
+        # - library-module-trust (qore#8287): likewise, each load order of each module in a child process of its own
         # - WebSocketAsyncTextEncoding (#6619): each case runs in a child process with a default encoding of its own
         # - WebSocketHandlerRestrictedTimers (#6836, batch AO): a sandboxed restricted Program loads the modules first
         #   in child processes that set their own execution modes and in a qcc executable, as a module is loaded once
@@ -281,6 +282,10 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   process of the qore interpreter started without an execution mode, whose output the test checks
         # - module-init-frames (#7289): its probes run in child processes that set their own --exec-mode, with the
         #   modules loaded from source and compiled with qcc, as a module is initialized once in a process
+        # - teardown-statics-at-exit (#8424): its checks run in child processes that set their own --exec-mode, as the
+        #   checks are of the code that a static Program runs while the process ends
+        # - EnumDeclCopyOutlivesOriginal (#8351): each of the four Valgrind children runs its shard in IR.
+        #   The in-process reflection case runs separately in each selected execution mode.
         # - type-retirement-aot-parent (#7464): its script runs in child processes without an execution mode, with the
         #   modules loaded from source and compiled with qcc
         # - self-held-program-module-decls-exit (#7533): its scripts run in child processes without an execution mode,
@@ -304,6 +309,9 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - LibraryMemberRefusal-<part> (#8205): its checks run in child processes of its own binary started without an
         #   execution mode, whose restricted Programs set their own execution modes, as a module is loaded once in a
         #   process
+        # - module-isolation and protobuf's library-conflict (#8402): their checks run in child processes of their own
+        #   binary started without an execution mode, which load binary modules beside the libraries that they preload,
+        #   as the binding of the symbols of a library is fixed when the process loads it
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
@@ -311,7 +319,12 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/misc/module-loader/qcc-require-cycles.qtest",
                                  "examples/test/qore/misc/module-loader/module-hash-deps.qtest",
                                  "examples/test/module-cpp-api/module-deps/module-deps-hash.qtest",
+                                 "examples/test/module-cpp-api/module-isolation/module-isolation.qtest",
                                  "examples/test/ir/AOTGuardedMethodEntryReturnKind.qtest",
+                                 "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-1.qtest",
+                                 "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-2.qtest",
+                                 "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-3.qtest",
+                                 "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-4.qtest",
                                  "examples/test/qore/classes/type-retirement-aot-parent.qtest",
                                  "examples/test/ir/AOTModuleBuiltinApiIdentity.qtest",
                                  "examples/test/qore/security/aot-cross-module-caller-mask.qtest",
@@ -331,6 +344,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/ir/JITFinalizeCancellation.qtest",
                                  "examples/test/ir/ir-guard-profile-types/ir-guard-profile-types.qtest",
                                  "examples/test/ir/AOTInstanceOfTypePath.qtest",
+                                 "examples/test/ir/AOTDumpInfoAmbientDate.qtest",
                                  "examples/test/ir/AOTDumpInfoPendingConstants.qtest",
                                  "examples/test/ir/AOTDumpInfoFindCallRef.qtest",
                                  "examples/test/qore/misc/process-end-callbacks/process-end-callbacks.qtest",
@@ -420,6 +434,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "modules/dataframe/test/dataframe-default-encoding-names.qtest",
                                  "modules/tokenizer/test/default-encoding-tokens.qtest",
                                  "modules/protobuf/test/default-encoding-keys.qtest",
+                                 "modules/protobuf/test/library-conflict.qtest",
                                  "modules/dataframe/test/dataframe-plugin-exception-handler.qtest",
                                  "modules/dataframe/test/dataframe-inline-mask-subscript.qtest",
                                  "modules/dataframe/test/parquet-memory-pool.qtest",
@@ -427,7 +442,9 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "modules/i18n/test/short-string-access.qtest",
                                  "modules/logger_bin/test/short-string-access.qtest",
                                  "modules/tokenizer/test/short-string-access.qtest",
-                                 "examples/test/qore/misc/module-init-frames.qtest"]),
+                                 "examples/test/qore/misc/module-init-frames.qtest",
+                                 "examples/test/qore/misc/library-module-trust/library-module-trust.qtest",
+                                 "examples/test/qore/misc/teardown-statics-at-exit/teardown-statics-at-exit.qtest"]),
                          sorted(non_harness_children))
 
     def test_children_tests_check_nothing_in_their_own_process(self):

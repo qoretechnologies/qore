@@ -31,14 +31,14 @@ public class WooCommerceShippingAddressDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "first_name": {
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Shipping first name",
                 "type": StringOrNothingType,
                 "desc": "The first name for the shipping address",
                 "example_value": "John",
             },
             "last_name": {
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Shipping last name",
                 "type": StringOrNothingType,
                 "desc": "The last name for the shipping address",
@@ -52,14 +52,14 @@ public class WooCommerceShippingAddressDataType inherits HashDataType {
                 "example_value": "Acme Corp",
             },
             "address_1": {
-                "display_name": "Address Line 1",
+                "display_name": "Address line 1",
                 "short_desc": "First line of the shipping address",
                 "type": StringOrNothingType,
                 "desc": "The first line of the shipping street address",
                 "example_value": "969 Market",
             },
             "address_2": {
-                "display_name": "Address Line 2",
+                "display_name": "Address line 2",
                 "short_desc": "Second line of the shipping address",
                 "type": StringOrNothingType,
                 "desc": "The second line of the shipping street address",

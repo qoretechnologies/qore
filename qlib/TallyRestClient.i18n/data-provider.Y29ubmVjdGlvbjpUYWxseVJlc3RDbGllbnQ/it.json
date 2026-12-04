@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Tally.so per la creazione e la gestione dei moduli.\n\nRichiede una chiave API (impostata come `apikey`) dal tuo [impostazioni account Tally](https://tally.so/settings/api). La connessione utilizza lo schema URL `tally://`"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Tally REST Connection",
+          "source": "Tally REST connection",
           "message": "Connessione REST di Tally"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

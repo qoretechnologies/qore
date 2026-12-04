@@ -59,19 +59,19 @@ public class KeapContactsDataProvider inherits KeapDataProviderBase {
                 "desc": "Filter contacts by email address",
             },
             "given_name": <DataProviderOptionInfo>{
-                "display_name": "Given Name",
+                "display_name": "Given name",
                 "short_desc": "Filter by first name",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter contacts by given (first) name",
             },
             "family_name": <DataProviderOptionInfo>{
-                "display_name": "Family Name",
+                "display_name": "Family name",
                 "short_desc": "Filter by last name",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter contacts by family (last) name",
             },
             "order_by": <DataProviderOptionInfo>{
-                "display_name": "Order By",
+                "display_name": "Order by",
                 "short_desc": "Field to order results by",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Field to order results by",

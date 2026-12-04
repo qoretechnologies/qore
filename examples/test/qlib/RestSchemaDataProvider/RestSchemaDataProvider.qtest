@@ -54,6 +54,8 @@ public class RestSchemaDataProviderTest inherits QUnit::Test {
     }
 
     testSwaggerSchema() {
+        assertEq("Schema location",
+            RestSchemaDataProvider::RestSchemaDataProvider::ConstructorOptions{"schema_location"}.display_name);
         bool set = AbstractDataProvider::setDynamicValueCallbacks(
             bool sub (auto uri_path) { return uri_path =~ /\$/; },
             auto sub (auto uri_path) { uri_path =~ s/\$id/1/; return uri_path; });

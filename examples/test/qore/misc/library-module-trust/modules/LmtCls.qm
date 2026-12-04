@@ -1,0 +1,25 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# module of library-module-trust.qtest (qore#8287): a library module that defines a class
+
+%modern
+
+module LmtCls {
+    version = "1.0";
+    desc = "a library module that defines a class";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace LmtCls {
+    class Helper {
+        string get() {
+            return "class ran";
+        }
+    }
+
+    public string sub run(*string arg) {
+        return (new Helper()).get();
+    }
+}

@@ -104,7 +104,7 @@ public class DbDataProvider inherits DbDataProviderBase {
         #! Child provider creation options
         const ChildCreateOptions = {
             "primary_key": <DataProviderOptionInfo>{
-                "display_name": "Primary Key",
+                "display_name": "Primary key",
                 "short_desc": "Sets the list of column names for the primary key",
                 "type": AbstractDataProviderType::get("softlist<string>"),
                 "desc": "Sets the list of column names for the primary key for the table; use `primary_key_name` to "
@@ -112,7 +112,7 @@ public class DbDataProvider inherits DbDataProviderBase {
                     "automatically generated",
             },
             "primary_key_name": <DataProviderOptionInfo>{
-                "display_name": "Primary Key Name",
+                "display_name": "Primary key name",
                 "short_desc": "The name of the primary key constraint",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The name of the primary key constraint; only used if `primary_key` is set",

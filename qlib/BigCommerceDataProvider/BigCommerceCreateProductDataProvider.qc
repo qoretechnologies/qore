@@ -138,7 +138,7 @@ public class BigCommerceCreateProductRequestDataType inherits HashDataType {
                 "desc": "Retail price (MSRP)",
             },
             "sale_price": {
-                "display_name": "Sale Price",
+                "display_name": "Sale price",
                 "short_desc": "Sale price",
                 "type": FloatOrNothingType,
                 "desc": "Sale price (overrides price when set)",

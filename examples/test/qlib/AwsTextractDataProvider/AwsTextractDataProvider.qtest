@@ -93,6 +93,9 @@ public class AwsTextractDataProviderTest inherits QUnit::Test {
     }
 
     private registrationTest() {
+        assertEq("Document path",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("AwsTextract", "analyze-document")
+                .options{"document_path"}.display_name);
         DataProvider::AbstractDataProviderFactory f =
             DataProvider::DataProvider::getFactory("aws-textract");
         assertEq("aws-textract", f.getInfo().name);

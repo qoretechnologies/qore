@@ -2708,7 +2708,7 @@ private:
     //! the next hold of the thread
     QoreForkCountedHold* next = nullptr;
     //! the last hold of the thread
-    DLLLOCAL static thread_local QoreForkCountedHold* top;
+    DLLLOCAL static thread_local constinit QoreForkCountedHold* top;
 
     QoreForkCountedHold(const QoreForkCountedHold&) = delete;
     QoreForkCountedHold& operator=(const QoreForkCountedHold&) = delete;
@@ -3049,7 +3049,7 @@ public:
 
     //! the restrictions resolved by the innermost CallerCreationRestrictionsHelper of the thread that no Program has
     //! used yet, or nullptr
-    DLLLOCAL static thread_local const CallerCreationRestrictions* precomputed_cr;
+    DLLLOCAL static thread_local constinit const CallerCreationRestrictions* precomputed_cr;
 
     //! refuses a parse of code in the Program for calling code with restrictions that the Program does not have
     /** Code parsed in a Program while restricted code is on the call stack (by module or host code that parses code
@@ -4419,7 +4419,9 @@ public:
             } catch (std::bad_alloc&) {
                 // the entry cannot be counted (out of memory): the reference is kept, and the Program is left
                 // allocated with its data, which the thread still uses; it is never cleared (a leak, not a teardown
-                // under the thread)
+                // under the thread); the caller then returns without deleting the Program, so a delete of the
+                // Program is a silent no-op in this case (QoreProgram::waitForTerminationAndDeref()): the Program
+                // leaks, with no exception raised
                 return true;
             }
         }
@@ -4460,12 +4462,19 @@ public:
     }
 
     //! Appends the TIDs of the threads in this Program to \a tids (qore#6750); takes plock
+    /** The threads counted in the Program (tidmap) and those in it with a fast entry, whose records are checked with
+        plock held as getThreadList() checks them (qore#5702): a thread that calls into the Program is in it with a
+        fast entry.  A snapshot: a thread that enters the Program afterwards is not in it (the caller hides it), and
+        each one is confirmed by the caller with a walk of its stack.  Only the readers of the Program's threads pay
+        the check of the records, not the entries into the Program
+    */
     DLLLOCAL void getThreadTids(std::vector<int>& tids) {
         AutoLocker al(plock);
         tids.reserve(tids.size() + tidmap.size());
         for (auto& i : tidmap) {
             tids.push_back(i.first);
         }
+        fastEntryTidsIntern(tids);
     }
 
     // gets a list of all thread IDs using this Program
@@ -6317,6 +6326,12 @@ public:
                 && checkReparseOptionChange("Program::setParseOptions()", xsink)) {
             return -1;
         }
+        // a change of the Program's own options, also when the calling thread parses code of the Program with
+        // scoped options (a file with %push-parse-options, a module header: code that runs in the parse, such as the
+        // initialization of a module that the code requires): the frame's code sees it, except for the options that
+        // the frame sets or disables itself, and it outlives the frame, as a change made by another thread
+        // (qore#8080)
+        SharedParseOptionsWrite spw;
         if (changeIfNotLocked(po, true)) {
             return raiseLockedOptions(po, xsink);
         }
@@ -6361,6 +6376,12 @@ public:
                 && checkReparseOptionChange("Program::disableParseOptions()", xsink)) {
             return -1;
         }
+        // a change of the Program's own options, also when the calling thread parses code of the Program with
+        // scoped options (a file with %push-parse-options, a module header: code that runs in the parse, such as the
+        // initialization of a module that the code requires): the frame's code sees it, except for the options that
+        // the frame sets or disables itself, and it outlives the frame, as a change made by another thread
+        // (qore#8080)
+        SharedParseOptionsWrite spw;
         if (changeIfNotLocked(po, false)) {
             return raiseLockedOptions(po, xsink);
         }
@@ -6423,6 +6444,9 @@ public:
                 || checkSetParseOptions(po & ~current));
             if (!refused) {
                 //printd(5, "qore_program_private::replaceParseOptions() this: %p pgm: %p replacing po: %lld with po: %lld\n", this, pgm, pwo.parse_options, po);
+                // a change of the Program's own options, also during a parse with scoped options (see
+                // setParseOptions(); qore#8080)
+                SharedParseOptionsWrite spw;
                 replaceParseOptionsIntern(po);
             }
         }
@@ -7530,6 +7554,19 @@ public:
         QoreSafeRWReadLocker rl(featureLock);
         return committedFeatureList.find(f) != committedFeatureList.end();
     }
+
+    //! lifts \a options, the options that keep system definitions from the Program (PO_NO_INHERIT_SYSTEM_*), for a
+    //! runtime import of the definitions; returns -1 with an exception raised if the import is refused
+    /** The import is refused if the definitions of one of the options were imported already (the option is not set),
+        or if the lock of the parse options refuses to lift one of them, as Program::disableParseOptions() does: an
+        option that the lock keeps (qore_program_private_base::locked_restrictions: one inherited from the parent or
+        given to a child when it is created, one taken from restricted code that creates an independent or evaluation
+        Program, or one held when the Program is locked) is a restriction of the Program (qore#8325).  The checks and
+        the change are one step, before anything is imported: no option is lifted and no definition is imported if one
+        of them is refused.  The parse lock of the Program must be held (ProgramRuntimeParseContextHelper); the write
+        lock of the options is taken after it, as when a parse starts.
+    */
+    DLLLOCAL int liftImportSystemOptions(const QoreParseOptions& options, ExceptionSink* xsink);
 
     DLLLOCAL void runtimeImportSystemClassesIntern(const qore_program_private& spgm, ExceptionSink* xsink);
     DLLLOCAL void runtimeImportSystemConstantsIntern(const qore_program_private& spgm, ExceptionSink* xsink);

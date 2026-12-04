@@ -54,7 +54,7 @@ public class DeelWorkersDataProvider inherits DeelDataProviderBase {
                 "desc": "Filter by worker ID for single record lookup",
             },
             "country_code": <DataProviderOptionInfo>{
-                "display_name": "Country Code",
+                "display_name": "Country code",
                 "short_desc": "Filter by country",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter workers by ISO 3166-1 alpha-2 country code (e.g., `US`, `GB`)",

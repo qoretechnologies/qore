@@ -280,8 +280,8 @@ QoreCounter tp_thread_counter;
 
 // the counts that the current thread adds to thread_counter and tp_thread_counter: a child process created with fork()
 // by this thread keeps only these, since the other threads do not exist in the child
-thread_local int qore_thread_counter_share = 0;
-thread_local int qore_tp_thread_counter_share = 0;
+thread_local constinit int qore_thread_counter_share = 0;
+thread_local constinit int qore_tp_thread_counter_share = 0;
 
 ThreadCleanupList tclist;
 
@@ -2290,6 +2290,10 @@ public:
     //! thread only (see qore_get_cancel_raise_count())
     unsigned cancel_raise_count = 0;
 
+    //! the number of the checks of qore_check_cancel() in the thread that found a request pending, with or without an
+    //! exception sink; written and read by the thread only (see qore_cancel_stopped())
+    unsigned cancel_found_count = 0;
+
     //! true if the thread is a foreign thread
     /** Read by other threads (over the list of threads, for the module programs' uncounted entries), so it is not a
         bit-field: the thread writes its bit-fields (finalizing, for example), which writes the memory location of each
@@ -2580,6 +2584,9 @@ public:
 
         // an object that a user TLD destructor above used first registered its release after the cleanups ran
         runExitCleanups();
+
+        // the spare block of the thread's lvalue object-count records (#5578)
+        qore_free_objcount_rec_block();
 
         assert(on_block_exit_list.empty());
         assert(!tpd);
@@ -3133,6 +3140,10 @@ public:
 
     void set(ThreadData* p) {
         thread_data_tls = p;
+        if (p) {
+            // a thread registered again keeps its lvalue object-count record block again (#5578)
+            qore_open_objcount_rec_block();
+        }
     }
 };
 }
@@ -3736,8 +3747,18 @@ bool qore_dbg_background_thread_params_fail() {
     return false;
 }
 
+//! true if the failure armed in the current thread was armed by qore_dbg_fail_local_var_instantiation() (qore#8447),
+//! false if by qore_dbg_arm_background_param_failure(): each counts its failures apart
+static thread_local bool dbg_local_var_failure_armed_by_test = false;
+//! the instantiations of local variables on the local variable stack that qore_dbg_fail_local_var_instantiation()
+//! failed in this thread
+static thread_local int64 dbg_local_var_instantiation_failures = 0;
+//! the instantiations of closure-bound variables that qore_dbg_fail_local_var_instantiation() failed in this thread
+static thread_local int64 dbg_closure_var_instantiation_failures = 0;
+
 void qore_dbg_arm_background_param_failure() {
     dbg_local_var_instantiation_countdown = dbg_background_param_fail.exchange(0, std::memory_order_seq_cst);
+    dbg_local_var_failure_armed_by_test = false;
 }
 
 void qore_dbg_disarm_local_var_instantiation_failure() {
@@ -3749,9 +3770,24 @@ static bool qore_dbg_local_var_instantiation_fails(bool closure) {
     if (!dbg_local_var_instantiation_countdown || --dbg_local_var_instantiation_countdown) {
         return false;
     }
-    (closure ? dbg_background_closure_param_failures : dbg_background_local_param_failures)
-        .fetch_add(1, std::memory_order_seq_cst);
+    if (dbg_local_var_failure_armed_by_test) {
+        ++(closure ? dbg_closure_var_instantiation_failures : dbg_local_var_instantiation_failures);
+    } else {
+        (closure ? dbg_background_closure_param_failures : dbg_background_local_param_failures)
+            .fetch_add(1, std::memory_order_seq_cst);
+    }
     return true;
+}
+
+void qore_dbg_fail_local_var_instantiation(int64 n) {
+    dbg_local_var_instantiation_countdown = n > 0 ? n : 0;
+    dbg_local_var_failure_armed_by_test = true;
+}
+
+void qore_dbg_take_local_var_instantiation_failures(int64& local, int64& closure) {
+    local = dbg_local_var_instantiation_failures;
+    closure = dbg_closure_var_instantiation_failures;
+    dbg_local_var_instantiation_failures = dbg_closure_var_instantiation_failures = 0;
 }
 
 void qore_dbg_take_background_start_failures(int64& thread_params, int64& local_param, int64& closure_param) {
@@ -5598,6 +5634,11 @@ int64 thread_get_local_var_count(ExceptionSink* xsink) {
     // the stack that thread_instantiate_lvar() pushes local variables on
     ThreadLocalProgramData* tlpd = thread_data.get()->tlpd;
     return tlpd ? static_cast<int64>(tlpd->lvstack.getVarCount()) : 0;
+}
+
+int64 thread_get_closure_var_count(ExceptionSink* xsink) {
+    ThreadLocalProgramData* tlpd = thread_data.get()->tlpd;
+    return tlpd ? static_cast<int64>(tlpd->cvstack.getVarCount()) : 0;
 }
 
 // returns 0 = OK, 1 = no such variable or inaccessible frame, -1 exception setting variable
@@ -8738,9 +8779,9 @@ std::atomic<bool> module_cleanup_abandoned{false};
 
 //! the work of the module cleanup that the current thread runs and that the cleanup counts: the owner of the
 //! dispatcher item, if any (see QoreModuleCleanupCountedWorkScope)
-thread_local const std::string* qore_module_cleanup_counted_owner = nullptr;
+thread_local constinit const std::string* qore_module_cleanup_counted_owner = nullptr;
 //! true while the current thread runs a dispatcher item that the module cleanup counts
-thread_local bool qore_module_cleanup_counted_item_running = false;
+thread_local constinit bool qore_module_cleanup_counted_item_running = false;
 
 int qore_set_module_cleanup_handover_grace(int64 grace_ms) {
     if (grace_ms < 0) {
@@ -9254,7 +9295,7 @@ uint64_t qore_module_entry_refusals() {
     return td ? td->module_entry_refusals : 0;
 }
 
-thread_local bool qore_module_cleanup_task_running = false;
+thread_local constinit bool qore_module_cleanup_task_running = false;
 
 bool qore_module_cleanup_handed_over_work() {
     if (module_programs_closed_tid.load(std::memory_order_seq_cst) < 0) {
@@ -10762,6 +10803,22 @@ bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found) {
             *found = true;
         }
         return sm->getUncontrolledApiPolicy();
+    };
+    return visit_thread_sandbox_stack(td, nullptr, policy, false, allows)
+        && visit_thread_provenance(td, policy, false, allows);
+}
+
+bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found) {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return true;
+    }
+    // as qore_thread_sandbox_allows_uncontrolled_apis(): the first manager that denies them ends the walk (qore#8320)
+    auto allows = [found](QoreSandboxManager* sm) -> bool {
+        if (found) {
+            *found = true;
+        }
+        return sm->getRawDatasourcePolicy();
     };
     return visit_thread_sandbox_stack(td, nullptr, policy, false, allows)
         && visit_thread_provenance(td, policy, false, allows);
@@ -21214,43 +21271,40 @@ QoreHashNode* QoreThreadList::getParentCallerLocation(const QoreStackLocation* s
 // static
 QoreHashNode* QoreThreadList::getCallStackHash(qore_call_t call_type, const std::string& code,
         const QoreProgramLocation& loc) {
-    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclCallStackInfo, nullptr), nullptr);
+    // the hash has the members that the hashdecl initializes (the columns), with the values of the location, in the
+    // order that its initialization gives them; each other member is added without looking it up first, in the order
+    // it always had
+    ReferenceHolder<QoreHashNode> h(qore_new_call_stack_info_hash(static_cast<int64>(loc.start_column),
+        static_cast<int64>(loc.end_column)), nullptr);
 
     qore_hash_private* ph = qore_hash_private::get(**h);
+    auto add = [ph](const char* key, QoreValue value) {
+        assert(!ph->findMember(key));
+        ph->setKeyValueKnownAbsentIntern(key, value);
+    };
 
-    ph->setKeyValueIntern("function", new QoreStringNode(code));
-    ph->setKeyValueIntern("line",     loc.start_line);
-    ph->setKeyValueIntern("endline",  loc.end_line);
-    ph->setKeyValueIntern("start_column", static_cast<int64>(loc.start_column));
-    ph->setKeyValueIntern("end_column", static_cast<int64>(loc.end_column));
-    ph->setKeyValueIntern("file",     new QoreStringNode(loc.getFileValue()));
+    add("function", new QoreStringNode(code));
+    add("line",     loc.start_line);
+    add("endline",  loc.end_line);
+    add("file",     new QoreStringNode(loc.getFileValue()));
     // do not set "source" to NOTHING as it must be set to a value according to the hashdecl
     {
         const char* src = loc.getSource();
         if (src) {
-            ph->setKeyValueIntern("source", new QoreStringNode(src));
+            add("source", new QoreStringNode(src));
         }
     }
-    ph->setKeyValueIntern("offset",   loc.offset);
-    ph->setKeyValueIntern("lang",     new QoreStringNode(loc.getLanguageValue()));
-    ph->setKeyValueIntern("typecode", call_type);
-    // CT_RETHROW is only aded manually
-    switch (call_type) {
-        case CT_USER:
-            ph->setKeyValueIntern("type",  new QoreStringNode("user"));
-            break;
-        case CT_BUILTIN:
-            ph->setKeyValueIntern("type",  new QoreStringNode("builtin"));
-            break;
-        case CT_NEWTHREAD:
-            ph->setKeyValueIntern("type",  new QoreStringNode("new-thread"));
-            break;
-        case CT_RETHROW:
-            ph->setKeyValueIntern("type",  new QoreStringNode("rethrow"));
-            break;
-        case CT_UNUSED:
-        default:
-            assert(false);
+    add("offset",   loc.offset);
+    // the language and call type strings are shared (see qore_exception_strings)
+    add("lang",     qore_exception_strings::getLanguage(loc.getLanguageValue()));
+    add("typecode", call_type);
+    // CT_RETHROW is only aded manually; any other call type (CT_UNUSED) has no type string
+    {
+        QoreStringNode* type_str = qore_exception_strings::getCallType(call_type);
+        assert(type_str);
+        if (type_str) {
+            add("type", type_str);
+        }
     }
 
     return h.release();
@@ -21265,12 +21319,14 @@ QoreHashNode* QoreThreadList::getCallStackHash(const QoreStackLocation& stack_lo
     if (pgm) {
         qore_hash_private* ph = qore_hash_private::get(**h);
 
-        ph->setKeyValueIntern("programid", pgm->getProgramId());
+        // getCallStackHash() above adds neither member
+        assert(!ph->findMember("programid") && !ph->findMember("statementid"));
+        ph->setKeyValueKnownAbsentIntern("programid", pgm->getProgramId());
         const AbstractStatement* statement = stack_loc.getStatement();
         if (statement) {
             unsigned long sid = pgm->getStatementId(statement);
             if (sid) {
-                ph->setKeyValueIntern("statementid", sid);
+                ph->setKeyValueKnownAbsentIntern("statementid", sid);
             }
         }
     }
@@ -21470,7 +21526,7 @@ int q_remove_thread_local_data(int key, q_user_tld& data, bool run_destructor) {
 // --- Thread Cancellation API ---
 
 #ifdef DEBUG
-thread_local std::function<void()>* qore_dbg_cancel_before_publish = nullptr;
+thread_local constinit std::function<void()>* qore_dbg_cancel_before_publish = nullptr;
 #endif
 
 //! returns true if a cancellation request with the given scope applies to the code of a background thread's Program
@@ -22072,9 +22128,11 @@ void QoreThreadList::forkChild(int tid) {
     // the threads of the parent other than the forking thread do not exist in the child; their TIDs are never given out
     // again, as the copies of objects can record them as the holders of locks (qore#8345): a thread of the child with
     // such a TID would take the lock as its own, and a scan could not tell a vanished holder from a running one
+    bool vanished = false;
     for (int i = 0; i < MAX_QORE_THREADS; ++i) {
         if (i != tid && !entry[i].available()) {
             entry[i].abandonAfterFork();
+            vanished = true;
             // TID 0 is the signal thread's, which the child starts again with the same TID (a lock that a signal
             // handler held at a fork() that did not stop the signal thread is not recognized; see
             // design/fork-handlers.md)
@@ -22083,6 +22141,13 @@ void QoreThreadList::forkChild(int tid) {
                 qore_tids_vanished = true;
             }
         }
+    }
+    // the counts of shared rsection holds, of waiters and of scan locks in the copies of objects can include those
+    // threads, including the signal thread, whose TID is not marked as vanished: a new generation makes them stale, so
+    // that the first thread of the child to count itself in such a lock drops them (qore#8349;
+    // qore_fork_vanished_generation).  Only threads with an entry here count themselves in these locks
+    if (vanished) {
+        ++qore_fork_vanished_generation;
     }
     num_threads = (tid > 0 && !entry[tid].available()) ? 1 : 0;
     // the main thread ends the process when it ends; a child that another thread created has no main thread and ends
@@ -22104,6 +22169,8 @@ void QoreThreadList::forkChild(int tid) {
 }
 
 bool qore_tids_vanished = false;
+
+unsigned qore_fork_vanished_generation = 0;
 
 bool qore_tid_vanished_intern(int tid) noexcept {
     return thread_list.vanished(tid);
@@ -22295,8 +22362,8 @@ void QoreThreadList::wakeCondWaiter(int tid, bool limit) {
 
 #ifndef NDEBUG
 namespace qore_fast_route_guard {
-    thread_local int depth = 0;
-    thread_local int* probe = nullptr;
+    thread_local constinit int depth = 0;
+    thread_local constinit int* probe = nullptr;
 
     void violation(const char* where) {
         if (probe) {
@@ -22913,6 +22980,9 @@ static QORE_INTERN_NOINLINE bool qore_check_cancel_pending(ThreadData* td, Excep
     if (!qore_check_cancel_intern<check_sandbox, check_limits>(td, xsink, operation)) {
         return false;
     }
+    if (td) {
+        ++td->cancel_found_count;
+    }
     // a cancellation or an interrupt raised in the thread is counted: see qore_get_cancel_raise_count()
     if (xsink && td) {
         ++td->cancel_raise_count;
@@ -22974,6 +23044,17 @@ extern "C" DLLEXPORT void qore_rt_check_cancel_poll(ExceptionSink* xsink, const 
 unsigned qore_get_cancel_raise_count() {
     ThreadData* td = thread_data.get();
     return td ? td->cancel_raise_count : 0;
+}
+
+unsigned qore_get_cancel_found_count() {
+    ThreadData* td = thread_data.get();
+    return td ? td->cancel_found_count : 0;
+}
+
+bool qore_cancel_stopped(unsigned found_count, ExceptionSink* xsink, const char* operation) {
+    // read before the check below, which counts itself if it finds a request
+    bool found = qore_get_cancel_found_count() != found_count;
+    return qore_check_cancel(xsink, operation) || found;
 }
 
 bool qore_check_io_interrupt(ExceptionSink* xsink, const char* operation) {

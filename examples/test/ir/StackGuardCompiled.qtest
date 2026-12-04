@@ -17,7 +17,6 @@
 class StackGuardCompiledTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string timeout_cmd;
     }
@@ -25,13 +24,6 @@ class StackGuardCompiledTest inherits QUnit::Test {
     constructor() : QUnit::Test("StackGuardCompiledTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QORE_QCC_EXECUTABLE ?? libqore_dir + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = dirname(qore_bin) + "/qcc";
-        }
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
         timeout_cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
             "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true");
         trim timeout_cmd;
@@ -130,6 +122,7 @@ try {
         TmpDir tmp("qore-stack-guard-aot-");
         string script = writeScript(tmp.path);
         string exe = tmp.path + "/stack-guard-aot";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "env LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O3 --strip-source -o %s %s 2>&1; echo EXIT=$?",
             libqore_dir, libqore_dir, qcc_bin, exe, script));

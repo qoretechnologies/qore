@@ -233,7 +233,7 @@ public class MailgunRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("MailgunRestClient",
             "MailgunRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Mailgun REST Connection",
+            "display_name": "Mailgun REST connection",
             "short_desc": "A connection to the Mailgun REST API",
             "desc": "A connection to the Mailgun REST API for email sending and management.\n\n"
                 "**To obtain your API key:**\n"

@@ -8,7 +8,7 @@
           "message": "Підключення до REST API [ElevenLabs](https://elevenlabs.io) для синтезу голосу штучного інтелекту, перетворення тексту у мову та обробки аудіо.\n\nДля автентифікації потрібен ключ API. Щоб отримати його, увійдіть до свого облікового запису ElevenLabs і перейдіть до **Профіль + Ключ API** у меню внизу зліва на [elevenlabs.io](https://elevenlabs.io)"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "ElevenLabs REST Connection",
+          "source": "ElevenLabs REST connection",
           "message": "Підключення REST до ElevenLabs"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

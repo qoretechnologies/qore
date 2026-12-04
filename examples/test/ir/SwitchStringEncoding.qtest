@@ -24,7 +24,7 @@ class SwitchStringEncodingTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = ENV.QCC ?? libdir + "/qcc";
+        *string qcc = TestInterpreter::qcc_compiler();
         string source = get_script_dir() + "/SwitchStringEncoding.qr";
         string expected;
     }
@@ -78,6 +78,9 @@ class SwitchStringEncodingTest inherits QUnit::Test {
             foreach string mode in ("ast", "ir", "jit", "tiered") {
                 assertEq(expected, runProgram((qore, "-b", "--exec-mode=" + mode, probe), env), mode);
             }
+            if (!qcc) {
+                continue;
+            }
             foreach string opt in ("-O0", "-O3") {
                 TmpDir tmp("qore-regex-result-encoding-");
                 string exe = tmp.path + "/probe";
@@ -97,6 +100,9 @@ class SwitchStringEncodingTest inherits QUnit::Test {
         string tiers = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 ";
         foreach string mode in ("ast", "ir", "jit", "tiered") {
             assertEq(out, runProgram((qore, "-b", "--exec-mode=" + mode, probe), latin + tiers), mode);
+        }
+        if (!qcc) {
+            return;
         }
         foreach string opt in ("-O0", "-O3") {
             TmpDir tmp("qore-source-literal-encoding-");
@@ -134,6 +140,9 @@ class SwitchStringEncodingTest inherits QUnit::Test {
                     checkInvalid((qore, "-b", "--charset=ISO-8859-1", "--exec-mode=" + mode, path), path + ":2");
                 }
                 checkInvalid((qore, "-b", "--charset=ISO-8859-1"), "<stdin>:2", "<" + quote(path) + " ");
+                if (!qcc) {
+                    continue;
+                }
                 foreach string opt in ("-O0", "-O3") {
                     checkInvalid((qcc, opt, "-o", dir.path + "/invalid", path), path + ":2");
                 }
@@ -143,6 +152,9 @@ class SwitchStringEncodingTest inherits QUnit::Test {
                         "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "), "converted " + mode);
                 }
                 assertEq("UTF-8 1\n", run((qore, "-b"), "<" + quote(path) + " QORE_CHARSET=ISO-8859-1 "), "stdin");
+                if (!qcc) {
+                    continue;
+                }
                 foreach string opt in ("-O0", "-O3") {
                     string exe = dir.path + "/image";
                     run((qcc, opt, "-o", exe, path));
@@ -193,7 +205,11 @@ class SwitchStringEncodingTest inherits QUnit::Test {
         FileOutputStream outer(path);
         outer.write(binary("%modern\n%include include.qi\n%include must-not-resume.qi\n"));
         outer.close();
-        foreach list<string> args in ((qore, "-b", path), (qcc, "-O0", "-o", dir.path + "/invalid", path)) {
+        list<list<string>> commands = ((qore, "-b", path),);
+        if (qcc) {
+            push commands, (qcc, "-O0", "-o", dir.path + "/invalid", path);
+        }
+        foreach list<string> args in (commands) {
             string out = run(args, "", True);
             assertTrue(out.find(inc + ":2") >= 0, out);
             assertTrue(out.find("invalid UTF-8 in source") >= 0, out);
@@ -261,6 +277,9 @@ class SwitchStringEncodingTest inherits QUnit::Test {
             append.write(<00ff>);
             append.close();
             checkInvalid((qore, "-b", worker), file + ":", env);
+            if (!qcc) {
+                continue;
+            }
             checkInvalid((qcc, "-O0", "-o", tmp.path + "/out.qmod", dir), file + ":", env);
             if (file == main) {
                 checkInvalid((qcc, "-O3", "-o", tmp.path + "/out.qmod", main), file + ":", env);
@@ -367,13 +386,14 @@ class SwitchStringEncodingTest inherits QUnit::Test {
     }
 
     aot() {
+        string compiler = TestInterpreter::require_qcc_compiler();
         string exp = getExpected();
         TmpDir dir("qore-switch-string-encoding-");
         # QORE_AOT_EH is read when the code is compiled
         foreach string prefix in (("", "QORE_AOT_EH=1 ")) {
             foreach string level in (("-O0", "-O3")) {
                 string executable = dir.path + "/fixture";
-                run((qcc, level, "-o", executable, source), prefix);
+                run((compiler, level, "-o", executable, source), prefix);
                 assertEq(exp, runProgram((executable,)), prefix + level);
             }
         }

@@ -216,6 +216,7 @@ hash<HttpHandlerResponseInfo> del(hash<auto> cx, *hash<auto> ah) {
         addTestCase("Test extended tags in generator output", \testExtendedTagsInGenerator());
         addTestCase("Test @content_type parsing", \testContentTypeParsing());
         addTestCase("Test @content_type generator output", \testContentTypeGeneratorOutput());
+        addTestCase("Test explicit success response status", \testSuccessStatus());
 
         set_return_value(main());
     }
@@ -610,6 +611,7 @@ hash<HttpHandlerResponseInfo> del(hash<auto> cx, *hash<auto> ah) {
 
         string yaml = gen.toYaml();
         assertTrue(yaml.size() > 0);
+        assertTrue(yaml =~ /["']200["']:/, "the response status code must be a YAML string key");
         assertTrue(yaml =~ /openapi:/);
         assertTrue(yaml =~ /title: "YAML Test API"/ || yaml =~ /title: YAML Test API/);
         assertTrue(yaml =~ /\/test:/ || yaml =~ /\/test/);
@@ -982,6 +984,9 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx) {}';
         assertTrue(spec.paths{"/resource"}.hasKey("patch"));
         assertTrue(spec.paths{"/resource"}.hasKey("head"));
         assertTrue(spec.paths{"/resource"}.hasKey("options"));
+        assertEq(("201",), keys spec.paths{"/resource"}.post.responses);
+        assertEq(("204",), keys spec.paths{"/resource"}.delete.responses);
+        assertEq(("200",), keys spec.paths{"/resource"}.get.responses);
     }
 
     testAutoRegisterSchemas() {
@@ -1304,6 +1309,47 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx) {}';
         hash<OpenApi3::SchemaBlockInfo> binary_result =
             OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock(binary_block);
         assertEq("application/x-bzip2", binary_result.content_type);
+    }
+
+    testSuccessStatus() {
+        OpenApi3::OpenApi3SchemaGenerator gen({"title": "Status test", "version": "1"});
+        list<string> codes = ("200", "202", "204", "205", "303", "304", "307");
+        foreach string code in (codes) {
+            string path = "/" + code;
+            hash<OpenApi3::SchemaBlockInfo> block = OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock(
+                "@status " + code + "\n@return (string): confirmation\n@content_type text/plain\n@error (400): invalid");
+            gen.addMethod(path, makeMethodInfo(code == "304" || code == "307" ? "GET" : "POST", path, block));
+        }
+        gen.addMethod("/head", makeMethodInfo("HEAD", "/head",
+            OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock("@status 200\n@return (string): metadata")));
+        gen.addMethod("/redirect", makeMethodInfo("GET", "/redirect",
+            OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock("@status 303\n@error (303): old redirect")));
+        hash<auto> spec = gen.generate();
+        foreach string code in (codes) {
+            string verb = code == "304" || code == "307" ? "get" : "post";
+            hash<auto> responses = spec.paths{"/" + code}{verb}.responses;
+            assertTrue(responses.hasKey(code), "missing explicit success status " + code);
+            assertEq(2, responses.size(), "only the explicit status and the declared error");
+            assertEq("invalid", responses."400".description);
+            hash<auto> response = responses{code};
+            assertEq(HttpServer::HttpCodes{code}, response.description);
+            if (code == "200" || code == "202") {
+                assertEq("string", response.content."text/plain".schema.type);
+            } else {
+                assertFalse(response.hasKey("content"), "unexpected response body for " + code);
+            }
+            if (code == "303" || code == "307") {
+                assertEq("string", response.headers.Location.schema.type);
+            } else {
+                assertFalse(response.hasKey("headers"));
+            }
+        }
+
+        assertFalse(spec.paths{"/head"}.head.responses."200".hasKey("content"));
+        assertTrue(spec.paths{"/redirect"}.get.responses."303".headers.hasKey("Location"));
+        assertFalse(spec.paths{"/redirect"}.get.responses."303".hasKey("content"));
+        assertThrows("OPENAPI3-SCHEMA-ERROR", "success status 1234", \gen.addMethod(),
+            ("/invalid", makeMethodInfo("GET", "/invalid", makeSchemaInfo({"success_status": 1234}))));
     }
 
     testContentTypeGeneratorOutput() {

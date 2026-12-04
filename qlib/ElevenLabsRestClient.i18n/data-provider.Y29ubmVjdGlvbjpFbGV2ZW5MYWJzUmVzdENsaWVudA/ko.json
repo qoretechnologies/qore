@@ -8,7 +8,7 @@
           "message": "AI 음성 합성, 텍스트-to-음성, 오디오 처리 서비스를 위한 [ElevenLabs](https://elevenlabs.io) REST API에 연결합니다.\n\n인증을 위해 API 키가 필요합니다. 키를 얻으려면 ElevenLabs 계정에 로그인하고, [elevenlabs.io](https://elevenlabs.io)의 왼쪽 하단 메뉴에서 **프로필 + API 키**로 이동하세요."
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "ElevenLabs REST Connection",
+          "source": "ElevenLabs REST connection",
           "message": "ElevenLabs REST 연결"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

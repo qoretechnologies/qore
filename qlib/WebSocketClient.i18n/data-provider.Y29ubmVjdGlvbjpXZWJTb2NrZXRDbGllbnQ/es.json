@@ -8,7 +8,7 @@
           "message": "Una conexión a un servicio de servidor WebSocket"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.display_name": {
-          "source": "WebSocket Connection",
+          "source": "WebSocket connection",
           "message": "Conexión WebSocket"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.Y29va2ll.desc": {

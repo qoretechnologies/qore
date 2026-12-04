@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Kit REST Connection",
-          "message": "Kit REST Connection"
+          "source": "Kit REST connection",
+          "message": "Kit REST connection"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Kit REST API",

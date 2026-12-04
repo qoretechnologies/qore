@@ -83,7 +83,6 @@ class DuplicateModuleDeclarationTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string fixture_dir;
     }
@@ -91,8 +90,6 @@ class DuplicateModuleDeclarationTest inherits QUnit::Test {
     constructor() : QUnit::Test("DuplicateModuleDeclarationTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         # the children run in the current directory: the fixtures are given with absolute paths
         fixture_dir = realpath(get_script_dir() + "duplicate-module-decl");
 
@@ -155,7 +152,7 @@ class DuplicateModuleDeclarationTest inherits QUnit::Test {
         string qmod = tmp.path + DirSep + c.first_name + ".qmod";
         int rc;
         string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s %s -m -o %s %s 2>&1", libqore_dir,
-            libqore_dir, qcc_bin, QccOpts, qmod, fixture_dir + DirSep + c.path), \rc);
+            libqore_dir, TestInterpreter::require_qcc_compiler(), QccOpts, qmod, fixture_dir + DirSep + c.path), \rc);
         string ctx = sprintf("%s; output: %s", label, out);
         assertNeq(0, rc, ctx + ": exit status");
         assertFalse(is_file(qmod), ctx + ": no qmod is written");

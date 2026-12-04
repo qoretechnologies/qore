@@ -64,6 +64,7 @@
 #  define QORE_ASSERT_MUTABLE(self) ((void)0)
 #endif
 #include <cerrno>
+#include <charconv>
 #include <cstdio>
 #include <cstring>
 #include <iconv.h>
@@ -1820,10 +1821,14 @@ void qore_string_private::splice_simple(size_t offset, size_t num, const char* s
         }
     } else if (num > str_len) { // make list smaller
         // move the trailing entries down: only the len - end bytes after the removed range exist
-        memmove(ownedBuffer() + offset + str_len, ownedBuffer() + end, sizeof(char) * (len - end));
+        if (end != len) {
+            memmove(ownedBuffer() + offset + str_len, ownedBuffer() + end, sizeof(char) * (len - end));
+        }
     }
 
-    memcpy(ownedBuffer() + offset, str, str_len);
+    if (str_len) {
+        memcpy(ownedBuffer() + offset, str, str_len);
+    }
 
     // calculate new length
     len = len - num + str_len;
@@ -2107,10 +2112,14 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
             memmove(ownedBuffer() + (end - num + src_len), ownedBuffer() + end, ol - end);
     } else if ((size_t)num > src_len) { // make string smaller
         // move the trailing bytes down: only the len - end bytes after the removed range exist
-        memmove(ownedBuffer() + offset + src_len, ownedBuffer() + end, sizeof(char) * (len - end));
+        if (end != len) {
+            memmove(ownedBuffer() + offset + src_len, ownedBuffer() + end, sizeof(char) * (len - end));
+        }
     }
 
-    memmove(ownedBuffer() + offset, src, src_len);
+    if (src_len) {
+        memmove(ownedBuffer() + offset, src, src_len);
+    }
 
     // calculate new length
     len = len - num + src_len;
@@ -2251,7 +2260,9 @@ QoreString::QoreString(const char* str, size_t size, const QoreEncoding* new_qor
     priv->allocated = size + STR_CLASS_EXTRA;
     priv->ownedBuffer() = qore_string_ctor_alloc(priv, sizeof(char) * priv->allocated);
     priv->sb.sync(priv->allocated);
-    memcpy(priv->ownedBuffer(), str, size);
+    if (size) {
+        memcpy(priv->ownedBuffer(), str, size);
+    }
     priv->ownedBuffer()[size] = '\0';
     priv->encoding = new_qore_encoding;
 }
@@ -2309,11 +2320,19 @@ QoreString::QoreString(double f) : priv(new qore_string_private) {
     priv->allocated = MAX_FLOAT_STRING_LEN + 1;
     priv->ownedBuffer() = qore_string_ctor_alloc(priv, sizeof(char) * priv->allocated);
     priv->sb.sync(priv->allocated);
-    priv->len = ::snprintf(priv->ownedBuffer(), MAX_FLOAT_STRING_LEN, "%.9g", f);
-    // snprintf() always terminates the string
+    if (std::isnan(f)) [[unlikely]] {
+        // the C library of macOS writes a negative NaN without its sign; glibc writes it (see q_concat_float())
+        priv->len = ::snprintf(priv->ownedBuffer(), MAX_FLOAT_STRING_LEN, "%s", std::signbit(f) ? "-nan" : "nan");
+    } else {
+        // as "%.9g" in the C locale: the decimal point does not depend on the locale (issue 1556, qore#8421)
+        std::to_chars_result rv = std::to_chars(priv->ownedBuffer(), priv->ownedBuffer() + MAX_FLOAT_STRING_LEN, f,
+            std::chars_format::general, 9);
+        assert(rv.ec == std::errc());
+        *rv.ptr = '\0';
+        priv->len = rv.ptr - priv->ownedBuffer();
+    }
     priv->encoding = QCS_DEFAULT;
-    // issue 1556: external modules that call setlocale() can change
-    // the decimal point character used here from '.' to ','
+    // concatenates ".0" to a value without a decimal point or an exponent
     q_fix_decimal(this, 0);
 }
 
@@ -3679,7 +3698,9 @@ void QoreString::concat(const char* str, size_t size) {
     if (priv->view_parent || priv->len + size >= priv->allocated) {
         str = priv->growKeepingSource(priv->len + size, str);
     }
-    memcpy(priv->ownedBuffer() + priv->len, str, size);
+    if (size) {
+        memcpy(priv->ownedBuffer() + priv->len, str, size);
+    }
     priv->len += size;
     priv->ownedBuffer()[priv->len] = '\0';
 }
@@ -4270,11 +4291,11 @@ void QoreString::concatHex(const QoreString* str) {
 
 // endian-agnostic base64 string -> binary object function
 BinaryNode *QoreString::parseBase64(ExceptionSink* xsink) const {
-    return ::parseBase64(priv->effective_buf(), priv->len, xsink);
+    return qore_parse_base64(priv->effective_buf(), priv->len, xsink);
 }
 
 QoreString* QoreString::parseBase64ToString(const QoreEncoding* qe, ExceptionSink* xsink) const {
-    SimpleRefHolder<BinaryNode> b(::parseBase64(priv->effective_buf(), priv->len, xsink));
+    SimpleRefHolder<BinaryNode> b(qore_parse_base64(priv->effective_buf(), priv->len, xsink));
     return binary_to_string<QoreString>(b.release(), qe);
 }
 
@@ -4284,11 +4305,11 @@ QoreString* QoreString::parseBase64ToString(ExceptionSink* xsink) const {
 
 // endian-agnostic base64 URL-encoded string -> binary object function
 BinaryNode *QoreString::parseBase64Url(ExceptionSink* xsink) const {
-    return ::parseBase64Url(priv->effective_buf(), priv->len, xsink);
+    return qore_parse_base64_url(priv->effective_buf(), priv->len, xsink);
 }
 
 QoreString* QoreString::parseBase64UrlToString(const QoreEncoding* qe, ExceptionSink* xsink) const {
-    SimpleRefHolder<BinaryNode> b(::parseBase64Url(priv->effective_buf(), priv->len, xsink));
+    SimpleRefHolder<BinaryNode> b(qore_parse_base64_url(priv->effective_buf(), priv->len, xsink));
     return binary_to_string<QoreString>(b.release(), qe);
 }
 
@@ -4374,7 +4395,7 @@ void qore_string_private::dec_view_parent() {
 }
 
 #ifdef DEBUG
-thread_local int64 qore_dbg_string_scan_bytes = 0;
+thread_local constinit int64 qore_dbg_string_scan_bytes = 0;
 std::atomic<bool> qore_dbg_ascii_prefix_disabled{false};
 #endif
 

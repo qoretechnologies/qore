@@ -16,7 +16,7 @@ public class EasyPostOrderShipmentInputType inherits HashDataType {
                 "required": True,
             },
             "customs_info": {
-                "display_name": "Customs Info",
+                "display_name": "Customs info",
                 "short_desc": "Customs information",
                 "desc": "Customs information for this shipment",
                 "type": new EasyPostCustomsInfoInputType(AutoHashOrNothingType),
@@ -55,14 +55,14 @@ public class EasyPostCreateOrderRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "to_address": {
-                "display_name": "To Address",
+                "display_name": "To address",
                 "short_desc": "Destination address",
                 "desc": "Destination address (or `{id: adr_xxx}`)",
                 "type": new EasyPostAddressInputType(),
                 "required": True,
             },
             "from_address": {
-                "display_name": "From Address",
+                "display_name": "From address",
                 "short_desc": "Origin address",
                 "desc": "Origin address (or `{id: adr_xxx}`)",
                 "type": new EasyPostAddressInputType(),
@@ -76,13 +76,13 @@ public class EasyPostCreateOrderRequestDataType inherits HashDataType {
                 "required": True,
             },
             "buyer_address": {
-                "display_name": "Buyer Address",
+                "display_name": "Buyer address",
                 "short_desc": "Buyer address",
                 "desc": "Buyer address (when different from `to_address`)",
                 "type": new EasyPostAddressInputType(AutoHashOrNothingType),
             },
             "return_address": {
-                "display_name": "Return Address",
+                "display_name": "Return address",
                 "short_desc": "Return address",
                 "desc": "Return address",
                 "type": new EasyPostAddressInputType(AutoHashOrNothingType),
@@ -94,13 +94,13 @@ public class EasyPostCreateOrderRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "is_return": {
-                "display_name": "Is Return",
+                "display_name": "Is return",
                 "short_desc": "Mark as return order",
                 "desc": "Set to `True` if this is a return order",
                 "type": SoftBoolOrNothingType,
             },
             "carrier_accounts": {
-                "display_name": "Carrier Accounts",
+                "display_name": "Carrier accounts",
                 "short_desc": "Carrier accounts",
                 "desc": "Carrier account IDs to use for rating",
                 "type": new ListDataType("EasyPostOrderReqCarrierAccountList", SoftStringType, True),

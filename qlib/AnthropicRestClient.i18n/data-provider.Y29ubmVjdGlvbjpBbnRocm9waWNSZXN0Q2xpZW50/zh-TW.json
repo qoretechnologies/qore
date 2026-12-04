@@ -8,7 +8,7 @@
           "message": "與 Anthropic Claude REST API 的連接。\n\n需要 API 金鑰（設定為 `apikey`），來自 [Anthropic Console](https://console.anthropic.com/)。此連接使用 `anthropic://` 通訊協定，並自動在所有 API 請求中設定所需的 `anthropic-version` 標頭"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Anthropic REST Connection",
+          "source": "Anthropic REST connection",
           "message": "Anthropic REST 連接"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

@@ -63,7 +63,7 @@ public class DeelCreateAdjustmentRequestDataType inherits HashDataType {
             },
             "type": {
                 "type": StringType,
-                "display_name": "Adjustment Type",
+                "display_name": "Adjustment type",
                 "short_desc": "The type of adjustment",
                 "desc": "The type of invoice adjustment (e.g., `bonus`, `reimbursement`, "
                     "`deduction`)",

@@ -160,6 +160,14 @@ public:
         curr->var[curr->pos].uninstantiateSelf();
     }
 
+    //! uninstantiate() out of line, for the cleanup of popFrameBoundary(), which a frame that uninstantiated its locals
+    //! itself never runs: the variable's release (LocalVarValue::del()) is not inlined into the callers of
+    //! popFrameBoundary() (thread_pop_frame_boundary()), whose prologue would otherwise save more registers on every
+    //! call, whichever way the inlining heuristics of the single compilation unit decide (qore#8342)
+    DLLLOCAL QORE_INTERN_NOINLINE void uninstantiateCold(ExceptionSink* xsink) {
+        uninstantiate(xsink);
+    }
+
     DLLLOCAL void uninstantiateIntern() {
         if (__builtin_expect(!curr->pos, 0)) {
             // keeps the block left as a spare block; out of line (qore#8106)
@@ -275,12 +283,12 @@ public:
         if (curr == rec.block) {
             // Same block - uninstantiate back to the marker
             while (curr->pos > rec.pos) {
-                uninstantiate(nullptr);
+                uninstantiateCold(nullptr);
             }
         } else {
             // Different block - navigate back and clean up
             while (curr != rec.block || curr->pos > rec.pos) {
-                uninstantiate(nullptr);
+                uninstantiateCold(nullptr);
             }
         }
 

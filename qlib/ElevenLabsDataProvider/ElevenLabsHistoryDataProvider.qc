@@ -94,7 +94,7 @@ public class ElevenLabsHistoryRequestType inherits HashDataType {
     public {
         const Fields = {
             "page_size": {
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Number of history items to return",
                 "desc": "The number of history items to return per page",
                 "type": AbstractDataProviderTypeMap."*int",

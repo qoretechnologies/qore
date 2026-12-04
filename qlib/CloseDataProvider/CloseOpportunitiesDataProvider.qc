@@ -59,7 +59,7 @@ public class CloseOpportunitiesDataProvider inherits CloseDataProviderBase {
                 "desc": "Filter opportunities by the lead they belong to",
             },
             "status_type": <DataProviderOptionInfo>{
-                "display_name": "Status Type",
+                "display_name": "Status type",
                 "short_desc": "Filter by status type",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter opportunities by status type: active, won, or lost",

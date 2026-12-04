@@ -8,7 +8,7 @@
           "message": "ドキュメント処理用のPDF.co REST APIへの接続。\n\nPDF.coは、PDF変換、編集、データ抽出、バーコード生成/読み取り、文書分類など、さまざまなAPIを提供しています。"
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "PDF.co REST Connection",
+          "source": "PDF.co REST connection",
           "message": "PDF.co REST接続"
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

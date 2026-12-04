@@ -49,6 +49,7 @@ set(PROTOBUF_CPP_SRC
     src/protobuf-module.cpp
     src/QoreProtobufSchema.cpp
     src/ProtobufHelper.cpp
+    src/ProtobufLibraryGuard.cpp
 )
 
 set(QORE_DOX_PROTOBUF_TMPL_SRC
@@ -79,6 +80,15 @@ list(APPEND MODULE_DOX_INPUT
     ${CMAKE_CURRENT_BINARY_DIR}/guide-protobuftype.dox
 )
 qore_binary_module_qore(${protobuf_module_name} "${VERSION}" "/${VERSION}")
+
+# a library named as a protobuf library of another version, which test/library-conflict.qtest preloads; built beside
+# the module's build directory and never installed (qore#8402)
+add_library(protobuf_conflict_test_library SHARED test/library-conflict/fake-libprotobuf.c)
+set_target_properties(protobuf_conflict_test_library PROPERTIES
+    OUTPUT_NAME protobuf
+    VERSION 0.0.0
+    SOVERSION 0
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/protobuf-conflict-test")
 qore_install_qpp_metadata(${protobuf_module_name} ${PROTOBUF_QPP_META_SRC})
 
 if (DOXYGEN_FOUND)

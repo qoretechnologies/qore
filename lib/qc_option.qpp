@@ -342,8 +342,18 @@ const HAVE_UNIX_FILEMGT = bool(QORE_CONST_HAVE_CHOWN);
  */
 const HAVE_FILE_LOCKING = bool(QORE_CONST_HAVE_STRUCT_FLOCK);
 
-//! Indicates if the %Qore library supports deterministic garbage collection for managing circular references between objects
-const HAVE_DETERMINISTIC_GC = bool(1);
+//! Indicates if deterministic garbage collection for managing circular references between objects is enabled
+/** @note This constant is @ref False if the qore library was initialized with garbage collection disabled (such as
+    with <tt>qore -g</tt> or <tt>qore --disable-gc</tt>, or by an application that embeds the library that way); then
+    objects in circular references are not collected when they become unreachable.  Code reads the value of the
+    process it runs in, including code compiled ahead of time with \c qcc.  The value is set when the library is
+    initialized: garbage collection must be disabled before then.  The \c HAVE_DETERMINISTIC_GC parse define, as in
+    <tt>%%ifdef HAVE_DETERMINISTIC_GC</tt>, is decided when the code is parsed; in code compiled ahead of time it is
+    always defined, since the compiler cannot know how the library the code will run with is initialized
+
+    @see @ref garbage_collection
+ */
+const HAVE_DETERMINISTIC_GC = qore_runtime((bool)qore_is_gc_enabled(), (bool)1);
 
 //! Indicates if the openssl library used to build the qore library supported the SHA0 algorithm and therefore if the SHA() and SHA_bin() functions are available
 const HAVE_SHA = bool(QORE_CONST_HAVE_SHA);
@@ -440,6 +450,13 @@ const HAVE_SANDBOX_CALL_GOVERNED = bool(true);
 /** @since %Qore 3.0
 */
 const HAVE_SANDBOX_CALL_GOVERNED_COMPOSED = bool(true);
+
+//! Indicates that @ref Qore::SandboxManager::setRawDatasourcePolicy() "SandboxManager::setRawDatasourcePolicy()" is available
+/** The parse define of the same name is set as well, so that code can test for it with @ref ifdef "%ifdef".
+
+    @since %Qore 3.0 (qore#8320)
+*/
+const HAVE_SANDBOX_RAW_DATASOURCE_POLICY = bool(true);
 
 //! Indicates that the HttpServer module isolates the listeners that serve their own handlers (qore#7690)
 /** When this option is available:

@@ -105,25 +105,25 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "customers",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "PO number or external reference",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "External reference such as purchase order number or contract number",
                 },
                 "date": <ActionOptionInfo>{
-                    "display_name": "Invoice Date",
+                    "display_name": "Invoice date",
                     "short_desc": "Date of the invoice",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "The date of the invoice (defaults to today if not specified)",
                 },
                 "due_date": <ActionOptionInfo>{
-                    "display_name": "Due Date",
+                    "display_name": "Due date",
                     "short_desc": "Payment due date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "The date payment is due",
                 },
                 "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment Terms",
+                    "display_name": "Payment terms",
                     "short_desc": "Payment terms (days)",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "Payment terms in days (e.g., 30 for Net 30)",
@@ -135,7 +135,7 @@ module ZohoInvoiceDataProvider {
                     "desc": "Discount applied to the invoice (amount or percentage)",
                 },
                 "discount_type": <ActionOptionInfo>{
-                    "display_name": "Discount Type",
+                    "display_name": "Discount type",
                     "short_desc": "Type of discount",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Whether discount applies to entire invoice or per line item",
@@ -202,25 +202,25 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "invoices",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "PO number or external reference",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "External reference such as purchase order number or contract number",
                 },
                 "date": <ActionOptionInfo>{
-                    "display_name": "Invoice Date",
+                    "display_name": "Invoice date",
                     "short_desc": "Date of the invoice",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "The date of the invoice",
                 },
                 "due_date": <ActionOptionInfo>{
-                    "display_name": "Due Date",
+                    "display_name": "Due date",
                     "short_desc": "Payment due date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "The date payment is due",
                 },
                 "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment Terms",
+                    "display_name": "Payment terms",
                     "short_desc": "Payment terms (days)",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "Payment terms in days (e.g., 30 for Net 30)",
@@ -232,7 +232,7 @@ module ZohoInvoiceDataProvider {
                     "desc": "Discount applied to the invoice (amount or percentage)",
                 },
                 "discount_type": <ActionOptionInfo>{
-                    "display_name": "Discount Type",
+                    "display_name": "Discount type",
                     "short_desc": "Type of discount",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Whether discount applies to entire invoice or per line item",
@@ -371,19 +371,19 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "customers",
                 },
                 "date_start": <ActionOptionInfo>{
-                    "display_name": "Date Start",
+                    "display_name": "Date start",
                     "short_desc": "Filter from this date",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter invoices created on or after this date (`YYYY-MM-DD`)",
                 },
                 "date_end": <ActionOptionInfo>{
-                    "display_name": "Date End",
+                    "display_name": "Date end",
                     "short_desc": "Filter to this date",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter invoices created on or before this date (`YYYY-MM-DD`)",
                 },
                 "invoice_number": <ActionOptionInfo>{
-                    "display_name": "Invoice Number",
+                    "display_name": "Invoice number",
                     "short_desc": "Search by invoice number",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Search invoices by invoice number",
@@ -518,7 +518,7 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "customers",
                 },
                 "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment Terms",
+                    "display_name": "Payment terms",
                     "short_desc": "Net payment terms in days",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "Net payment terms in days (e.g., Net 30, Net 60)",
@@ -530,7 +530,7 @@ module ZohoInvoiceDataProvider {
                     "desc": "Discount amount or percentage to apply to the invoice",
                 },
                 "discount_type": <ActionOptionInfo>{
-                    "display_name": "Discount Type",
+                    "display_name": "Discount type",
                     "short_desc": "How discount is applied",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Whether discount is applied at entity level or item level",
@@ -546,7 +546,7 @@ module ZohoInvoiceDataProvider {
                     "desc": "Notes that will be visible to the customer on each invoice",
                 },
                 "terms": <ActionOptionInfo>{
-                    "display_name": "Terms & Conditions",
+                    "display_name": "Terms & conditions",
                     "short_desc": "Terms and conditions",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Terms and conditions for this recurring invoice",
@@ -583,14 +583,14 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "organizations",
                 },
                 "recurring_invoice_id": <ActionOptionInfo>{
-                    "display_name": "Recurring Invoice ID",
+                    "display_name": "Recurring invoice ID",
                     "short_desc": "The recurring invoice to update",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
                     "preselected": True,
                 },
                 "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment Terms",
+                    "display_name": "Payment terms",
                     "short_desc": "Net payment terms in days",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "Net payment terms in days (e.g., Net 30, Net 60)",
@@ -602,7 +602,7 @@ module ZohoInvoiceDataProvider {
                     "desc": "Discount amount or percentage to apply to the invoice",
                 },
                 "discount_type": <ActionOptionInfo>{
-                    "display_name": "Discount Type",
+                    "display_name": "Discount type",
                     "short_desc": "How discount is applied",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Whether discount is applied at entity level or item level",
@@ -618,7 +618,7 @@ module ZohoInvoiceDataProvider {
                     "desc": "Notes that will be visible to the customer on each invoice",
                 },
                 "terms": <ActionOptionInfo>{
-                    "display_name": "Terms & Conditions",
+                    "display_name": "Terms & conditions",
                     "short_desc": "Terms and conditions",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Terms and conditions for this recurring invoice",
@@ -652,7 +652,7 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "organizations",
                 },
                 "recurring_invoice_id": <ActionOptionInfo>{
-                    "display_name": "Recurring Invoice ID",
+                    "display_name": "Recurring invoice ID",
                     "short_desc": "The recurring invoice to retrieve",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -712,7 +712,7 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "organizations",
                 },
                 "recurring_invoice_id": <ActionOptionInfo>{
-                    "display_name": "Recurring Invoice ID",
+                    "display_name": "Recurring invoice ID",
                     "short_desc": "The recurring invoice to mark",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -757,14 +757,14 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "organizations",
                 },
                 "contact_name": <ActionOptionInfo>{
-                    "display_name": "Contact Name",
+                    "display_name": "Contact name",
                     "short_desc": "Name of the contact",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
                     "preselected": True,
                 },
                 "company_name": <ActionOptionInfo>{
-                    "display_name": "Company Name",
+                    "display_name": "Company name",
                     "short_desc": "Company or organization name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The name of the contact's company or organization",
@@ -795,19 +795,19 @@ module ZohoInvoiceDataProvider {
                     "desc": "Website URL for the contact or company",
                 },
                 "billing_address_street": <ActionOptionInfo>{
-                    "display_name": "Billing Address",
+                    "display_name": "Billing address",
                     "short_desc": "Billing street address",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Street address for billing",
                 },
                 "billing_address_city": <ActionOptionInfo>{
-                    "display_name": "Billing City",
+                    "display_name": "Billing city",
                     "short_desc": "Billing city",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "City for billing address",
                 },
                 "billing_address_state": <ActionOptionInfo>{
-                    "display_name": "Billing State",
+                    "display_name": "Billing state",
                     "short_desc": "Billing state/province",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "State or province for billing address",
@@ -819,13 +819,13 @@ module ZohoInvoiceDataProvider {
                     "desc": "ZIP or postal code for billing address",
                 },
                 "billing_address_country": <ActionOptionInfo>{
-                    "display_name": "Billing Country",
+                    "display_name": "Billing country",
                     "short_desc": "Billing country",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Country for billing address",
                 },
                 "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment Terms",
+                    "display_name": "Payment terms",
                     "short_desc": "Default payment terms",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "Default payment terms in days for this contact",
@@ -870,7 +870,7 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "contacts",
                 },
                 "company_name": <ActionOptionInfo>{
-                    "display_name": "Company Name",
+                    "display_name": "Company name",
                     "short_desc": "Company or organization name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The name of the contact's company or organization",
@@ -901,19 +901,19 @@ module ZohoInvoiceDataProvider {
                     "desc": "Website URL for the contact or company",
                 },
                 "billing_address_street": <ActionOptionInfo>{
-                    "display_name": "Billing Address",
+                    "display_name": "Billing address",
                     "short_desc": "Billing street address",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Street address for billing",
                 },
                 "billing_address_city": <ActionOptionInfo>{
-                    "display_name": "Billing City",
+                    "display_name": "Billing city",
                     "short_desc": "Billing city",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "City for billing address",
                 },
                 "billing_address_state": <ActionOptionInfo>{
-                    "display_name": "Billing State",
+                    "display_name": "Billing state",
                     "short_desc": "Billing state/province",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "State or province for billing address",
@@ -925,13 +925,13 @@ module ZohoInvoiceDataProvider {
                     "desc": "ZIP or postal code for billing address",
                 },
                 "billing_address_country": <ActionOptionInfo>{
-                    "display_name": "Billing Country",
+                    "display_name": "Billing country",
                     "short_desc": "Billing country",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Country for billing address",
                 },
                 "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment Terms",
+                    "display_name": "Payment terms",
                     "short_desc": "Default payment terms",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "Default payment terms in days for this contact",
@@ -1037,13 +1037,13 @@ module ZohoInvoiceDataProvider {
                     ),
                 },
                 "contact_name": <ActionOptionInfo>{
-                    "display_name": "Contact Name",
+                    "display_name": "Contact name",
                     "short_desc": "Search by name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Search contacts by name (partial match)",
                 },
                 "company_name": <ActionOptionInfo>{
-                    "display_name": "Company Name",
+                    "display_name": "Company name",
                     "short_desc": "Search by company",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Search contacts by company name (partial match)",
@@ -1140,7 +1140,7 @@ module ZohoInvoiceDataProvider {
                     "preselected": True,
                 },
                 "date": <ActionOptionInfo>{
-                    "display_name": "Expense Date",
+                    "display_name": "Expense date",
                     "short_desc": "Date of the expense",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "The date the expense was incurred (defaults to today if not specified)",
@@ -1154,7 +1154,7 @@ module ZohoInvoiceDataProvider {
                     "preselected": True,
                 },
                 "vendor_name": <ActionOptionInfo>{
-                    "display_name": "Vendor Name",
+                    "display_name": "Vendor name",
                     "short_desc": "Vendor or supplier name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Name of the vendor or supplier",
@@ -1187,7 +1187,7 @@ module ZohoInvoiceDataProvider {
                     "desc": "Whether this expense should be billed to a customer",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Receipt or reference number",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Receipt number or other reference",
@@ -1226,7 +1226,7 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "expenses",
                 },
                 "date": <ActionOptionInfo>{
-                    "display_name": "Expense Date",
+                    "display_name": "Expense date",
                     "short_desc": "Date of the expense",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "The date the expense was incurred (defaults to today if not specified)",
@@ -1240,7 +1240,7 @@ module ZohoInvoiceDataProvider {
                     "preselected": True,
                 },
                 "vendor_name": <ActionOptionInfo>{
-                    "display_name": "Vendor Name",
+                    "display_name": "Vendor name",
                     "short_desc": "Vendor or supplier name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Name of the vendor or supplier",
@@ -1273,7 +1273,7 @@ module ZohoInvoiceDataProvider {
                     "desc": "Whether this expense should be billed to a customer",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Receipt or reference number",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Receipt number or other reference",
@@ -1383,13 +1383,13 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "customers",
                 },
                 "date_start": <ActionOptionInfo>{
-                    "display_name": "Date Start",
+                    "display_name": "Date start",
                     "short_desc": "Filter from this date",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter expenses on or after this date (`YYYY-MM-DD`)",
                 },
                 "date_end": <ActionOptionInfo>{
-                    "display_name": "Date End",
+                    "display_name": "Date end",
                     "short_desc": "Filter to this date",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter expenses on or before this date (`YYYY-MM-DD`)",
@@ -1443,7 +1443,7 @@ module ZohoInvoiceDataProvider {
                     "preselected": True,
                 },
                 "vendor_name": <ActionOptionInfo>{
-                    "display_name": "Vendor Name",
+                    "display_name": "Vendor name",
                     "short_desc": "Vendor or supplier name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Name of the vendor or supplier",
@@ -1501,7 +1501,7 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "organizations",
                 },
                 "recurring_expense_id": <ActionOptionInfo>{
-                    "display_name": "Recurring Expense ID",
+                    "display_name": "Recurring expense ID",
                     "short_desc": "The recurring expense to update",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1515,7 +1515,7 @@ module ZohoInvoiceDataProvider {
                     "preselected": True,
                 },
                 "vendor_name": <ActionOptionInfo>{
-                    "display_name": "Vendor Name",
+                    "display_name": "Vendor name",
                     "short_desc": "Vendor or supplier name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Name of the vendor or supplier",
@@ -1573,7 +1573,7 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "organizations",
                 },
                 "recurring_expense_id": <ActionOptionInfo>{
-                    "display_name": "Recurring Expense ID",
+                    "display_name": "Recurring expense ID",
                     "short_desc": "The recurring expense to delete",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1602,7 +1602,7 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "organizations",
                 },
                 "recurring_expense_id": <ActionOptionInfo>{
-                    "display_name": "Recurring Expense ID",
+                    "display_name": "Recurring expense ID",
                     "short_desc": "The recurring expense to retrieve",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1673,14 +1673,14 @@ module ZohoInvoiceDataProvider {
                     "preselected": True,
                 },
                 "date": <ActionOptionInfo>{
-                    "display_name": "Payment Date",
+                    "display_name": "Payment date",
                     "short_desc": "Date of payment",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "The date the payment was received (defaults to today if not specified)",
                     "preselected": True,
                 },
                 "payment_mode": <ActionOptionInfo>{
-                    "display_name": "Payment Mode",
+                    "display_name": "Payment mode",
                     "short_desc": "Payment method",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "How the payment was received",
@@ -1701,19 +1701,19 @@ module ZohoInvoiceDataProvider {
                     "desc": "Description or notes about this payment",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Check number or reference",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Check number, transaction ID, or other reference",
                 },
                 "bank_charges": <ActionOptionInfo>{
-                    "display_name": "Bank Charges",
+                    "display_name": "Bank charges",
                     "short_desc": "Bank fees incurred",
                     "type": AbstractDataProviderTypeMap."*float",
                     "desc": "Bank charges or fees deducted from the payment",
                 },
                 "exchange_rate": <ActionOptionInfo>{
-                    "display_name": "Exchange Rate",
+                    "display_name": "Exchange rate",
                     "short_desc": "Currency exchange rate",
                     "type": AbstractDataProviderTypeMap."*float",
                     "desc": "Exchange rate if payment is in different currency",
@@ -1752,14 +1752,14 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "payments",
                 },
                 "date": <ActionOptionInfo>{
-                    "display_name": "Payment Date",
+                    "display_name": "Payment date",
                     "short_desc": "Date of payment",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "The date the payment was received (defaults to today if not specified)",
                     "preselected": True,
                 },
                 "payment_mode": <ActionOptionInfo>{
-                    "display_name": "Payment Mode",
+                    "display_name": "Payment mode",
                     "short_desc": "Payment method",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "How the payment was received",
@@ -1780,19 +1780,19 @@ module ZohoInvoiceDataProvider {
                     "desc": "Description or notes about this payment",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Check number or reference",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Check number, transaction ID, or other reference",
                 },
                 "bank_charges": <ActionOptionInfo>{
-                    "display_name": "Bank Charges",
+                    "display_name": "Bank charges",
                     "short_desc": "Bank fees incurred",
                     "type": AbstractDataProviderTypeMap."*float",
                     "desc": "Bank charges or fees deducted from the payment",
                 },
                 "exchange_rate": <ActionOptionInfo>{
-                    "display_name": "Exchange Rate",
+                    "display_name": "Exchange rate",
                     "short_desc": "Currency exchange rate",
                     "type": AbstractDataProviderTypeMap."*float",
                     "desc": "Exchange rate if payment is in different currency",
@@ -1889,19 +1889,19 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "customers",
                 },
                 "date_start": <ActionOptionInfo>{
-                    "display_name": "Date Start",
+                    "display_name": "Date start",
                     "short_desc": "Filter from this date",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter payments on or after this date (`YYYY-MM-DD`)",
                 },
                 "date_end": <ActionOptionInfo>{
-                    "display_name": "Date End",
+                    "display_name": "Date end",
                     "short_desc": "Filter to this date",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter payments on or before this date (`YYYY-MM-DD`)",
                 },
                 "payment_mode": <ActionOptionInfo>{
-                    "display_name": "Payment Mode",
+                    "display_name": "Payment mode",
                     "short_desc": "Filter by payment method",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": (
@@ -1914,7 +1914,7 @@ module ZohoInvoiceDataProvider {
                     ),
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "Search by reference",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Search payments by check number, transaction ID, or other reference",
@@ -1995,26 +1995,26 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "customers",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "PO number or external reference",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "External reference such as purchase order number or contract number",
                 },
                 "date": <ActionOptionInfo>{
-                    "display_name": "Estimate Date",
+                    "display_name": "Estimate date",
                     "short_desc": "Date of the estimate",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "The date of the estimate (defaults to today if not specified)",
                 },
                 "expiry_date": <ActionOptionInfo>{
-                    "display_name": "Expiry Date",
+                    "display_name": "Expiry date",
                     "short_desc": "When the estimate expires",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "The date when this estimate expires and is no longer valid",
                     "preselected": True,
                 },
                 "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment Terms",
+                    "display_name": "Payment terms",
                     "short_desc": "Net payment terms in days",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "Net payment terms in days (e.g., Net 30, Net 60)",
@@ -2026,7 +2026,7 @@ module ZohoInvoiceDataProvider {
                     "desc": "Discount amount or percentage to apply to the estimate",
                 },
                 "discount_type": <ActionOptionInfo>{
-                    "display_name": "Discount Type",
+                    "display_name": "Discount type",
                     "short_desc": "How discount is applied",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Whether discount is applied at entity level or item level",
@@ -2042,7 +2042,7 @@ module ZohoInvoiceDataProvider {
                     "desc": "Notes that will be visible to the customer on the estimate",
                 },
                 "terms": <ActionOptionInfo>{
-                    "display_name": "Terms & Conditions",
+                    "display_name": "Terms & conditions",
                     "short_desc": "Terms and conditions",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Terms and conditions for this estimate",
@@ -2093,26 +2093,26 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "estimates",
                 },
                 "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference Number",
+                    "display_name": "Reference number",
                     "short_desc": "PO number or external reference",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "External reference such as purchase order number or contract number",
                 },
                 "date": <ActionOptionInfo>{
-                    "display_name": "Estimate Date",
+                    "display_name": "Estimate date",
                     "short_desc": "Date of the estimate",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "The date of the estimate (defaults to today if not specified)",
                 },
                 "expiry_date": <ActionOptionInfo>{
-                    "display_name": "Expiry Date",
+                    "display_name": "Expiry date",
                     "short_desc": "When the estimate expires",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "The date when this estimate expires and is no longer valid",
                     "preselected": True,
                 },
                 "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment Terms",
+                    "display_name": "Payment terms",
                     "short_desc": "Net payment terms in days",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "Net payment terms in days (e.g., Net 30, Net 60)",
@@ -2124,7 +2124,7 @@ module ZohoInvoiceDataProvider {
                     "desc": "Discount amount or percentage to apply to the estimate",
                 },
                 "discount_type": <ActionOptionInfo>{
-                    "display_name": "Discount Type",
+                    "display_name": "Discount type",
                     "short_desc": "How discount is applied",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Whether discount is applied at entity level or item level",
@@ -2140,7 +2140,7 @@ module ZohoInvoiceDataProvider {
                     "desc": "Notes that will be visible to the customer on the estimate",
                 },
                 "terms": <ActionOptionInfo>{
-                    "display_name": "Terms & Conditions",
+                    "display_name": "Terms & conditions",
                     "short_desc": "Terms and conditions",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Terms and conditions for this estimate",
@@ -2333,7 +2333,7 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "organizations",
                 },
                 "project_name": <ActionOptionInfo>{
-                    "display_name": "Project Name",
+                    "display_name": "Project name",
                     "short_desc": "Name of the project",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -2354,7 +2354,7 @@ module ZohoInvoiceDataProvider {
                     "desc": "Detailed description of the project",
                 },
                 "billing_type": <ActionOptionInfo>{
-                    "display_name": "Billing Type",
+                    "display_name": "Billing type",
                     "short_desc": "How project is billed",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The billing method for this project",
@@ -2373,7 +2373,7 @@ module ZohoInvoiceDataProvider {
                     "desc": "Hourly billing rate or fixed project cost (depending on billing type)",
                 },
                 "budget_type": <ActionOptionInfo>{
-                    "display_name": "Budget Type",
+                    "display_name": "Budget type",
                     "short_desc": "How budget is tracked",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The type of budget tracking for this project",
@@ -2385,7 +2385,7 @@ module ZohoInvoiceDataProvider {
                     ),
                 },
                 "budget_value": <ActionOptionInfo>{
-                    "display_name": "Budget Value",
+                    "display_name": "Budget value",
                     "short_desc": "Budget amount or hours",
                     "type": AbstractDataProviderTypeMap."*float",
                     "desc": "Budget value (amount or hours depending on budget type)",
@@ -2429,7 +2429,7 @@ module ZohoInvoiceDataProvider {
                     "desc": "Detailed description of the project",
                 },
                 "billing_type": <ActionOptionInfo>{
-                    "display_name": "Billing Type",
+                    "display_name": "Billing type",
                     "short_desc": "How project is billed",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The billing method for this project",
@@ -2448,7 +2448,7 @@ module ZohoInvoiceDataProvider {
                     "desc": "Hourly billing rate or fixed project cost (depending on billing type)",
                 },
                 "budget_type": <ActionOptionInfo>{
-                    "display_name": "Budget Type",
+                    "display_name": "Budget type",
                     "short_desc": "How budget is tracked",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The type of budget tracking for this project",
@@ -2460,7 +2460,7 @@ module ZohoInvoiceDataProvider {
                     ),
                 },
                 "budget_value": <ActionOptionInfo>{
-                    "display_name": "Budget Value",
+                    "display_name": "Budget value",
                     "short_desc": "Budget amount or hours",
                     "type": AbstractDataProviderTypeMap."*float",
                     "desc": "Budget value (amount or hours depending on budget type)",
@@ -2532,7 +2532,7 @@ module ZohoInvoiceDataProvider {
                     ),
                 },
                 "project_name": <ActionOptionInfo>{
-                    "display_name": "Project Name",
+                    "display_name": "Project name",
                     "short_desc": "Search by project name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Search projects by name (partial match)",
@@ -2608,7 +2608,7 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "organizations",
                 },
                 "name": <ActionOptionInfo>{
-                    "display_name": "Item Name",
+                    "display_name": "Item name",
                     "short_desc": "Name of the item",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -2648,7 +2648,7 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "taxes",
                 },
                 "item_type": <ActionOptionInfo>{
-                    "display_name": "Item Type",
+                    "display_name": "Item type",
                     "short_desc": "Type of item",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Whether this is a physical good or a service",
@@ -2716,7 +2716,7 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "taxes",
                 },
                 "item_type": <ActionOptionInfo>{
-                    "display_name": "Item Type",
+                    "display_name": "Item type",
                     "short_desc": "Type of item",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Whether this is a physical good or a service",
@@ -2834,7 +2834,7 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new invoices (seconds)",
                     "type": AbstractDataProviderTypeMap."*int",
                     "default_value": DefaultPollInterval,
@@ -2863,7 +2863,7 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new contacts (seconds)",
                     "type": AbstractDataProviderTypeMap."*int",
                     "default_value": DefaultPollInterval,
@@ -2892,7 +2892,7 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new estimates (seconds)",
                     "type": AbstractDataProviderTypeMap."*int",
                     "default_value": DefaultPollInterval,
@@ -2921,7 +2921,7 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new expenses (seconds)",
                     "type": AbstractDataProviderTypeMap."*int",
                     "default_value": DefaultPollInterval,
@@ -2950,7 +2950,7 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new items (seconds)",
                     "type": AbstractDataProviderTypeMap."*int",
                     "default_value": DefaultPollInterval,
@@ -2979,7 +2979,7 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "organizations",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for new projects (seconds)",
                     "type": AbstractDataProviderTypeMap."*int",
                     "default_value": DefaultPollInterval,

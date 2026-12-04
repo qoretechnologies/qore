@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mews REST Connection",
-          "message": "Mews REST Connection"
+          "source": "Mews REST connection",
+          "message": "Mews REST connection"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the Mews REST API",

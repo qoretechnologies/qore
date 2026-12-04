@@ -8,7 +8,7 @@
           "message": "Une connexion à l'API REST [Paddle](https://www.paddle.com) pour la facturation, les abonnements et les paiements.\n\nPaddle est un **commerçant enregistré** : il vend votre logiciel en votre nom, gère donc le traitement des paiements, la taxe sur les ventes et la facturation, et verse le solde. Une intégration fonctionne avec les produits du catalogue, les prix, les clients, les transactions, les abonnements et les rapports.\n\n**Authentification** est une clé API envoyée en tant que jeton porteur ; il n'y a pas de flux OAuth2. Une clé est créée dans le tableau de bord Paddle sous **Paddle > Outils développeur > Authentification** et est attribuée un ensemble explicite de permissions, afin qu'elle puisse être limitée précisément aux besoins de l'intégration.\n\n**Les environnements de test et de production sont séparés**, avec des données et des clés distinctes. Définissez `instance_type` pour correspondre à la clé.\n\nPaddle est une marque déposée de Paddle.com Market Ltd."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Paddle REST Connection",
+          "source": "Paddle REST connection",
           "message": "Connexion REST Paddle"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.allowed_values.c3RyaW5nOmFwaQ.desc": {

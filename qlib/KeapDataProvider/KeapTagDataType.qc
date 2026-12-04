@@ -57,13 +57,13 @@ public class KeapTagDataType inherits HashDataType {
             },
             "date_created": {
                 "type": DateOrNothingType,
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "short_desc": "When the tag was created",
                 "desc": "The timestamp when the tag was created",
             },
             "last_updated": {
                 "type": DateOrNothingType,
-                "display_name": "Last Updated",
+                "display_name": "Last updated",
                 "short_desc": "When the tag was last updated",
                 "desc": "The timestamp when the tag was last updated",
             },

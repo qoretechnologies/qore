@@ -201,6 +201,30 @@ typedef std::vector<int> sig_vec_t;
 */
 #define _QORE_HAS_QCF_NO_PARTIAL_ARGS 1
 
+#define QCF_CONDITIONAL_ACCESS     (1 << 16) //!< the module of the builtin method variant decides when it is called whether it can be called (see below)
+
+//! QCF_CONDITIONAL_ACCESS is available
+/** @par QCF_CONDITIONAL_ACCESS
+    A builtin method or constructor variant with this flag, of a class whose module registered a check with
+    QoreClass::setVariantCallableCheck(), is not selected by the run-time variant search while the check says that it
+    cannot be called: the search takes the next-best variant that matches the call instead.  If no other variant
+    matches, the best of the variants skipped this way is called, so that its module raises its own error.  The check
+    runs for each run-time search, so a variant that becomes callable (a module that opens access to it at run time)
+    is selected again by the same call site.  The parse-time searches do not commit a call to a variant with the flag:
+    the call is resolved at run time.  A call that no variant matches, of a method with a variant with the flag (in
+    its class or a parent class), is searched twice before its error is raised.  The flag is not part of the class
+    signature, and AOT files do not store it; an AOT module compiled before a variant had the flag keeps the variants
+    its calls were bound to, and is to be compiled again.
+    Only the external builtin variants of a class (QoreClass::addMethod(), addConstMethod(), addStaticMethod() and
+    addConstructor() with a \c ptr argument) are checked; a variant with the flag of a class without a check is always
+    callable.  Modules that map members of another language whose access depends on the run-time state of the other
+    language set it, so that a member that cannot be called does not take a call that another member can take
+    (qore#8285)
+
+    @since %Qore 3.0
+*/
+#define _QORE_HAS_QCF_CONDITIONAL_ACCESS 1
+
 // composite flags
 
 //! the call yields a value and has no side effects the caller need care about; discarding the result is almost certainly an error
@@ -928,6 +952,8 @@ DLLEXPORT void parse_set_time_zone(const char* zone);
 DLLEXPORT int qore_usleep(int64 usecs);
 
 //! this function will cause garbage collection to be disabled
+/** @note call it before qore_init(): Qore::Option::HAVE_DETERMINISTIC_GC is set when the library is initialized
+*/
 DLLEXPORT void qore_disable_gc();
 
 //! returns true if garbage collection is enabled, false if not
@@ -1108,6 +1134,30 @@ DLLEXPORT int q_env_subst(QoreString& str);
     @since %Qore 0.8.13
  */
 DLLEXPORT double q_strtod(const char* str);
+
+//! appends a floating-point value to a string as \c printf() formats it with \c "%.*g" in the C locale
+/** The decimal point is always \c '.', whatever locale an embedding application or a module has installed with
+    \c setlocale(), so the result can be written to a wire format such as JSON, YAML or XML (qore#8421); the value is
+    formatted with \c std::to_chars(), which does not depend on the locale, and no locale is changed.
+
+    A NaN is written as \c "nan" or \c "-nan" by its sign bit and an infinity as \c "inf" or \c "-inf", as
+    \c printf() writes them in the C locale of glibc.
+
+    @param str the string to append to
+    @param f the value to format
+    @param precision the most significant digits, as the precision of \c "%.*g": 0 means 1, and a negative value
+    means 6
+
+    @return \a str
+
+    @see QORE_HAS_CONCAT_FLOAT_G
+
+    @since %Qore 3.0
+ */
+DLLEXPORT QoreString& q_concat_float_g(QoreString& str, double f, int precision);
+
+//! defined if q_concat_float_g() is available
+#define QORE_HAS_CONCAT_FLOAT_G 1
 
 //! returns true if the Qore library has been initialized
 /** @since %Qore 0.9.5

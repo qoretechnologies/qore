@@ -41,6 +41,124 @@
 #include <atomic>
 #include <cassert>
 #include <cstdio>
+#include <cstring>
+#include <initializer_list>
+#include <utility>
+
+namespace {
+//! the shared strings of qore_exception_strings; each is nullptr outside of init() .. del()
+struct ExceptionStrings {
+    // CallStackInfo "type" values
+    QoreStringNode* user = nullptr;
+    QoreStringNode* builtin = nullptr;
+    QoreStringNode* new_thread = nullptr;
+    QoreStringNode* rethrow = nullptr;
+    // the "lang" value of Qore code
+    QoreStringNode* qore_lang = nullptr;
+    // ExceptionInfo "type" values
+    QoreStringNode* user_exception = nullptr;
+    QoreStringNode* system_exception = nullptr;
+};
+ExceptionStrings exception_strings;
+
+//! Returns a reference to the shared string, or a new string with the value outside of init() .. del()
+QoreStringNode* shared_exception_string(QoreStringNode* shared, const char* value) {
+    return shared ? shared->stringRefSelf() : new QoreStringNode(value);
+}
+
+#ifdef DEBUG
+//! Checks that the members that a builtin hashdecl initializes are the members given, in order, with the values given
+/** the hashes that qore_new_call_stack_info_hash() and QoreException::makeExceptionObject() make are built without
+    evaluating the initializers, but with the members and in the order that the initialization would give them
+*/
+void check_builtin_hashdecl_initializers(const TypedHashDecl* hd,
+        std::initializer_list<std::pair<const char*, int64>> expected) {
+    assert(hd);
+    assert(!hd->getParentHashDecl());
+    auto e = expected.begin();
+    TypedHashDeclMemberIterator i(*hd);
+    while (i.next()) {
+        const QoreMemberInfoBase* mi = reinterpret_cast<const QoreMemberInfoBase*>(&i.getMember());
+        if (!mi->exp) {
+            continue;
+        }
+        assert(e != expected.end());
+        assert(!strcmp(i.getName(), e->first));
+        assert(mi->exp.getType() == NT_INT && mi->exp.getAsBigInt() == e->second);
+        ++e;
+    }
+    assert(e == expected.end());
+}
+#endif
+}
+
+void qore_exception_strings::init() {
+    assert(!exception_strings.user);
+#ifdef DEBUG
+    // the members of a builtin hashdecl are in alphabetical order (see qpp)
+    check_builtin_hashdecl_initializers(hashdeclCallStackInfo, {{"end_column", -1}, {"start_column", -1}});
+    check_builtin_hashdecl_initializers(hashdeclExceptionInfo, {});
+#endif
+    exception_strings.user = new QoreStringNode("user");
+    exception_strings.builtin = new QoreStringNode("builtin");
+    exception_strings.new_thread = new QoreStringNode("new-thread");
+    exception_strings.rethrow = new QoreStringNode("rethrow");
+    exception_strings.qore_lang = new QoreStringNode("Qore");
+    exception_strings.user_exception = new QoreStringNode("User");
+    exception_strings.system_exception = new QoreStringNode("System");
+}
+
+void qore_exception_strings::del() {
+    // called by qore_cleanup(), when no other thread runs Qore code that could take a reference to a string
+    for (QoreStringNode** str : {&exception_strings.user, &exception_strings.builtin, &exception_strings.new_thread,
+            &exception_strings.rethrow, &exception_strings.qore_lang, &exception_strings.user_exception,
+            &exception_strings.system_exception}) {
+        if (*str) {
+            (*str)->deref();
+            *str = nullptr;
+        }
+    }
+}
+
+QoreStringNode* qore_exception_strings::getCallType(qore_call_t type) {
+    switch (type) {
+        case CT_USER:
+            return shared_exception_string(exception_strings.user, "user");
+        case CT_BUILTIN:
+            return shared_exception_string(exception_strings.builtin, "builtin");
+        case CT_NEWTHREAD:
+            return shared_exception_string(exception_strings.new_thread, "new-thread");
+        case CT_RETHROW:
+            return shared_exception_string(exception_strings.rethrow, "rethrow");
+        default:
+            return nullptr;
+    }
+}
+
+QoreStringNode* qore_exception_strings::getLanguage(const char* lang) {
+    return !strcmp(lang, "Qore") ? shared_exception_string(exception_strings.qore_lang, "Qore")
+        : new QoreStringNode(lang);
+}
+
+QoreStringNode* qore_exception_strings::getExceptionType(bool user) {
+    return user ? shared_exception_string(exception_strings.user_exception, "User")
+        : shared_exception_string(exception_strings.system_exception, "System");
+}
+
+QoreHashNode* qore_new_call_stack_info_hash(int64 start_column, int64 end_column) {
+    // the members that QoreHashNode(hashdeclCallStackInfo, ...) creates with the values of their initializers, in
+    // the order of the hashdecl's members; the initializers need no evaluation here (see qore_exception_strings::init())
+    QoreHashNode* h = qore_hash_private::newHashDecl(hashdeclCallStackInfo);
+    qore_hash_private* ph = qore_hash_private::get(*h);
+    try {
+        ph->setKeyValueKnownAbsentIntern("end_column", end_column);
+        ph->setKeyValueKnownAbsentIntern("start_column", start_column);
+    } catch (...) {
+        h->deref(nullptr);
+        throw;
+    }
+    return h;
+}
 
 //! add an element to the end of the stack trace
 void QoreCallStack::add(qore_call_t type, const char* label, int start, int end, const char* code,
@@ -58,10 +176,21 @@ void QoreCallStack::add(qore_call_t type, const char* label, int start, int end,
 QoreExceptionBase::QoreExceptionBase(QoreValue n_err, QoreValue n_desc, QoreValue n_arg, qore_call_t n_type)
         : type(n_type), err(n_err), desc(n_desc), arg(n_arg) {
     // populate call stack
-    const QoreStackLocation* w = get_runtime_stack_location();
-    while (w) {
-        callStack->push(QoreThreadList::getCallStackHash(*w), nullptr);
-        w = w->getNext();
+    try {
+        const QoreStackLocation* w = get_runtime_stack_location();
+        while (w) {
+            callStack->push(QoreThreadList::getCallStackHash(*w), nullptr);
+            w = w->getNext();
+        }
+    } catch (...) {
+        // releases the call stack made so far and the values given, as no destructor releases them when the
+        // constructor fails (a failed allocation, qore#7466)
+        callStack->deref(nullptr);
+        callStack = nullptr;
+        err.discard(nullptr);
+        desc.discard(nullptr);
+        arg.discard(nullptr);
+        throw;
     }
     // an exception that code that is sandboxed or acts for sandboxed code raises is reported marked, wherever and in
     // whichever thread it is reported, so that the text of its choosing cannot pass for the host's own (qore#7139)
@@ -239,52 +368,60 @@ template <bool no_external_info>
 QoreHashNode* QoreException::makeExceptionObjectImpl(int level) const {
     QORE_TRACE("makeExceptionObject()");
 
-    QoreHashNode* h = new QoreHashNode(hashdeclExceptionInfo, nullptr);
-    auto ph = qore_hash_private::get(*h);
+    // ExceptionInfo initializes no member (debug builds check it in qore_exception_strings::init()), so the hash is
+    // made without its initialization, and each member is added without looking it up first, in the order it always
+    // had
+    ReferenceHolder<QoreHashNode> h(qore_hash_private::newHashDecl(hashdeclExceptionInfo), nullptr);
+    qore_hash_private* ph = qore_hash_private::get(**h);
+    auto add = [ph](const char* key, QoreValue value) {
+        assert(!ph->findMember(key));
+        ph->setKeyValueKnownAbsentIntern(key, value);
+    };
 
     QoreExceptionLocation loc;
     getLocation(loc);
 
-    ph->setKeyValueIntern("type", new QoreStringNode(type == CT_USER ? "User" : "System"));
+    // the type and language strings are shared (see qore_exception_strings)
+    add("type", qore_exception_strings::getExceptionType(type == CT_USER));
     if constexpr (no_external_info) {
-        ph->setKeyValueIntern("file", q_restricted_location_path(loc.file));
+        add("file", q_restricted_location_path(loc.file));
     } else {
-        ph->setKeyValueIntern("file", new QoreStringNode(loc.file));
+        add("file", new QoreStringNode(loc.file));
     }
-    ph->setKeyValueIntern("line", loc.start_line);
-    ph->setKeyValueIntern("endline", loc.end_line);
+    add("line", loc.start_line);
+    add("endline", loc.end_line);
     if constexpr (no_external_info) {
-        ph->setKeyValueIntern("source", q_restricted_location_path(loc.source));
+        add("source", q_restricted_location_path(loc.source));
     } else {
-        ph->setKeyValueIntern("source", new QoreStringNode(loc.source));
+        add("source", new QoreStringNode(loc.source));
     }
-    ph->setKeyValueIntern("offset", loc.offset);
-    ph->setKeyValueIntern("lang", new QoreStringNode(loc.lang));
+    add("offset", loc.offset);
+    add("lang", qore_exception_strings::getLanguage(loc.lang.c_str()));
     // the call stack is shared with the exception, except for code restricted from external information, which is
     // given a copy with the file names of the sources only
     if constexpr (no_external_info) {
-        ph->setKeyValueIntern("callstack", qore_restrict_call_stack_paths(*callStack));
+        add("callstack", qore_restrict_call_stack_paths(*callStack));
     } else {
-        ph->setKeyValueIntern("callstack", callStack->refSelf());
+        add("callstack", callStack->refSelf());
     }
     if (err) {
-        ph->setKeyValueIntern("err", err.refSelf());
+        add("err", err.refSelf());
     }
     if (desc) {
-        ph->setKeyValueIntern("desc", desc.refSelf());
+        add("desc", desc.refSelf());
     }
     if (arg) {
-        ph->setKeyValueIntern("arg", arg.refSelf());
+        add("arg", arg.refSelf());
     }
 
     // add chained exceptions with this "chain reaction" call
     if (next) {
          if (level < QORE_MAX_EXCEPTIONS) {
-             ph->setKeyValueIntern("next", next->makeExceptionObjectImpl<no_external_info>(level + 1));
+             add("next", next->makeExceptionObjectImpl<no_external_info>(level + 1));
          }
     }
 
-    return h;
+    return h.release();
 }
 
 QoreHashNode* QoreException::makeExceptionObjectWithoutChain() const {
@@ -324,23 +461,34 @@ const char* QoreException::getType(qore_call_t type) {
 
 // static function
 QoreHashNode* QoreException::getStackHash(const QoreCallStackElement& cse) {
-    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclCallStackInfo, nullptr), nullptr);
+    // the columns are unknown: the values of the hashdecl's initializers
+    ReferenceHolder<QoreHashNode> h(qore_new_call_stack_info_hash(-1, -1), nullptr);
 
+    // each other member is added without looking it up first, in the order it always had
     qore_hash_private* ph = qore_hash_private::get(**h);
+    auto add = [ph](const char* key, QoreValue value) {
+        assert(!ph->findMember(key));
+        ph->setKeyValueKnownAbsentIntern(key, value);
+    };
 
     assert(!cse.code.empty());
-    ph->setKeyValueIntern("function", new QoreStringNode(cse.code));
-    ph->setKeyValueIntern("line",     cse.start_line);
-    ph->setKeyValueIntern("endline",  cse.end_line);
-    ph->setKeyValueIntern("file",     new QoreStringNode(cse.label));
+    add("function", new QoreStringNode(cse.code));
+    add("line",     cse.start_line);
+    add("endline",  cse.end_line);
+    add("file",     new QoreStringNode(cse.label));
     // do not set "source" to NOTHING, as it must have a value according to the CallStackInfo hashdecl
     if (!cse.source.empty()) {
-        ph->setKeyValueIntern("source", new QoreStringNode(cse.source));
+        add("source", new QoreStringNode(cse.source));
     }
-    ph->setKeyValueIntern("offset",   cse.offset);
-    ph->setKeyValueIntern("lang",     new QoreStringNode(cse.lang));
-    ph->setKeyValueIntern("typecode", cse.type);
-    ph->setKeyValueIntern("type",     new QoreStringNode(getType(cse.type)));
+    add("offset",   cse.offset);
+    // the language and call type strings are shared (see qore_exception_strings)
+    add("lang",     qore_exception_strings::getLanguage(cse.lang.c_str()));
+    add("typecode", cse.type);
+    {
+        // any other call type (CT_UNUSED) has no shared string: getType() gives its value, as before
+        QoreStringNode* type_str = qore_exception_strings::getCallType(cse.type);
+        add("type", type_str ? type_str : new QoreStringNode(getType(cse.type)));
+    }
 
     return h.release();
 }

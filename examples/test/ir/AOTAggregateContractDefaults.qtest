@@ -22,15 +22,12 @@
 # compile against.
 class AOTAggregateContractDefaultsTest inherits QUnit::Test {
     private {
-        string qcc_bin;
         string env;
     }
 
     constructor() : QUnit::Test("AOTAggregateContractDefaultsTest", "1.0", \ARGV) {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
         addTestCase("a member initializer moves the aggregate contract", \memberInitTest());
@@ -59,6 +56,7 @@ class AOTAggregateContractDefaultsTest inherits QUnit::Test {
     #! compiles the source and returns its aggregate and compile contracts
     private hash<auto> compile(string dir, string src) {
         string obj = dir + "/src.qo";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -c --parse-option=PO_MODERN --aggregate-contract-stamp=%s.aggregate "
             "--declaration-contract-stamp=%s.declaration --compile-contract-stamp=%s.compile -o %s %s", env, qcc_bin,
             obj, obj, obj, obj, src));

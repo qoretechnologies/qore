@@ -38,7 +38,7 @@ public class McpToolResultDataType inherits HashDataType {
             },
             "resultType": {
                 "type": StringOrNothingType,
-                "display_name": "Result Type",
+                "display_name": "Result type",
                 "short_desc": "Result discriminator",
                 "desc": "The kind of result returned: \"complete\" for a final result, "
                     "\"input_required\" when the server needs more information, or \"task\" "

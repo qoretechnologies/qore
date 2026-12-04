@@ -104,13 +104,13 @@ public class CloseMeetingDataType inherits HashDataType {
             },
             "date_created": {
                 "type": StringOrNothingType,
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "short_desc": "When the meeting was created",
                 "desc": "The timestamp when the meeting was created (ISO 8601 format)",
             },
             "date_updated": {
                 "type": StringOrNothingType,
-                "display_name": "Date Updated",
+                "display_name": "Date updated",
                 "short_desc": "When the meeting was last updated",
                 "desc": "The timestamp when the meeting was last updated (ISO 8601 format)",
             },
@@ -122,13 +122,13 @@ public class CloseMeetingDataType inherits HashDataType {
             },
             "created_by": {
                 "type": StringOrNothingType,
-                "display_name": "Created By",
+                "display_name": "Created by",
                 "short_desc": "The user who created the meeting",
                 "desc": "The unique identifier of the user who created this meeting",
             },
             "updated_by": {
                 "type": StringOrNothingType,
-                "display_name": "Updated By",
+                "display_name": "Updated by",
                 "short_desc": "The user who last updated the meeting",
                 "desc": "The unique identifier of the user who last updated this meeting",
             },

@@ -28,7 +28,7 @@
           "message": "從特定檔案位置讀取標準 JSON 檔案資料。\n\nJSON 檔案可能包含：\n- **物件陣列**：每個元素均做為單獨的紀錄進行迭代\n- **單一物件**：做為單一紀錄傳回\n- **非物件值的陣列**：每個元素均封裝在 `{\"value\": <element>}` 中\n\n### 主要選項\n- `path`：要讀取的檔案位置（必填）\n- `encoding`：字元編碼（預設：`UTF-8`）\n"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "檔案路徑"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.short_desc": {

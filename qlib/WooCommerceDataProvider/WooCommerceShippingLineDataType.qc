@@ -44,7 +44,7 @@ public class WooCommerceShippingLineDataType inherits HashDataType {
                 "example_value": "flat_rate",
             },
             "method_title": {
-                "display_name": "Method Title",
+                "display_name": "Method title",
                 "short_desc": "Shipping method title",
                 "type": StringOrNothingType,
                 "desc": "The display title of the shipping method",
@@ -58,13 +58,13 @@ public class WooCommerceShippingLineDataType inherits HashDataType {
                 "example_value": "10.00",
             },
             "total_tax": {
-                "display_name": "Total Tax",
+                "display_name": "Total tax",
                 "short_desc": "Total tax on shipping",
                 "type": StringOrNothingType,
                 "desc": "Total tax applied to the shipping line",
             },
             "meta_data": {
-                "display_name": "Meta Data",
+                "display_name": "Meta data",
                 "short_desc": "Shipping line meta data",
                 "type": new ListDataType("ShippingLineMetaData", new WooCommerceMetaDataType(), True),
                 "desc": "Per-line metadata key-value pairs",
