@@ -958,7 +958,7 @@ public class HttpAsyncSocketIoController {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             # a restarted controller counts its drains from zero: a stop leaves no dispatch or connection of the
             # previous run, but a handler task that the stop canceled before it ran never ended its dispatch
             if (has_been_stopped) {
@@ -1012,7 +1012,7 @@ public class HttpAsyncSocketIoController {
     signalPersistentQueuesToClose() {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         foreach string key in (keys persistent_queues) {
             persistent_queues{key}.queue.push({"type": "close"});
         }
@@ -1094,7 +1094,7 @@ public class HttpAsyncSocketIoController {
         list<Socket> h3_socks = ();
         hash<auto> snap;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             if (server_draining || stopping) {
                 return;
             }
@@ -1291,7 +1291,7 @@ public class HttpAsyncSocketIoController {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         list<Counter> dispatches = (dispatch_count,);
-        AutoReadLock al(m);
+        AutoReadLock al(m_pin);
         foreach HttpListenerDrainState lds in (listener_states.iterator()) {
             # a listener's Counter that was deleted is no value for its class type (qore#7760): it has no count to
             # wait for (qore#8005)
@@ -1381,7 +1381,7 @@ public class HttpAsyncSocketIoController {
     private markH3OperationEnded(string owner) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
-        AutoWriteLock al(m);
+        AutoWriteLock al(m_pin);
         if (*HttpListenerDrainState lds = listener_states{owner}) {
             lds.h3_op_ended = True;
         }
@@ -1403,7 +1403,7 @@ public class HttpAsyncSocketIoController {
         *HttpDrainToken listener_token;
         bool rv = False;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             token = remove h3_drain_tokens{owner};
             *HttpListenerDrainState lds = listener_states{owner};
             if (lds) {
@@ -1510,7 +1510,7 @@ public class HttpAsyncSocketIoController {
         if (server_draining) {
             return True;
         }
-        AutoReadLock al(m);
+        AutoReadLock al(m_pin);
         *HttpListenerDrainState lds = stateOfListenerUnlocked(listener);
         return lds && lds.draining;
     }
@@ -1581,7 +1581,7 @@ public class HttpAsyncSocketIoController {
         if (draining) {
             # pinned where it is taken: see @ref httpasyncio_lock_pin
             RWLock m_pin = m;
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             *hash<HttpActiveConnectionInfo> ci = connections{uh};
             if (ci && !ci.drain_token && drainsConnUnlocked(stateOfEntryUnlocked(uh, ci))) {
                 (connections{uh} @= (draining ? withDrainToken(uh, ci) : ci));
@@ -1755,7 +1755,7 @@ public class HttpAsyncSocketIoController {
         # the thread of the stop that runs, whose flushes of the callbacks do not wait for a destructor in a callback
         int flusher_tid;
         {
-            AutoReadLock al(m);
+            AutoReadLock al(m_pin);
             if (!stop_running) {
                 return False;
             }
@@ -1847,7 +1847,7 @@ public class HttpAsyncSocketIoController {
         {
             # pinned where it is taken (only in a task of the handler pool): see @ref httpasyncio_lock_pin
             RWLock m_pin = m;
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             if (pool_wait_direct) {
                 return TaskCannotWait;
             }
@@ -1973,7 +1973,7 @@ public class HttpAsyncSocketIoController {
         # True if a stop of the running controller runs in another thread
         bool join;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             # Guard against multiple stop() calls (e.g., explicit stop + destructor)
             if (pool_stopped) {
                 # the stopped controller keeps no connection for another request, but the response of a request
@@ -2076,7 +2076,7 @@ public class HttpAsyncSocketIoController {
                 # stopped as a running controller: this stop no longer counts as a stop of the stopped controller,
                 # which would keep the stopping flag set after the stop (see stopDeferred())
                 {
-                    AutoWriteLock al(m);
+                    AutoWriteLock al(m_pin);
                     --repeated_stops;
                 }
                 return stopIntern(\claimed);
@@ -2277,7 +2277,7 @@ public class HttpAsyncSocketIoController {
         # Second pass: cancel any operations that handler tasks managed to submit
         # before observing the stopping flag (narrow race window)
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             if (connections) {
                 conn_keys = keys connections;
                 conn_sockets = ();
@@ -2380,14 +2380,14 @@ public class HttpAsyncSocketIoController {
         RWLock m_pin = m;
         Priv::HttpPoolStopWait w();
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             pool_stop_wait = w;
             if (stop_task_waiters) {
                 w.release();
             }
         }
         on_exit {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             remove pool_stop_wait;
         }
         # True if no thread could be started for the stop of the pool
@@ -2422,7 +2422,7 @@ public class HttpAsyncSocketIoController {
             # waits for it, and does not wait for this stop
             bool released;
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 remove pool_stop_wait;
                 released = w.released();
                 if (!released) {
@@ -2431,7 +2431,7 @@ public class HttpAsyncSocketIoController {
             }
             if (!released) {
                 on_exit {
-                    AutoWriteLock al(m);
+                    AutoWriteLock al(m_pin);
                     pool_wait_direct = False;
                 }
                 # test hook (a debug build of the library only)
@@ -3037,7 +3037,7 @@ public class HttpAsyncSocketIoController {
         string attempt = get_random_bytes(16).toHex();
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         session_attempts{attempt} = {"key": key, "owner": owner};
         pending_attempts_by_key{key} = attempt;
         return attempt;
@@ -3047,7 +3047,7 @@ public class HttpAsyncSocketIoController {
     *Counter closePersistentSessionAttempt(string attempt, object owner) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         if (!session_attempts{attempt} || session_attempts{attempt}.owner !== owner) {
             return NOTHING;
         }
@@ -3069,7 +3069,7 @@ public class HttpAsyncSocketIoController {
     bool registerPersistentAttemptQueue(string attempt, string key, Queue q, object owner) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         if (pending_attempts_by_key{key} != attempt || session_attempts{attempt}.owner !== owner
                 || session_attempts{attempt}.done) {
             return False;
@@ -3086,7 +3086,7 @@ public class HttpAsyncSocketIoController {
         {
             # pinned for the method: see @ref httpasyncio_lock_pin
             Mutex pqm_pin = persistent_queue_mutex;
-            AutoLock pqm_al(persistent_queue_mutex);
+            AutoLock pqm_al(pqm_pin);
             state = remove session_attempts{attempt};
             if (state && pending_attempts_by_key{state.key} == attempt) {
                 remove pending_attempts_by_key{state.key};
@@ -3110,7 +3110,7 @@ public class HttpAsyncSocketIoController {
     registerPersistentQueue(string key, Queue q, *code<bool(hash<auto>)> filter, *object owner) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         registerPersistentQueueIntern(key, q, filter, owner);
     }
 
@@ -3157,7 +3157,7 @@ public class HttpAsyncSocketIoController {
     deregisterPersistentQueue(string key, *Queue expected_queue) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         if (expected_queue && persistent_queues{key}.queue !== expected_queue) {
             return;
         }
@@ -3184,7 +3184,7 @@ public class HttpAsyncSocketIoController {
         *code<bool(hash<auto>)> filter;
         *Queue queue;
         {
-            AutoLock pqm_al(persistent_queue_mutex);
+            AutoLock pqm_al(pqm_pin);
             if (!persistent_queues{key}) {
                 return False;
             }
@@ -3196,7 +3196,7 @@ public class HttpAsyncSocketIoController {
             return False;
         }
 
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         *string attempt = persistent_queues{key}.attempt;
         if (!persistent_queues{key} || persistent_queues{key}.queue !== queue
                 || (attempt && session_attempts{attempt}.done)) {
@@ -3245,7 +3245,7 @@ public class HttpAsyncSocketIoController {
             # pinned where it is taken, so that a request with no persistent queue pays nothing: see
             # @ref httpasyncio_lock_pin
             RWLock route_m_pin = m;
-            AutoWriteLock al(m);
+            AutoWriteLock al(route_m_pin);
             remove connections{uh};
         })) {
             return False;
@@ -3277,7 +3277,7 @@ public class HttpAsyncSocketIoController {
     bool signalPersistentQueuesForConnection(string uh, *Queue close_ack, *object owner) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         # A disconnect or drain can arrive while the owner is still setting up the session.
         *string pending = (!owner && !close_ack) ? pending_attempts_by_key{uh} : NOTHING;
         if (pending) {
@@ -3304,7 +3304,7 @@ public class HttpAsyncSocketIoController {
     bool signalPersistentQueuesForSessionToken(string token, *Queue close_ack, *object owner) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         *string uh = persistent_session_tokens{token};
         if (!uh) {
             return False;
@@ -3342,7 +3342,7 @@ public class HttpAsyncSocketIoController {
     private signalPersistentQueuesForPrefix(string prefix) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         foreach string key in (keys persistent_queues) {
             if (key.startsWith(prefix)) {
                 log(LoggerLevel::DEBUG, "signalling persistent queue for closed connection: %y", key);
@@ -3380,7 +3380,7 @@ public class HttpAsyncSocketIoController {
         int registration;
 
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             if (has_been_stopped) {
                 throw "CONTROLLER-ADD-LISTENER-ERROR",
                     sprintf("cannot add listener %s: controller has been stopped", lhash);
@@ -3440,7 +3440,7 @@ public class HttpAsyncSocketIoController {
         # still live and accepting, so that nothing is recorded for a listener that has stopped or been removed
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
-        AutoWriteLock al(m);
+        AutoWriteLock al(m_pin);
         *hash<HttpListenerInfo> li = listeners{owner};
         if (!li || stopping || server_draining || stopped_accepting{owner}) {
             return;
@@ -3454,7 +3454,7 @@ public class HttpAsyncSocketIoController {
             RWLock ctrl_m_pin = ctrl.m;
             bool go;
             {
-                AutoWriteLock cal(ctrl.m);
+                AutoWriteLock cal(ctrl_m_pin);
                 ctrl.forgetAcceptTimer(owner, timer.id);
                 # the registration that scheduled the retry must still be the listener's: a listener that was
                 # removed and added again under the same hash is not served by it
@@ -3585,7 +3585,7 @@ public class HttpAsyncSocketIoController {
         };
 
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             if (has_been_stopped) {
                 throw "CONTROLLER-ADD-LISTENER-ERROR",
                     sprintf("cannot add QUIC listener %s: controller has been stopped", lhash);
@@ -3615,7 +3615,7 @@ public class HttpAsyncSocketIoController {
         }
         # Remove listener from map if submitQuicAcceptOp fails
         on_error {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             remove listeners{lhash};
             remove listener_states{lhash};
             remove quic_listener_hash_by_http_listener{http_listener_hash};
@@ -3672,7 +3672,7 @@ public class HttpAsyncSocketIoController {
         RWLock m_pin = m;
         string lhash;
         {
-            AutoReadLock al(m);
+            AutoReadLock al(m_pin);
             resolveListenerHashUnlocked(listener_hash, \lhash);
         }
         stopAcceptingIntern(lhash);
@@ -3708,9 +3708,9 @@ public class HttpAsyncSocketIoController {
         # the submission of accept operations and with the removal of the listener (and so its addition again under the
         # same hash): they reach only the claimed registration (qore#8199)
         {
-            AutoLock asm_al(accept_submit_m);
+            AutoLock asm_al(asm_pin);
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 linfo = listeners{lhash};
                 if (!linfo || stopped_accepting{lhash} || (registration && linfo.registration != registration)) {
                     return False;
@@ -3774,7 +3774,7 @@ public class HttpAsyncSocketIoController {
     private bool stopsAccepting(string lhash) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
-        AutoReadLock al(m);
+        AutoReadLock al(m_pin);
         return stopped_accepting{lhash} ?? False;
     }
 
@@ -3812,7 +3812,7 @@ public class HttpAsyncSocketIoController {
         hash<auto> snap;
         bool h3 = False;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             *hash<HttpListenerInfo> linfo = resolveListenerUnlocked(listener, \lhash);
             *HttpListenerDrainState lds = listener_states{lhash};
             if (!linfo || !lds || stopping) {
@@ -3874,7 +3874,7 @@ public class HttpAsyncSocketIoController {
         RWLock m_pin = m;
         *HttpListenerDrainState lds;
         {
-            AutoReadLock al(m);
+            AutoReadLock al(m_pin);
             string lhash;
             *hash<HttpListenerInfo> linfo = resolveListenerUnlocked(listener, \lhash);
             if (!linfo) {
@@ -3919,7 +3919,7 @@ public class HttpAsyncSocketIoController {
         RWLock m_pin = m;
         *HttpDrainToken h3_token;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             *hash<HttpActiveConnectionInfo> ci = connections{uh};
             if (!ci || stateOfEntryUnlocked(uh, ci) !== lds) {
                 return;
@@ -3976,7 +3976,7 @@ public class HttpAsyncSocketIoController {
         string lhash;
         *hash<HttpListenerInfo> linfo;
         {
-            AutoReadLock al(m);
+            AutoReadLock al(m_pin);
             linfo = resolveListenerHashUnlocked(listener_hash, \lhash);
         }
         if (!linfo) {
@@ -3998,7 +3998,7 @@ public class HttpAsyncSocketIoController {
         list<Socket> socks = ();
         list<AbstractPollOperation> stream_ops = ();
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             linfo = resolveListenerHashUnlocked(listener_hash, \lhash);
             *HttpListenerDrainState lds = listener_states{lhash};
             if (!linfo || !lds) {
@@ -4146,7 +4146,7 @@ public class HttpAsyncSocketIoController {
         RWLock m_pin = m;
         *Counter dc;
         {
-            AutoReadLock al(m);
+            AutoReadLock al(m_pin);
             string lhash;
             resolveListenerHashUnlocked(listener_hash, \lhash);
             dc = listener_states{lhash}.dispatch_count;
@@ -4174,7 +4174,7 @@ public class HttpAsyncSocketIoController {
         if (!own && !own_uh) {
             return False;
         }
-        AutoReadLock al(m);
+        AutoReadLock al(m_pin);
         string lhash;
         resolveListenerUnlocked(listener, \lhash);
         *HttpListenerDrainState lds = listener_states{lhash};
@@ -4201,7 +4201,7 @@ public class HttpAsyncSocketIoController {
     int getListenerConnectionCount(HttpServer::HttpListenerInterface listener) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
-        AutoReadLock al(m);
+        AutoReadLock al(m_pin);
         *HttpListenerDrainState lds = lookupListenerStateUnlocked(listener);
         int rv = 0;
         foreach hash<auto> i in (connections.pairIterator()) {
@@ -4266,7 +4266,7 @@ public class HttpAsyncSocketIoController {
         string conn_listener_hash = listener_hash;
         *hash<HttpListenerInfo> linfo;
         {
-            AutoReadLock al(m);
+            AutoReadLock al(m_pin);
             linfo = listeners{lhash};
             if (!linfo && quic_listener_hash_by_http_listener.hasKey(listener_hash)) {
                 lhash = quic_listener_hash_by_http_listener{listener_hash};
@@ -4283,7 +4283,7 @@ public class HttpAsyncSocketIoController {
         # connection is registered with: a connection that is not in that snapshot is submitted after this, and
         # submitConnectionOpIntern() ends it (qore#5991)
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             purgeRemovedListeners();
             # a listener object that was deleted is no value (qore#7760), and is not recorded: its connections, which
             # refer to the deleted object, are ended when the controller stops (qore#8017)
@@ -4299,9 +4299,9 @@ public class HttpAsyncSocketIoController {
         {
             # pinned for the method: see @ref httpasyncio_lock_pin
             Mutex asm_pin = accept_submit_m;
-            AutoLock asm_al(accept_submit_m);
+            AutoLock asm_al(asm_pin);
             if (linfo) {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 if (listeners{lhash}) {
                     stopped_accepting{lhash} = True;
                 }
@@ -4315,7 +4315,7 @@ public class HttpAsyncSocketIoController {
         # Match connections by comparing the dispatch listener object identity.
         list<string> conn_keys;
         {
-            AutoReadLock al(m);
+            AutoReadLock al(m_pin);
             foreach string uh in (keys connections) {
                 *HttpServer::HttpListenerInterface li = connections{uh}.listener;
                 if (li && li.uniqueHash() == conn_listener_hash) {
@@ -4345,7 +4345,7 @@ public class HttpAsyncSocketIoController {
         }
 
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             if (quic_listener_hash_by_http_listener.hasKey(listener_hash)
                     && quic_listener_hash_by_http_listener{listener_hash} == lhash) {
                 remove quic_listener_hash_by_http_listener{listener_hash};
@@ -4424,7 +4424,7 @@ public class HttpAsyncSocketIoController {
         string target_lhash;
         *Http3ServerPollOperation target_h3op;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             foreach string lhash in (keys listeners) {
                 if (listeners{lhash}.http_listener === http_listener) {
                     listeners{lhash}.cert = cert;
@@ -4481,7 +4481,7 @@ public class HttpAsyncSocketIoController {
         @assert(listener, "listener socket cannot be null");
         @assert(cert && key, "cert and key cannot be null");
         string lhash = listener.uniqueHash();
-        AutoWriteLock al(m);
+        AutoWriteLock al(m_pin);
         if (has_been_stopped) {
             throw "CONTROLLER-RELOAD-CERT-ERROR",
                 sprintf("cannot reload certificate for listener %s: controller has been stopped", lhash);
@@ -4533,7 +4533,7 @@ public class HttpAsyncSocketIoController {
         string uh = sock.uniqueHash();
         hash<HttpActiveConnectionInfo> cinfo;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             # a draining server, or a draining listener, closes a connection when it has no request left (qore#7692);
             # a stopped controller keeps none, as no stop would cancel it (qore#8088)
             if (stopping || has_been_stopped || (draining && drainsListenerUnlocked(listener))) {
@@ -4584,7 +4584,7 @@ public class HttpAsyncSocketIoController {
         string uh = sock.uniqueHash();
         hash<HttpActiveConnectionInfo> cinfo;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             # a stopped controller keeps no WebSocket connection, which no stop would cancel: a request that is handled
             # after the stop (a queued task of the handler pool that its stop runs) has its connection closed
             # (qore#8097)
@@ -4625,7 +4625,7 @@ public class HttpAsyncSocketIoController {
         RWLock m_pin = m;
         string uh = sock.uniqueHash();
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             remove connections{uh};
             remove conn_states{uh};
         }
@@ -4640,7 +4640,7 @@ public class HttpAsyncSocketIoController {
     hash<auto> getStats() {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
-        AutoReadLock al(m);
+        AutoReadLock al(m_pin);
         return {
             "listeners": listeners.size(),
             "connections": connections.size(),
@@ -4661,7 +4661,7 @@ public class HttpAsyncSocketIoController {
         RWLock m_pin = m;
         list<Http3ServerPollOperation> ops = ();
         {
-            AutoReadLock al(m);
+            AutoReadLock al(m_pin);
             foreach hash<auto> i in (listeners.pairIterator()) {
                 if (i.value.h3op) {
                     push ops, i.value.h3op;
@@ -4699,14 +4699,14 @@ public class HttpAsyncSocketIoController {
         # serialized with stopAccepting() and removeListener(): no accept operation is submitted for a listener whose
         # stop or removal has started (qore#7690), nor for a registration that is not the listener's: a listener that
         # was removed and added again under the same hash is not served by work of its earlier registration (qore#8029)
-        AutoLock asm_al(accept_submit_m);
+        AutoLock asm_al(asm_pin);
         int seq;
         int ssl_verify_flags = SSL_VERIFY_NONE;
         bool ssl_accept_all_certs = True;
         int cnt_before;
         int cnt_after;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             *hash<HttpListenerInfo> li = listeners{owner};
             if (!li || stopped_accepting{owner} || (registration && li.registration != registration)) {
                 return;
@@ -4729,7 +4729,7 @@ public class HttpAsyncSocketIoController {
             }
         }
         on_error {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             int cnt = accept_counts{owner} ?? 0;
             if (cnt > 0) {
                 accept_counts{owner} = cnt - 1;
@@ -4825,7 +4825,7 @@ public class HttpAsyncSocketIoController {
         bool backoff_started = False;
         bool backoff_ended = False;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             *hash<HttpListenerInfo> li = listeners{owner};
             if (li) {
                 if (registration && li.registration != registration) {
@@ -4991,7 +4991,7 @@ public class HttpAsyncSocketIoController {
         # the registration that the result matched, which the stop claims again (qore#8199)
         int matched;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             *hash<HttpListenerInfo> li = listeners{owner};
             stale = !li || (registration && li.registration != registration);
             if (!stale) {
@@ -5161,7 +5161,7 @@ public class HttpAsyncSocketIoController {
     private hash<auto> getActiveConnectionContext(string uh) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
-        AutoReadLock al(m);
+        AutoReadLock al(m_pin);
         *hash<HttpActiveConnectionInfo> cinfo = connections{uh};
         return cinfo ? cinfo.cx : getUnknownConnectionContext();
     }
@@ -5197,7 +5197,7 @@ public class HttpAsyncSocketIoController {
         # served (its requests are answered with Connection: close), as the drain closed the listening socket after it;
         # a connection accepted by a listener whose stop has started is closed as well (qore#7690)
         {
-            AutoReadLock al(m);
+            AutoReadLock al(m_pin);
             if (stopping || stopped_accepting{owner}) {
                 try { sock.close(); } catch () {}
                 return;
@@ -5283,7 +5283,7 @@ public class HttpAsyncSocketIoController {
             };
             hash<HttpActiveConnectionInfo> cinfo;
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 # not for a listener whose connections were closed: the socket is closed (qore#7692); nor for a
                 # registration of the listener that is no longer its own (qore#8029)
                 if (acceptRegistrationStaleUnlocked(linfo, owner, sock)
@@ -5318,7 +5318,7 @@ public class HttpAsyncSocketIoController {
             # set if the drain had started when the connection was registered
             bool drain_new;
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 # not for a listener whose connections were closed: the socket is closed (qore#7692); nor for a
                 # registration of the listener that is no longer its own (qore#8029)
                 if (acceptRegistrationStaleUnlocked(linfo, owner, sock)
@@ -5366,7 +5366,7 @@ public class HttpAsyncSocketIoController {
         # did not have it (qore#7438)
         bool drain_new;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             # not for a listener whose connections were closed: the socket is closed (qore#7692); nor for a
             # registration of the listener that is no longer its own (qore#8029)
             if (acceptRegistrationStaleUnlocked(linfo, owner, sock)
@@ -5471,7 +5471,7 @@ public class HttpAsyncSocketIoController {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         {
-            AutoReadLock al(m);
+            AutoReadLock al(m_pin);
             if (connections.hasKey(uh)) {
                 return False;
             }
@@ -5531,7 +5531,7 @@ public class HttpAsyncSocketIoController {
         RWLock m_pin = m;
         int seq;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             seq = ++accept_seq;
         }
         string op_key = sprintf("quic-accept:%s:%d", owner, seq);
@@ -5552,7 +5552,7 @@ public class HttpAsyncSocketIoController {
         # registered without one
         int max_request_body_size;
         {
-            AutoReadLock al(m);
+            AutoReadLock al(m_pin);
             max_request_body_size = listeners{owner}.max_request_body_size ?? 0;
         }
         if (!max_request_body_size) {
@@ -5567,7 +5567,7 @@ public class HttpAsyncSocketIoController {
         {
             *HttpServer::HttpListenerInterface http_listener;
             {
-                AutoReadLock al(m);
+                AutoReadLock al(m_pin);
                 http_listener = listeners{owner}.http_listener;
             }
             hash<auto> send_settings = getStreamSendSettings(http_listener);
@@ -5581,7 +5581,7 @@ public class HttpAsyncSocketIoController {
         # Record the live h3op on the listener entry so reloadCertificate can
         # reach it without scanning the controller's ops cache.
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             if (listeners{owner}) {
                 listeners{owner}.h3op = h3op;
                 # the operation of the listener's requests (see handleHttp3Request())
@@ -5625,7 +5625,7 @@ public class HttpAsyncSocketIoController {
                 result.ex.err, result.ex.desc);
             # Replenish accept op
             {
-                AutoReadLock al(m);
+                AutoReadLock al(m_pin);
                 if (stopping || !listeners{owner}) {
                     return;
                 }
@@ -5643,7 +5643,7 @@ public class HttpAsyncSocketIoController {
             log(LoggerLevel::ERROR, "QUIC accept poll operation error on %s: %y", owner,
                 h3op.getError());
             {
-                AutoReadLock al(m);
+                AutoReadLock al(m_pin);
                 if (stopping || !listeners{owner}) {
                     return;
                 }
@@ -5660,7 +5660,7 @@ public class HttpAsyncSocketIoController {
         if (!h3op.goalReached()) {
             # Not yet ready — resubmit
             {
-                AutoReadLock al(m);
+                AutoReadLock al(m_pin);
                 if (stopping || !listeners{owner}) {
                     return;
                 }
@@ -5681,7 +5681,7 @@ public class HttpAsyncSocketIoController {
             # socket is closed then (qore#5812)
             int seq;
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 if (stopping || !listeners{owner}) {
                     return;
                 }
@@ -5708,7 +5708,7 @@ public class HttpAsyncSocketIoController {
         # Get listener info
         hash<HttpListenerInfo> linfo;
         {
-            AutoReadLock al(m);
+            AutoReadLock al(m_pin);
             if (!listeners{owner}) {
                 return;
             }
@@ -5808,7 +5808,7 @@ public class HttpAsyncSocketIoController {
         }
 
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             # First call: old_uh is the listener key (no-op remove); subsequent
             # calls: old_uh == uh (socket-level key is stable across requests)
             if (old_uh != uh) {
@@ -6382,7 +6382,7 @@ public class HttpAsyncSocketIoController {
             stopAcceptingOfDeleted(owner, "listening socket", linfo.registration);
         }
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             if (stopping || stopped_accepting{owner} || !exists listeners{owner}) {
                 remove connections{uh};
                 try { sock.close(); } catch () {}
@@ -6406,7 +6406,7 @@ public class HttpAsyncSocketIoController {
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::ERROR, "Failed to submit SSL op for %s: %s: %s", uh, ex.err, ex.desc);
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 remove connections{uh};
             }
             try { sock.close(); } catch () {}
@@ -6421,7 +6421,7 @@ public class HttpAsyncSocketIoController {
         if (result.canceled) {
             bool shutting_down;
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 shutting_down = stopping;
                 remove connections{uh};
             }
@@ -6438,7 +6438,7 @@ public class HttpAsyncSocketIoController {
                 uh, result.ex.err, result.ex.desc);
             *hash<HttpActiveConnectionInfo> cinfo;
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 cinfo = remove connections{uh};
             }
             if (cinfo) {
@@ -6463,7 +6463,7 @@ public class HttpAsyncSocketIoController {
             log(LoggerLevel::WARN, "HTTP/2 required but client negotiated: %y", negotiated ?? "none");
             try { sock.close(); } catch () {}
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 remove connections{uh};
             }
             return;
@@ -6484,7 +6484,7 @@ public class HttpAsyncSocketIoController {
             if (is_http2) {
                 Http2PollOperation h2op(sock, True);
                 {
-                    AutoWriteLock al(m);
+                    AutoWriteLock al(m_pin);
                     # Check if connection still exists (may have been removed during shutdown)
                     if (!connections.hasKey(uh)) {
                         try { sock.close(); } catch () {}
@@ -6516,7 +6516,7 @@ public class HttpAsyncSocketIoController {
                     first_request_op = sock.startPollIdleAndReadHttpHeader(first_request_wait);
                 }
                 {
-                    AutoWriteLock al(m);
+                    AutoWriteLock al(m_pin);
                     # Check if connection still exists (may have been removed during shutdown)
                     if (!connections.hasKey(uh)) {
                         try { sock.close(); } catch () {}
@@ -6559,7 +6559,7 @@ public class HttpAsyncSocketIoController {
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::ERROR, "SSL post-handshake setup failed for %s: %s: %s", uh, ex.err, ex.desc);
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 remove connections{uh};
             }
             try { cast<Socket>(result.sock).close(); } catch () {}
@@ -6600,7 +6600,7 @@ public class HttpAsyncSocketIoController {
         }
         hash<HttpActiveConnectionInfo> resumed_cinfo;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             if (connections.hasKey(uh)) {
                 hash<HttpActiveConnectionInfo> conn_info_upd =
                     cast<hash<HttpActiveConnectionInfo>>(connections{uh});
@@ -6688,7 +6688,7 @@ public class HttpAsyncSocketIoController {
         }
         string delay_key;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             if (stopping || !connections.hasKey(owner)) {
                 return True;
             }
@@ -6707,7 +6707,7 @@ public class HttpAsyncSocketIoController {
                 RWLock ctrl_m_pin = ctrl.m;
                 bool dispatch;
                 {
-                    AutoWriteLock wl(ctrl.m);
+                    AutoWriteLock wl(ctrl_m_pin);
                     *hash<HttpDelayedResponseInfo> delayed =
                         remove ctrl.delayed_responses{delay_key};
                     dispatch = exists delayed && !ctrl.stopping
@@ -6740,7 +6740,7 @@ public class HttpAsyncSocketIoController {
         # the connections removed, whose responses are not sent
         list<hash<HttpActiveConnectionInfo>> removed;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             foreach string delay_key in (keys delayed_responses) {
                 hash<HttpDelayedResponseInfo> delayed = delayed_responses{delay_key};
                 if (owner_set{delayed.owner}) {
@@ -6805,7 +6805,7 @@ public class HttpAsyncSocketIoController {
         # the run of the controller that the check is made in (see submitCountedConnectionOp())
         int gen;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             if (stopping) {
                 remove connections{uh};
                 closeRefusedConnection(cinfo);
@@ -7048,7 +7048,7 @@ public class HttpAsyncSocketIoController {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         {
-            AutoReadLock al(m);
+            AutoReadLock al(m_pin);
             bool any;
             foreach string k in (keys removed_listeners) {
                 *object removed = removed_listeners{k};
@@ -7063,7 +7063,7 @@ public class HttpAsyncSocketIoController {
                 return False;
             }
         }
-        AutoWriteLock al(m);
+        AutoWriteLock al(m_pin);
         purgeRemovedListeners();
         return False;
     }
@@ -7269,7 +7269,7 @@ public class HttpAsyncSocketIoController {
             log(LoggerLevel::ERROR, "Failed to submit connection op for %s (state=%y): %s: %s",
                 uh, cinfo.state, ex.err, ex.desc);
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 remove connections{uh};
             }
             # Do not close shared UDP socket for HTTP/3 connections
@@ -7318,7 +7318,7 @@ public class HttpAsyncSocketIoController {
             # Close the socket so the remote peer detects the disconnection
             *hash<HttpActiveConnectionInfo> cancel_cinfo;
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 cancel_cinfo = remove connections{uh};
             }
             if (cancel_cinfo && cancel_cinfo.sock) {
@@ -7342,7 +7342,7 @@ public class HttpAsyncSocketIoController {
 
         *hash<HttpActiveConnectionInfo> cinfo;
         {
-            AutoReadLock al(m);
+            AutoReadLock al(m_pin);
             cinfo = connections{uh};
         }
 
@@ -7358,7 +7358,7 @@ public class HttpAsyncSocketIoController {
                 log(LoggerLevel::DEBUG, "lingering close of %s ended: %s: %s", uh, result.ex.err,
                     result.ex.desc);
                 {
-                    AutoWriteLock al(m);
+                    AutoWriteLock al(m_pin);
                     remove connections{uh};
                 }
                 try { cinfo.sock.close(); } catch () {}
@@ -7483,7 +7483,7 @@ public class HttpAsyncSocketIoController {
                         # cinfo.sock IS the shared UDP listener socket
                         hash<HttpListenerInfo> linfo;
                         {
-                            AutoReadLock al(m);
+                            AutoReadLock al(m_pin);
                             string lkey = cinfo.sock.uniqueHash();
                             linfo = listeners{lkey};
                         }
@@ -7495,7 +7495,7 @@ public class HttpAsyncSocketIoController {
                         h3op.continueReading();
                         hash<HttpActiveConnectionInfo> new_cinfo;
                         {
-                            AutoWriteLock al(m);
+                            AutoWriteLock al(m_pin);
                             if (!connections.hasKey(uh)) {
                                 return;
                             }
@@ -7517,7 +7517,7 @@ public class HttpAsyncSocketIoController {
                     h3op.notifyStreamListenersClosed();
                     signalPersistentQueuesForPrefix(uh + ":");
                     {
-                        AutoWriteLock al(m);
+                        AutoWriteLock al(m_pin);
                         remove connections{uh};
                     }
                     # the operation of a draining listener ends when its sessions are drained (qore#5899); for
@@ -7533,7 +7533,7 @@ public class HttpAsyncSocketIoController {
                     h3op.startReadNextRequest();
                     hash<HttpActiveConnectionInfo> new_cinfo;
                     {
-                        AutoWriteLock al(m);
+                        AutoWriteLock al(m_pin);
                         if (!connections.hasKey(uh)) {
                             return;
                         }
@@ -7546,7 +7546,7 @@ public class HttpAsyncSocketIoController {
                 } else if (h3op.isClosed() || h3op.hasError()) {
                     log(LoggerLevel::DEBUG, "HTTP/3 send error: %y", uh);
                     {
-                        AutoWriteLock al(m);
+                        AutoWriteLock al(m_pin);
                         remove connections{uh};
                     }
                     # the operation of a draining listener has ended (qore#5899)
@@ -7603,7 +7603,7 @@ public class HttpAsyncSocketIoController {
                         }
                         hash<HttpActiveConnectionInfo> new_cinfo;
                         {
-                            AutoWriteLock al(m);
+                            AutoWriteLock al(m_pin);
                             # the entry is gone if it was removed after it was read above: the close of the listener's
                             # connections (which HttpServer runs again once the listener's requests have ended) or a
                             # stop of the controller took it, closed the socket and ended the stream, which is not
@@ -7652,7 +7652,7 @@ public class HttpAsyncSocketIoController {
                     "discard limit reached: %y", uh, info.discarded, info.discarded == 1 ? "" : "s",
                     info.peer_closed, info.max_discard_reached);
                 {
-                    AutoWriteLock al(m);
+                    AutoWriteLock al(m_pin);
                     remove connections{uh};
                 }
                 # test hook (a debug build of the library only, qore#6967)
@@ -7725,7 +7725,7 @@ public class HttpAsyncSocketIoController {
         RWLock m_pin = m;
         if (getLingeringCloseTimeout() <= 0s || !sock.isOpen()) {
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 remove connections{uh};
             }
             try { sock.close(); } catch () {}
@@ -7738,7 +7738,7 @@ public class HttpAsyncSocketIoController {
             # the connection is gone
             log(LoggerLevel::DEBUG, "lingering close of %s not started: %s: %s", uh, ex.err, ex.desc);
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 remove connections{uh};
             }
             try { sock.close(); } catch () {}
@@ -7746,7 +7746,7 @@ public class HttpAsyncSocketIoController {
         }
         hash<HttpActiveConnectionInfo> cinfo;
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             auto new_entry3 = <HttpActiveConnectionInfo>{
                 "sock": sock,
                 "listener": listener,
@@ -7903,7 +7903,7 @@ public class HttpAsyncSocketIoController {
         }
 
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             remove connections{uh};
         }
 
@@ -7957,7 +7957,7 @@ public class HttpAsyncSocketIoController {
             "return_to_idle_after_send": False,
         };
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
         }
         submitConnectionOp(uh, new_cinfo);
@@ -8101,7 +8101,7 @@ public class HttpAsyncSocketIoController {
                     # Stay in controller tracking — socket is managed during body read
                     hash<HttpActiveConnectionInfo> new_cinfo;
                     {
-                        AutoWriteLock al(m);
+                        AutoWriteLock al(m_pin);
                         # a connection whose listener's connections were closed is not registered again (qore#7692)
                         if (have_removed_listeners && connectionRefusedUnlocked(dispatch_uh, dispatch_sock)) {
                             return;
@@ -8626,7 +8626,7 @@ public class HttpAsyncSocketIoController {
         try {
             # a request of a listener whose connections were closed is not answered (qore#7692)
             if (have_removed_listeners) {
-                AutoReadLock al(m);
+                AutoReadLock al(m_pin);
                 if (listenerClosedUnlocked(listener)) {
                     try { sock.close(); } catch () {}
                     return;
@@ -9017,7 +9017,7 @@ public class HttpAsyncSocketIoController {
         } else if (response_delay > 0ms) {
             bool stopped;
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 # stopped since the check above: the connection is closed, as during the stop
                 if (stopping || has_been_stopped) {
                     try { sock.close(); } catch () {}
@@ -9106,7 +9106,7 @@ public class HttpAsyncSocketIoController {
                 };
                 hash<HttpActiveConnectionInfo> cinfo;
                 {
-                    AutoWriteLock al(m);
+                    AutoWriteLock al(m_pin);
                     cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
                 }
                 submitConnectionOp(uh, cinfo);
@@ -9148,7 +9148,7 @@ public class HttpAsyncSocketIoController {
                 };
                 hash<HttpActiveConnectionInfo> cinfo;
                 {
-                    AutoWriteLock al(m);
+                    AutoWriteLock al(m_pin);
                     cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
                 }
                 submitConnectionOp(uh, cinfo);
@@ -9186,7 +9186,7 @@ public class HttpAsyncSocketIoController {
                 };
                 hash<HttpActiveConnectionInfo> cinfo;
                 {
-                    AutoWriteLock al(m);
+                    AutoWriteLock al(m_pin);
                     cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
                 }
                 submitConnectionOp(uh, cinfo);
@@ -9222,7 +9222,7 @@ public class HttpAsyncSocketIoController {
                 };
                 hash<HttpActiveConnectionInfo> cinfo;
                 {
-                    AutoWriteLock al(m);
+                    AutoWriteLock al(m_pin);
                     cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
                 }
                 submitConnectionOp(uh, cinfo);
@@ -9276,7 +9276,7 @@ public class HttpAsyncSocketIoController {
                     };
                     hash<HttpActiveConnectionInfo> cinfo;
                     {
-                        AutoWriteLock al(m);
+                        AutoWriteLock al(m_pin);
                         cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
                     }
                     submitConnectionOp(uh, cinfo);
@@ -9324,7 +9324,7 @@ public class HttpAsyncSocketIoController {
                     # transition to streaming state after the header send completes
                     hash<HttpActiveConnectionInfo> cinfo;
                     {
-                        AutoWriteLock al(m);
+                        AutoWriteLock al(m_pin);
                         auto new_entry5 = <HttpActiveConnectionInfo>{
                             "sock": sock,
                             "listener": linfo.listener,
@@ -9351,7 +9351,7 @@ public class HttpAsyncSocketIoController {
             } else {
                 hash<HttpActiveConnectionInfo> cinfo;
                 {
-                    AutoWriteLock al(m);
+                    AutoWriteLock al(m_pin);
                     auto new_entry6 = <HttpActiveConnectionInfo>{
                         "sock": sock,
                         "listener": linfo.listener,
@@ -9446,7 +9446,7 @@ public class HttpAsyncSocketIoController {
         log(LoggerLevel::DEBUG, "Idle timeout: %y", uh);
 
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             remove connections{uh};
         }
 
@@ -9467,7 +9467,7 @@ public class HttpAsyncSocketIoController {
         int gen;
         # Opt 4: merge state update + stopping check into a single lock scope
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             if (stopping || !connections.hasKey(uh)) {
                 remove connections{uh};
                 try { cinfo.sock.close(); } catch () {}
@@ -9494,7 +9494,7 @@ public class HttpAsyncSocketIoController {
         signalPersistentQueuesForConnection(uh);
 
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             remove connections{uh};
             # a WebSocket connection's drain state (see registerH1WebSocketConnection())
             if (conn_states) {
@@ -9720,7 +9720,7 @@ public class HttpAsyncSocketIoController {
         log(LoggerLevel::INFO, "SSE disconnect: %y", uh);
 
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             remove connections{uh};
         }
 
@@ -9770,7 +9770,7 @@ public class HttpAsyncSocketIoController {
         log(LoggerLevel::INFO, "WebSocket close: %y (code: %d)", uh, close_code);
 
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             remove connections{uh};
         }
 
@@ -9822,7 +9822,7 @@ public class HttpAsyncSocketIoController {
             h2op.continueReading();
             hash<HttpActiveConnectionInfo> new_cinfo;
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 # Check if connection still exists
                 if (!connections.hasKey(uh)) {
                     try { cinfo.sock.close(); } catch () {}
@@ -9907,7 +9907,7 @@ public class HttpAsyncSocketIoController {
                 h2op.continueReading();
                 hash<HttpActiveConnectionInfo> new_cinfo;
                 {
-                    AutoWriteLock al(m);
+                    AutoWriteLock al(m_pin);
                     if (!connections.hasKey(uh)) {
                         try { cinfo.sock.close(); } catch () {}
                         return;
@@ -10198,7 +10198,7 @@ public class HttpAsyncSocketIoController {
                     dispatch_h2op.continueReading();
                     hash<HttpActiveConnectionInfo> resumed_cinfo;
                     {
-                        AutoWriteLock al(m);
+                        AutoWriteLock al(m_pin);
                         if (connections.hasKey(dispatch_uh)) {
                             hash<HttpActiveConnectionInfo> conn_info_upd =
                                 cast<hash<HttpActiveConnectionInfo>>(connections{dispatch_uh});
@@ -10320,7 +10320,7 @@ public class HttpAsyncSocketIoController {
         if (resumed) {
             hash<HttpActiveConnectionInfo> new_cinfo;
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 # Check if connection still exists
                 if (!connections.hasKey(dispatch_uh)) {
                     try { dispatch_sock.close(); } catch () {}
@@ -10559,7 +10559,7 @@ public class HttpAsyncSocketIoController {
     private:internal replaceDeletedTargetOfConnection(string uh) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
-        AutoWriteLock al(m);
+        AutoWriteLock al(m_pin);
         if (connections{uh} && !connections{uh}.target) {
             connections{uh}.target = new Priv::DeletedTargetRefusal(self);
         }
@@ -10586,14 +10586,14 @@ public class HttpAsyncSocketIoController {
     private:internal replaceDestroyedTarget(HttpAsyncTarget target) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
-        if (m.writeLockOwner()) {
+        if (m_pin.writeLockOwner()) {
             replaceDestroyedTargetIntern(target);
             return;
         }
-        if (m.readLockOwner()) {
+        if (m_pin.readLockOwner()) {
             return;
         }
-        AutoWriteLock al(m);
+        AutoWriteLock al(m_pin);
         replaceDestroyedTargetIntern(target);
     }
 
@@ -10860,7 +10860,7 @@ public class HttpAsyncSocketIoController {
     list<hash<auto>> getRecentConnectionCloses() {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex rcl_pin = recent_closes_lock;
-        AutoLock al(recent_closes_lock);
+        AutoLock al(rcl_pin);
         return recent_closes;
     }
 
@@ -10876,7 +10876,7 @@ public class HttpAsyncSocketIoController {
             "desc": error.desc,
             "closed": now_us(),
         };
-        AutoLock al(recent_closes_lock);
+        AutoLock al(rcl_pin);
         push recent_closes, entry;
         if (recent_closes.size() > RecentCloseMax) {
             splice recent_closes, 0, 1;
@@ -10910,7 +10910,7 @@ public class HttpAsyncSocketIoController {
         h2op.notifyStreamListenersClosed();
 
         {
-            AutoWriteLock al(m);
+            AutoWriteLock al(m_pin);
             remove connections{uh};
         }
 
@@ -10936,7 +10936,7 @@ public class HttpAsyncSocketIoController {
             h2op.startReadNextRequest();
             hash<HttpActiveConnectionInfo> new_cinfo;
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 # Check if connection still exists
                 if (!connections.hasKey(uh)) {
                     try { cinfo.sock.close(); } catch () {}
@@ -10952,7 +10952,7 @@ public class HttpAsyncSocketIoController {
         } else {
             log(LoggerLevel::DEBUG, "HTTP/2 async send complete, closing: %y", uh);
             {
-                AutoWriteLock al(m);
+                AutoWriteLock al(m_pin);
                 remove connections{uh};
             }
             try { cinfo.sock.close(); } catch () {}
