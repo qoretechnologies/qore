@@ -1656,6 +1656,10 @@
     host-chosen datasource (see @ref sandbox_raw_datasource_host_duties and <a href="https://github.com/qoretechnologies/qore/issues/8320">issue 8320</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Data Provider Request Observation
+    @ref DataProvider::AbstractDataProvider::doRequestObserved() "Data providers" can report the effective request
+    and outcome of a single call, with sensitive fields redacted.
+
     @par Data Breakpoints
     A @ref debugging_data_breakpoints "data breakpoint" stops the thread that changes a global, local or closure-bound
     variable, a member of an object or an element of its value, with conditions and hit conditions

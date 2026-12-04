@@ -1871,6 +1871,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_13 DataProvider v3.13
+    - @ref DataProvider::AbstractDataProvider::doRequestObserved() "doRequestObserved()" reports the effective
+      request and actual outcome of one invocation with sensitive fields redacted
+      (<a href="https://github.com/qoretechnologies/qore/issues/8526">issue 8526</a>)
     - code that a trusted (governed) sandbox governs registers factories, types, apps, actions, file APIs, listeners
       and callbacks in the process-wide catalog and registries when the values record no sandbox provenance (created
       in Qore::SandboxManager::callDetached()); restricted code is still refused
