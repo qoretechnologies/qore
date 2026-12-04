@@ -725,6 +725,31 @@ DLLLOCAL uint64_t qore_dbg_type_scan_held_min_epoch();
 //! Makes the \a n th allocation of the collection of the types that a type made immortal keeps fail with
 //! std::bad_alloc (0: off); returns the previous countdown
 DLLLOCAL int qore_dbg_fail_immortal_cascade(int n);
+//! The points of the free of retired declarations where a debug build can make an allocation fail (issue #6419)
+enum qore_retirement_alloc_point_e : int {
+    //! the start of a hand-off of immortal derived types to stage 1 (qore_retire_immortal_derived_types())
+    QRAP_HANDOFF_START = 1,
+    //! a hand-off of immortal derived types, after the types were orphaned from their retired bases
+    QRAP_HANDOFF_ORPHANED = 2,
+    //! qore_type_retirement_free(): the record of a candidate for the free
+    QRAP_FREE_CANDIDATE = 3,
+    //! qore_type_retirement_free(): the scan of the threads' epochs
+    QRAP_FREE_SCAN = 4,
+    //! qore_type_retirement_free(): the list of the declarations to free
+    QRAP_FREE_TO_FREE = 5,
+    //! a hand-off of immortal derived types, under the type lock after the records of the named declarations
+    QRAP_HANDOFF_RECORDED = 6,
+    //! the number of the points plus one: a point is from 1 to QRAP_COUNT - 1
+    QRAP_COUNT = 7,
+};
+
+//! Makes the \a n th next pass of the calling thread through \a point fail with std::bad_alloc (\a n 0: off); one
+//! point is armed per thread, and the passes of other threads are not counted; the pass that fails disarms it;
+//! returns the previous countdown of the thread (issue #6419; tests)
+DLLLOCAL int qore_dbg_fail_retirement_alloc(int point, int n);
+
+//! A point of the free of retired declarations where qore_dbg_fail_retirement_alloc() can make an allocation fail
+DLLLOCAL void qore_dbg_retirement_alloc(int point);
 //! Compares the counters of a mortal derived type as the second phase of a scan does: \a same_unchanged is set to the
 //! result for the counters themselves, \a moved_unchanged for counters with a reference moved to another shard (the
 //! same sums); returns false if the type is not a mortal derived type

@@ -1254,6 +1254,20 @@ static QoreValue f_dbg_type_immortal_fail_alloc(const QoreListNode* params, Runt
         static_cast<int>(get_param_value(params, 0).getAsBigInt())));
 }
 
+//! makes the n-th next pass of this thread through a point of the free of retired declarations fail as for no memory
+//! (n 0: off; points: qore_retirement_alloc_point_e); returns the previous countdown (issue #6419)
+static QoreValue f_dbg_type_retirement_fail_alloc_at(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 point = get_param_value(params, 0).getAsBigInt();
+    int64 n = get_param_value(params, 1).getAsBigInt();
+    if (point < QRAP_HANDOFF_START || point >= QRAP_COUNT || n < 0 || n > INT_MAX) {
+        xsink->raiseException("DBG-TYPE-RETIREMENT-FAIL-ALLOC-ERROR", "invalid point %lld or count %lld",
+            static_cast<long long>(point), static_cast<long long>(n));
+        return QoreValue();
+    }
+    return static_cast<int64>(qore_dbg_fail_retirement_alloc(static_cast<int>(point), static_cast<int>(n)));
+}
+
 static QoreValue f_dbg_type_ref_counts_compare(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     bool same_unchanged = false;
@@ -45212,6 +45226,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     qns.addBuiltinVariant("dbg_type_ref_counts_compare", f_dbg_type_ref_counts_compare, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashOrNothingTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
+    qns.addBuiltinVariant("dbg_type_retirement_fail_alloc_at", f_dbg_type_retirement_fail_alloc_at,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     qns.addBuiltinVariant("dbg_type_scan_held_min_epoch", f_dbg_type_scan_held_min_epoch, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_release_type_scan", f_dbg_release_type_scan, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

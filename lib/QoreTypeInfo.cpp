@@ -3430,6 +3430,31 @@ static bool type_owner_derived_group_ready(const QoreTypeOwner* o) {
         && o->type_owner_retirement_ref && o->getTypeOwnerReferenceCount() == 1;
 }
 
+#ifdef DEBUG
+namespace {
+//! the point armed by qore_dbg_fail_retirement_alloc() in this thread: 0 = none
+thread_local int dbg_retirement_alloc_point = 0;
+//! the countdown of qore_dbg_fail_retirement_alloc() in this thread: 0 = off
+thread_local int dbg_retirement_alloc_fail = 0;
+}
+
+int qore_dbg_fail_retirement_alloc(int point, int n) {
+    int rv = dbg_retirement_alloc_fail;
+    dbg_retirement_alloc_point = n ? point : 0;
+    dbg_retirement_alloc_fail = n;
+    return rv;
+}
+
+void qore_dbg_retirement_alloc(int point) {
+    // only the passes of the thread that armed the point count; the pass that takes the countdown to 0 fails and
+    // disarms the point
+    if (dbg_retirement_alloc_fail > 0 && dbg_retirement_alloc_point == point && !--dbg_retirement_alloc_fail) {
+        dbg_retirement_alloc_point = 0;
+        throw std::bad_alloc();
+    }
+}
+#endif
+
 //! Hands derived types that became immortal to the stage 1 orphaning; the caller holds no type lock (issue #6419)
 /** They are still linked, so their bases are kept while they are orphaned from the retired ones; then they are
     recorded as retired derived types (kept until library cleanup), removed from the caches and unlinked
