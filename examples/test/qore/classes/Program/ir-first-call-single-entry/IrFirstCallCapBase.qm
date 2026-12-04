@@ -1,0 +1,21 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# fixture of ir-first-call-single-entry.qtest: a module class that a class of another Program inherits
+
+%modern
+
+module IrFirstCallCapBase {
+    version = "1.0";
+    desc = "fixture of ir-first-call-single-entry.qtest: a module class that a class of another Program inherits";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! a module's class: an object of a class that inherits it, which code without restrictions creates, is a capability
+#! (qore#7052)
+public class IrFirstCallCapBase {
+    int base() {
+        return 0;
+    }
+}

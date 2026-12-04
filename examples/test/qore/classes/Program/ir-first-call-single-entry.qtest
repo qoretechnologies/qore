@@ -30,6 +30,7 @@ public class Target {
     int boom() { throw \"BOOM\", \"boom\"; }
     int take(object t) { return t ? 1 : 0; }
     int rec(code cb, int d) { return d ? cb(self, d - 1) + 1 : 0; }
+    int hi(hash<string, int> h) { return h.size(); }
 }
 public Target sub mk() { return new Target(); }
 ";
@@ -65,6 +66,9 @@ int sub ov(auto o) { return o.ov(1) + o.ov(\"ab\"); }
 string sub th(auto o) { try { o.boom(); } catch (hash<ExceptionInfo> ex) { return ex.err; } return \"none\"; }
 int sub t(auto o, code n) { return o.take(new Tmp(n)); }
 int sub r(auto o, int d) { return o.rec(\\r(), d); }
+string sub mc(auto o, int a) { return o.cat(a); }
+int sub mh(auto o, hash<string, string> a) { return o.hi(a); }
+int sub mt(auto o, code n) { return o.hi(new Tmp(n)); }
 
 hash<string, list<hash<auto>>> sub run(code st, auto o, code n) {
     return {
@@ -105,6 +109,8 @@ hash<string, list<hash<auto>>> sub run(code st, auto o, code n) {
     constructor() : Test("IrFirstCallSingleEntryTest", "1.0") {
         addTestCase("first call by name into another Program enters it once", \firstCallTest());
         addTestCase("a call that declines to run inline after its lookup enters once", \declineTest());
+        addTestCase("a call whose arguments do not match the method enters once", \mismatchTest());
+        addTestCase("a call of a capability from a restricted Program enters once", \capabilityTest());
         set_return_value(main());
     }
 
@@ -126,8 +132,10 @@ hash<string, list<hash<auto>>> sub run(code st, auto o, code n) {
 %ifndef QoreDebug
         testSkip("the hook and the Program entry statistics need a debug build");
 %else
-        # the interpreter runs the calls of the callers that run on the IR tier inline, into code that runs on it
-        foreach ExecMode target_mode in ((EM_IR, EM_JIT)) {
+        # the interpreter runs the calls of the callers that run on the IR tier inline, into code that runs on it: the
+        # code of a Program in IR mode, which never has native code (that of a Program in JIT mode can have it before
+        # the first call, which then does not run inline)
+        foreach ExecMode target_mode in ((EM_IR,)) {
             foreach ExecMode caller_mode in ((EM_IR, EM_TIERED)) {
                 string label = sprintf("target %s, caller %s", target_mode, caller_mode);
                 Program target(PO_MODERN);
@@ -160,6 +168,116 @@ hash<string, list<hash<auto>>> sub run(code st, auto o, code n) {
                     auto exp_rv = call == "get" ? 1 : 5;
                     list<string> expected = map sprintf("rv=%y entries=1 exits=1", exp_rv), xrange(3);
                     assertEq(expected, l, label + ": " + call);
+                }
+            }
+        }
+%endif
+    }
+
+    #! a call by name whose arguments the parameters of the method that the interpreter would run inline do not accept
+    #! raises the error of the AST interpreter in the Program that it entered, which it enters as many times as an AST
+    #! caller does: once, and twice for an argument that can run code (see Expected) (qore#8395)
+    mismatchTest() {
+%ifndef QoreDebug
+        testSkip("Program entry statistics need a debug build");
+%else
+        foreach ExecMode target_mode in (TargetModes) {
+            hash<string, list<string>> ref;
+            foreach ExecMode caller_mode in (CallerModes) {
+                string label = sprintf("target %s, caller %s", target_mode, caller_mode);
+                Program target(PO_MODERN);
+                target.setExecMode(target_mode);
+                target.parse(TargetCode, "target");
+                ProgramControl pc = ProgramControl::resolveProgramId(target.getProgramId());
+                object o = target.callFunction("mk");
+                # the methods run once, so that the call sites below can run them inline
+                assertEq("w!", o.cat("w"), label + ": warm-up");
+                assertEq(1, o.hi({"a": 1}), label + ": warm-up");
+                Program caller(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+                caller.setExecMode(caller_mode);
+                caller.parse(CallerCode, "caller");
+                int destroyed = 0;
+                code n = sub () { ++destroyed; };
+                hash<string, list<auto>> calls = {
+                    "typed": ("mc", 1),
+                    "hash": ("mh", {"a": "1"}),
+                    "temp-object": ("mt", n),
+                };
+                hash<string, list<string>> actual;
+                foreach hash<auto> c in (calls.pairIterator()) {
+                    for (int i = 0; i < 3; ++i) {
+                        hash<auto> b = dbg_get_program_entry_stats(pc);
+                        string err = "none";
+                        try {
+                            caller.callFunction(c.value[0], o, c.value[1]);
+                        } catch (hash<ExceptionInfo> ex) {
+                            err = sprintf("%s: %s (%s:%d)", ex.err, ex.desc, ex.file, ex.line);
+                        }
+                        hash<auto> e = dbg_get_program_entry_stats(pc);
+                        actual{c.key} += sprintf("%s entries=%d exits=%d", err, e.entries - b.entries,
+                            e.exits - b.exits);
+                    }
+                }
+                # the temporary argument objects are destroyed
+                assertEq(3, destroyed, label + ": temporary arguments destroyed");
+                if (caller_mode == EM_AST) {
+                    # the outcome of the AST interpreter, which the other callers give
+                    ref = actual;
+                    foreach hash<auto> i in (actual.pairIterator()) {
+                        int entries = i.key == "temp-object" ? 2 : 1;
+                        foreach string r in (i.value) {
+                            assertRegex("(?s)^RUNTIME-OVERLOAD-ERROR: .* entries=" + entries + " exits=" + entries
+                                + "$", r, label + ": " + i.key);
+                        }
+                    }
+                } else {
+                    assertEq(ref, actual, label);
+                }
+            }
+        }
+%endif
+    }
+
+    #! a call by name of a method of a capability (an object of a class that inherits a module's class, which code
+    #! without restrictions created) from a restricted Program does not run inline, but is made with the method found
+    #! and the Program entry of its lookup: it enters the Program once (qore#8395)
+    capabilityTest() {
+%ifndef QoreDebug
+        testSkip("Program entry statistics need a debug build");
+%else
+        # a restricted Program, so that the objects created below are capabilities (qore_program_restrictions_seen)
+        Program restricted(PO_MODERN | PO_NO_FILESYSTEM);
+        assertTrue(boolean(restricted.getParseOptions() & PO_NO_FILESYSTEM));
+        # the script's directory ends with a directory separator
+        string mod = get_script_dir() + "ir-first-call-single-entry" + DirSep + "IrFirstCallCapBase.qm";
+        string code = sprintf("%%requires %s\n"
+            "public class CapTarget inherits IrFirstCallCapBase { int get() { return 1; } }\n"
+            "public CapTarget sub mk() { return new CapTarget(); }\n", mod);
+        # the interpreter runs the calls of the callers that run on the IR tier inline, into code that runs on it
+        foreach ExecMode target_mode in ((EM_IR, EM_JIT)) {
+            Program target(PO_MODERN);
+            target.setExecMode(target_mode);
+            target.parse(code, "target");
+            ProgramControl pc = ProgramControl::resolveProgramId(target.getProgramId());
+            object o = target.callFunction("mk");
+            # the method runs once, so that the first call of each new call site below can run it inline
+            assertEq(1, o.get(), sprintf("target %s: warm-up", target_mode));
+            foreach ExecMode caller_mode in ((EM_IR, EM_TIERED)) {
+                foreach int po in ((0, PO_NO_FILESYSTEM)) {
+                    string label = sprintf("target %s, caller %s, %s", target_mode, caller_mode,
+                        po ? "restricted" : "unrestricted");
+                    Program caller(PO_MODERN | po);
+                    caller.setExecMode(caller_mode);
+                    caller.parse(CallerCode, "caller");
+                    list<string> l = ();
+                    for (int i = 0; i < 3; ++i) {
+                        hash<auto> b = dbg_get_program_entry_stats(pc);
+                        auto rv = caller.callFunction("g", o);
+                        hash<auto> e = dbg_get_program_entry_stats(pc);
+                        l += sprintf("rv=%y entries=%d exits=%d", rv, e.entries - b.entries, e.exits - b.exits);
+                    }
+                    list<string> expected = map sprintf("rv=%y entries=1 exits=1", 1), xrange(3);
+                    assertEq(expected, l, label);
                 }
             }
         }

@@ -5971,7 +5971,8 @@ static __attribute__((noinline, cold)) void qore_ir_fast_call_param_mismatch(con
 //! the result of instantiateInterpreterFastCallParams() for an argument that does not match its parameter
 /** The parameter type error is in the exception sink; a caller that can make the call through the generic call path
     clears it and does so, which gives the outcome of the AST interpreter, which resolves the variant again with the
-    arguments (issue #5686)
+    arguments (issue #5686); an inlined call of a closure or a method, which has entered the Program of its code, raises
+    that outcome itself (qore_ir_inline_call_param_mismatch(), qore#8395)
 */
 static constexpr int QORE_IR_FAST_CALL_PARAM_MISMATCH = -2;
 
@@ -8191,13 +8192,30 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool interpreterInlineMethodCallDen
         METHV_const(access_variant)->getAccess(), method->getName(), xsink);
 }
 
+//! Gives the parameter type error of an inlined call of a closure or a method the outcome of the AST interpreter
+/** RUNTIME-OVERLOAD-ERROR when the signature does not accept the arguments (issues #5686, #5864); raised in the
+    caller's frame, as the AST interpreter raises it before it calls the closure or the method: the frame of the inlined
+    call is taken off the call stack meanwhile (it is linked to the caller's frame, as RuntimeConfigStackHelper restores
+    one)
+*/
+static __attribute__((noinline, cold)) void qore_ir_inline_call_param_mismatch(const QoreFunction* func,
+        const QoreTypeInfo* receiver_type_info, QoreStackLocation& stack_loc, unsigned nargs, const uint64_t* args,
+        ExceptionSink* xsink) {
+    update_runtime_stack_location(stack_loc.getNext());
+    qore_ir_fast_call_param_mismatch(func, receiver_type_info, nargs, args, xsink);
+    update_runtime_stack_location(&stack_loc);
+}
+
 #ifdef DEBUG
 // see dbg_decline_next_ir_inline_method_call()
 extern std::atomic<bool> qore_dbg_ir_inline_method_decline;
 #endif
 
-// returns false if the call is not made here; *executed is then set if its body ran (and stopped, see
-// QoreIRInterpreter::execute()), after which the call must not be made with the method again
+// returns false if the call is not made here: before the method's Program is entered, so that the Program entry of a
+// lookup that the caller holds is still held; once it is entered, the call returns true (an error raised there, such as
+// a parameter type error, is the outcome of the call), as QoreIRInterpreter::execute() fails only with an exception
+// raised in the sink that it is given; *executed is set once the interpreter is entered for the body, after which the
+// call must not be made again
 template <bool GIVEN = false, typename DirectMethodInst>
 static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const QoreMethod* method,
         QoreObject* self, const QoreTypeInfo* receiver_type_info, int8_t inline_state,
@@ -8297,12 +8315,14 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
     qore_ir_dbg_count_direct_params(use_direct_params);
     if (!use_direct_params) {
         int bind_rc = instantiateInterpreterFastCallParams(sig, num_params, args, xsink, receiver_type_info);
-        if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
-            // the generic call path gives the outcome of the AST interpreter (issue #5686)
-            xsink->clear();
-            return false;
-        }
         if (bind_rc < 0) {
+            // the error of the AST interpreter is raised here, in the Program entered: falling back to the generic
+            // call path would leave the Program, whose entry took over that of the method's lookup, and enter it
+            // again (qore#8395)
+            if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
+                qore_ir_inline_call_param_mismatch(qore_method_private::get(*method)->getFunction(),
+                    receiver_type_info, stack_loc, nargs, args, xsink);
+            }
             result = QoreValue();
             return true;
         }
@@ -8341,6 +8361,9 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
     if (param_scope) {
         param_scope->cleanup();
     }
+    // execute() fails only with an exception raised in the sink given to it, which every caller of this function
+    // gives; the regular call path raises an error for a failure without one (UserVariantBase::evalIntern())
+    assert(ok || (xsink && *xsink));
     if (!ok && !(xsink && *xsink)) {
         ir_return_value.discard(xsink);
         inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
@@ -8601,9 +8624,9 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
                 xsink, may_invalidate_external_caches, arg_cleanups, &executed)) {
             return true;
         }
-        // a call that stopped in its body is not made again here: the regular call path of the caller decides it, as
-        // before; one that was not made before its body ran is made with the method found, with the caller's
-        // arguments, which the regular call path would use as well (qore#8395)
+        // a call that was not made before its body ran is made with the method found, with the caller's arguments,
+        // which the regular call path would use as well (qore#8395); a call whose body was entered is not made
+        // again here (see executeInterpreterInlineIRMethodTarget())
         if (executed) {
             return false;
         }
@@ -8793,18 +8816,6 @@ static QoreValue qore_ir_uninstantiate_scan_value(ClosureVarValue& cvv, Exceptio
 std::atomic<int64_t> qore_dbg_closure_call_cache_program_misses{0};
 #endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 #endif
-
-//! Gives the parameter type error of an inlined closure call the outcome of the AST interpreter
-/** RUNTIME-OVERLOAD-ERROR when the closure's signature does not accept the arguments (issues #5686, #5864); raised in
-    the caller's frame, as the AST interpreter raises it before it calls the closure: the frame of the inlined call is
-    taken off the call stack meanwhile (it is linked to the caller's frame, as RuntimeConfigStackHelper restores one)
-*/
-static __attribute__((noinline, cold)) void qore_ir_inline_closure_param_mismatch(const QoreFunction* func,
-        QoreStackLocation& stack_loc, unsigned nargs, const uint64_t* args, ExceptionSink* xsink) {
-    update_runtime_stack_location(stack_loc.getNext());
-    qore_ir_fast_call_param_mismatch(func, nullptr, nargs, args, xsink);
-    update_runtime_stack_location(&stack_loc);
-}
 
 //! true if a closure variable in the current frame has the name of one that the closure captured, but is another
 /** see tryExecuteInterpreterInlineIRClosure(); qore#6050 */
@@ -9064,7 +9075,7 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
         int bind_rc = instantiateInterpreterFastCallParams(sig, num_params, args, xsink, nullptr);
         if (bind_rc < 0) {
             if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
-                qore_ir_inline_closure_param_mismatch(uf, stack_loc, num_params, args, xsink);
+                qore_ir_inline_call_param_mismatch(uf, nullptr, stack_loc, num_params, args, xsink);
             }
             result = QoreValue();
             return true;
