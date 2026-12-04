@@ -19,7 +19,6 @@ class IRObjectMethodCacheTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
         string source = get_script_dir() + "/IRObjectMethodCache.qr";
     }
 
@@ -60,6 +59,7 @@ class IRObjectMethodCacheTest inherits QUnit::Test {
     #! compiles the fixture with qcc and returns the path of the executable
     private string compile(TmpDir dir, string level) {
         string executable = dir.path + "/fixture" + level;
+        string qcc = TestInterpreter::require_qcc_compiler();
         runCommand((qcc, level, "--strip-source", "-o", executable, source));
         return executable;
     }

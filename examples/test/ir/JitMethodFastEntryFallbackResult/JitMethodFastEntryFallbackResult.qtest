@@ -35,12 +35,6 @@ class JitMethodFastEntryFallbackResultTest inherits QUnit::Test {
     constructor() : QUnit::Test("JitMethodFastEntryFallbackResultTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + DirSep + "qcc") ? libqore_dir + DirSep + "qcc"
-                : dirname(qore_bin) + DirSep + "qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
 
         addTestCase("each execution mode", \testExecModes());
         addTestCase("compiled program", \testCompiledProgram());
@@ -66,6 +60,8 @@ class JitMethodFastEntryFallbackResultTest inherits QUnit::Test {
     }
 
     testCompiledProgram() {
+        # the shared selector: the qcc of the interpreter under test; the case is skipped without one
+        qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-fast-entry-fallback-result-");
         foreach string opt in ("-O0", "-O3") {
             string exe = tmp.path + DirSep + "fast-entry-fallback-result" + opt;

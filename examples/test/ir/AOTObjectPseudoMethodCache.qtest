@@ -20,7 +20,6 @@ class ObjectPseudoMethodCacheTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
         string source = get_script_dir() + "/AOTObjectPseudoMethodCache.qr";
     }
 
@@ -66,6 +65,7 @@ class ObjectPseudoMethodCacheTest inherits QUnit::Test {
     #! compiles the fixture with qcc and returns the path of the executable
     private string compile(TmpDir dir, string level) {
         string executable = dir.path + "/fixture" + level;
+        string qcc = TestInterpreter::require_qcc_compiler();
         string ir = runCommand((qcc, level, "--strip-source", "-o", executable, source), "QORE_DUMP_LLVM_IR=1 ");
         # the pseudo-method calls of objects are compiled as calls of the call site's target
         assertRegex("qore_rt_dot_eval_pseudo_method_direct_aot", ir);
