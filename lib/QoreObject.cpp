@@ -43,7 +43,6 @@
 #include "qore/QoreSandboxManager.h"
 #include "qore/intern/QoreFormatBounds.h"
 #include "qore/intern/QoreHashNodeIntern.h"
-#include "qore/intern/qore_list_private.h"
 #ifdef QORE_HAVE_ALLOC_TRACKING
 #include "qore/intern/AllocTracking.h"
 #endif
@@ -597,39 +596,6 @@ int qore_object_private::copyData(ExceptionSink* xsink, const qore_object_privat
 
 typedef vector_map_t<const qore_class_private*, QoreListNode*> slicekeymap_t;
 
-//! Calls \a f for each element of \a l, a cancellation point before the Nth element, the 2Nth, and so on
-/** The elements are taken in runs that end before each check, so that a list of fewer than N elements costs nothing
-    more per element than a plain loop over it
-
-    @param f called with each element; returns -1 to end the loop
-
-    @return -1 if \a f returned -1 or the cancellation check raised an exception in \a xsink, 0 otherwise
-*/
-template <size_t N, typename F>
-static QORE_INTERN_ALWAYS_INLINE int qore_list_for_each_cancellable(const QoreListNode& l, ExceptionSink* xsink,
-        const char* operation, F&& f) {
-    static_assert(N > 1);
-    const qore_list_private* lp = qore_list_private::get(l);
-    const size_t size = lp->length;
-    size_t i = 0;
-    // the first run ends before the Nth element, the next ones N elements later
-    size_t end = size < N - 1 ? size : N - 1;
-    while (true) {
-        for (; i < end; ++i) {
-            if (f(lp->entry[i])) {
-                return -1;
-            }
-        }
-        if (i == size) {
-            return 0;
-        }
-        if (qore_check_cancel(xsink, operation)) {
-            return -1;
-        }
-        end = size - i < N ? size : i + N;
-    }
-}
-
 QoreHashNode* qore_object_private::getSlice(const QoreListNode* l, ExceptionSink* xsink) const {
     // local class only used in this function
     class SliceKeyMap : public slicekeymap_t {
@@ -663,68 +629,60 @@ QoreHashNode* qore_object_private::getSlice(const QoreListNode* l, ExceptionSink
     const qore_class_private* cls = qore_class_private::get(*theclass);
     ReferenceHolder<QoreListNode> acl(xsink);
 
-    // the key list is the caller's, of any length and with any duplicates: the scan is a cancellation point every
-    // 100 keys; the lock is only read-held, and a cancellation releases it with everything collected so far
-    if (qore_list_for_each_cancellable<100>(*l, xsink, "object slice", [&] (const QoreValue& v) -> int {
-            QoreStringValueHelper key(v, QCS_DEFAULT, xsink);
-            if (*xsink) {
-                return -1;
-            }
-            // a member name with a NUL character cannot be a key
-            if (QoreHashNode::checkKey(key->c_str(), key->size(), xsink)) {
-                return -1;
-            }
+    ConstListIterator li(l);
+    while (li.next()) {
+        QoreStringValueHelper key(li.getValue(), QCS_DEFAULT, xsink);
+        if (*xsink)
+            return nullptr;
+        // a member name with a NUL character cannot be a key
+        if (QoreHashNode::checkKey(key->c_str(), key->size(), xsink)) {
+            return nullptr;
+        }
 
-            const qore_class_private* member_class_ctx = nullptr;
-            int rc = checkMemberAccessIntern(key->c_str(), has_public_members, class_ctx, member_class_ctx);
-            if (!rc && cls->findAccessorMember(key->c_str())) {
-                if (!acl) {
-                    acl = new QoreListNode(autoTypeInfo);
-                }
-                acl->push(new QoreStringNode(*key), nullptr);
-            } else if (!rc) {
-                if (member_class_ctx) {
-                    const QoreHashNode* odata = getInternalData(member_class_ctx);
-                    bool exists = false;
-                    if (odata) {
-                        odata->getKeyValueExistence(key->c_str(), exists);
+        const qore_class_private* member_class_ctx = nullptr;
+        int rc = checkMemberAccessIntern(key->c_str(), has_public_members, class_ctx, member_class_ctx);
+        if (!rc && cls->findAccessorMember(key->c_str())) {
+            if (!acl) {
+                acl = new QoreListNode(autoTypeInfo);
+            }
+            acl->push(new QoreStringNode(*key), nullptr);
+        } else if (!rc) {
+            if (member_class_ctx) {
+                const QoreHashNode* odata = getInternalData(member_class_ctx);
+                bool exists = false;
+                if (odata)
+                    odata->getKeyValueExistence(key->c_str(), exists);
+                if (exists) {
+                    SliceKeyMap::iterator i = int_km.find(member_class_ctx);
+                    if (i == int_km.end()) {
+                        i = int_km.insert(SliceKeyMap::value_type(member_class_ctx,
+                            new QoreListNode(autoTypeInfo))).first;
                     }
-                    if (exists) {
-                        SliceKeyMap::iterator i = int_km.find(member_class_ctx);
-                        if (i == int_km.end()) {
-                            i = int_km.insert(SliceKeyMap::value_type(member_class_ctx,
-                                new QoreListNode(autoTypeInfo))).first;
-                        }
-                        i->second->push(new QoreStringNode(*key), nullptr);
-                    } else if (mgl) {
-                        mgl->push(new QoreStringNode(*key), nullptr);
-                    }
-                } else {
-                    bool exists = false;
-                    data->getKeyValueExistence(key->c_str(), exists, xsink);
-                    if (*xsink) {
-                        return -1;
-                    }
-                    if (exists) {
-                        nl->push(new QoreStringNode(*key), nullptr);
-                    } else if (mgl) {
-                        mgl->push(new QoreStringNode(*key), nullptr);
-                    }
+                    i->second->push(new QoreStringNode(*key), nullptr);
+                } else if (mgl) {
+                    mgl->push(new QoreStringNode(*key), nullptr);
                 }
             } else {
-                if (mgl) {
+                bool exists = false;
+                data->getKeyValueExistence(key->c_str(), exists, xsink);
+                if (*xsink)
+                    return nullptr;
+                if (exists)
+                    nl->push(new QoreStringNode(*key), nullptr);
+                else if (mgl)
                     mgl->push(new QoreStringNode(*key), nullptr);
-                } else if (rc == QOA_PUB_ERROR) {
-                    doPublicException(key->c_str(), xsink);
-                    return -1;
-                } else {
-                    doPrivateException(key->c_str(), xsink);
-                    return -1;
-                }
             }
-            return 0;
-        })) {
-        return nullptr;
+        } else {
+            if (mgl) {
+                mgl->push(new QoreStringNode(*key), nullptr);
+            } else if (rc == QOA_PUB_ERROR) {
+                doPublicException(key->c_str(), xsink);
+                return nullptr;
+            } else {
+                doPrivateException(key->c_str(), xsink);
+                return nullptr;
+            }
+        }
     }
 
     ReferenceHolder<QoreHashNode> rv(qore_hash_private::get(data)->getSlice(*nl, xsink), xsink);
@@ -759,34 +717,33 @@ QoreHashNode* qore_object_private::getSlice(const QoreListNode* l, ExceptionSink
         sl.unlock();
     }
 
-    // each read below runs a getter or the memberGate() method, as many times as the key list names the members:
-    // a cancellation point every 10 reads; a cancelled slice returns nothing and changes no member
-    if (acl && qore_list_for_each_cancellable<10>(**acl, xsink, "external member reads",
-            [&] (const QoreValue& v) -> int {
-                QoreStringValueHelper k(v);
-                const QoreMemberInfo* ami = cls->findAccessorMember(k->c_str());
-                assert(ami);
-                ValueHolder n(cls->evalMemberAccessorGet(obj, k->c_str(), *ami, xsink), xsink);
-                if (*xsink) {
-                    return -1;
-                }
-                rv->setKeyValue(k->c_str(), n.release(), xsink);
-                return *xsink ? -1 : 0;
-            })) {
-        return nullptr;
+    if (acl) {
+        ConstListIterator acli(*acl);
+        while (acli.next()) {
+            QoreStringValueHelper k(acli.getValue());
+            const QoreMemberInfo* ami = cls->findAccessorMember(k->c_str());
+            assert(ami);
+            ValueHolder n(cls->evalMemberAccessorGet(obj, k->c_str(), *ami, xsink), xsink);
+            if (*xsink) {
+                return nullptr;
+            }
+            rv->setKeyValue(k->c_str(), n.release(), xsink);
+            if (*xsink) {
+                return nullptr;
+            }
+        }
     }
 
-    if (mgl && !mgl->empty() && qore_list_for_each_cancellable<10>(**mgl, xsink, "member gate reads",
-            [&] (const QoreValue& v) -> int {
-                QoreStringValueHelper k(v);
-                ValueHolder n(qore_class_private::get(*theclass)->evalMemberGate(obj, k->c_str(), xsink), xsink);
-                if (*xsink) {
-                    return -1;
-                }
-                rv->setKeyValue(k->c_str(), n.release(), xsink);
-                return 0;
-            })) {
-        return nullptr;
+    if (mgl && !mgl->empty()) {
+        ConstListIterator mgli(*mgl);
+        while (mgli.next()) {
+            QoreStringValueHelper k(mgli.getValue());
+            ValueHolder n(qore_class_private::get(*theclass)->evalMemberGate(obj, k->c_str(), xsink), xsink);
+            if (*xsink) {
+                return nullptr;
+            }
+            rv->setKeyValue(k->c_str(), n.release(), xsink);
+        }
     }
     return rv.release();
 }
@@ -1115,10 +1072,8 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_privat
 
     // the values for members held in external storage are written with their setters, without the object lock
     ReferenceHolder<QoreHashNode> ext(xsink);
-    if (new_data && qore_class_private::get(*theclass)->has_member_accessors
-            && takeAccessorMembersForMerge(*new_data, ext, xsink)) {
-        // the members taken are released with the copy of the source's members that held them
-        return;
+    if (new_data) {
+        takeAccessorMembersForMerge(*new_data, ext);
     }
 
     // the reference elements of the values are bound before the object's lock is taken (qore#7391)
@@ -1154,11 +1109,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_privat
     }
 
     if (ext && !*xsink) {
-        if constexpr (Lexical) {
-            mergeAccessorMembers(*ext, class_ctx, vl, xsink, policy);
-        } else {
-            mergeAccessorMembers(*ext, class_ctx, vl, xsink);
-        }
+        mergeAccessorMembersImpl<Lexical>(*ext, class_ctx, vl, xsink, policy);
     }
 }
 
@@ -1178,15 +1129,6 @@ void qore_object_private::merge(qore_object_private& o, AutoVLock& vl, SafeDeref
     return mergeImpl<true>(o, vl, sdh, xsink, policy);
 }
 
-//! the sandboxed write rule for a merge of a hash into an object: decided before the object's lock is taken (qore#6842)
-/** Out of line: inlined into qore_object_private::mergeImpl(), GCC 15 keeps the result in a caller-saved register and
-    saves and restores it around each call of the member loop that it inlines there, about 20 instructions per member
-*/
-static QORE_INTERN_NOINLINE qore_object_private::SandboxWrite qore_object_merge_sandbox_write(
-        const qore_object_private& o, const qore_class_private* class_ctx) {
-    return o.sandboxedWriterDenied(class_ctx) ? qore_object_private::SW_DENIED : qore_object_private::SW_ALLOWED;
-}
-
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) {
@@ -1201,10 +1143,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
     ReferenceHolder<QoreHashNode> ext(xsink);
     if (qore_class_private::get(*theclass)->has_member_accessors && !h->empty()) {
         rest = h->copy();
-        if (takeAccessorMembersForMerge(*rest, ext, xsink)) {
-            // the caller's hash is unchanged: only its copy has lost members
-            return;
-        }
+        takeAccessorMembersForMerge(*rest, ext);
         h = *rest;
     }
 
@@ -1217,7 +1156,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
             class_ctx = nullptr;
         }
         // the sandboxed write rule looks up the sandboxes of the thread: decided before the lock is taken (qore#6842)
-        SandboxWrite sandbox_write = qore_object_merge_sandbox_write(*this, class_ctx);
+        SandboxWrite sandbox_write = sandboxedWriterDenied(class_ctx) ? SW_DENIED : SW_ALLOWED;
 
         if (mergeBindReferences<Lexical>(h, class_ctx, vl, bound, xsink, policy)) {
             bound.release(xsink);
@@ -1249,11 +1188,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
         if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*theclass, class_ctx)) {
             class_ctx = nullptr;
         }
-        if constexpr (Lexical) {
-            mergeAccessorMembers(*ext, class_ctx, vl, xsink, policy);
-        } else {
-            mergeAccessorMembers(*ext, class_ctx, vl, xsink);
-        }
+        mergeAccessorMembersImpl<Lexical>(*ext, class_ctx, vl, xsink, policy);
     }
 }
 
@@ -1686,47 +1621,29 @@ QoreValue qore_update_shared_object(QoreObject* obj, q_shared_object_update_t up
     return QoreValue();
 }
 
-QORE_INTERN_NOINLINE int qore_object_private::takeAccessorMembersForMerge(QoreHashNode* h,
-        ReferenceHolder<QoreHashNode>& ext, ExceptionSink* xsink) const {
+void qore_object_private::takeAccessorMembersForMerge(QoreHashNode* h, ReferenceHolder<QoreHashNode>& ext) const {
     const qore_class_private* cls = qore_class_private::get(*theclass);
-    // called only for a class with such members, so that an ordinary merge does not call it
-    assert(cls->has_member_accessors);
-    // the hash is the caller's copy of the values merged, of any size: both scans are a cancellation point every 100
-    // keys (counted down); a value is always either in h or in ext, which the caller releases when the merge is
-    // cancelled
-    unsigned cancel_left = 100;
-    auto cancelled = [&] () -> bool {
-        if (--cancel_left) {
-            return false;
-        }
-        cancel_left = 100;
-        return qore_check_cancel(xsink, "external member merge preparation");
-    };
+    if (!cls->has_member_accessors) {
+        return;
+    }
     // collect the keys first, as the hash is modified
     std::vector<std::string> keys;
     {
         ConstHashIterator hi(h);
         while (hi.next()) {
-            if (cancelled()) {
-                return -1;
-            }
             if (cls->findAccessorMember(hi.getKey())) {
                 keys.push_back(hi.getKey());
             }
         }
     }
     if (keys.empty()) {
-        return 0;
+        return;
     }
     ext = new QoreHashNode(autoTypeInfo);
     for (const std::string& key : keys) {
-        if (cancelled()) {
-            return -1;
-        }
         // moving the value between the hashes cannot raise an exception
         qore_hash_private::get(**ext)->setKeyValueIntern(key.c_str(), h->takeKeyValue(key.c_str()));
     }
-    return 0;
 }
 
 template <bool Lexical>
@@ -1737,15 +1654,11 @@ QORE_INTERN_ALWAYS_INLINE int qore_object_private::mergeAccessorMembersImpl(cons
     ReferenceHolder<QoreObject> holder(static_cast<QoreObject*>(obj->refSelf()), xsink);
     vl.del();
     const qore_class_private* cls = qore_class_private::get(*theclass);
-    unsigned cancel_left = 10;
+    size_t count = 0;
     ConstHashIterator hi(ext);
     while (hi.next()) {
-        // each member runs its setter: a cancellation point every 10 members (counted down) in both variants, as for
-        // the reads of getSlice() and the removals of takeExternalMembers(); the members before it keep their new
-        // values, as when a setter raises an exception
-        if (!--cancel_left) {
-            cancel_left = 10;
-            if (qore_check_cancel(xsink, "external member merge")) {
+        if constexpr (Lexical) {
+            if (++count % 100 == 0 && qore_check_cancel(xsink, "object merge")) {
                 return -1;
             }
         }
@@ -1771,14 +1684,14 @@ QORE_INTERN_ALWAYS_INLINE int qore_object_private::mergeAccessorMembersImpl(cons
     return 0;
 }
 
-// out of line: an ordinary merge, into an object without members held in external storage, does not contain it
-QORE_INTERN_NOINLINE int qore_object_private::mergeAccessorMembers(const QoreHashNode* ext,
-        const qore_class_private* class_ctx, AutoVLock& vl, ExceptionSink* xsink) {
+int qore_object_private::mergeAccessorMembers(const QoreHashNode* ext, const qore_class_private* class_ctx,
+        AutoVLock& vl, ExceptionSink* xsink) {
     return mergeAccessorMembersImpl<false>(ext, class_ctx, vl, xsink, {});
 }
 
-QORE_INTERN_NOINLINE int qore_object_private::mergeAccessorMembers(const QoreHashNode* ext,
-        const qore_class_private* class_ctx, AutoVLock& vl, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
+int qore_object_private::mergeAccessorMembers(const QoreHashNode* ext, const qore_class_private* class_ctx,
+        AutoVLock& vl, ExceptionSink* xsink,
+        LexicalSemanticPolicy policy) {
     return mergeAccessorMembersImpl<true>(ext, class_ctx, vl, xsink, policy);
 }
 
