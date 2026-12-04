@@ -1,0 +1,417 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qore and qcc in child processes that set their own execution modes
+# test-platform: macos - the late lowering of the cleanup frame before the JIT's and qcc's code generation, at each optimization level
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class JITCleanupFrameIntrinsicTest
+
+#! the cleanup frame is a call of qore.frame.new until the optimizer is done, then an alloca (qore#8380)
+/** QoreIRToLLVM::finalizeCleanupFrame() makes the cleanup frame of a function with a call of \c qore.frame.new, so
+    that the optimizer does not walk the users of an alloca with a user for each slot; QoreIRToLLVM::lowerCleanupFrames()
+    makes each call an alloca after the optimization, before the code generation of the JIT (one function, a batch)
+    and of qcc, at every optimization level.  A call left in a module would be an unresolved symbol, and a module
+    with one is refused.  The lowering clears the tail markers that TailCallElim gave the calls given the frame,
+    which it does not see as an alloca, so the optimized code is that of the alloca
+    (\c QORE_JIT_DISABLE_FRAME_INTRINSIC).
+*/
+class JITCleanupFrameIntrinsicTest inherits QUnit::Test {
+    public {
+        #! the statements of big()
+        const Stmts = 40;
+
+        #! the optimization levels checked
+        const Levels = (0, 1, 3);
+
+        #! the environment of every JIT run
+        const JitEnv = "QORE_JIT_SPLIT_MIN_INSTS=0 QORE_JIT_MAX_IR_INSTRUCTIONS=0 QORE_JIT_MAX_LLVM_INSTRUCTIONS=0 ";
+    }
+
+    private {
+        string qore_bin;
+        string qore;
+        string libdir;
+        string qcc;
+    }
+
+    constructor() : QUnit::Test("JIT cleanup frame intrinsic", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qore = realpath(qore_bin);
+        libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
+        addTestCase("JIT: the frame of a function is lowered at each optimization level", \testJitSingle());
+        addTestCase("JIT: the frames of a batch are lowered at each optimization level", \testJitBatch());
+        addTestCase("AOT: the frames of a module are lowered at each optimization level", \testAot());
+        addTestCase("the optimized code differs from that of the alloca only in accesses of the frame",
+            \testSameCode());
+        addTestCase("the calls given the frame are not tail calls", \testTailMarkers());
+        addTestCase("negative: QORE_JIT_DISABLE_FRAME_INTRINSIC makes the alloca at once", \testDisabled());
+        set_return_value(main());
+    }
+
+    #! one function at each level: the dump of the optimized module has no qore.frame.new, the frame is an alloca
+    testJitSingle() {
+        string code = getCode(Stmts, False);
+        string ast = runAst(code);
+        foreach int level in (Levels) {
+            hash<auto> r = runJit(code, sprintf("QORE_JIT_OPT_LEVEL=%d", level));
+            string lbl = sprintf("O%d", level);
+            assertEq(ast, r.stdout, lbl + ": the output of the AST");
+            list<string> dumps = getDumps(r.stderr, "big");
+            assertEq(1, dumps.size(), lbl + ": the module of big() was dumped: " + r.stderr.substr(0, 2000));
+            checkLowered(dumps[0], lbl);
+            checkStats(r.stderr, True, lbl);
+        }
+    }
+
+    #! a batch at each level: root() is compiled with its callees a() and big() in one module
+    testJitBatch() {
+        string code = getCode(Stmts, True);
+        string ast = runAst(code);
+        foreach int level in (Levels) {
+            hash<auto> r = runJit(code, sprintf("QORE_JIT_OPT_LEVEL=%d", level));
+            string lbl = sprintf("batch O%d", level);
+            assertEq(ast, r.stdout, lbl + ": the output of the AST");
+            list<string> dumps = getDumps(r.stderr, "root");
+            assertEq(1, dumps.size(), lbl + ": the batch of root() was dumped: " + r.stderr.substr(0, 2000));
+            assertRegex("\ndefine [^\n]*@\"?big@", "\n" + dumps[0], lbl + ": big() is in the batch");
+            checkLowered(dumps[0], lbl);
+            checkStats(r.stderr, True, lbl);
+        }
+    }
+
+    #! qcc at each level: the module has the calls before the optimization and none after it
+    testAot() {
+        string code = getCode(Stmts, False);
+        string ast = runAst(code);
+        TmpDir dir("qore-frame-intrinsic-");
+        string source = dir.path + "/frame.qr";
+        File f();
+        f.open2(source, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(code);
+        f.close();
+        foreach int level in (Levels) {
+            string lbl = sprintf("AOT O%d", level);
+            string exe = dir.path + "/frame" + level;
+            hash<auto> r = runQcc(level, exe, source, "");
+            string before = getSection(r.out, sprintf("=== IR BEFORE OPTIMIZATION (O%d) ===\n", level),
+                "=== END IR BEFORE OPTIMIZATION ===\n", lbl);
+            string after = getSection(r.out, sprintf("=== IR AFTER OPTIMIZATION (O%d) ===\n", level),
+                "=== END IR AFTER OPTIMIZATION ===\n", lbl);
+            # the optimizer sees the call, the code generator the alloca
+            assertRegex("call [^\n]*ptr @qore\\.frame\\.new\\(i64 [0-9]+\\)", before, lbl + ": the call before");
+            checkLowered(after, lbl);
+            checkStats(r.out, True, lbl);
+            assertEq(ast, runProgram(exe), lbl + ": the output of the AST");
+        }
+    }
+
+    #! the optimized IR at level 3 with and without the intrinsic, in the JIT and in qcc
+    /** The optimizer sees no alloca until the lowering: DSE does not remove the stores to the frame that the exits
+        of the function make dead (an alloca is invisible to the caller after a return and on unwinding, an object
+        that escapes later is not), and the loads of slots that only the memset wrote before the frame escapes (the
+        releases of the stack overflow path) are not known to be zero.  Every other instruction is the same: the
+        difference is checked to be made only of those accesses of the frame (qore#8380)
+    */
+    testSameCode() {
+        foreach bool batch in ((False, True)) {
+            string code = getCode(Stmts, batch);
+            string marker = batch ? "root" : "big";
+            string on = getDumps(runJit(code, "QORE_JIT_OPT_LEVEL=3").stderr, marker)[0] ?? "";
+            string off = getDumps(runJit(code, "QORE_JIT_OPT_LEVEL=3 QORE_JIT_DISABLE_FRAME_INTRINSIC=1").stderr,
+                marker)[0] ?? "";
+            assertRegex("@llvm\\.memset", on, "the frame is cleared");
+            checkFrameDifference(normalize(off), normalize(on), batch ? "batch" : "single");
+        }
+        TmpDir dir("qore-frame-intrinsic-same-");
+        string source = dir.path + "/frame.qr";
+        File f();
+        f.open2(source, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(getCode(Stmts, False));
+        f.close();
+        string on = getSection(runQcc(3, dir.path + "/on", source, "").out, "=== IR AFTER OPTIMIZATION (O3) ===\n",
+            "=== END IR AFTER OPTIMIZATION ===\n", "AOT");
+        string off = getSection(runQcc(3, dir.path + "/off", source, "QORE_JIT_DISABLE_FRAME_INTRINSIC=1 ").out,
+            "=== IR AFTER OPTIMIZATION (O3) ===\n", "=== END IR AFTER OPTIMIZATION ===\n", "AOT");
+        checkFrameDifference(normalize(off), normalize(on), "AOT");
+    }
+
+    #! checks that the instructions of \a on and \a off differ only by accesses of slots of the frame
+    /** The lines are compared as multisets, so that their order does not matter: \a on may have more stores of zero
+        to slots, loads of slots, releases of the values loaded and slot addresses than \a off; the memset of the frame
+        and its alloca can differ in their sizes and form (DSE trims the memset of the alloca when its first slots are
+        written before they are read)
+    */
+    private checkFrameDifference(string off, string on, string lbl) {
+        hash<string, int> count;
+        foreach string line in (on.split("\n")) {
+            count{line} = (count{line} ?? 0) + 1;
+        }
+        foreach string line in (off.split("\n")) {
+            count{line} = (count{line} ?? 0) - 1;
+        }
+        int extra = 0;
+        foreach hash<auto> i in (count.pairIterator()) {
+            if (!i.value) {
+                continue;
+            }
+            string line = i.key;
+            # slot addresses are byte offsets in newer LLVM releases, slot indexes in older ones
+            bool frame_access = line =~ /^  %v = getelementptr inbounds (nuw )?i(8|64), ptr %v, i64 [0-9]+$/
+                || line =~ /^  call void @llvm\.memset\.p0\.i64\(ptr [a-z0-9() ]*%v, i8 0, i64 [0-9]+, i1 false\)$/
+                || line =~ /^  %v = alloca i64, i64 [0-9]+, align 8$/;
+            if (i.value > 0) {
+                frame_access = frame_access || line =~ /^  store i64 0, ptr %v, align 8$/
+                    || line =~ /^  %v = load i64, ptr %v, align 8$/
+                    || line =~ /^  (tail )?call void @qore_rt_decref\(i64 %v, ptr %v\)$/;
+                extra += i.value;
+            }
+            assertTrue(frame_access, sprintf("%s: only accesses of the frame differ: %y (%d)", lbl, line, i.value));
+        }
+        # the slots of big() number in the hundreds: the extra accesses are those of a few exits and of the
+        # stack-overflow path, not one or more for each slot
+        assertTrue(extra < 64, sprintf("%s: a few more accesses of the frame: %d", lbl, extra));
+    }
+
+    #! TailCallElim marks the memset of the frame tail when it does not see an alloca: the lowering clears it
+    testTailMarkers() {
+        hash<auto> r = runJit(getCode(Stmts, False), "QORE_JIT_OPT_LEVEL=3");
+        string dump = getDumps(r.stderr, "big")[0] ?? "";
+        *list<*string> frame = (dump =~ x/\n  (%cleanup_frame[0-9]*) = alloca /);
+        assertEq(1, frame.size(), "the frame alloca: " + dump.substr(0, 2000));
+        string name = frame[0] ?? "";
+        list<string> lines = dump.split("\n");
+        # the frame and the slot addresses made from it
+        hash<string, bool> addrs = {name: True};
+        foreach string line in (lines) {
+            *list<*string> gep = (line =~ x/^\s*(%[^ ]+) = getelementptr [^,]+, ptr ([^ ,]+), /);
+            if (gep && addrs{gep[1]}) {
+                addrs{gep[0]} = True;
+            }
+        }
+        assertTrue(addrs.size() > 1, "the slot addresses of the frame: " + name);
+        # every call given the frame or a slot address, as the memset and the release helpers are
+        list<string> calls = select lines, $1 =~ /call / && hasArg($1, keys addrs);
+        assertTrue(calls.size() >= 2, "the memset of the frame and the calls given slot addresses: " + name);
+        foreach string call in (calls) {
+            assertFalse(call =~ /^\s*(%[^ ]+ = )?tail call /, "not a tail call: " + call);
+        }
+        *list<*string> m = (r.stderr =~ x/IR-OPT-LLVM: cleanup-frame-lowered function=big@[^ ]+ slots=[0-9]+ untailed=([0-9]+)/);
+        assertEq(1, m.size(), "the lowering of big(): " + r.stderr.substr(0, 2000));
+        assertTrue((m[0] ?? "0").toInt() >= 1, "the markers that TailCallElim gave the calls given the frame were "
+            "cleared");
+    }
+
+    #! returns True if the call in \a line is given one of \a names as an argument
+    private static bool hasArg(string line, list<string> names) {
+        foreach string n in (names) {
+            if (line.find(n + ",") >= 0 || line.find(n + ")") >= 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! negative: with QORE_JIT_DISABLE_FRAME_INTRINSIC the frame is an alloca at once, and nothing is lowered
+    testDisabled() {
+        string code = getCode(Stmts, False);
+        hash<auto> r = runJit(code, "QORE_JIT_OPT_LEVEL=3 QORE_JIT_DISABLE_FRAME_INTRINSIC=1");
+        assertEq(runAst(code), r.stdout, "the output of the AST");
+        checkStats(r.stderr, False, "disabled");
+        assertEq(-1, r.stderr.find("qore.frame.new"), "no call of qore.frame.new");
+        # the default
+        r = runJit(code, "QORE_JIT_OPT_LEVEL=3");
+        checkStats(r.stderr, True, "enabled");
+    }
+
+    #! checks that \a module has no call of qore.frame.new, and that the frame of big() is an alloca
+    private checkLowered(string module, string lbl) {
+        assertEq(-1, module.find("qore.frame.new"), lbl + ": no qore.frame.new after the lowering");
+        assertRegex("\n  %cleanup_frame[0-9]* = alloca ", module, lbl + ": the frame is an alloca");
+    }
+
+    #! checks the statistics lines of the frame of big(): made with the intrinsic and lowered, or an alloca
+    private checkStats(string err, bool intrinsic, string lbl) {
+        *list<*string> m = (err =~ x/IR-OPT-LLVM: cleanup-frame function=big[@_][^ ]+ slots=([0-9]+) frame-users=[0-9]+ slot-uses=[0-9]+ frame=([a-z]+)\n/);
+        assertEq(2, m.size(), lbl + ": the cleanup frame line of big(): " + err.substr(0, 2000));
+        assertEq(intrinsic ? "intrinsic" : "alloca", m[1], lbl + ": the frame");
+        *list<*string> l = (err =~ x/IR-OPT-LLVM: cleanup-frame-lowered function=big[@_][^ ]+ slots=([0-9]+) untailed=[0-9]+\n/);
+        if (intrinsic) {
+            assertEq(1, l.size(), lbl + ": the lowered frame of big()");
+            assertEq(m[0], l[0], lbl + ": the slots of the lowered frame");
+        } else {
+            assertEq(0, l.size(), lbl + ": nothing lowered");
+        }
+    }
+
+    #! returns the modules of the JIT dumped for the function \a name in \a err (a function with callees is compiled
+    #! in a batch with them)
+    private static list<string> getDumps(string err, string name) {
+        list<string> rv = ();
+        *string cur;
+        foreach string line in (err.split("\n")) {
+            if (line =~ /^=== LLVM IR (\(batch\) )?for /) {
+                cur = line =~ x/^=== LLVM IR (?:\(batch\) )?for ([A-Za-z_]+)@/[0] == name ? "" : NOTHING;
+                continue;
+            }
+            if (line == "=== END LLVM IR ===") {
+                if (exists cur) {
+                    rv += cur;
+                }
+                remove cur;
+                continue;
+            }
+            if (exists cur) {
+                cur += line + "\n";
+            }
+        }
+        return rv;
+    }
+
+    #! returns the text between \a start and \a end in \a out, which must be there once
+    private string getSection(string out, string start, string end, string lbl) {
+        int s = out.find(start);
+        int e = s >= 0 ? out.find(end, s) : -1;
+        assertTrue(s >= 0 && e > s, lbl + ": " + start + ": " + out.substr(0, 2000));
+        assertEq(-1, out.find(start, s + 1), lbl + ": one section " + start);
+        return s >= 0 && e > s ? out.substr(s, e - s) : "";
+    }
+
+    #! returns the optimized IR of the functions of a dump in a form that does not depend on value names, metadata
+    #! and attribute group numbers, the addresses of the objects of the run, or the form of the alloca of the frame
+    private static string normalize(string module) {
+        # the addresses of the runtime's objects, which the code has as constants, vary between runs: each distinct
+        # one is replaced in the order of its first appearance
+        hash<string, string> addrs;
+        foreach *string addr in (regex_extract(module, "\\b([0-9]{9,})\\b", RE_Global)) {
+            if (addr && !addrs{addr}) {
+                addrs{addr} = sprintf("ADDR%d", addrs.size());
+            }
+        }
+        list<string> rv = ();
+        foreach string line in (module.split("\n")) {
+            # the module header and the metadata, which hold paths and addresses
+            if (line =~ /^(!|; ModuleID|; Function Attrs|source_filename|attributes #|===)/) {
+                continue;
+            }
+            # the names of the functions have a number of their own in each run
+            line = regex_subst(line, "@\"?([A-Za-z_][A-Za-z0-9_]*)@[0-9]+_[0-9]+\"?", "@$1", RE_Global);
+            foreach *string addr in (regex_extract(line, "\\b([0-9]{9,})\\b", RE_Global)) {
+                if (addr) {
+                    line = regex_subst(line, "\\b" + addr + "\\b", addrs{addr}, RE_Global);
+                }
+            }
+            # the alignment of an access at a constant address is that of the address
+            if (line =~ /inttoptr/) {
+                line = regex_subst(line, "align [0-9]+", "align A", RE_Global);
+            }
+            # InstCombine makes the alloca of the frame an array, which the lowering after it does not
+            line = regex_subst(line, "alloca \\[([0-9]+) x i64\\], align 8", "alloca i64, i64 $1, align 8");
+            line = regex_subst(line, "%[-A-Za-z0-9_.$]+", "%v", RE_Global);
+            line = regex_subst(line, "![-A-Za-z0-9_.]+ ![0-9]+", "", RE_Global);
+            line = regex_subst(line, "#[0-9]+", "#", RE_Global);
+            rv += line;
+        }
+        return rv.join("\n");
+    }
+
+    #! runs \a code with the AST interpreter and returns its output
+    private string runAst(string code) {
+        TmpFile tmp(NOTHING, ".qr");
+        tmp.file.write(code);
+        tmp.file.close();
+        string out = ExecModeHarness::run_stdout(sprintf("%s --enable-debug --exec-mode=ast %s", qore_bin, tmp.path));
+        assertRegex("^rv0:", out, "the AST ran the function");
+        assertRegex("NEG", out, "the exception path ran");
+        return out;
+    }
+
+    #! runs \a code with JIT execution with the dumps and the statistics on, and \a env; returns its output
+    private hash<auto> runJit(string code, string env) {
+        TmpFile tmp(NOTHING, ".qr");
+        tmp.file.write(code);
+        tmp.file.close();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s QORE_DUMP_LLVM_IR=1 "
+            "QORE_IR_OPT_STATS=1 %s --enable-debug --exec-mode=jit %s", JitEnv, env, qore_bin, tmp.path));
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, "exit status: " + r.stderr.substr(-2000));
+        # big() was compiled to native code: a module that kept a call of qore.frame.new would have been refused
+        assertTrue((select r.trace, $1 =~ /(compiled|batch-promoted callee) 'big@[^']*'/).size() >= 1, env + ": big() was compiled: "
+            + r.trace.join("\n"));
+        return {"stdout": r.stdout, "stderr": r.stderr};
+    }
+
+    #! compiles \a source with qcc at \a level with the dumps and statistics on; returns its output
+    private hash<auto> runQcc(int level, string exe, string source, string env) {
+        int status;
+        string out = backquote(sprintf("%sQORE_DUMP_IR_BEFORE_OPT=1 QORE_DUMP_IR_AFTER_OPT=1 QORE_IR_OPT_STATS=1 "
+            "LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -O%d --strip-source -o %s %s 2>&1", env, quote(libdir),
+            quote(libdir), quote(qcc), level, quote(exe), quote(source)), \status);
+        assertEq(0, status, out.substr(-2000));
+        return {"out": out};
+    }
+
+    #! runs a program compiled by qcc, checks that it writes nothing to stderr, and returns its output on stdout
+    private string runProgram(string exe) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+            "DYLD_LIBRARY_PATH=%s %s", quote(libdir), quote(libdir), quote(exe)), NOTHING, "QORE_JIT_TIMING=1");
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! Returns a script with a function of \a stmts statements with temporaries and calls that can throw
+    /** Each statement adds the result of a call that can throw to one of ten locals whose references are taken, which
+        keeps them on the runtime stack: each statement has temporaries with slots in the cleanup frame, which the
+        exception path releases; the third call of the function throws in the middle of its statements.  With
+        \a batch, root() is compiled with its callees a() and big() in one batch
+    */
+    private static string getCode(int stmts, bool batch) {
+        string code = "%modern
+int sub may_throw(int i) { if (!i) { throw \"NEG\", \"zero\"; } return i + 1; }
+sub touch(reference<auto> z) {}
+auto sub big(int n) {
+    auto r = 0;
+";
+        for (int i = 0; i < 10; ++i) {
+            code += sprintf("    auto l%d = 0; touch(\\l%d);\n", i, i);
+        }
+        for (int i = 0; i < stmts; ++i) {
+            code += sprintf("    l%d += may_throw(n + %d) + (\"x\" + string(r)).size(); r += l%d;\n", i % 10, i,
+                i % 10);
+        }
+        code += "    return r;
+}
+";
+        string call = "big";
+        if (batch) {
+            code += "auto sub a(int n) { return big(n); }
+auto sub root(int n) { return a(n) + big(n + 1); }
+";
+            call = "root";
+        }
+        code += "for (int c = 0; c < 3; ++c) {
+    try {
+        printf(\"rv%d:%y\\n\", c, " + call + "(c == 2 ? -" + (stmts / 2) + " : c + 1));
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"rv%d:%s\\n\", c, ex.err);
+    }
+}
+";
+        return code;
+    }
+}

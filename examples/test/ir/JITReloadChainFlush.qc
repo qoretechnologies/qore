@@ -212,9 +212,10 @@ for (int c = 0; c < 3; ++c) {
     #! Checks that the entry blocks have a cleanup frame and store no address
     private checkEntryBlocks(list<string> entries, string what) {
         foreach string entry in (entries) {
-            # (an array type once optimized)
-            assertRegex("%cleanup_frame[0-9]* = alloca (i64, i64 [0-9]+|\\[[0-9]+ x i64\\])", entry,
-                what + ": the function has a frame");
+            # (an array type once optimized; a call of qore.frame.new in the dump of qcc, which is made before the
+            # optimizer, qore#8380)
+            assertRegex("%cleanup_frame[0-9]* = (alloca (i64, i64 [0-9]+|\\[[0-9]+ x i64\\])"
+                "|call [^@\\n]*@qore\\.frame\\.new\\(i64 [0-9]+\\))", entry, what + ": the function has a frame");
             assertEq(0, (entry =~ x/(store ptr %)/g ?? ()).size(), what + ": no address is stored in the entry block");
         }
     }
