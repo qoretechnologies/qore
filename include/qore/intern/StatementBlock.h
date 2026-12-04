@@ -686,6 +686,25 @@ protected:
     bool has_decl_opts = false;
 };
 
+//! Owns an exception that a catch block caught (taken from its sink) until it goes out of scope, where it is deleted
+/** The hash of the exception for the catch block is made after the exception was taken from the sink: when it cannot
+    be allocated (std::bad_alloc), the exception and its values are released here (qore#8467)
+*/
+class CaughtExceptionHolder {
+public:
+    DLLLOCAL CaughtExceptionHolder(QoreException* e, ExceptionSink* xsink) : e(e), xsink(xsink) {
+    }
+
+    DLLLOCAL ~CaughtExceptionHolder();
+
+    DLLLOCAL CaughtExceptionHolder(const CaughtExceptionHolder&) = delete;
+    DLLLOCAL CaughtExceptionHolder& operator=(const CaughtExceptionHolder&) = delete;
+
+private:
+    QoreException* e;
+    ExceptionSink* xsink;
+};
+
 class CatchExceptionHelper {
 private:
     QoreException* e;

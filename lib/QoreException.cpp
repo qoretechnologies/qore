@@ -33,6 +33,7 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreThreadList.h"
+#include "qore/intern/StatementBlock.h"
 #include "qore/intern/qore_thread_intern.h"
 
 
@@ -218,6 +219,12 @@ void QoreException::del(ExceptionSink* xsink) {
     // the memory held back for the exception of an allocation that failed is taken again once the code that failed
     // has released its memory (qore#7466)
     qore_check_allocation_failure_reserve();
+}
+
+CaughtExceptionHolder::~CaughtExceptionHolder() {
+    if (e) {
+        e->del(xsink);
+    }
 }
 
 class QoreExceptionHolder {
