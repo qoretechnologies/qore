@@ -1430,8 +1430,8 @@ static DataFrame DataFrame::readCSV(string path, *hash<CsvOptions> options) [dom
     integers, as a float64 column if they are integers and floats, as a date column if they are all absolute dates
     or all durations, and as a string column of their text otherwise, which includes a column of booleans, as
     readCSV() infers no boolean column; an arbitrary-precision number is read as the integer or the float of its
-    text.  A boolean is written as \c true or \c false.  A null value is written as an empty field, which is quoted when it is the only field of its row, as
-    readCSV() skips an empty line.
+    text.  A boolean is written as \c true or \c false.  A null value is written as an empty field, which is quoted
+    when it is the only field of its row, as readCSV() skips an empty line.
 
     @par Example:
     @code{.py}

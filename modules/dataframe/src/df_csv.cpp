@@ -97,7 +97,7 @@ static void csvCivilFromDays(int64_t z, int64_t& y, unsigned& m, unsigned& d) {
     y = static_cast<int64_t>(yoe) + era * 400 + (m <= 2);
 }
 
-//! The size of the buffer for the text of a date cell; the longest is 31 characters
+//! The size of the buffer for the text of a date cell; the longest is 30 characters
 //! ("-290308-12-21T19:59:05.224192Z")
 static constexpr size_t CsvDateBufSize = 40;
 
