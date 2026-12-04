@@ -259,7 +259,9 @@ int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "config", "pat
       program.  A data breakpoint added in a thread of the program, as in a callback of a stopped thread, takes the
       snapshot of the value of that thread then, and a path through an object in that value watches the member of
       the object (see above); added in another thread, as the thread of a debug server, it reads no value, and each
-      thread takes its first snapshot at its next debugger event.  A thread's snapshot ends with the thread: the
+      thread takes its first snapshot at its next debugger event of the program; a change that a thread makes before
+      then (while it is blocked, or runs the code of another program or code that the debugger does not debug) is
+      not seen.  A thread's snapshot ends with the thread: the
       release of its values when it ends does not stop, and the release of its values between the tasks of a pool
       worker that clears them is reported as a change at its next debugger event.
       @ref Qore::DataBreakpointInfo::threads "DataBreakpointInfo::threads" gives the number of threads with a

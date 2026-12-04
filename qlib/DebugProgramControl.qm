@@ -65,7 +65,7 @@ module DebugProgramControl {
     @ref Qore::DataBreakpointTarget::max_elements "DataBreakpointTarget::max_elements").
 
     |!Command|!Description
-    |\c thread/databreakpoint/create|a command of a stopped thread (\c tid): adds a data breakpoint of a local variable of the frame \c frameid (the current frame by default) or of a global variable; returns the data breakpoint
+    |\c thread/databreakpoint/create|a command of a stopped thread (\c tid): adds a data breakpoint of a local variable of the frame \c frameid (the current frame by default) or of a global or \c thread_local variable; returns the data breakpoint
     |\c thread/databreakpoint/info|a command of a stopped thread: checks whether a variable can be watched, without adding a data breakpoint; returns \c supported, \c description (with the number of elements and keys of a list or hash, as \c "h (3 elements)"), \c accesstypes (<tt>("write",)</tt>), \c canpersist (@ref False), \c local, \c kind, \c elements, and \c reason when it cannot be watched
     |<tt>program/&lt;id&gt;/databreakpoint//create</tt>|adds a data breakpoint of a global or \c thread_local variable, also when no thread is stopped
     |<tt>program/[&lt;id&gt;]/databreakpoint/[&lt;filter&gt;]/list</tt>|lists the data breakpoints of a program, or of all debugged programs

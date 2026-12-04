@@ -496,8 +496,8 @@ nothing DebugProgram::onDataBreakpointForeignChange(ProgramControl[QoreProgram] 
     @return the ID of the data breakpoint; the IDs of breakpoints and data breakpoints are unique among both
 
     @throw DATA-BREAKPOINT-ERROR the program is not a debug target of the debugger; the access type is not
-    \c "write"; the variable does not exist or is a variable whose value is withheld from the debugger; the frame does not exist or is not a frame of the program; an element of the path is not a
-    string or an integer >= 0; a member on the path is held in external storage or is a \c private:internal member;
+    \c "write"; the variable does not exist or is a variable whose value is withheld from the debugger; the frame
+    does not exist or is not a frame of the program; an element of the path is not a string or an integer >= 0; a member on the path is held in external storage or is a \c private:internal member;
     \c max_elements is not from 1 to 100000; the value has more elements and keys in all than
     \c max_elements (100000 by default)
     @throw REFLECTION-ACCESS-ERROR for calling code to which the language's member access applies with the reflection
