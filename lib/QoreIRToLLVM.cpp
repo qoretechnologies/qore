@@ -19896,6 +19896,93 @@ static const QoreTypeParamInstantiation* qore_ir_get_explicit_dot_eval_type_inst
     return call ? call->getExplicitTypeParamInstantiation() : nullptr;
 }
 
+// documented in QoreIRToLLVM.h
+template <typename I>
+QoreIRToLLVM::AotNameMethodNativeTry QoreIRToLLVM::emitAotNameMethodNativeTry(const I* inst, int32_t slot,
+        llvm::Value* base_boxed, llvm::Module& module, llvm::Function* llvm_func, std::string& error) {
+    static_assert(std::is_same_v<I, QoreIRDotEvalMethodDirectInstruction>
+        || std::is_same_v<I, QoreIRInvokeDotEvalMethodDirectInstruction>);
+    AotNameMethodNativeTry rv;
+    // a call that the code does not resolve (a receiver of an or-nothing class type or of no class type), with no
+    // explicit type arguments; the runtime resolves it by name (qore_rt_dot_eval_method_direct_aot())
+    if (!aot_mode || slot < 0 || inst->operands.size() != 2 || inst->pseudo || inst->method || inst->qc
+            || inst->variant
+            || qore_ir_get_explicit_dot_eval_type_instantiation(inst->explicit_type_param_inst, inst->expr)
+            || QORE_ENV_IS_SET("QORE_DISABLE_AOT_NATIVE_METHOD_CONTINUATION")
+            || QORE_ENV_IS_SET("QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY")) {
+        return rv;
+    }
+    // an argument that the code holds as a native int or float, which the call of the runtime boxes as such
+    // (boxValue()); not a typed list element read, which it gives as the element itself
+    uint32_t arg_id = inst->operands[1].id;
+    if (nanboxed_values.count(arg_id) || native_boxed_sources.count(arg_id)) {
+        return rv;
+    }
+    llvm::Value* arg = getVal(arg_id, error);
+    if (!arg) {
+        return rv;
+    }
+    const bool floating = arg->getType() == double_type;
+    if (!floating && arg->getType() != i64_type) {
+        return rv;
+    }
+    llvm::Type* native_type = floating ? double_type : i64_type;
+    llvm::FunctionCallee helper = module.getOrInsertFunction(floating ? "qore_rt_try_method_float_unary_v1"
+            : "qore_rt_try_method_int_unary_v1",
+        llvm::FunctionType::get(i32_type, {ptr_type, i32_type, i64_type, native_type, ptr_type, ptr_type, ptr_type},
+            false));
+    // weak: a runtime without the helper makes every call through the runtime
+    auto* helper_fn = llvm::cast<llvm::Function>(helper.getCallee());
+    helper_fn->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
+    llvm::AllocaInst* out;
+    {
+        llvm::IRBuilder<> eb(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().getFirstInsertionPt());
+        out = eb.CreateAlloca(native_type, nullptr, "name_method_native_result");
+    }
+    llvm::BasicBlock* cur_bb = builder->GetInsertBlock();
+    llvm::BasicBlock* try_bb = llvm::BasicBlock::Create(ctx, "name_method_native_try", llvm_func);
+    llvm::BasicBlock* hit_bb = llvm::BasicBlock::Create(ctx, "name_method_native", llvm_func);
+    llvm::BasicBlock* generic_bb = llvm::BasicBlock::Create(ctx, "name_method_runtime", llvm_func);
+    rv.merge = llvm::BasicBlock::Create(ctx, "name_method_merge", llvm_func);
+    immediate_dominator[try_bb] = cur_bb;
+    immediate_dominator[hit_bb] = try_bb;
+    immediate_dominator[generic_bb] = cur_bb;
+    immediate_dominator[rv.merge] = cur_bb;
+    builder->CreateCondBr(builder->CreateIsNotNull(helper_fn), try_bb, generic_bb);
+    builder->SetInsertPoint(try_bb);
+    llvm::Value* called = builder->CreateCall(helper, {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot),
+        base_boxed, arg, out, getAotCallLocation(inst, module), xsink_arg});
+    builder->CreateCondBr(builder->CreateICmpNE(called, llvm::ConstantInt::get(i32_type, 0)), hit_bb, generic_bb);
+    builder->SetInsertPoint(hit_bb);
+    llvm::Value* result = builder->CreateLoad(native_type, out, "name_method_native_value");
+    // an int outside the inline range and a float that collides with a value tag are boxed in a new node, which the
+    // result's cleanup releases, as it releases the result of the call of the runtime
+    rv.hit_boxed = floating ? boxFloat(result, true) : boxIntInline(result);
+    rv.hit_end = builder->GetInsertBlock();
+    builder->CreateBr(rv.merge);
+    builder->SetInsertPoint(generic_bb);
+    return rv;
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::finishAotNameMethodNativeTry(const AotNameMethodNativeTry& native_try,
+        llvm::Value*& call_result) {
+    if (!native_try.hit_end) {
+        return;
+    }
+    llvm::BasicBlock* runtime_end = builder->GetInsertBlock();
+    builder->CreateBr(native_try.merge);
+    builder->SetInsertPoint(native_try.merge);
+    llvm::PHINode* phi = builder->CreatePHI(i64_type, 2, "name_method_result");
+    phi->addIncoming(native_try.hit_boxed, native_try.hit_end);
+    phi->addIncoming(call_result, runtime_end);
+    call_result = phi;
+    // the native call reports its exception in the sink: the check after the call is made, also if the call of the
+    // runtime was an invoke, whose normal edge needs none
+    skip_next_exception_check = false;
+    last_call_was_invoke_eh = false;
+}
+
 //! true if a signature is that of a canonical string builtin: the given parameter types, with the given default
 //! values for the parameters that the call omits (\a defaults_bool: False, else NOTHING), and nothing to substitute
 static bool qore_ir_is_canonical_string_builtin_signature(const AbstractFunctionSignature* sig,
@@ -36586,6 +36673,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     result_needs_cleanup = call_return_kind
                         == BatchCalleeReturnKind::Boxed;
                 } else if (!call_result) {
+                    // a call that gives no argument (whose references the callee would take) can take the native
+                    // entry of a method that the runtime resolves by name (#5578 step 5a-5)
+                    AotNameMethodNativeTry native_try = has_arg_cleanups ? AotNameMethodNativeTry()
+                        : emitAotNameMethodNativeTry(direct_inst, slot, base_boxed, module, llvm_func, error);
+                    if (!error.empty()) {
+                        return false;
+                    }
                     const char* helper_name = object_fast_path
                         ? "qore_rt_dot_eval_object_method_direct_aot"
                         : direct_inst->pseudo
@@ -36624,6 +36718,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                              llvm::ConstantInt::get(i32_type, nargs), xsink_arg},
                             module, llvm_func, inst);
                     }
+                    finishAotNameMethodNativeTry(native_try, call_result);
                 }
             } else if (direct_inst->method && direct_inst->qc) {
                 llvm::Value* method_ptr = builder->CreateIntToPtr(
@@ -37411,6 +37506,12 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     result_needs_cleanup = call_return_kind
                         == BatchCalleeReturnKind::Boxed;
                 } else {
+                    // as for DotEvalMethodDirect (#5578 step 5a-5)
+                    AotNameMethodNativeTry native_try = has_arg_cleanups ? AotNameMethodNativeTry()
+                        : emitAotNameMethodNativeTry(invoke_inst, slot, base_boxed, module, llvm_func, error);
+                    if (!error.empty()) {
+                        return false;
+                    }
                     const char* helper_name = object_fast_path
                         ? "qore_rt_dot_eval_object_method_direct_aot"
                         : invoke_inst->pseudo
@@ -37449,6 +37550,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                              llvm::ConstantInt::get(i32_type, nargs), xsink_arg},
                             module, llvm_func, inst);
                     }
+                    finishAotNameMethodNativeTry(native_try, call_result);
                 }
             } else if (invoke_inst->method && invoke_inst->qc) {
                 llvm::Value* method_ptr = builder->CreateIntToPtr(

@@ -819,6 +819,10 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
         reinterpret_cast<void*>(&qore_rt_bind_method_int_unary_v1) },
     { "qore_rt_bind_method_float_unary_v1",
         reinterpret_cast<void*>(&qore_rt_bind_method_float_unary_v1) },
+    { "qore_rt_try_method_int_unary_v1",
+        reinterpret_cast<void*>(&qore_rt_try_method_int_unary_v1) },
+    { "qore_rt_try_method_float_unary_v1",
+        reinterpret_cast<void*>(&qore_rt_try_method_float_unary_v1) },
     { "qore_rt_load_object_getter_aot",
         reinterpret_cast<void*>(&qore_rt_load_object_getter_aot) },
     { "qore_rt_load_object_getter_checked_aot",
@@ -15887,6 +15891,16 @@ DLLLOCAL void qore_rt_dbg_count_aot_native_method_entry() {
 int64 qore_rt_dbg_aot_native_method_entry_count() {
     return aot_native_method_entry_count;
 }
+
+//! the number of calls of AOT code that dispatches a method by name that took the native entry of the method's body
+//! in this thread (qore_rt_try_method_int_unary_v1(), #5578 step 5a-5)
+static thread_local int64 aot_native_method_continuation_count = 0;
+
+//! returns the number of calls of AOT code that dispatches a method by name that took the native entry of the method's
+//! body in this thread (dbg_get_aot_native_method_continuation_count()); for the tests that check that they took it
+int64 qore_rt_dbg_aot_native_method_continuation_count() {
+    return aot_native_method_continuation_count;
+}
 #endif
 #endif
 #ifdef DEBUG
@@ -28171,6 +28185,41 @@ qore_rt_find_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchReclaimer::Rec
     return hit;
 }
 
+//! returns the body of the variant of a new cache entry if a call with its key can take the body's native unary entry
+//! (QoreAOTMethodDispatchCacheEntry::native_scalar_uvb, #5578 step 5a-5), or nullptr
+/** Only facts that hold for the entry's whole life are tested: the variant and the key are fixed, and a class or
+    hashdecl that is destroyed makes the entry stale (the dispatch epoch).  Whether the body published its native
+    entry is tested on each call, as a call can fill the cache before the body has ever run.
+*/
+static const UserVariantBase* qore_rt_get_aot_native_scalar_method_admission(
+        const QoreAOTMethodDispatchCacheEntry& entry) {
+    // one argument of exactly int or float: a value of another type, which the parameter would convert, or an enum
+    // member, has another type here
+    const QoreTypeInfo* type = entry.arg_types[0];
+    if (entry.nargs != 1 || entry.arg_states[0] || (type != bigIntTypeInfo && type != floatTypeInfo)
+            // the caller, the object and (below) the method are in the same Program, which the native method context
+            // requires (qore_native_method_context_enter())
+            || !entry.caller_program_id || entry.caller_program_id != entry.object_program_id
+            || entry.method->isStatic() || qore_method_private::isCopy(*entry.method)
+            || (entry.receiver_type_info && QoreTypeInfo::getParameterizedClassType(entry.receiver_type_info))) {
+        return nullptr;
+    }
+    const MethodVariantBase* mvb = entry.variant->getMethodVariantBase();
+    const UserVariantBase* uvb = entry.variant->getUserVariantBase();
+    // a variant with declared functional domains is never cached (see qore_rt_dispatch_aot_object_method_by_name())
+    assert(!uvb || !uvb->getDeclaredDomain());
+    if (!mvb || !uvb || !mvb->isStaticallyFastMethodCallEligible() || !uvb->hasCachedAOT() || !uvb->pgm
+            || uvb->pgm->getProgramId() != entry.caller_program_id) {
+        return nullptr;
+    }
+    const UserSignature* sig = uvb->getUserSignature();
+    if (sig->numParams() != 1 || sig->needsTypeParameterSubstitution() || sig->getParamTypeInfo(0) != type
+            || sig->getReturnTypeInfo() != type) {
+        return nullptr;
+    }
+    return uvb;
+}
+
 static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchReclaimer::Record* reader,
         QoreAOTMethodDispatchCache* cache, const QoreClass* receiver_class,
         const QoreTypeInfo* receiver_type_info,
@@ -28206,6 +28255,7 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
     entry->arg_types = arg_types;
     entry->arg_states = arg_states;
     entry->nargs = static_cast<uint8_t>(nargs);
+    entry->native_scalar_uvb = qore_rt_get_aot_native_scalar_method_admission(*entry);
     // the entry replaced is retired after the lock is released: the retirement takes the reclamation domain's lock,
     // which a fork() holds, and a thread holding the cache's lock (which has no fork handler) while waiting for it
     // would leave the cache's lock held in the child
@@ -28629,6 +28679,167 @@ extern "C" DLLEXPORT uint64_t qore_rt_dot_eval_object_method_direct_aot(
     ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
     return dispatch_method_on_object(object, target.method, target.qc, target.variant,
         *arg_list, xsink);
+}
+
+namespace {
+//! the context of a method call that a native unary method continuation makes (qore_native_method_context_enter()),
+//! left when it is destroyed
+class QoreRtNativeMethodContextHolder {
+public:
+    QoreRtNativeMethodContextHolder() = default;
+    QoreRtNativeMethodContextHolder(const QoreRtNativeMethodContextHolder&) = delete;
+    QoreRtNativeMethodContextHolder& operator=(const QoreRtNativeMethodContextHolder&) = delete;
+
+    ~QoreRtNativeMethodContextHolder() {
+        if (entered) {
+            qore_native_method_context_leave(storage);
+        }
+    }
+
+    //! enters the context; returns false, with no effect, if the call cannot take it
+    bool enter(QoreProgram* pgm, const QoreMethod* method, QoreObject* object,
+            const MethodVariantBase* mvb, const UserVariantBase* uvb, const QoreTypeInfo* receiver_type_info,
+            ExceptionSink* xsink) {
+        assert(!entered);
+        entered = qore_native_method_context_enter(storage, pgm, method, object->getClass(), mvb, uvb,
+            receiver_type_info, false, object, xsink);
+        return entered;
+    }
+
+private:
+    alignas(QORE_RT_NATIVE_METHOD_STATE_ALIGN) unsigned char storage[QORE_RT_NATIVE_METHOD_STATE_SIZE];
+    bool entered = false;
+};
+}
+
+//! calls a method of one int (float) parameter returning int (float) through the native entry of its body for a
+//! call of AOT code that dispatches the method by name, if the call's dispatch cache has an entry for its key that
+//! admits it (#5578 step 5a-5)
+/** The call is the one that qore_rt_dot_eval_method_direct_aot() makes for the same arguments when it finds the entry
+    (qore_rt_dispatch_aot_object_method_by_name()): the key is the one of that lookup, for one argument of exactly the
+    type of \a T, and the entry's admission (QoreAOTMethodDispatchCacheEntry::native_scalar_uvb) holds the facts of
+    the variant that the fast dispatch (try_dispatch_method_fast_t()) tests.  The call runs in the context and with
+    the frame that AOT code gives a call of the fast entry of a method that it resolved (the native method context and
+    the named native call frame), and the body checks the stack itself.
+
+    @return 0 if the call is not made, with no effect: the caller makes the call through
+    qore_rt_dot_eval_method_direct_aot(), which can fill the cache; 1 if it was made: the result is in \a result, or the
+    exception in \a xsink
+*/
+template <typename T>
+static QORE_INTERN_ALWAYS_INLINE int qore_rt_try_method_unary(QoreAOTContext* caller_ctx, int32_t slot,
+        uint64_t base_bits, T arg, T* result, const QoreProgramLocation* call_loc, ExceptionSink* xsink) {
+    static_assert(std::is_same_v<T, int64_t> || std::is_same_v<T, double>);
+    constexpr bool floating = std::is_same_v<T, double>;
+    assert(caller_ctx && slot >= 0 && slot < caller_ctx->num_exprs && result && xsink);
+    static constinit QoreEnvFlag disabled_env("QORE_DISABLE_AOT_NATIVE_METHOD_CONTINUATION");
+    static constinit QoreEnvFlag entry_disabled_env("QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY");
+    static constinit QoreEnvFlag fast_entry_disabled_env("QORE_DISABLE_AOT_POLYMORPHIC_DISPATCH_FAST_ENTRY");
+    if (disabled_env.get() || entry_disabled_env.get() || fast_entry_disabled_env.get()) {
+        return 0;
+    }
+    QoreAOTCallTarget& target = caller_ctx->call_targets[slot];
+    // a target without a cache has not dispatched a call by name yet (the cache is created by the first such call,
+    // and never for a call with explicit type arguments)
+    QoreAOTMethodDispatchCache* cache = target.method_dispatch_cache.load(std::memory_order_acquire);
+    QoreValue base = fromBits(base_bits);
+    if (!cache || target.is_pseudo || base.getType() != NT_OBJECT) {
+        return 0;
+    }
+    QoreObject* object = base.get<QoreObject>();
+    // the sandboxed rule of non-public method calls is checked by the dispatch (qore#7102)
+    if (!object->isValid() || qore_sandboxed_code_active()) {
+        return 0;
+    }
+    QoreAOTDispatchThreadContext thread_ctx;
+    qore_get_aot_dispatch_thread_context(thread_ctx);
+    QoreProgram* pgm = thread_ctx.pgm;
+    // no record: the thread has made no dispatch that could fill a cache
+    if (!thread_ctx.reader || !pgm || pgm != caller_ctx->pgm || pgm != object->getProgram()) {
+        return 0;
+    }
+    const qore_class_private* class_ctx = thread_ctx.class_ctx;
+    // checked against the committed hierarchy, as in qore_rt_dispatch_aot_object_method_by_name()
+    if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*object->getClass(), class_ctx)) {
+        class_ctx = nullptr;
+    }
+    const QoreClass* receiver_class = object->getClass();
+    const QoreTypeInfo* receiver_type_info = qore_get_object_receiver_type_info(object);
+    const qore_program_id_t program_id = pgm->getProgramId();
+    const QoreTypeInfo* arg_type = floating ? floatTypeInfo : bigIntTypeInfo;
+    const uint64_t dispatch_epoch = qore_get_method_dispatch_epoch();
+    const QoreMethod* method = nullptr;
+    const AbstractQoreFunctionVariant* variant = nullptr;
+    const UserVariantBase* uvb = nullptr;
+    {
+        // only the method, the variant and the body leave the read section (see
+        // qore_rt_find_aot_method_dispatch_cache_entry())
+        QoreAOTMethodDispatchReclaimer::ReadGuard read_guard(thread_ctx.reader);
+        if (!read_guard) {
+            return 0;
+        }
+        for (auto& cache_slot : cache->entries) {
+            const QoreAOTMethodDispatchCacheEntry* entry = cache_slot.load(std::memory_order_acquire);
+            // an admitted entry has one argument of a state of 0 and the same caller and object Program
+            if (entry && entry->native_scalar_uvb && entry->receiver_class == receiver_class
+                    && entry->receiver_type_info == receiver_type_info && entry->class_ctx == class_ctx
+                    && entry->caller_program_id == program_id && entry->arg_types[0] == arg_type
+                    && entry->dispatch_epoch == dispatch_epoch && entry->parse_options == thread_ctx.parse_options) {
+                assert(entry->nargs == 1 && !entry->arg_states[0] && entry->object_program_id == program_id);
+                method = entry->method;
+                variant = entry->variant;
+                uvb = entry->native_scalar_uvb;
+                break;
+            }
+        }
+    }
+    if (!uvb || qore_rt_debugger_attached(uvb)) {
+        return 0;
+    }
+    // the native entry that the body published (qore_rt_bind_method_int_unary_v1()); a body that uses self or argv
+    // publishes none
+    QoreAOTContext* aot_ctx = uvb->getCachedAOTContext();
+    if (!aot_ctx || aot_ctx->uses_self || aot_ctx->uses_argv) {
+        return 0;
+    }
+    T (*entry)(T, QoreAOTContext*, ExceptionSink*);
+    if constexpr (floating) {
+        entry = aot_ctx->native_float_unary_method_entry.load(std::memory_order_acquire);
+    } else {
+        entry = aot_ctx->native_int_unary_method_entry.load(std::memory_order_acquire);
+    }
+    if (!entry) {
+        return 0;
+    }
+    // the object's state, its class, the Program and its thread entry handlers are checked here
+    QoreRtNativeMethodContextHolder context;
+    if (!context.enter(pgm, method, object, variant->getMethodVariantBase(), uvb, receiver_type_info, xsink)) {
+        return 0;
+    }
+    QoreAOTNativeCallStackLocation frame(get_thread_data_for_native_calls(), uvb->getCallName(), nullptr, call_loc);
+#ifdef DEBUG
+    ++aot_native_method_continuation_count;
+#endif
+    *result = 0;
+    try {
+        *result = entry(arg, aot_ctx, xsink);
+    } catch (const QoreJITException&) {
+        // native helpers throw this only after populating xsink
+    } catch (const std::bad_alloc&) {
+        // native frames were left without their cleanup: the process ends (qore#7466)
+        qore_native_allocation_failure();
+    }
+    return 1;
+}
+
+extern "C" DLLEXPORT int qore_rt_try_method_int_unary_v1(QoreAOTContext* caller_ctx, int32_t slot,
+        uint64_t base_bits, int64_t arg, int64_t* result, const QoreProgramLocation* call_loc, ExceptionSink* xsink) {
+    return qore_rt_try_method_unary(caller_ctx, slot, base_bits, arg, result, call_loc, xsink);
+}
+
+extern "C" DLLEXPORT int qore_rt_try_method_float_unary_v1(QoreAOTContext* caller_ctx, int32_t slot,
+        uint64_t base_bits, double arg, double* result, const QoreProgramLocation* call_loc, ExceptionSink* xsink) {
+    return qore_rt_try_method_unary(caller_ctx, slot, base_bits, arg, result, call_loc, xsink);
 }
 
 //! returns true if a call of the method of an AOT call target must be dispatched instead of inlined: a non-public

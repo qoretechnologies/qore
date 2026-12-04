@@ -2507,6 +2507,30 @@ private:
     */
     void emitNativeMethodBinding(llvm::Module& module, llvm::Function* llvm_func);
 
+    //! The blocks of a native unary method continuation (emitAotNameMethodNativeTry())
+    struct AotNameMethodNativeTry {
+        //! the block that ends the native call, with its boxed result in hit_boxed; nullptr if none was emitted
+        llvm::BasicBlock* hit_end = nullptr;
+        llvm::Value* hit_boxed = nullptr;
+        //! the block where the native call and the call of the runtime meet
+        llvm::BasicBlock* merge = nullptr;
+    };
+
+    //! Emits the native unary method continuation of a call that AOT code dispatches by name (#5578 step 5a-5)
+    /** For a call of a method that the code does not resolve, with one argument that the code holds as a native int
+        or float: the call first tries qore_rt_try_method_int_unary_v1() (qore_rt_try_method_float_unary_v1())
+        (weak), which calls the method's native entry if the call's dispatch cache admits it; the code then continues
+        in the block of the call of the runtime, which the caller emits, for a call that the helper does not make.
+        The caller ends both with finishAotNameMethodNativeTry().  Emits nothing for another call.
+    */
+    template <typename I>
+    AotNameMethodNativeTry emitAotNameMethodNativeTry(const I* inst, int32_t slot, llvm::Value* base_boxed,
+            llvm::Module& module, llvm::Function* llvm_func, std::string& error);
+
+    //! Joins the native call of a continuation (emitAotNameMethodNativeTry()) with the call of the runtime, whose
+    //! result is @p call_result, which becomes the result of either
+    void finishAotNameMethodNativeTry(const AotNameMethodNativeTry& native_try, llvm::Value*& call_result);
+
     bool fastEntryNativeArgsNeedNothingGuard(const BatchCalleeInfo& info,
             const std::vector<uint32_t>& raw_arg_ids) const;
     llvm::Constant* getNothingReturnValue() const;

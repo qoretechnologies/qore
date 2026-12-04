@@ -1,0 +1,272 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# test-platform: macos - AOT code generation of method calls dispatched by name, native call stack frames and debugger events
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+
+%exec-class AOTNameMethodNativeContinuationTest
+
+#! #5578 step 5a-5: AOT code that dispatches a method call by name takes the native entry of the method's body
+/** A call of a method that AOT code does not resolve (a receiver of an or-nothing class type, or of no class type)
+    with one argument that the code holds as a native int or float first tries qore_rt_try_method_int_unary_v1()
+    (qore_rt_try_method_float_unary_v1()), a weak helper that calls the native entry of the method's body (#5578 step
+    5a-4) when the call's dispatch cache has an entry for its key that admits it, in the context and with the frame of
+    the call of a resolved method; any other call is made by the runtime as before.  The fixtures give the same output
+    in every execution mode and as qcc executables, with the continuation and without it (at compile time and at run
+    time), and the calls of a debug build count the calls that took it.
+*/
+class AOTNameMethodNativeContinuationTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string fixture_dir;
+
+        #! the output of AOTNameMethodContinuation.qr
+        const Expected = "name-method-continuation: ok\n";
+
+        #! the functions of AOTNameMethodContinuation.qr whose calls take the continuation: an int argument held as
+        #! a native int, in a loop, as the value of a return, and in a try block
+        const Continued = ("nameNativeLoop", "nameNativeDynamic", "nameNativeInvoke", "nameNativeEscapes");
+
+        #! the functions of AOTNameMethodContinuation.qr whose calls do not: an argument that is not a native int
+        const NotContinued = ("nameNativeBoxedArg", "nameNativeOptionalArg");
+
+        #! a script that calls int and float methods through receivers of an or-nothing class type and of no type,
+        #! and prints the results on its first line and, in a debug build, on its second line, the number of calls
+        #! that took the continuation for each
+        const CountScript = "%modern
+class B {
+    int next(int v) { return v + 1; }
+    float fnext(float v) { return v * 2.0; }
+}
+class D inherits B {
+    int next(int v) { return v + 2; }
+    float fnext(float v) { return v + 1.0; }
+}
+# a body that uses self publishes no native entry
+class S inherits B {
+    private { int d = 3; }
+    int next(int v) { return v + d; }
+}
+# an override of another type
+class W inherits B {
+    int next(softint v) { return v + 4; }
+}
+int sub icall(*B r, int v) { return r.next(v); }
+float sub fcall(*B r, float v) { return r.fnext(v); }
+int sub dcall(auto r, int v) { return r.next(v); }
+int sub count() {
+    return Option::HAVE_LIBRARY_DEBUGGING ? call_function(\"dbg_get_aot_native_method_continuation_count\") : 0;
+}
+list<B> objs = (new B(), new D());
+int c0 = count();
+int t = 0;
+for (int i = 0; i < 40; ++i) {
+    t += icall(objs[i % 2], i);
+}
+int c1 = count();
+float ft = 0.0;
+for (int i = 0; i < 40; ++i) {
+    ft += fcall(objs[i % 2], float(i));
+}
+int c2 = count();
+int dt = 0;
+for (int i = 0; i < 40; ++i) {
+    dt += dcall(objs[i % 2], i);
+}
+int c3 = count();
+int st = 0;
+S s();
+W w();
+for (int i = 0; i < 40; ++i) {
+    st += icall(s, i) + icall(w, i);
+}
+int c4 = count();
+printf(\"%d %y %d %d\\n\", t, ft, dt, st);
+printf(\"%d %d %d %d\\n\", c1 - c0, c2 - c1, c3 - c2, c4 - c3);
+";
+
+        #! the output of the count script's results line
+        const CountResults = "840 1180.0 840 1840\n";
+    }
+
+    constructor() : QUnit::Test("AOT native continuations of methods dispatched by name", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        fixture_dir = get_script_dir() + "/aot-method-dispatch";
+        addTestCase("the continuation in the generated code and the results of qcc executables", \executables());
+        addTestCase("the calls that take the continuation", \counts());
+        addTestCase("call stack readers and debuggers of nullable receivers", \observation());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string env() {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", quote(libqore_dir), quote(libqore_dir));
+    }
+
+    #! compiles a source with qcc and returns the LLVM IR that it dumps
+    private string compile(string flags, string exe, string source, string prefix = "") {
+        int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string out = backquote(sprintf("%s%s QORE_DUMP_LLVM_IR=1 %s %s -o %s %s 2>&1", prefix, env(),
+            quote(qcc_bin), flags, quote(exe), quote(source)), \rc);
+        assertEq(0, rc, "qcc " + flags + ": " + out);
+        return out;
+    }
+
+    #! returns the body of the LLVM function of a Qore function in dumped IR (its normal entry)
+    private string body(string ir, string name) {
+        *list<*string> found = regex_extract(ir, "(?s)\ndefine [^\n]*@" + name
+            + "_[^\n]*\\(ptr %ctx, ptr [^\n]*%xsink\\)[^\n]*\n(.*?)\n\\}");
+        assertTrue(!!found, name + ": its LLVM function is in the IR");
+        return found[0] ?? "";
+    }
+
+    #! runs an executable and returns its output
+    private hash<ModeRunResult> runExe(string exe, string prefix = "") {
+        return ExecModeHarness::run_command(sprintf("%s%s %s", prefix, env(), quote(exe)), NOTHING,
+            "QORE_JIT_TIMING=1");
+    }
+
+    executables() {
+        string source = fixture_dir + "/AOTNameMethodContinuation.qr";
+        TmpDir dir("qore-aot-name-method-");
+        foreach string prefix in (("", "QORE_AOT_EH=1 ", "QORE_DISABLE_AOT_NATIVE_METHOD_CONTINUATION=1 ",
+                "QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY=1 ")) {
+            bool enabled = !prefix.equalPartial("QORE_DISABLE_");
+            foreach string level in (("-O0", "-O3")) {
+                string label = prefix + level;
+                string exe = dir.path + "/fixture";
+                string ir = compile(level + " --strip-source", exe, source, prefix);
+                foreach string name in (Continued) {
+                    string fn = body(ir, name);
+                    assertEq(enabled, regex(fn, "call i32 @qore_rt_try_method_int_unary_v1"),
+                        name + ": the continuation: " + label);
+                    # the helper is weak: a runtime without it makes the call through the runtime
+                    assertEq(enabled, regex(fn, "icmp ne ptr @qore_rt_try_method_int_unary_v1, null"),
+                        name + ": the weak helper: " + label);
+                }
+                foreach string name in (NotContinued) {
+                    assertFalse(regex(body(ir, name), "@qore_rt_try_method_(int|float)_unary_v1"),
+                        name + ": no continuation: " + label);
+                }
+                if (enabled) {
+                    assertRegex("extern_weak[^\n]*@qore_rt_try_method_int_unary_v1", ir,
+                        "the helper is declared weak: " + label);
+                }
+                # the same results with the continuation disabled at run time, and without the dispatch cache or its
+                # fast entry, which the continuation reads
+                foreach string runtime in (("", "QORE_DISABLE_AOT_NATIVE_METHOD_CONTINUATION=1 ",
+                        "QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY=1 ", "QORE_DISABLE_AOT_POLYMORPHIC_DISPATCH_CACHE=1 ",
+                        "QORE_DISABLE_AOT_POLYMORPHIC_DISPATCH_FAST_ENTRY=1 ")) {
+                    hash<ModeRunResult> r = runExe(exe, runtime);
+                    assertEq(Expected, r.out, label + " " + runtime);
+                    assertEq(0, r.rc, label + " " + runtime + ": exit status");
+                }
+            }
+        }
+    }
+
+    counts() {
+        TmpDir dir("qore-aot-name-method-count-");
+        string script = dir.path + "/count.qr";
+        writeFile(script, CountScript);
+        # the results are those of the AST interpreter
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("%s %s -b --exec-mode=%s %s", env(), quote(qore_bin), mode,
+                quote(script)));
+            assertEq(CountResults, out.split("\n")[0] + "\n", mode);
+        }
+        foreach string level in (("-O0", "-O3")) {
+            string exe = dir.path + "/count";
+            string ir = compile(level + " --strip-source", exe, script);
+            assertRegex("call i32 @qore_rt_try_method_int_unary_v1", body(ir, "icall"), "icall: " + level);
+            assertRegex("call i32 @qore_rt_try_method_float_unary_v1", body(ir, "fcall"), "fcall: " + level);
+            assertRegex("call i32 @qore_rt_try_method_int_unary_v1", body(ir, "dcall"), "dcall: " + level);
+            foreach string runtime in (("", "QORE_DISABLE_AOT_NATIVE_METHOD_CONTINUATION=1 ")) {
+                string label = level + " " + runtime;
+                hash<ModeRunResult> r = runExe(exe, runtime);
+                assertEq(0, r.rc, label + ": exit status: " + r.out);
+                list<string> lines = r.stdout.split("\n");
+                assertEq(CountResults, lines[0] + "\n", label);
+                # the calls of a debug build count the calls that took the continuation
+                if (!Option::HAVE_LIBRARY_DEBUGGING) {
+                    continue;
+                }
+                *list<*string> m = (lines[1] =~ x/^(\d+) (\d+) (\d+) (\d+)$/);
+                assertEq(4, m ? m.size() : 0, label + ": the counts: " + r.out);
+                if (runtime) {
+                    assertEq(("0", "0", "0", "0"), m, label + ": no continuation when disabled");
+                    continue;
+                }
+                # the first call of each class fills the cache through the runtime, and runs the body, which
+                # publishes its native entry: the other 38 calls take the continuation
+                assertEq("38", m[0], label + ": int calls through *B");
+                assertEq("38", m[1], label + ": float calls through *B");
+                # the receivers of no type reach the same entries; the cache of their call site is filled first
+                assertEq("38", m[2], label + ": int calls through an untyped receiver");
+                # a body that uses self publishes no native entry; an override of another signature is not admitted
+                assertEq("0", m[3], label + ": no continuation for S::next() and W::next()");
+            }
+        }
+    }
+
+    #! the call stack readers and the debugger of the guards of the native entries (AOTMethodDispatchGuards) with
+    #! receivers of an or-nothing class type, whose calls take the continuation
+    observation() {
+        TmpDir dir("qore-aot-name-method-observation-");
+        foreach string name in (("AOTNativeMethodFrameReaders", "AOTNativeMethodDebugger")) {
+            string source = ReadOnlyFile::readTextFile(fixture_dir + "/" + name + ".qr");
+            bool debug = name == "AOTNativeMethodDebugger";
+            if (!debug) {
+                assertRegex("NativeReaderA receiver =", source);
+                source = replace(source, "NativeReaderA receiver =", "*NativeReaderA receiver =");
+            } else {
+                assertRegex("NativeDebugBase receiver =", source);
+                source = replace(source, "NativeDebugBase receiver =", "*NativeDebugBase receiver =");
+            }
+            string fixture = dir.path + "/" + name + ".qr";
+            writeFile(fixture, source);
+            string expected = debug ? "native-method-debugger: ok\n" : "native-method-frame-readers: ok\n";
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                assertEq(expected, ExecModeHarness::run(sprintf("%s %s -b --exec-mode=%s %s", env(), quote(qore_bin),
+                    mode, quote(fixture))), name + " " + mode);
+            }
+            foreach string level in (("-O0", "-O3")) {
+                string exe = dir.path + "/" + name;
+                # a debugger gets the function events of code compiled with -g only
+                string ir = compile((debug ? "-g " : "") + level + " --strip-source", exe, fixture);
+                if (!debug) {
+                    assertRegex("call i32 @qore_rt_try_method_int_unary_v1", ir, name + ": the continuation: "
+                        + level);
+                }
+                foreach string runtime in (("", "QORE_DISABLE_AOT_NATIVE_METHOD_CONTINUATION=1 ")) {
+                    hash<ModeRunResult> r = runExe(exe, runtime);
+                    assertEq(expected, r.out, name + " " + level + " " + runtime);
+                    assertEq(0, r.rc, name + " " + level + " " + runtime + ": exit status");
+                }
+            }
+        }
+    }
+
+    private static writeFile(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+        f.write(text);
+        f.close();
+    }
+}

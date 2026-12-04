@@ -288,6 +288,14 @@ struct QoreAOTMethodDispatchCacheEntry {
     std::array<const QoreTypeInfo*, MAX_ARGS> arg_types{};
     std::array<uint8_t, MAX_ARGS> arg_states{};
     uint8_t nargs = 0;
+    //! the body of \a variant if a call with this key can take the body's native unary entry (#5578 step 5a-5)
+    /** Set when the entry is created, for a normal method of one int (float) parameter returning int (float) with
+        an argument of exactly that type, whose body is AOT code that can take a fast call, and a key whose caller
+        and object Program are the method's own; nullptr otherwise.  The facts are static ones of the variant and the
+        key: whether the body published its native entry, a debugger, the sandbox and the object's state are checked
+        on every call (qore_rt_try_method_int_unary_v1()).
+    */
+    const UserVariantBase* native_scalar_uvb = nullptr;
 };
 
 //! Bounded polymorphic cache owned by one AOT call target.
