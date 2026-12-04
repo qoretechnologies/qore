@@ -6365,14 +6365,15 @@ const QoreTypeInfo* QoreAOTTypeResolver::resolveBuiltin(const char* path) {
     const bool use_index = !use_index_env.get();
     if (use_index) {
         using builtin_type_index_t = std::unordered_map<std::string_view, const QoreTypeInfo**>;
-        static const builtin_type_index_t builtin_type_index = []() {
+        // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+        static const builtin_type_index_t& builtin_type_index = *new builtin_type_index_t([]() {
             builtin_type_index_t index;
             index.reserve((sizeof(builtin_types) / sizeof(*builtin_types)) - 1);
             for (const BuiltinTypeEntry* entry = builtin_types; entry->name; ++entry) {
                 index.emplace(entry->name, entry->type_ptr);
             }
             return index;
-        }();
+        }());
         auto i = builtin_type_index.find(path);
         if (i != builtin_type_index.end()) {
             return *i->second;
@@ -11206,8 +11207,9 @@ static bool writeVariantSignature(QoreAOTBinaryWriter& writer, const AbstractQor
         writer.writeU32(0);
         uint32_t payload_pos = writer.position();
 
-        static const std::vector<AOTLocalSlotId> no_locals;
-        static const std::vector<AOTGlobalSlotId> no_globals;
+        // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+        static const std::vector<AOTLocalSlotId>& no_locals = *new std::vector<AOTLocalSlotId>;
+        static const std::vector<AOTGlobalSlotId>& no_globals = *new std::vector<AOTGlobalSlotId>;
         qoreAOTClearExprSerializationError();
         // a top-level local that the default argument reads is written by its index (qore#5868)
         struct TopLevelLocalRefScope {
@@ -11628,8 +11630,9 @@ static bool writeNativeMemberDefaultExpr(QoreAOTBinaryWriter& writer, const Qore
     writer.writeU32(0);
     uint32_t payload_pos = writer.position();
 
-    static const std::vector<AOTLocalSlotId> no_locals;
-    static const std::vector<AOTGlobalSlotId> no_globals;
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const std::vector<AOTLocalSlotId>& no_locals = *new std::vector<AOTLocalSlotId>;
+    static const std::vector<AOTGlobalSlotId>& no_globals = *new std::vector<AOTGlobalSlotId>;
     const std::vector<AOTLocalSlotId>& locals = parent_locals ? *parent_locals : no_locals;
     qoreAOTClearExprSerializationError();
     bool ok = classifyAndWriteExpr(writer, v, locals, no_globals,
@@ -12731,7 +12734,8 @@ static bool writeNativeBCAArgBlob(QoreAOTBinaryWriter& writer, const QoreValue& 
     uint32_t size_pos = writer.position();
     writer.writeU32(0);
     uint32_t payload_pos = writer.position();
-    static const std::vector<AOTGlobalSlotId> no_globals;
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const std::vector<AOTGlobalSlotId>& no_globals = *new std::vector<AOTGlobalSlotId>;
 
     qoreAOTClearExprSerializationError();
     bool ok = classifyAndWriteExpr(writer, arg_val, bca_locals, no_globals, const_reverse_map);
