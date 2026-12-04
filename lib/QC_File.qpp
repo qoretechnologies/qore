@@ -1394,8 +1394,8 @@ stderr.redirect(my_file);
     @throw ILLEGAL-EXPRESSION this exception is only thrown if called on or with a system constant object (@ref stdin,
     @ref stdout, @ref stderr) when @ref no-terminal-io is set
     @throw SANDBOX-OBJECT-ACCESS-ERROR the calling code is sandboxed at the enforcement level of tenant isolation (or
-    acts for such code), and its sandbox did not create the current object or \a target_file (see
-    @ref sandbox_file_redirect)
+    acts for such code), and its sandbox did not create the current object or \a target_file (also when
+    \a target_file is the object itself) (see @ref sandbox_file_redirect)
     @throw SHARED-OBJECT-ERROR code that a restricting sandbox or a sandbox with an isolation domain governs called it
     on or with a standard I/O object, on a %File whose descriptor is numbered 0, 1 or 2, or with a %File whose
     descriptor is numbered 0, 1 or 2 or shares the open file description of a standard I/O object (also when
