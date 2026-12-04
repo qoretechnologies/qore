@@ -48,7 +48,6 @@ class PastCapHandlerBase inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string env;
         int part;
     }
@@ -57,7 +56,6 @@ class PastCapHandlerBase inherits QUnit::Test {
         self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
         addPartCase(1, "a request in a handler past the budget, qcc -O0", \testQcc(), 0);
         addPartCase(2, "a request in a handler past the budget, qcc -O3", \testQcc(), 3);
@@ -163,6 +161,7 @@ class PastCapHandlerBase inherits QUnit::Test {
         foreach int n in (ExtraHandlers) {
             string exe = join_paths(dir.path, sprintf("past-cap-%d-O%d", n, opt));
             int rc;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("%s %s -O%d -o %s %s 2>&1", env, qcc_bin, opt, exe, programs{n}.path),
                 \rc);
             assertEq(0, rc, sprintf("qcc -O%d (%d extra handlers): %s", opt, n, out.substr(-2000)));
