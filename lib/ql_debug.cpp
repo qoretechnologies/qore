@@ -276,7 +276,7 @@ static void dni(ExceptionSink* xsink, QoreStringNode* s, nset_t& nset, const Qor
     if (ntype == NT_FLOAT) {
         s->concat("val: ");
         size_t offset = s->size();
-        s->sprintf("%f", n.getAsFloat());
+        q_concat_float_printf(*s, "%f", n.getAsFloat());
         // issue 1556: external modules that call setlocale() can change
         // the decimal point character used here from '.' to ','
         // only search the double added, QoreString::sprintf() concatenates
@@ -27700,6 +27700,25 @@ static QoreValue f_dbg_socket_stream_records(const QoreListNode* params, Runtime
     return qore_socket_object_private(sock).dbgGetStreamRecordCounts(get_param_value(params, 1).getAsBigInt(), xsink);
 }
 
+/** The value that each QUIC query of the socket returns when it is aborted, by query name (qore#8375).  DEBUG builds
+    only.
+*/
+static QoreValue f_dbg_quic_query_abort_values(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    if (!obj) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_query_abort_values() requires a Socket argument");
+        return QoreValue();
+    }
+    ReferenceHolder<QoreSocketObject> sock(
+        reinterpret_cast<QoreSocketObject*>(
+            const_cast<QoreObject*>(obj)->getReferencedPrivateData(CID_SOCKET, xsink)),
+        xsink);
+    if (*xsink || !sock) {
+        return QoreValue();
+    }
+    return qore_socket_object_private(sock).dbgQuicQueryAbortValues(xsink);
+}
+
 namespace {
 //! the number of RST_STREAM submissions of ended HTTP/2 response bodies that fail, set by dbg_h2_fail_rst_submits()
 std::atomic<int64_t> dbg_h2_rst_submit_failures{0};
@@ -30810,13 +30829,23 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
     }
     ForkHoldTest t;
     // the handler of a stripe of the locks of the per-object caches of generics is the one of all stripes
-    t.target = !strncmp(name->c_str(), "cache_stripe:", 13) ? "cache_stripes" : name->c_str();
-    std::thread holder([&t, lock]() {
-        std::unique_lock<std::mutex> held(*lock);
+    bool is_striped = !strncmp(name->c_str(), "cache_stripe:", 13);
+    t.target = is_striped ? "cache_stripes" : name->c_str();
+    // with ThreadSanitizer, the striped leaf locks are not acquired before fork() (QFLM_STRIPED), so a stripe is not
+    // held across it either: TSan reports a race between the holder's unlock and the child's placement-new reset
+    bool hold_lock = !is_striped || QFLM_STRIPED == QFLM_ACQUIRE;
+    std::thread holder([&t, lock, hold_lock]() {
+        if (hold_lock) {
+            lock->lock();
+        }
         std::unique_lock<std::mutex> ul(t.m);
         t.held = true;
         t.cv.notify_all();
         t.cv.wait(ul, [&t] { return t.release; });
+        ul.unlock();
+        if (hold_lock) {
+            lock->unlock();
+        }
         // the lock is released after the test state's mutex, which the prepare hook holds while it releases this
         // thread
     });
@@ -43778,7 +43807,7 @@ static QoreValue f_dbg_http_concurrent_closes(const QoreListNode* params, Runtim
     return dbg_http_concurrent_closes.load(std::memory_order_relaxed);
 }
 
-thread_local int qore_dbg_async_action_locks_held = 0;
+thread_local constinit int qore_dbg_async_action_locks_held = 0;
 
 //! returns the number of locks of completion actions of the asynchronous I/O API that the calling thread holds
 /** Called by user code that a completion action can run (the destructor of a user EventNotifier class that it
@@ -47015,6 +47044,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 2,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock",
         bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "session_id");
+    qns.addBuiltinVariant("dbg_quic_query_abort_values", f_dbg_quic_query_abort_values,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
+        QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_detach_async_io_socket", f_dbg_detach_async_io_socket,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");

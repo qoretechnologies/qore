@@ -21,6 +21,9 @@ public class FloatNanStringTest inherits QUnit::Test {
         addTestCase("softstring arguments of a float NaN", \softStringTest());
         addTestCase("formatting a float NaN", \formatTest());
         addTestCase("finite and infinite floats are unchanged", \otherValuesTest());
+        addTestCase("%n and %N of a float NaN or infinity", \nodeFormatTest());
+        addTestCase("printf float conversions of a NaN", \printfNanTest());
+        addTestCase("an HTTP header with a float NaN or infinity value", \httpHeaderTest());
         set_return_value(main());
     }
 
@@ -74,6 +77,75 @@ public class FloatNanStringTest inherits QUnit::Test {
         assertEq(".nan", sprintf("%y", @nan@));
         # the round-trip string is unchanged
         assertEq("NaN", neg.toStringRoundTrip());
+    }
+
+    #! a negative NaN is held in a node (NaN-boxing), and is written as an inline float (qore#8393)
+    nodeFormatTest() {
+        assertEq("-nan.0", sprintf("%n", -@nan@));
+        assertEq("nan.0", sprintf("%n", @nan@));
+        assertEq("-nan.0", sprintf("%N", -@nan@));
+        assertEq("inf.0", sprintf("%n", @inf@));
+        assertEq("-inf.0", sprintf("%n", -@inf@));
+        assertEq("-1e+307", sprintf("%n", -1e307));
+        # the YAML formats are unchanged
+        assertEq(".nan", sprintf("%y", -@nan@));
+        assertEq("-.inf", sprintf("%y", -@inf@));
+    }
+
+    #! the printf functions write a NaN with its sign, flags and width as glibc writes it (qore#8393)
+    printfNanTest() {
+        float n = -@nan@;
+        float p = @nan@;
+        assertEq("-nan.0", sprintf("%f", n));
+        assertEq("nan.0", sprintf("%f", p));
+        assertEq("-nan.0", sprintf("%.3f", n));
+        assertEq("+nan.0", sprintf("%+f", p));
+        assertEq("-nan.0", sprintf("%+f", n));
+        assertEq("      -nan.0", sprintf("%10f", n));
+        assertEq("       nan.0", sprintf("%10f", p));
+        assertEq("-nan      .0|", sprintf("%-10f|", n));
+        # a '0' flag does not pad a NaN with zeros
+        assertEq("      -nan.0", sprintf("%010f", n));
+        assertEq("     nan.0", sprintf("% 8f", p));
+        assertEq("    +nan.0", sprintf("%+8.2f", p));
+        assertEq("-NAN.0", sprintf("%E", n));
+        assertEq("NAN.0", sprintf("%G", p));
+        assertEq("-nan.0", sprintf("%g", n));
+        assertEq("-nan.0", sprintf("%e", n));
+        assertEq("-nan.0", sprintf("%a", n));
+        # finite values are unchanged
+        assertEq("1.500", sprintf("%.3f", 1.5));
+        assertEq("  -2.25", sprintf("%7.2f", -2.25));
+    }
+
+    #! a float header value ends its line after the whole value: the ".0" of a NaN or an infinity was written after
+    #! the line end, as a line of its own (qore#8393)
+    httpHeaderTest() {
+        Socket server();
+        server.bind("localhost:0");
+        server.listen();
+        hash<auto> info = server.getSocketInfo(False);
+        Socket client();
+        client.connectINET(info.address, info.port, 30s, info.family);
+        Socket conn = server.accept(30s);
+        client.sendHTTPMessage("GET", "/", "1.1", {
+            "X-Neg-Nan": -@nan@,
+            "X-Nan": @nan@,
+            "X-Inf": @inf@,
+            "X-Neg-Inf": -@inf@,
+            "X-Float": 1.5,
+            "X-Last": "end",
+        });
+        hash<auto> hdr = conn.readHTTPHeader(30s);
+        assertEq("-nan.0", hdr."x-neg-nan");
+        assertEq("nan.0", hdr."x-nan");
+        assertEq("inf.0", hdr."x-inf");
+        assertEq("-inf.0", hdr."x-neg-inf");
+        assertEq("1.500000", hdr."x-float");
+        assertEq("end", hdr."x-last");
+        conn.close();
+        client.close();
+        server.close();
     }
 
     otherValuesTest() {

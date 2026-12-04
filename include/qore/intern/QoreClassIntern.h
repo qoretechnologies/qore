@@ -501,6 +501,7 @@ protected:
     bool final;                             // is the variant final or not
     bool abstract;                          // is the variant abstract or not
     bool const_method;                      // true for const-qualified instance methods
+    bool is_override;                       // true for @override-qualified instance methods (qore#8386)
     // the abstract signature, only set for abstract method variants; the abstract variant maps keep pointers to it
     // as their keys, so neither string is changed once it is set (qore#7331)
     std::string asig;
@@ -514,13 +515,13 @@ public:
     // if %broken-varargs is set, add QCF_USES_EXTRA_ARGS to abstract methods by default as derived methods could use
     // extra arguments
     DLLLOCAL MethodVariantBase(ClassAccess n_access, bool n_final, int64 n_flags, bool n_is_user = false,
-            bool n_is_abstract = false, bool n_const_method = false) :
+            bool n_is_abstract = false, bool n_const_method = false, bool n_is_override = false) :
             AbstractQoreFunctionVariant(n_flags |
                 (n_is_abstract && (getProgram()->getParseOptions() & PO_BROKEN_VARARGS)
                     ? QCF_USES_EXTRA_ARGS
                     : 0
                 ), n_is_user), access(n_access), final(n_final), abstract(n_is_abstract),
-                const_method(n_const_method) {
+                const_method(n_const_method), is_override(n_is_override) {
     }
 
     DLLLOCAL bool isAbstract() const {
@@ -551,6 +552,10 @@ public:
 
     DLLLOCAL bool isConstMethod() const {
         return const_method;
+    }
+
+    DLLLOCAL bool isOverride() const {
+        return is_override;
     }
 
     DLLLOCAL virtual bool isMethodSynchronized() const {
@@ -637,8 +642,8 @@ public:
 class MethodVariant : public MethodVariantBase {
 public:
     DLLLOCAL MethodVariant(ClassAccess n_access, bool n_final, int64 n_flags, bool n_is_user = false,
-            bool is_abstract = false, bool n_const_method = false)
-            : MethodVariantBase(n_access, n_final, n_flags, n_is_user, is_abstract, n_const_method) {
+            bool is_abstract = false, bool n_const_method = false, bool n_is_override = false)
+            : MethodVariantBase(n_access, n_final, n_flags, n_is_user, is_abstract, n_const_method, n_is_override) {
     }
     DLLLOCAL virtual QoreValue evalMethod(QoreObject* self, CodeEvaluationHelper& ceh, ExceptionSink* xsink) const = 0;
     DLLLOCAL virtual QoreValue evalLexicalMethod(QoreObject* self, CodeEvaluationHelper& ceh,
@@ -741,8 +746,8 @@ protected:
 public:
     DLLLOCAL UserMethodVariant(ClassAccess n_access, bool n_final, StatementBlock* b, int n_sig_first_line,
             int n_sig_last_line, QoreValue params, RetTypeInfo* rv, bool synced, int64 n_flags, bool is_abstract,
-            bool n_const_method = false)
-            : MethodVariant(n_access, n_final, n_flags, true, is_abstract, n_const_method),
+            bool n_const_method = false, bool n_is_override = false)
+            : MethodVariant(n_access, n_final, n_flags, true, is_abstract, n_const_method, n_is_override),
             UserVariantBase(b, n_sig_first_line, n_sig_last_line, params, rv, false), synchronized(synced) {
          if (signature.hasVarargs()) {
             flags |= QCF_USES_EXTRA_ARGS;
@@ -1068,7 +1073,7 @@ public:
     //! calls the check of the class for a variant with QCF_CONDITIONAL_ACCESS (qore#8285)
     DLLLOCAL bool isCallableNow() const override;
     DLLLOCAL virtual QoreValue evalImpl(QoreObject* self, AbstractPrivateData* private_data, const QoreListNode* args,
-            RuntimeConfig& rc, ExceptionSink* xsink) const {
+            RuntimeConfig& rc, ExceptionSink* xsink) const override {
         return method(*qmethod, ptr, self, private_data, args, rc, xsink);
     }
 };
@@ -1102,7 +1107,8 @@ public:
     //! calls the check of the class for a variant with QCF_CONDITIONAL_ACCESS (qore#8285)
     DLLLOCAL bool isCallableNow() const override;
 
-    DLLLOCAL virtual QoreValue evalMethod(QoreObject* self, CodeEvaluationHelper& ceh, ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreValue evalMethod(QoreObject* self, CodeEvaluationHelper& ceh,
+            ExceptionSink* xsink) const override {
         CodeContextHelper cch(xsink, CT_BUILTIN, qmethod->getName(), 0, getClassPriv());
 
         return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
@@ -7307,6 +7313,7 @@ public:
         @return 0 for OK, -1 if a parse exception was raised
     */
     DLLLOCAL int parseCheckFinalHierarchy() const;
+    DLLLOCAL int parseCheckOverrideHierarchy() const;
 
     //! checks that no generic class is inherited with different type arguments through the parent classes (qore#6027)
     /** The members of a generic class that is inherited through two paths belong to one parent, so its type

@@ -1051,7 +1051,7 @@ LValueHelper::LValueHelper(const QoreValue& exp, RuntimeConfig& rc, ExceptionSin
 }
 
 // the binding of reference elements outside the lvalue locks of a store (qore#7391; see QoreReferenceBind.h)
-thread_local QoreReferenceBindProbe* qore_reference_bind_probe = nullptr;
+thread_local constinit QoreReferenceBindProbe* qore_reference_bind_probe = nullptr;
 
 //! the innermost bind of a reference in progress in the current thread (see QoreReferenceBindFrame)
 static thread_local QoreReferenceBindFrame* qore_reference_bind_frame = nullptr;

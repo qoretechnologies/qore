@@ -184,7 +184,6 @@ public namespace DebugUtil {
             }
             if (!exists to) {
                 while (pending) {
-                    waiting();
                     cond.wait(m);
                 }
                 return responseData;
@@ -192,9 +191,6 @@ public namespace DebugUtil {
             date deadline = now_us() + milliseconds(to);
             while (pending) {
                 int remaining = (deadline - now_us()).durationMilliseconds();
-                if (remaining > 0) {
-                    waiting();
-                }
                 if (remaining <= 0 || cond.wait(m, remaining)) {
                     if (pending) {
                         # timeout
@@ -205,14 +201,6 @@ public namespace DebugUtil {
                 }
             }
             return responseData;
-        }
-
-        #! Called by waitForResponse() with the lock of the object held, just before the wait blocks
-        /** The lock is released only when the wait blocks, so a call that needs the lock, such as close() or
-            deliver(), in a thread that this method lets go on, runs while the wait is blocked; this method does
-            nothing, and a subclass can use it to know that a wait blocks, as a test does
-        */
-        private waiting() {
         }
 
         #! Delivers a response (called from the receiver thread)

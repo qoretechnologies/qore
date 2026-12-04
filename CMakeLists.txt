@@ -3204,6 +3204,11 @@ add_executable(qore-aot-dot-target-test examples/test/ir/aot_dot_target.cpp)
 target_include_directories(qore-aot-dot-target-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(qore-aot-dot-target-test PRIVATE libqore)
+# the in-place int push helpers of native code (#5578); see examples/test/ir/IRNativeIntListPush.qtest
+add_executable(qore-native-int-list-push-test examples/test/ir/native_int_list_push.cpp)
+target_include_directories(qore-native-int-list-push-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(qore-native-int-list-push-test PRIVATE libqore)
 add_executable(qore-user-signature-link-test examples/test/ir/user_signature_link.cpp)
 target_include_directories(qore-user-signature-link-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
