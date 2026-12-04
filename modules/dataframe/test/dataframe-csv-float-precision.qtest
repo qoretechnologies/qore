@@ -1,0 +1,204 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the text of std::to_chars() of the C++ library and its reading by strtod() of the C library
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires dataframe
+
+%exec-class DataFrameCsvFloatPrecisionTest
+
+#! DataFrame::writeCSV() writes a float as the shortest text that DataFrame::readCSV() reads back as the same value,
+#! and readCSV() reads back every row that writeCSV() writes (qore#8491)
+class DataFrameCsvFloatPrecisionTest inherits QUnit::Test {
+    public {
+        #! floats and the text that writeCSV() writes for them
+        const Floats = (
+            # values that the 6 significant digits of the stream's default precision changed (qore#8491)
+            (-123456.789, "-123456.789"),
+            (0.1 + 0.2, "0.30000000000000004"),
+            (1234567.0, "1234567.0"),
+            (3.14159265358979, "3.14159265358979"),
+            (0.1, "0.1"),
+            (1.0 / 3.0, "0.3333333333333333"),
+            (2.0 / 3.0, "0.6666666666666666"),
+            (123456789.123456789, "123456789.12345679"),
+            # integral values keep a decimal point, so that the column is read back as a float column
+            (2.0, "2.0"),
+            (-3.0, "-3.0"),
+            (0.0, "0.0"),
+            (-0.0, "-0.0"),
+            (100.0, "100.0"),
+            (9007199254740992.0, "9007199254740992.0"),
+            # large and small magnitudes: the exponent is used when it is shorter
+            (1e300, "1e+300"),
+            (-1e22, "-1e+22"),
+            (1.5e-10, "1.5e-10"),
+            (1.7976931348623157e308, "1.7976931348623157e+308"),
+            (2.2250738585072014e-308, "2.2250738585072014e-308"),
+            (5e-324, "5e-324"),
+        );
+    }
+
+    private {
+        #! the directory for the CSV files
+        TmpDir tmp("qore-dataframe-csv-float-precision-");
+        #! the number of the last file written
+        int n;
+    }
+
+    constructor() : QUnit::Test("DataFrame CSV float precision", "1.0") {
+        addTestCase("the text written", \textTest());
+        addTestCase("writeCSV() and readCSV()", \roundTripTest());
+        addTestCase("integral floats", \integralTest());
+        addTestCase("NaN, infinities and nulls", \specialTest());
+        addTestCase("random floats", \randomTest());
+        addTestCase("every row is read back", \rowsTest());
+        set_return_value(main());
+    }
+
+    #! writes the DataFrame to a CSV file and returns its path
+    private string write(DataFrame::DataFrame df, *hash<DataFrame::CsvOptions> opts) {
+        string path = tmp.path + DirSep + sprintf("floats-%d.csv", ++n);
+        df.writeCSV(path, opts);
+        return path;
+    }
+
+    #! returns the lines of the file after the header
+    private list<string> lines(string path) {
+        string text = ReadOnlyFile::readTextFile(path);
+        assertEq("\n", text.substr(-1), "the last line ends with a line feed");
+        list<string> l = text.substr(0, text.length() - 1).split("\n");
+        return l[1..];
+    }
+
+    #! returns True if the float is -0.0
+    private static bool negativeZero(float f) {
+        return f == 0.0 && string(f) == "-0.0";
+    }
+
+    textTest() {
+        DataFrame::DataFrame df({"f": (map $1[0], Floats)});
+        assertEq((map $1[1], Floats), lines(write(df)));
+
+        # another separator does not change the text
+        df = new DataFrame::DataFrame({"f": (map $1[0], Floats), "g": (map $1[0], Floats)});
+        assertEq((map $1[1] + "\t" + $1[1], Floats),
+            lines(write(df, <DataFrame::CsvOptions>{"separator": "\t"})), "tab separator");
+    }
+
+    roundTripTest() {
+        list<float> values = map $1[0], Floats;
+        DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(write(new DataFrame::DataFrame({"f": values})));
+        assertEq(("float64",), df.dtypes());
+        list<auto> read = df.getColumn("f");
+        assertEq(values.size(), read.size());
+        foreach float f in (values) {
+            assertEq(f, read[$#], sprintf("%s", Floats[$#][1]));
+            assertEq("float", read[$#].type(), sprintf("type of %s", Floats[$#][1]));
+            assertEq(negativeZero(f), negativeZero(read[$#]), sprintf("sign of %s", Floats[$#][1]));
+        }
+
+        # the issue's values with a column of another type, read back and written again as they were
+        df = new DataFrame::DataFrame({"i": (1, 2, 3, 4), "f": (-123456.789, 0.1 + 0.2, 1234567.0, 3.14159265358979)});
+        string path = write(df);
+        DataFrame::DataFrame df2 = DataFrame::DataFrame::readCSV(path);
+        assertEq(("int64", "float64"), df2.dtypes());
+        assertEq(df.getColumn("f"), df2.getColumn("f"));
+        assertEq(lines(path), lines(write(df2)), "written again");
+    }
+
+    integralTest() {
+        # a float column of integral values is read back as a float column, not as an integer column
+        list<float> values = (1.0, 2.0, -3.0, 0.0, 1e15, -1e16);
+        string path = write(new DataFrame::DataFrame({"f": values}));
+        assertEq(("1.0", "2.0", "-3.0", "0.0", "1e+15", "-1e+16"), lines(path));
+        DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(path);
+        assertEq(("float64",), df.dtypes());
+        assertEq(values, df.getColumn("f"));
+    }
+
+    specialTest() {
+        string path = write(new DataFrame::DataFrame({"f": (1.5, @nan@, @inf@, -@inf@, NOTHING, -0.0)}));
+        assertEq(("1.5", "nan", "inf", "-inf", "\"\"", "-0.0"), lines(path));
+        DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(path);
+        assertEq(("float64",), df.dtypes());
+        list<auto> l = df.getColumn("f");
+        assertEq(6, l.size());
+        assertEq(1.5, l[0]);
+        assertEq("float", l[1].type(), "NaN is a float");
+        assertTrue(l[1] != l[1], "NaN is read back as NaN");
+        assertEq(@inf@, l[2]);
+        assertEq(-@inf@, l[3]);
+        assertEq(NOTHING, l[4], "null");
+        assertTrue(negativeZero(l[5]), "-0.0 is read back as -0.0");
+
+        # a value below the smallest normal double is read as the nearest double, a value above the largest one is
+        # not a float
+        path = tmp.path + DirSep + "range.csv";
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write("f,g\n5e-324,1e400\n-2.5e-320,1.5\n1e-400,2.5\n");
+        f.close();
+        df = DataFrame::DataFrame::readCSV(path);
+        assertEq(("float64", "string"), df.dtypes());
+        assertEq((5e-324, -2.5e-320, 0.0), df.getColumn("f"));
+        assertEq(("1e400", "1.5", "2.5"), df.getColumn("g"));
+    }
+
+    randomTest() {
+        # floats of every magnitude, with all their significant digits
+        srand(8491);
+        list<float> values;
+        for (int i = 0; i < 2000; ++i) {
+            float f = (rand() % 1000000007) / 1000000007.0 + (rand() % 1000003) / 1000003.0 / 1e9;
+            f *= pow(10.0, (rand() % 616) - 308);
+            push values, (rand() % 2) ? -f : f;
+        }
+        DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(write(new DataFrame::DataFrame({"f": values})));
+        assertEq(("float64",), df.dtypes());
+        list<auto> read = df.getColumn("f");
+        assertEq(values.size(), read.size());
+        list<string> differ = ();
+        foreach float f in (values) {
+            if (f != read[$#]) {
+                push differ, sprintf("%y != %y", f, read[$#]);
+            }
+        }
+        assertEq((), differ, "every random float is read back as it was written");
+    }
+
+    rowsTest() {
+        # the row after the 100 rows that readCSV() reads to infer the types of the columns is not lost
+        foreach int rows in ((99, 100, 101, 102, 250)) {
+            list<int> ids = ();
+            for (int i = 1; i <= rows; ++i) {
+                push ids, i;
+            }
+            string path = write(new DataFrame::DataFrame({"i": ids, "f": (map $1 + 0.5, ids)}));
+            DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(path);
+            assertEq(rows, df.numRows(), sprintf("%d rows", rows));
+            assertEq(ids, df.getColumn("i"), sprintf("%d rows: integers", rows));
+            assertEq((map $1 + 0.5, ids), df.getColumn("f"), sprintf("%d rows: floats", rows));
+        }
+
+        # an empty field that is the only field of a row is quoted, as readCSV() skips an empty line
+        string path = write(new DataFrame::DataFrame({"s": ("a", "", NOTHING, "b")}));
+        assertEq(("a", "\"\"", "\"\"", "b"), lines(path));
+        DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(path);
+        assertEq(4, df.numRows());
+        # an empty field is read as a null value
+        assertEq(("a", NOTHING, NOTHING, "b"), df.getColumn("s"));
+
+        # with more than one column, an empty field is not quoted
+        path = write(new DataFrame::DataFrame({"s": ("a", "", NOTHING), "f": (NOTHING, 1.0, NOTHING)}));
+        assertEq(("a,", ",1.0", ","), lines(path));
+        assertEq(3, DataFrame::DataFrame::readCSV(path).numRows());
+    }
+}
