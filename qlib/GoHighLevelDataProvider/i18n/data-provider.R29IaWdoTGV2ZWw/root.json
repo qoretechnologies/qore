@@ -624,8 +624,8 @@
           "message": "Whether the contact is on Do Not Disturb (`True` or `False`)"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tRmllbGRz.display_name": {
-          "source": "Custom Fields",
-          "message": "Custom Fields"
+          "source": "Custom fields",
+          "message": "Custom fields"
         },
         "app.R29IaWdoTGV2ZWw.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tRmllbGRz.short_desc": {
           "source": "Custom field values for the contact",
@@ -884,8 +884,8 @@
           "message": "Whether the contact is on Do Not Disturb (`True` or `False`)"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tRmllbGRz.display_name": {
-          "source": "Custom Fields",
-          "message": "Custom Fields"
+          "source": "Custom fields",
+          "message": "Custom fields"
         },
         "app.R29IaWdoTGV2ZWw.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tRmllbGRz.short_desc": {
           "source": "Custom field values for the contact",

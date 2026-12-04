@@ -64,7 +64,7 @@ public class ClickFunnelsContactsDataProvider inherits ClickFunnelsDataProviderB
                 "desc": "The cursor value for fetching the next page of results",
             },
             "sort_order": <DataProviderOptionInfo>{
-                "display_name": "Sort Order",
+                "display_name": "Sort order",
                 "short_desc": "Sort order for results",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Sort order for results",

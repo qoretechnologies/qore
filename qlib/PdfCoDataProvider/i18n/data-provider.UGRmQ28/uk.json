@@ -6244,7 +6244,7 @@
           "message": "Об'єкт JSON, ключами якого є назви полів у camelCase, а значеннями — `\"string\"` або `\"number\"`. Кожна пара «ключ/значення» визначає одну колонку для вилучення для кожної позиції.\n\n**Приклад**: `{\"description\": \"string\", \"quantity\": \"number\", \"unitPrice\": \"number\", \"totalPrice\": \"number\"}`"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.Y3VzdG9tRmllbGQ.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Настроювані поля"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.Y3VzdG9tRmllbGQ.short_desc": {
