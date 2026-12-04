@@ -43040,7 +43040,7 @@ static QoreValue f_dbg_hold_file_read_ready(const QoreListNode* params, RuntimeC
 }
 
 namespace {
-//! the armed hold of dbg_hold_fd_wait(); one at a time
+//! an armed hold of dbg_hold_fd_wait() or dbg_hold_file_read_start(); one at a time each
 struct FdWaitHold {
     std::mutex m;
     int fd = -1;
@@ -43050,10 +43050,12 @@ struct FdWaitHold {
 };
 
 FdWaitHold fd_wait_hold;
+FdWaitHold file_read_start_hold;
 
-//! runs in the waiting thread, which can hold the File's lock; disarms itself, so it holds one wait
-void dbg_hold_fd_wait_hook(int fd) {
-    FdWaitHold& h = fd_wait_hold;
+//! holds the calling thread if the hold is armed for the descriptor; disarms it, so it holds one read
+/** Runs in the reading thread, which can hold the File's lock
+*/
+void dbg_fd_hold_run(FdWaitHold& h, std::atomic<qore_dbg_fd_wait_hook_t>& hook, int fd, const char* name) {
     ExceptionSink xsink;
     ReferenceHolder<Counter> held(&xsink);
     ReferenceHolder<Counter> release(&xsink);
@@ -43067,7 +43069,7 @@ void dbg_hold_fd_wait_hook(int fd) {
         h.held = nullptr;
         h.release = nullptr;
         h.fd = -1;
-        qore_dbg_fd_wait_hold_hook.store(nullptr);
+        hook.store(nullptr);
     }
     held->dec(&xsink);
     if (!xsink) {
@@ -43075,8 +43077,41 @@ void dbg_hold_fd_wait_hook(int fd) {
     }
     if (xsink) {
         QoreStringValueHelper err(xsink.getExceptionErr());
-        printd(0, "dbg_hold_fd_wait(): %s\n", err->c_str());
+        printd(0, "%s(): %s\n", name, err->c_str());
         xsink.clear();
+    }
+}
+
+void dbg_hold_fd_wait_hook(int fd) {
+    dbg_fd_hold_run(fd_wait_hold, qore_dbg_fd_wait_hold_hook, fd, "dbg_hold_fd_wait");
+}
+
+void dbg_hold_file_read_start_hook(int fd) {
+    dbg_fd_hold_run(file_read_start_hold, qore_dbg_file_read_start_hook, fd, "dbg_hold_file_read_start");
+}
+
+//! arms the hold with the arguments of dbg_hold_fd_wait() or dbg_hold_file_read_start(); replaces one armed before
+void dbg_fd_hold_arm(FdWaitHold& h, std::atomic<qore_dbg_fd_wait_hook_t>& hook, qore_dbg_fd_wait_hook_t func,
+        const QoreListNode* params, ExceptionSink* xsink) {
+    int fd = static_cast<int>(get_param_value(params, 0).getAsBigInt());
+    ReferenceHolder<Counter> held(get_counter_arg(params, 1, xsink), xsink);
+    if (*xsink) {
+        return;
+    }
+    ReferenceHolder<Counter> release(get_counter_arg(params, 2, xsink), xsink);
+    if (*xsink) {
+        return;
+    }
+    ReferenceHolder<Counter> old_held(xsink);
+    ReferenceHolder<Counter> old_release(xsink);
+    {
+        std::lock_guard<std::mutex> l(h.m);
+        old_held = h.held;
+        old_release = h.release;
+        h.fd = fd;
+        h.held = held.release();
+        h.release = release.release();
+        hook.store(func);
     }
 }
 }
@@ -43085,38 +43120,35 @@ void dbg_hold_fd_wait_hook(int fd) {
 /** Only the waits of the reads of a File are held (qore_dbg_file_read_wait()), not the other waits for a descriptor
     that dbg_fd_wait_notify() reports; a read of a nonblocking descriptor is held right after its read found no data
     (EAGAIN), before it forgets the end of a named pipe recorded before that read and waits
-    (qore_dbg_file_read_no_data()).  The waiting
-    thread decrements \a held, and then waits for \a release to reach zero before it waits for the descriptor; on
-    Darwin, the wait for a named pipe has been registered then (see qore_fifo_wait_register()).  Tests use this to make
-    another reader of the pipe read its end while the read is about to wait, after it has checked for the end
-    (qore#8413).  The hold is made once; a hold armed before is replaced.
+    (qore_dbg_file_read_no_data()), and a read of a named pipe that returned the end is held after it noted the
+    sequence number of that end and before the end is recorded (qore_dbg_file_read_end(); qore#8473).  The waiting
+    thread decrements \a held, and then waits for \a release to reach zero before it goes on; on Darwin, the wait for a
+    named pipe has been registered then (see qore_fifo_wait_register()).  Tests use this to make another reader of the
+    pipe read its end while the read is about to wait, after it has checked for the end (qore#8413).  The hold is made
+    once; a hold armed before is replaced.
 
     @param fd the descriptor
     @param held decremented once the read is held
     @param release the wait continues when this Counter reaches zero
 */
 static QoreValue f_dbg_hold_fd_wait(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    int fd = static_cast<int>(get_param_value(params, 0).getAsBigInt());
-    ReferenceHolder<Counter> held(get_counter_arg(params, 1, xsink), xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    ReferenceHolder<Counter> release(get_counter_arg(params, 2, xsink), xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    ReferenceHolder<Counter> old_held(xsink);
-    ReferenceHolder<Counter> old_release(xsink);
-    {
-        FdWaitHold& h = fd_wait_hold;
-        std::lock_guard<std::mutex> l(h.m);
-        old_held = h.held;
-        old_release = h.release;
-        h.fd = fd;
-        h.held = held.release();
-        h.release = release.release();
-        qore_dbg_fd_wait_hold_hook.store(dbg_hold_fd_wait_hook);
-    }
+    dbg_fd_hold_arm(fd_wait_hold, qore_dbg_fd_wait_hold_hook, dbg_hold_fd_wait_hook, params, xsink);
+    return QoreValue();
+}
+
+//! holds the next read of lines, characters or binary integers of a File for the descriptor, right before its read(2)
+/** The read has taken its snapshot of the sequence of the ends of named pipes (qore_dbg_file_read_start()); the
+    reading thread decrements \a held, and then waits for \a release to reach zero before it reads.  Tests use this
+    to open other files of a named pipe before the read returns its end (qore#8473).  The hold is made once; a hold
+    armed before is replaced.
+
+    @param fd the descriptor
+    @param held decremented once the read is held
+    @param release the read continues when this Counter reaches zero
+*/
+static QoreValue f_dbg_hold_file_read_start(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    dbg_fd_hold_arm(file_read_start_hold, qore_dbg_file_read_start_hook, dbg_hold_file_read_start_hook, params,
+        xsink);
     return QoreValue();
 }
 
@@ -49337,6 +49369,9 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "fd", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");
     qns.addBuiltinVariant("dbg_hold_fd_wait", f_dbg_hold_fd_wait, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "fd", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
+        "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");
+    qns.addBuiltinVariant("dbg_hold_file_read_start", f_dbg_hold_file_read_start, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "fd", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");
 #ifndef _Q_WINDOWS

@@ -286,8 +286,8 @@ struct qore_qf_private {
         and are read at once.  Reset whenever the descriptor changes (see resetReadWait())
     */
     mutable QoreFileRelaxedField<signed char> read_wait{-1};
-    //! the sequence number of the ends of named pipes when the descriptor was set (see qore_fifo_seq_now()): only an
-    //! end that a read of another File of the pipe returned later is taken as this one's (see adoptFifoEndRead())
+    //! the sequence number taken when the descriptor was set (see qore_fifo_seq_set()): only an end that a read of
+    //! another File of the pipe returned later is taken as this one's (see adoptFifoEndRead())
     mutable QoreFileRelaxedField<uint64_t> fifo_since{0};
 #endif
     //! keeps the shift state of text in a stateful encoding between reads of characters; protected by the lock
@@ -1121,6 +1121,9 @@ struct qore_qf_private {
         while (true) {
             // the ends recorded before the read (see clearFifoEndRead())
             seq = fifoSeqBeforeRead();
+#ifdef DEBUG
+            qore_dbg_file_read_start(fd);
+#endif
             rc = ::read(fd, buf, std::min(bs, QORE_FD_IO_MAX_SIZE));
             if (rc >= 0) {
                 break;
@@ -1165,8 +1168,8 @@ struct qore_qf_private {
         return rc;
     }
 
-    //! returns the sequence number of the ends of named pipes recorded so far; taken before a read of the descriptor
-    //! (see clearFifoEndRead())
+    //! returns the sequence number of the ends of named pipes and of the descriptors set so far; taken before a read of
+    //! the descriptor (see clearFifoEndRead() and noteReadResult())
     DLLLOCAL static uint64_t fifoSeqBeforeRead() {
 #ifdef DARWIN
         return qore_fifo_seq_now();
@@ -1176,22 +1179,35 @@ struct qore_qf_private {
     }
 
     //! records whether a read of @a limit bytes that returned @a rc read the end of a named pipe (see fifo_end_read)
-    /** @param seq the value of fifoSeqBeforeRead() before the read
+    /** Called right after the read returned, as the end's number is noted first
+
+        @param seq the value of fifoSeqBeforeRead() before the read, for the clear of an end that a read of data
+        forgets (see clearFifoEndRead())
     */
     DLLLOCAL void noteReadResult(ssize_t rc, size_t limit, uint64_t seq) const {
 #ifdef DARWIN
         if (rc > 0) {
             clearFifoEndRead(seq);
         } else if (!rc && limit && namedPipeRead()) {
+            // the number of the end, noted first: the Files whose descriptors were set before the read returned the end
+            // take it, as they were open while the last writer was connected; those set later do not (qore#8473).  A
+            // blocking read can wait in the kernel while a whole writer connects and closes, so the number noted before
+            // the read cannot be used.  The window that remains is the time between the read's return and this load:
+            // a File set then takes the end although it was opened after it
+            uint64_t returned = qore_fifo_seq_now();
             if (!fifo_end_read) {
                 fifo_end_read = true;
                 qore_fifo_end_read_set(fd);
             }
+#ifdef DEBUG
+            qore_dbg_file_read_end(fd);
+#endif
             // the read returned the end: the other Files of the pipe that were open take it (qore#8413).  Every read
             // that returns the end records it, also one of a File whose flag is still set from an earlier end: the
             // end of a later writer is a new one, which the other Files did not see, as a read of data since forgot
-            // the earlier one
-            qore_fifo_pipe_end_read_record(fd);
+            // the earlier one.  The end is recorded with the number noted after the read returned, so that a File
+            // whose descriptor was set later (a reader opened after a new writer) does not take it (qore#8473)
+            qore_fifo_pipe_end_read_record(fd, returned);
         }
 #else
         (void)rc;
@@ -1264,7 +1280,7 @@ struct qore_qf_private {
     DLLLOCAL void resetReadWait() const {
 #ifdef DARWIN
         read_wait = -1;
-        fifo_since = qore_fifo_seq_now();
+        fifo_since = qore_fifo_seq_set();
 #endif
     }
 

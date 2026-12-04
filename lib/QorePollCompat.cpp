@@ -121,8 +121,11 @@ struct QoreFifoId {
 //! a named pipe whose end a read has returned (see qore_fifo_pipe_end_read())
 struct QoreFifoPipeEnd {
     QoreFifoId id;
-    //! the sequence number of the last end recorded (see fifo_seq)
-    uint64_t seq;
+    //! the sequence number noted right after the read that returned the last end recorded returned (see fifo_seq): a
+    //! descriptor set later, which has a higher number, does not take the end (qore#8473)
+    uint64_t returned;
+    //! the sequence number of the recording of the last end: a read that started later does not forget it
+    uint64_t recorded;
 };
 
 //! a thread waiting for a named pipe to be readable (see qore_fifo_wait_register())
@@ -312,10 +315,11 @@ void qore_fifo_erase_pipe(const QoreFifoId& id) {
     }
 }
 
-//! returns true if the pipe's end was recorded after the given sequence number; the lock must be held
+//! returns true if the pipe's end was returned by a read after the descriptor with the given sequence number was set
+//! (see qore_fifo_seq_set()); the lock must be held
 bool qore_fifo_end_since(const QoreFifoId& id, uint64_t since) {
     auto i = qore_fifo_find_pipe(id);
-    return i != fifo_end_read_pipes().end() && i->seq > since;
+    return i != fifo_end_read_pipes().end() && i->returned >= since;
 }
 
 //! returns the status of the descriptor if it is a named pipe whose end may be recorded; false otherwise
@@ -360,6 +364,10 @@ uint64_t qore_fifo_seq_now() {
     return fifo_seq.load(std::memory_order_acquire);
 }
 
+uint64_t qore_fifo_seq_set() {
+    return fifo_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
+}
+
 void qore_fifo_end_read_set(int fd) {
     struct stat st;
     if (fd < 0 || fstat(fd, &st)) {
@@ -375,25 +383,27 @@ void qore_fifo_end_read_set(int fd) {
     fifo_end_read_count.store(fifo_end_read_fds().size(), std::memory_order_release);
 }
 
-void qore_fifo_pipe_end_read_record(int fd) {
+void qore_fifo_pipe_end_read_record(int fd, uint64_t returned) {
     struct stat st;
     if (!qore_fifo_stat(fd, st)) {
         return;
     }
     QoreFifoId id(st);
     std::lock_guard<std::mutex> lock(fifo_end_read_lock());
-    uint64_t seq = fifo_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
+    uint64_t recorded = fifo_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
     auto i = qore_fifo_find_pipe(id);
     if (i == fifo_end_read_pipes().end()) {
         try {
-            fifo_end_read_pipes().push_back(QoreFifoPipeEnd{id, seq});
+            fifo_end_read_pipes().push_back(QoreFifoPipeEnd{id, returned, recorded});
         } catch (std::bad_alloc&) {
             // the other readers then miss the end, as before
             return;
         }
         fifo_end_read_pipe_count.store(fifo_end_read_pipes().size(), std::memory_order_release);
     } else {
-        i->seq = seq;
+        // the latest end: an earlier read's end that is recorded later does not make it older
+        i->returned = std::max(i->returned, returned);
+        i->recorded = recorded;
     }
     // the threads waiting for the pipe check it again: no wait reports the end that this read has returned
     for (const QoreFifoWaiter& w : fifo_waiters()) {
@@ -437,7 +447,8 @@ void qore_fifo_pipe_end_read_clear(int fd, uint64_t seq) {
     std::lock_guard<std::mutex> lock(fifo_end_read_lock());
     // an end recorded after the read started stays: the read found data or a writer before the last writer closed
     // and another File read the end
-    if (!qore_fifo_end_since(id, seq)) {
+    auto i = qore_fifo_find_pipe(id);
+    if (i != fifo_end_read_pipes().end() && i->recorded <= seq) {
         qore_fifo_erase_pipe(id);
     }
 }
