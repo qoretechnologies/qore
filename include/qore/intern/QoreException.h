@@ -101,9 +101,8 @@ public:
     }
 
     DLLLOCAL ~QoreExceptionValueHolder() {
-        if (v.hasNode()) {
-            qore_exception_release_value(v);
-        }
+        // every value, as an enum value is reference-counted without a node
+        qore_exception_release_value(v);
     }
 
     //! Returns the value and gives up its ownership

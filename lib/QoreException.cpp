@@ -178,6 +178,10 @@ void qore_exception_release_value(QoreValue& v) noexcept {
     QoreValue val = v;
     v = QoreValue();
     if (!val.hasNode()) {
+        // an enum value is reference-counted without a node; its release needs no exception sink
+        if (val.isEnum()) {
+            val.discard(nullptr);
+        }
         return;
     }
     switch (val.getType()) {

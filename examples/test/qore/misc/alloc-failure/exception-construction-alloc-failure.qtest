@@ -15,6 +15,12 @@
 %requires QUnit
 %exec-class ExceptionConstructionAllocFailureTest
 
+#! an enumeration whose members are given to exceptions: they are reference-counted without being nodes
+enum TestEnum {
+    A = 1,
+    B = 2,
+}
+
 #! a value given to an exception, which counts its destruction
 class Counted {
     public {
@@ -55,6 +61,7 @@ class ExceptionConstructionAllocFailureTest inherits QUnit::Test {
         addTestCase("a thrown exception that cannot be made", \throwTest());
         addTestCase("a rethrown exception that cannot be copied", \rethrowTest());
         addTestCase("a raised exception that cannot be made", \raiseTest());
+        addTestCase("an exception with enum values that cannot be made", \enumTest());
         set_return_value(main());
     }
 
@@ -153,7 +160,95 @@ class ExceptionConstructionAllocFailureTest inherits QUnit::Test {
 %endif
     }
 
+    #! throws, rethrows and raises exceptions with enum values, which are reference-counted without being nodes, with
+    #! each allocation of the construction failing in turn: the references to the enum's declaration must be released
+    enumTest() {
+%ifndef QoreDebug
+        testSkip("the allocation failure hooks need a debug build");
+%else
+        on_exit {
+            ExceptionConstructionAllocFailureTest::disarm();
+        }
+        foreach hash<auto> hook in (Hooks.pairIterator()) {
+            enumCase("throw, " + hook.key, string sub (int n) {
+                return ExceptionConstructionAllocFailureTest::enumThrowOnce(n, hook.value);
+            });
+            enumCase("rethrow, " + hook.key, string sub (int n) {
+                return ExceptionConstructionAllocFailureTest::enumRethrowOnce(n, hook.value);
+            });
+            enumCase("raise, " + hook.key, string sub (int n) {
+                return ExceptionConstructionAllocFailureTest::raiseOnce(5, n, hook.value, TestEnum::A, TestEnum::B);
+            });
+        }
+%endif
+    }
+
 %ifdef QoreDebug
+    #! runs the operation with each allocation failing in turn (n = 1, 2, ...) until it succeeds, and checks that each
+    #! run leaves the references to the enum's declaration as they were
+    /** The first run (n = 0) fails no allocation: it sets the count that each later run must leave unchanged, as a
+        precaution against any reference that the code under test might keep for itself the first time that it runs;
+        the count is read in one place (enumRefs())
+    */
+    private enumCase(string label, code<string(int)> op) {
+        int refs;
+        int failures = 0;
+        for (int n = 0; n <= MaxFailures; ++n) {
+            string err = ExceptionConstructionAllocFailureTest::guard(string sub () {
+                return op(n);
+            });
+            int now = ExceptionConstructionAllocFailureTest::enumRefs();
+            if (!n) {
+                assertEq("TEST-ERROR", err, label + ": the exception without a failure");
+                refs = now;
+                continue;
+            }
+            assertEq(refs, now, sprintf("%s %d: the enum values are released", label, n));
+            if (err != "MEMORY-ALLOCATION-ERROR") {
+                assertEq("TEST-ERROR", err, sprintf("%s %d: the exception", label, n));
+                break;
+            }
+            ++failures;
+        }
+        assertGt(0, failures, label + ": failures");
+        assertGt(failures, MaxFailures, label + ": the exception is made once no allocation fails");
+    }
+
+    #! throws an exception whose description and argument are enum values, the n th allocation of the throw failing;
+    #! returns the error caught
+    static string enumThrowOnce(int n, int hook) {
+        try {
+            ExceptionConstructionAllocFailureTest::arm(n, hook);
+            throw "TEST-ERROR", TestEnum::A, TestEnum::B;
+        } catch (hash<ExceptionInfo> ex) {
+            ExceptionConstructionAllocFailureTest::disarm();
+            return ex.err;
+        }
+    }
+
+    #! rethrows an exception whose description and argument are enum values, the n th allocation of the rethrow's copy
+    #! failing; returns the error caught
+    static string enumRethrowOnce(int n, int hook) {
+        try {
+            try {
+                throw "TEST-ERROR", TestEnum::A, TestEnum::B;
+            } catch (hash<ExceptionInfo> ex) {
+                ExceptionConstructionAllocFailureTest::arm(n, hook);
+                rethrow;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            ExceptionConstructionAllocFailureTest::disarm();
+            return ex.err;
+        }
+    }
+%endif
+
+%ifdef QoreDebug
+    #! returns the number of references to the declaration of TestEnum (one place in the code for every count)
+    static int enumRefs() {
+        return dbg_enum_decl_reference_count(TestEnum::A);
+    }
+
     #! arms the hook given for the n th allocation that follows
     static arm(int n, int hook) {
         dbg_fail_allocation(n, hook);
@@ -212,9 +307,9 @@ class ExceptionConstructionAllocFailureTest inherits QUnit::Test {
 
     #! raises an exception with the given raise function with values that count their destruction, the n th
     #! allocation failing; returns the error caught
-    static string raiseOnce(int how, int n, int hook) {
-        Counted arg();
-        auto desc = how == 5 ? new Counted() : "the description";
+    static string raiseOnce(int how, int n, int hook, auto desc_value = NOTHING, auto arg_value = NOTHING) {
+        auto arg = exists arg_value ? arg_value : new Counted();
+        auto desc = exists desc_value ? desc_value : (how == 5 ? new Counted() : "the description");
         try {
             ExceptionConstructionAllocFailureTest::arm(n, hook);
             dbg_raise_exception(how, "TEST-ERROR", desc, how == 6 ? NOTHING : arg);
