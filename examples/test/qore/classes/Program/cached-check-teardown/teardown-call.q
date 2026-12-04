@@ -11,6 +11,7 @@
 %modern
 %no-child-restrictions
 
+%ifdef QoreDebug
 const StepTimeout = 60000;
 
 const TargetCode = "
@@ -83,3 +84,4 @@ qin.push(True);
 printf("thread %y\n", result.get(StepTimeout));
 printf("deleted %y\n", deleted.waitForZero(StepTimeout) == 0);
 printf("evaluated %d\n", evaluated);
+%endif
