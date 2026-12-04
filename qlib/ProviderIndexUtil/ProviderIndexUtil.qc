@@ -66,8 +66,20 @@ public const ProviderIndexMaxCanonicalSizeEnvVar = "QORE_PROVIDER_INDEX_MAX_CANO
 public const DefaultMaxCanonicalIndexSize = 128 * 1024 * 1024;
 
 #! Version 3 records whether a canonical index file was published with the routing index; version 4 records the
-#! actions declaring an alternative to their app's scheme connection
-const RoutingIndexVersion = 4;
+#! actions declaring an alternative to their app's scheme connection; the checksum of version 5 covers the bytes of the
+#! file itself before its last line, which holds the checksum (see design/provider-index-routing.md)
+const RoutingIndexVersion = 5;
+#! The first routing index version whose checksum covers the bytes of the file before its last line
+const RoutingIndexFileChecksumVersion = 5;
+#! The members of a routing index before version 5 that its checksum covers, in the order in which they were hashed
+/** Before version 5, the checksum was the digest of the YAML of these members in this order, as emitted by the
+    writer; they are verified with the text of their blocks in the file, so that the result never depends on how the
+    current YAML emitter would serialize them
+*/
+const RoutingIndexLegacyChecksumKeys = ("factorymap", "appmap", "schememap", "version", "data_sha256", "data_size",
+    "canonical_yaml", "metadata_cache_version", "metadata_cache_sha256", "altmap");
+#! The members that every routing index before version 5 has
+const RoutingIndexLegacyRequiredKeys = ("factorymap", "appmap", "schememap", "version", "routing_sha256");
 #! Version 5 names each metadata cache file after the digest of its contents, so that publishing an index never
 #! changes a file that the previous index references; version 6 records the info of the indexed data provider
 #! factories in a file of its own that the manifest references; version 7 stores each distinct option type
@@ -310,6 +322,7 @@ hashdecl DataProviderRoutingIndexInfo {
     # set if a canonical file was published with the routing index (version 3); a version 2 routing index was
     # always published with one
     *bool canonical_yaml;
+    # the checksum of the routing index; from version 5 the digest of the bytes of the file before its last line
     string routing_sha256;
     *int metadata_cache_version;
     *string metadata_cache_sha256;
@@ -318,6 +331,14 @@ hashdecl DataProviderRoutingIndexInfo {
     *hash<string, hash<string, bool>> schememap;
     # the actions declaring an alternative to their app's scheme connection (version 4)
     *hash<string, hash<string, bool>> altmap;
+}
+
+#! The parts of a routing index file
+hashdecl RoutingIndexParts {
+    # the text before the last line, including the line feed that ends it
+    string body;
+    # the checksum on the last line
+    string sha256;
 }
 
 #! Integrity metadata for one app-specific metadata cache chunk
@@ -3872,7 +3893,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         }
         binary routing_data = ReadOnlyFile::readBinaryFile(routing_path);
         *hash<DataProviderRoutingIndexInfo> routing = parseRoutingIndex(routing_data);
-        if (!routing || !checkRoutingIndex(routing) || !checkMetadataCacheVersion(routing.metadata_cache_version)
+        if (!routing || !checkRoutingIndex(routing, routing_data) || !checkMetadataCacheVersion(routing.metadata_cache_version)
                 || !routing.metadata_cache_sha256) {
             return;
         }
@@ -3896,15 +3917,126 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Parses a routing index
+    /** Every routing index has its checksum on its last line; the text before it is parsed, and must not have a
+        member that decodes to the name of the checksum, so that the checksum of the index is the one on its last line
+
+        @return the routing index, or @ref nothing if the file does not end with its checksum, or the text before it
+        is not a mapping or has a member named like the checksum
+    */
     static private:internal *hash<DataProviderRoutingIndexInfo> parseRoutingIndex(binary data) {
-        return cast<*hash<DataProviderRoutingIndexInfo>>(parse_yaml(data.toString("UTF-8")));
+        *hash<RoutingIndexParts> parts = splitRoutingIndex(data.toString("UTF-8"));
+        if (!parts) {
+            return;
+        }
+        auto body = parse_yaml(parts.body);
+        if (body.typeCode() != NT_HASH || body.hasKey("routing_sha256")) {
+            return;
+        }
+        return cast<hash<DataProviderRoutingIndexInfo>>(body + {"routing_sha256": parts.sha256});
+    }
+
+    #! Splits a routing index file into the text before its last line and the checksum on its last line
+    /** @return the parts, or @ref nothing if the last line is not exactly \c routing_sha256: followed by a space and
+        the checksum (64 lower-case hexadecimal digits) in double quotes, and a line feed
+    */
+    static private:internal *hash<RoutingIndexParts> splitRoutingIndex(string text) {
+        if (text.size() < 2 || text.substr(-1) != "\n") {
+            return;
+        }
+        int pos = text.rfind("\n", text.size() - 2) + 1;
+        *string sha256 = (text.substr(pos) =~ x/^routing_sha256: "([0-9a-f]{64})"\n$/)[0];
+        if (!exists sha256) {
+            return;
+        }
+        return <RoutingIndexParts>{
+            "body": text.substr(0, pos),
+            "sha256": sha256,
+        };
     }
 
     #! Returns @ref True if the routing index has a supported version and matches its checksum
-    static private:internal bool checkRoutingIndex(hash<DataProviderRoutingIndexInfo> routing) {
-        return routing.version >= MinRoutingIndexVersion && routing.version <= RoutingIndexVersion
-            && routing.routing_sha256
-                == digest("sha256", make_yaml(getRoutingIndexChecksumPayload(routing), BlockStyle)).toHex();
+    /** @param routing the parsed routing index
+        @param data the routing index file that \a routing was parsed from
+
+        The checksum is verified with the bytes of the file, never with a serialization of the parsed index, so that
+        the result does not depend on the YAML emitter
+    */
+    static private:internal bool checkRoutingIndex(hash<DataProviderRoutingIndexInfo> routing, binary data) {
+        if (routing.version < MinRoutingIndexVersion || routing.version > RoutingIndexVersion) {
+            return False;
+        }
+        string text = data.toString("UTF-8");
+        *string hashed = routing.version >= RoutingIndexFileChecksumVersion
+            ? getRoutingIndexChecksumText(text)
+            : getLegacyRoutingIndexChecksumText(text);
+        return exists hashed && routing.routing_sha256 == digest("sha256", hashed).toHex();
+    }
+
+    #! Returns the text covered by the checksum of a routing index of version 5 or later
+    /** The checksum covers the bytes of the file before its last line, including the line feed that ends them; the
+        last line holds the checksum and nothing else (see @ref splitRoutingIndex()), and the file has no carriage
+        returns; no member before it decodes to the name of the checksum (see @ref parseRoutingIndex())
+
+        @param text the routing index file
+
+        @return the text that the checksum covers, or @ref nothing if the file does not have this form
+    */
+    static private:internal *string getRoutingIndexChecksumText(string text) {
+        if (text.find("\r") >= 0) {
+            return;
+        }
+        return splitRoutingIndex(text).body;
+    }
+
+    #! Returns the last line of a routing index file of version 5 or later, which holds its checksum
+    static private:internal string getRoutingIndexChecksumLine(string sha256) {
+        return sprintf("routing_sha256: \"%s\"\n", sha256);
+    }
+
+    #! Returns the text covered by the checksum of a routing index before version 5
+    /** These checksums are the digest of the YAML of the members in @ref RoutingIndexLegacyChecksumKeys, in that
+        order; the writer emitted each member with the same text in the file, so the text is assembled from the
+        blocks of the file. The file is split strictly, and any line that is not part of a known member's block means
+        that the checksum cannot be verified: each block starts with a line at column 0 that names a known member
+        (\c "name:" followed by a space or the end of the line) that no earlier block named, and its other lines are
+        indented with a space or empty (the emitter writes empty lines in multi-line quoted scalars, such as mapping
+        keys with line feeds); comments, document markers, carriage returns, an empty line before the first block, a
+        line after the one-line checksum block and any other line at column 0 are rejected
+
+        @param text the routing index file
+
+        @return the text that the checksum covers, or @ref nothing if the file cannot be split into these blocks
+    */
+    static private:internal *string getLegacyRoutingIndexChecksumText(string text) {
+        if (text.find("\r") >= 0 || text.size() < 2 || text.substr(-1) != "\n") {
+            return;
+        }
+        hash<string, string> blocks();
+        *string key;
+        foreach string line in (text.substr(0, -1).split("\n")) {
+            # an empty line never starts a block: the emitter writes one inside a multi-line quoted scalar, such as a
+            # mapping key with a line feed, which it writes in single-quoted style
+            if (line == "" || line.substr(0, 1) == " ") {
+                if (!exists key || key == "routing_sha256") {
+                    return;
+                }
+                blocks{key} += line + "\n";
+                continue;
+            }
+            *string name = (line =~ x/^([a-z][a-z0-9_]*):(?: |$)/)[0];
+            if (!exists name || exists blocks{name}
+                    || (name != "routing_sha256" && !inlist(name, RoutingIndexLegacyChecksumKeys))) {
+                return;
+            }
+            key = name;
+            blocks{key} = line + "\n";
+        }
+        foreach string required in (RoutingIndexLegacyRequiredKeys) {
+            if (!exists blocks{required}) {
+                return;
+            }
+        }
+        return foldl $1 + $2, (map blocks{$1}, RoutingIndexLegacyChecksumKeys, exists blocks{$1});
     }
 
     #! Returns @ref True if the given metadata cache version can be read
@@ -4060,9 +4192,13 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             sidecar.metadata_cache_version = MetadataCacheVersion;
             sidecar.metadata_cache_sha256 = cache_sha256;
         }
-        sidecar.routing_sha256 =
-            digest("sha256", make_yaml(getRoutingIndexChecksumPayload(sidecar), BlockStyle)).toHex();
-        return writeIndex(sidecar, "routing", 0s, {}).size;
+        # the checksum covers the bytes of the file before its last line, which holds the checksum
+        string yaml = make_yaml(sidecar, BlockStyle);
+        if (yaml.substr(-1) != "\n" || yaml.find("\r") >= 0) {
+            throw "PROVIDER-INDEX-ERROR", sprintf("the YAML of the routing index cannot be checksummed: %y", yaml);
+        }
+        yaml += getRoutingIndexChecksumLine(digest("sha256", yaml).toHex());
+        return writeIndexText(yaml, "routing", 0s, {}).size;
     }
 
     #! Records and logs an error reading a published index
@@ -4117,13 +4253,14 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         *hash<StatInfo> routing_stat;
         *hash<DataProviderRoutingIndexInfo> routing;
         *string routing_sha256;
+        binary data = binary();
         try {
             routing_path = getIndexPathIntern("routing");
             routing_stat = statIndexFile(routing_path);
             if (!routing_stat) {
                 return;
             }
-            binary data = readIndexFileBinary(routing_path);
+            data = readIndexFileBinary(routing_path);
             routing = parseRoutingIndex(data);
             routing_sha256 = digest("sha256", data).toHex();
         } catch (hash<ExceptionInfo> ex) {
@@ -4132,7 +4269,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                 routing_path ?? "<unknown>", ex.err, ex.desc));
             return;
         }
-        if (!routing || !checkRoutingIndex(routing)) {
+        if (!routing || !checkRoutingIndex(routing, data)) {
             setIndexReadError("PROVIDER-INDEX-ERROR", sprintf("the routing index %y is corrupt or has an "
                 "unsupported version (%y)", routing_path, routing.version));
             return;
@@ -4192,33 +4329,6 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             "appmap": h.appmap ?? {},
             "schememap": h.schememap ?? {},
         };
-    }
-
-    #! Returns the payload covered by the routing sidecar checksum
-    static private:internal hash<auto> getRoutingIndexChecksumPayload(*hash<auto> h) {
-        hash<auto> rv = getRoutingIndexPayload(h) + {
-            "version": h.version,
-        };
-        # the members are added in the order of earlier versions, so that their checksums are unchanged
-        if (exists h.data_sha256) {
-            rv.data_sha256 = h.data_sha256;
-        }
-        if (exists h.data_size) {
-            rv.data_size = h.data_size;
-        }
-        if (exists h.canonical_yaml) {
-            rv.canonical_yaml = h.canonical_yaml;
-        }
-        if (exists h.metadata_cache_version) {
-            rv.metadata_cache_version = h.metadata_cache_version;
-        }
-        if (exists h.metadata_cache_sha256) {
-            rv.metadata_cache_sha256 = h.metadata_cache_sha256;
-        }
-        if (exists h.altmap) {
-            rv.altmap = h.altmap;
-        }
-        return rv;
     }
 
     #! Reads deferred metadata from the metadata cache
@@ -4876,8 +4986,13 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
 
     #! Writes the index to the configured directory
     static private:internal hash<ProviderIndexInfo> writeIndex(*hash<auto> h, string type, date delta, hash<auto> summary) {
+        return writeIndexText(make_yaml(h, BlockStyle), type, delta, summary);
+    }
+
+    #! Writes the given YAML index file to the configured directory atomically
+    static private:internal hash<ProviderIndexInfo> writeIndexText(string yaml, string type, date delta,
+            hash<auto> summary) {
         string path = getIndexPathIntern(type);
-        string yaml = make_yaml(h, BlockStyle);
         writeFileAtomic(path, yaml);
         return <ProviderIndexInfo>{
             "path": path,

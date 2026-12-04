@@ -44,7 +44,7 @@ public class TableauUserDataType inherits HashDataType {
             },
             "fullName": {
                 "type": StringOrNothingType,
-                "display_name": "Full Name",
+                "display_name": "Full name",
                 "short_desc": "The full name of the user",
                 "desc": "The full name of the user",
             },

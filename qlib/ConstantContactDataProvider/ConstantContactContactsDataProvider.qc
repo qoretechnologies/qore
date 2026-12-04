@@ -109,7 +109,7 @@ public class ConstantContactContactsDataProvider inherits ConstantContactDataPro
                 "ref_data": "contact_lists",
             },
             "updated_after": <DataProviderOptionInfo>{
-                "display_name": "Updated After",
+                "display_name": "Updated after",
                 "short_desc": "Filter by update date",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter contacts updated after this ISO-8601 date",

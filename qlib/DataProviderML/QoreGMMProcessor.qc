@@ -42,7 +42,7 @@ public class QoreGMMProcessor inherits AbstractDataProviderMLProcessor {
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Field Names",
+                "display_name": "Field names",
                 "short_desc": "Numeric fields to use for clustering",
                 "desc": "A comma-separated list of numeric field names from the input records "
                     "to use for grouping; for example: \"revenue,frequency,recency\"; "
@@ -52,7 +52,7 @@ public class QoreGMMProcessor inherits AbstractDataProviderMLProcessor {
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Window Size",
+                "display_name": "Window size",
                 "short_desc": "Number of records to cluster together",
                 "desc": "The number of records to collect before assigning them to groups "
                     "with probability scores; must be at least 2.\n\n"
@@ -64,7 +64,7 @@ public class QoreGMMProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": 200,
             },
             "n_components": <DataProviderOptionInfo>{
-                "display_name": "Number of Groups",
+                "display_name": "Number of groups",
                 "short_desc": "How many groups to discover",
                 "desc": "The number of groups (clusters) the algorithm should find in the "
                     "data; unlike k-means, each record gets a probability for each group "
@@ -79,7 +79,7 @@ public class QoreGMMProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": 3,
             },
             "online": <DataProviderOptionInfo>{
-                "display_name": "Incremental Learning",
+                "display_name": "Incremental learning",
                 "short_desc": "Continuously improve groupings with new data",
                 "desc": "When enabled, the first batch of records creates the initial groups "
                     "and each subsequent batch refines them, allowing group definitions to "
@@ -90,7 +90,7 @@ public class QoreGMMProcessor inherits AbstractDataProviderMLProcessor {
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "covariance_type": <DataProviderOptionInfo>{
-                "display_name": "Covariance Type",
+                "display_name": "Covariance type",
                 "short_desc": "How cluster shapes are modeled",
                 "desc": "Controls the shape of the clusters that the model can discover; "
                     "default: `full`",

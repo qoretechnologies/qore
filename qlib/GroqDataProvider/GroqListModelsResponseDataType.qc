@@ -35,7 +35,7 @@ public class GroqModelDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Object type discriminator (typically 'model').",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -86,7 +86,7 @@ public class GroqListModelsResponseDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Object type discriminator (typically 'list').",
                 "type": AbstractDataProviderTypeMap."*string",
             },

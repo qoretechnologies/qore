@@ -40,6 +40,7 @@
 #include <utility>
 #include <unordered_set>
 #include <vector>
+#include "qore/intern/QoreAOT.h"
 #include "qore/intern/QoreIR.h"
 #include "qore/intern/QoreJIT.h"
 
@@ -65,7 +66,6 @@ class QoreIRBlockReachability;
 class QoreIRInstruction;
 class QoreIRPhiInstruction;
 class AbstractQoreFunctionVariant;
-struct AOTSlotMap;
 struct QorePluginLLVMCodegenInfo;
 //! The finalization loops of the lowering of a function that a cancellation interrupts, which refuses the function
 enum QoreFinalizeLoop : int {
@@ -150,6 +150,8 @@ public:
     //! The generated function has signature: uint64_t fname(ExceptionSink* xsink)
     //! or in AOT mode: uint64_t fname(QoreAOTContext* ctx, ExceptionSink* xsink)
     //! Returns the NaN-boxed QoreValue as uint64_t.
+    //! In AOT mode, fails if the code needs a slot that the AOT slot map walk did not assign (see
+    //! AOTSlotMap::beginCodegen())
     bool lowerFunction(const QoreIRFunction& func, llvm::Module& module, std::string& error);
 
     //! Returns the type of the constant locations that AOT code holds in its image: QoreProgramLocation
@@ -402,6 +404,16 @@ public:
         return size_reductions;
     }
 
+    //! Test hook of debug builds (qore#8332): the native code generation of an AOT slot map by this lowerer assigns a
+    //! slot that the slot map walk did not (see AOTSlotMap::beginCodegen())
+    /** The slot's key is no expression's, so code generated again from the map (the un-outlined retry of an outlined
+        function, by another lowerer) finds it assigned, and only the error that the first generation left fails it
+        (AOTSlotMap::codegen_error); a release build ignores it
+    */
+    void setAOTTestAssignSlot(bool v) {
+        aot_test_assign_slot = v;
+    }
+
     //! Enable deferred exception checking for code proven not to observe exceptions
     //! before function exit.
     //! This is not semantics-preserving for ordinary code: later instructions can
@@ -412,6 +424,18 @@ public:
 
 private:
     llvm::LLVMContext& ctx;
+
+    //! Lowers the function for lowerFunction()
+    bool lowerFunctionIntern(const QoreIRFunction& func, llvm::Module& module, std::string& error);
+
+    //! Records the error of slots assigned by the native code generation of \a func from the AOT slot map
+    /** Sets AOTSlotMap::codegen_error if \a allocations has a slot that the slot map walk must assign and the error is
+        not set yet (see AOTSlotMap::beginCodegen())
+
+        @return true if AOTSlotMap::codegen_error is set
+    */
+    bool recordCodegenSlotError(const QoreIRFunction& func,
+            const std::vector<AOTSlotMap::CodegenAllocation>& allocations);
 
     //! The arguments that a call hands over to the fast entry that takes its arguments over (defined below)
     struct FastEntryTakeOver;
@@ -499,6 +523,8 @@ private:
     // immediate exception propagation semantics.
     bool deferred_exception_checking = false;
     bool deferred_check_needed = false;        // set when a throwable was skipped
+    //! see setAOTTestAssignSlot()
+    bool aot_test_assign_slot = false;
 
     // Deopt counter: pointer to variant's deopt_count atomic for guard failure tracking
     void* deopt_counter_ptr = nullptr;
@@ -920,6 +946,11 @@ private:
     // cleanup can run without dangling cached locals.
     std::vector<llvm::AllocaInst*> fast_entry_param_allocas;
     std::unordered_map<const void*, llvm::AllocaInst*> fast_entry_param_allocas_by_local;
+    //! the parameters of an object type whose object the prologue of a fast entry marks with a real reference, as the
+    //! binding of a parameter on the runtime stack does (qore#8327); their allocas are real reference allocas
+    std::unordered_set<const void*> fast_entry_object_param_keys;
+    //! the allocas of the parameters in fast_entry_object_param_keys (for isRealReferenceAlloca())
+    std::unordered_set<const llvm::AllocaInst*> fast_entry_object_param_allocas;
     //! the arguments of native locals that the prologue of a fast entry took a reference to, released at exit with
     //! preinstantiated_entry_loads
     std::vector<llvm::Value*> fast_entry_converted_arg_refs;
@@ -1787,6 +1818,9 @@ private:
         (qore_rt_object_slot_release())
     */
     bool isRealReferenceLocal(const void* key) const {
+        if (fast_entry_object_param_keys.count(key)) {
+            return true;
+        }
         return current_ir_func && current_ir_func->hasRealReferenceStorage(key)
             && ir_only_locals_set && ir_only_locals_set->count(key);
     }
@@ -1965,6 +1999,12 @@ private:
     // When a Call/CallDirect/CallMethodDirect throws outside a try, execution
     // jumps here to return NOTHING immediately.  Created lazily on first use.
     llvm::BasicBlock* error_return_block = nullptr;
+    //! true if the fast entry of the function binds a parameter with a helper that can raise an exception (the copy of a
+    //! container with a complex type for a parameter of the plain type hash or list, or of the type `any`): the entry
+    //! checks the sink after it has bound the parameters
+    bool entry_bind_may_raise = false;
+    //! true until the first instruction of the function has made the check of entry_bind_may_raise
+    bool entry_bind_check_pending = false;
     //! the block that the exits of the function on an exception that no handler of the function takes (a throw, a
     //! rethrow, a thread exit) share after the release of their statement's temporaries: it runs the on_block_exit
     //! handlers, releases the locals and returns NOTHING, as error_return_block does; it is created by the first exit
@@ -3783,29 +3823,38 @@ private:
     bool findNativeLocalReads(const QoreIRFunction& func);
 
     //! Finds the reads of members that are made only for a comparison (qore#8233)
-    /** Fills two sets, for the values that only one comparison of the same block uses:
+    /** The comparisons are those that do not consume their operands (EqHard, NeHard, EqAny, NeAny, EqInt, NeInt);
+        a try block's call is an Invoke instruction, so none of the reads below is one.  Fills:
 
-        - fused_self_member_compares and fused_self_member_loads: a hard comparison (EqHard, NeHard) whose right
-          operand is a LoadSelfMember (not the invoke of a try block) that immediately precedes it: the read is made by
-          the comparison, at the same place, with qore_rt_self_member_cached_hard_eq(), which compares an identical
-          value under the object's read lock without taking a reference to it.  Nothing runs between the read and the
-          comparison, so the order of evaluation, the exceptions, the debugger's statements and what a concurrent
-          writer can observe are unchanged.
-        - compared_hash_member_reads: a HashKeyAccess (not an invoke) of a LoadLocal of a local that only this
-          frame can write (no reference, closure, weak or reference-flag local), used only by a comparison that
-          does not consume its operands (EqHard, NeHard, EqAny, NeAny, EqInt, NeInt), with only instructions between
-          them that run no Qore code and write no local: LoadLocal, constants, the fused member read of the
-          comparison itself and the read of the restriction epoch.  The local therefore holds the hash, and the hash
-          its member, until the comparison, so the HashKeyAccess lowering can read a hashdecl member by its slot
-          without a reference (qore_rt_hashdecl_member_peek_slot()) when the member's type admits no list or hash.
-
-        It also fills shared_self_member_loads: a LoadSelfMember (not an invoke) of a member that an earlier one of
-        the same block reads, read the same way (both for a call or neither), with only instructions between them
-        that run no Qore code, raise nothing and write nothing (LoadLocal, constants, the read of the restriction
-        epoch, ToBool, Not, comparisons of values that are no objects' members and the reads of
-        compared_hash_member_reads), takes the earlier value with a reference of its own: no other code of the thread
-        can change the member between the two reads, and a concurrent writer can be seen to write before both or
-        after both, as for two reads with nothing between them.  A shared read is not fused.
+        - shared_self_member_loads, in a method of a user class (a variant of the class, not a closure nor the code of
+          a try block lowered on its own): a LoadSelfMember of a member that the method's class declares (so that
+          every subclass declares it too and its read runs no member gate) and that is no accessor member (whose read
+          runs its getter), of which an earlier LoadSelfMember of the same block, read the same way (both for a call
+          or neither), is the first read since the last instruction that ends the sharing.  Only these instructions
+          do not end it: constants, LoadLocal of a local that is not read through a reference (no reference or
+          closure local), the comparisons, ToBool, Not, a read of the restriction epoch
+          (SandboxManager::getRestrictionEpoch()) and a LoadSelfMember of such a member, which run no Qore code and
+          write nothing; a comparison of two objects compares their identity.  The later read takes the earlier
+          value with a reference of its own: no other code of the thread can change the member between the two
+          reads, and a concurrent writer can be seen to write before both or after both, as for two reads with
+          nothing between them.  An instruction between them that raises leaves the block, so the later read is not
+          made.
+        - fused_self_member_compares and fused_self_member_loads, unless QORE_DISABLE_IR_SELF_MEMBER_SITE_CACHE is
+          set (the self member site cache is the fused read's): a hard comparison (EqHard, NeHard) whose right
+          operand is the result of the LoadSelfMember that immediately precedes it, which only the comparison uses,
+          which is not its left operand as well and which is neither a shared read nor the earlier read of one.  The
+          read is made by the comparison, at the same place, with qore_rt_self_member_cached_hard_eq(), which compares
+          an identical value under the object's read lock without taking a reference to it.  Nothing runs between the
+          read and the comparison, so the order of evaluation, the exceptions, the debugger's statements and what a
+          concurrent writer can observe are unchanged.
+        - compared_hash_member_reads: a constant-key HashKeyAccess of the result of a LoadLocal of the same block, of
+          a local that only this frame can write (no reference, closure, weak or reference-flag local), that only a
+          comparison of the same block uses, with only these instructions between the read and the comparison, which
+          run no Qore code and write no local: constants, LoadLocal of a local that is not read through a reference,
+          the read of the restriction epoch and the fused member read of the comparison itself.  The local therefore
+          holds the hash, and the hash its member, until the comparison, so the HashKeyAccess lowering can read a
+          hashdecl member by its slot without a reference (qore_rt_hashdecl_member_peek_slot()) when the member's
+          declared type admits no list or hash (the lowering's test).
 
         QORE_DISABLE_COMPARED_MEMBER_READS=1 disables all three.
 

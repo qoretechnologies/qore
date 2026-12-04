@@ -52,7 +52,7 @@
           "message": "якщо `true`, об'єкт виконуватиме розбір імен заголовків із першого рядка заголовків; у цьому випадку, якщо `header_lines` не встановлено явно, вважатиметься `1`"
         },
         "app.Q3N2.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Формат дати"
         },
         "app.Q3N2.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -308,7 +308,7 @@
           "message": "Якщо `true` (типово), з полів без лапок видаляються пробіли на початку та в кінці; поля в лапках ніколи не змінюються"
         },
         "app.Q3N2.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "Формат чисел"
         },
         "app.Q3N2.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -476,7 +476,7 @@
           "message": "якщо `true`, об'єкт виконуватиме розбір імен заголовків із першого рядка заголовків; у цьому випадку, якщо `header_lines` не встановлено явно, вважатиметься `1`"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Формат дати"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -732,7 +732,7 @@
           "message": "Якщо `true` (типово), з полів без лапок видаляються пробіли на початку та в кінці; поля в лапках ніколи не змінюються"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "Формат чисел"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "Встановлює хеш відповідності імен ключів фактичних даних іменам вихідних полів на випадок, якщо імена полів даних відрізняються; не обов'язково включати кожен ключ даних або виводу; відсутні ключі вважатимуться зіставленими 1:1"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Формат дати"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "Рядок, що розділяє поля у вихідних даних (за замовчуванням: `,`)"
         },
         "app.Q3N2.action.d3JpdGU.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "Часовий пояс"
         },
         "app.Q3N2.action.d3JpdGU.option.dGltZXpvbmU.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "Встановлює хеш відповідності імен ключів фактичних даних іменам вихідних полів на випадок, якщо імена полів даних відрізняються; не обов'язково включати кожен ключ даних або виводу; відсутні ключі вважатимуться зіставленими 1:1"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Формат дати"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "Рядок, що розділяє поля у вихідних даних (за замовчуванням: `,`)"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "Часовий пояс"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dGltZXpvbmU.short_desc": {

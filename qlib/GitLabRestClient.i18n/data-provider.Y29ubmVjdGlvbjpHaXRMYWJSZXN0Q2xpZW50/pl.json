@@ -8,7 +8,7 @@
           "message": "Połączenie z [GitLab](https://gitlab.com) do kodu źródłowego, zadań, żądań scalenia, zmiennych CI/CD i wiki.\n\n**Instancja to połączenie.** `hostname` oznacza instalację GitLab, z którą działa to połączenie – `https://gitlab.com` lub instancję samodzielnie zarządzaną – a docelowy adres URL oraz oba punkty końcowe OAuth2 są z niej wyprowadzane. GitLab.com i instancja samodzielnie zarządzana działają na całkowicie różnych danych, więc integracja skierowana na nieprawidłową nie kończy się błędem; działa na nieprawidłowych repozytoriach.\n\n**Uwierzytelnianie** to token dostępu lub przepływ kodu autoryzacyjnego OAuth2:\n- token osobisty, projektowy lub grupowy z zakresem `api`, utworzony w **Ustawienia użytkownika > Tokeny dostępu**, wysyłany jako token nośnikowy; lub\n- `oauth2_client_id` i `oauth2_client_secret` z aplikacji OAuth zarejestrowanej w samej instancji. Nie ma wspólnej aplikacji, więc instancja samodzielnie zarządzana potrzebuje własnej.\n\nGitLab to znak towarowy firmy GitLab B.V."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitLab REST Connection",
+          "source": "GitLab REST connection",
           "message": "Połączenie REST GitLab"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.desc": {

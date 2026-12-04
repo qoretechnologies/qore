@@ -28,7 +28,7 @@
           "message": "使用設定的連線驗證對 **Pinecone Admin** 進行自訂 HTTP/REST API 呼叫。\n\n指定 HTTP 方法、URI 路徑（相對於連接的 API 基本 URL）、可選查詢參數、標頭和請求正文。回應以包含狀態代碼、回應標頭和回應正文的哈希形式傳回。\n\n將此操作用於尚未在此應用程式上公開為一級操作的端點。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "HTTP 方法"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
@@ -136,7 +136,7 @@
           "message": "HTTP `TRACE`"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
+          "source": "URI path",
           "message": "URI 路徑"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "相於連線 API 基本 URL 的 URI 路徑。可能包含從 `path_vars` 替換的 `{name}` 預留位置。範例：`/users/{id}/comments`。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
+          "source": "Body type",
           "message": "主體類型"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
@@ -156,7 +156,7 @@
           "message": "主體如何序列化以及傳送何種 Content-Type"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
           "message": "選擇主體序列化模式與相應的 `Content-Type` 標頭。變更此欄位會重塑 `body` 編輯器 - 選擇 JSON 會顯示 JSON 編輯器，選擇 Multipart Form 會顯示檔案選擇器，依此類推。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -196,7 +196,7 @@
           "message": "將表單欄位的雜湊序列化為 `application/x-www-form-urlencoded`。主體必須是值為純量 (字串/數字/布林值) 的雜湊。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
+          "source": "Multipart form",
           "message": "Multipart 表單"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
@@ -232,7 +232,7 @@
           "message": "將主體作為 YAML 傳送。若主體為雜湊，則會序列化為 YAML；若為字串，則原樣傳送。設定 `Content-Type: application/x-yaml`。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "純文字"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
@@ -244,7 +244,7 @@
           "message": "將主體作為純文字傳送。主體必須是字串。設定 `Content-Type: text/plain`。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
+          "source": "Raw binary",
           "message": "原始二進位"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
@@ -268,7 +268,7 @@
           "message": "請求主體。有效類型取決於 `body_type`：JSON/表單/YAML 預期為雜湊，XML/文字預期為字串，multipart 預期為檔案結構，二進位預期為原始位元組。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
+          "source": "Path variables",
           "message": "路徑變數"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "替換至 URI 路徑中 `{name}` 預留位置的值 Hash。範例：使用 `path = /users/{id}` 與 `path_vars = {id: 123}` 時，框架會傳送 `/users/123`。數值均經過 URL 編碼。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "查詢引數"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "要附加至 URI 路徑的查詢字串參數 Hash。數值均經過 URL 編碼；清單值會使用 `,` 連接。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "自訂標頭"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
@@ -304,7 +304,7 @@
           "message": "新增至請求的自訂標頭雜湊。這些會覆寫由 `body_type` 設定的任何預設標頭 (例如：在此處提供 `Content-Type` 會優先於主體類型的預設值)。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
+          "source": "Expected status codes",
           "message": "預期的狀態碼"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
@@ -316,7 +316,7 @@
           "message": "視為成功的選擇性 HTTP 狀態碼清單。若已設定且回應狀態不在此清單中，該動作將拋出 `REST-STATUS-ERROR`。未設定時，套用 REST 用戶端的預設行為 (通常：2xx 代表成功，非 2xx 拋出例外)。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
+          "source": "Return errors as data",
           "message": "將錯誤作為資料返回"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -328,7 +328,7 @@
           "message": "若為 `True`，非 2xx 的 HTTP 回應將作為正常的回應雜湊 (包含實際狀態碼) 返回，而不是引發 `REST-RESPONSE-ERROR`。適用於將 4xx/5xx 作為資料處理 - 例如檢查資源是否存在。僅針對本次呼叫覆寫連線的 `error_passthru` 設定。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
+          "source": "Include debug info",
           "message": "包含除錯資訊"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
@@ -712,7 +712,7 @@
           "message": "閱讀 API 金鑰的配置和角色以查看其存取權限。響應排除了秘密。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LWFwaS1rZXk.option.YXBpX2tleV9pZA.display_name": {
-          "source": "API Key ID",
+          "source": "API key ID",
           "message": "API金鑰ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LWFwaS1rZXk.option.YXBpX2tleV9pZA.short_desc": {
@@ -736,7 +736,7 @@
           "message": "當整合停用或必須更換其憑證時，撤銷專案 API 金鑰。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLWFwaS1rZXk.option.YXBpX2tleV9pZA.display_name": {
-          "source": "API Key ID",
+          "source": "API key ID",
           "message": "API金鑰ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLWFwaS1rZXk.option.YXBpX2tleV9pZA.short_desc": {
@@ -760,7 +760,7 @@
           "message": "變更 API 金鑰的名稱或角色，以使其存取權限與其所服務的整合保持一致。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.YXBpX2tleV9pZA.display_name": {
-          "source": "API Key ID",
+          "source": "API key ID",
           "message": "API金鑰ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.YXBpX2tleV9pZA.short_desc": {
@@ -1000,11 +1000,11 @@
           "message": "項目 UUID。當`resource_type`為`project`時需要；省略`organization`範圍。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.desc": {
@@ -1240,11 +1240,11 @@
           "message": "項目 UUID。當`resource_type`為`project`時需要；省略`organization`範圍。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cmVzb3VyY2VfdHlwZQ.desc": {
@@ -1336,7 +1336,7 @@
           "message": "讀取服務帳戶的詳細資訊以查看整合的身份。它的秘密僅在創建或旋轉時才可用。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.display_name": {
-          "source": "Service Account ID",
+          "source": "Service account ID",
           "message": "服務帳號 ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "刪除服務帳戶及其角色綁定；它鑄造的代幣會在幾秒鐘內被撤銷。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.display_name": {
-          "source": "Service Account ID",
+          "source": "Service account ID",
           "message": "服務帳號 ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "重新命名服務帳戶以標識它所服務的整合。透過角色綁定操作管理其權限。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.display_name": {
-          "source": "Service Account ID",
+          "source": "Service account ID",
           "message": "服務帳號 ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXNlcnZpY2UtYWNjb3VudA.option.c2VydmljZV9hY2NvdW50X2lk.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "輪換服務帳戶的 OAuth 用戶端金鑰；先前的秘密及其令牌將在幾秒鐘內撤銷，並且新的秘密僅返回一次。\n\n**儲存秘密：**返回時安全儲存`client_secret`；無法再讀取。輪換後更新使用此服務帳戶的連線。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.cm90YXRlLXNlcnZpY2UtYWNjb3VudC1zZWNyZXQ.option.c2VydmljZV9hY2NvdW50X2lk.display_name": {
-          "source": "Service Account ID",
+          "source": "Service account ID",
           "message": "服務帳號 ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.cm90YXRlLXNlcnZpY2UtYWNjb3VudC1zZWNyZXQ.option.c2VydmljZV9hY2NvdW50X2lk.short_desc": {
@@ -1484,11 +1484,11 @@
           "message": "所選 `principal_type` 的資源 ID，來自 **列出使用者**、**列出服務帳戶**、**列出專案 API 金鑰**或 **列出邀請**。對於服務帳戶，請使用其 `id`，而不是其 OAuth2 `client_id`。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cmVzb3VyY2VfdHlwZQ.desc": {
@@ -1656,11 +1656,11 @@
           "message": "所選 `principal_type` 的資源 ID，來自 **列出使用者**、**列出服務帳戶**、**列出專案 API 金鑰**或 **列出邀請**。對於服務帳戶，請使用其 `id`，而不是其 OAuth2 `client_id`。"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cmVzb3VyY2VfdHlwZQ.desc": {

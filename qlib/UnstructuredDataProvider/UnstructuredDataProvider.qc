@@ -24,11 +24,18 @@
 
 public namespace UnstructuredDataProvider {
 #! Partition options shared by every Unstructured partitioning action
-/** These map one-to-one onto the form fields of Unstructured's
-    <tt>POST /general/v0/general</tt> endpoint and are sent unchanged; the request types add only
-    the fields that describe *what* is being partitioned.
+/** The endpoint options are sent as form fields of <tt>POST /general/v0/general</tt>.
+    @c expand_text_ligatures controls local processing of the response.
 */
 public const UnstructuredPartitionOptionFields = {
+    "expand_text_ligatures": {
+        "display_name": "Expand text ligatures",
+        "short_desc": "Expand alphabetic presentation ligatures in element text",
+        "desc": "Expand typographic ligatures such as `ﬁ` to their letters (`fi`) in each element's `text`. "
+            "Use this for searchable prose. The default preserves the original text. "
+            "Element IDs, metadata and source documents are always preserved.",
+        "type": AbstractDataProviderTypeMap."*softbool",
+    },
     "strategy": {
         "display_name": "Strategy",
         "short_desc": "Partitioning strategy",
@@ -52,7 +59,7 @@ public const UnstructuredPartitionOptionFields = {
         "preselected": True,
     },
     "content_type": {
-        "display_name": "Content Type",
+        "display_name": "Content type",
         "short_desc": "MIME type hint for the document",
         "desc": "MIME type of the document content, in `type/subtype` form.\n\n"
             "Unstructured uses this to decide how to parse the input, so setting it matters "
@@ -270,7 +277,7 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
     public {
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "Unstructured.io API key",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Unstructured.io API key (sent as `unstructured-api-key` header).",
@@ -285,7 +292,7 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
                 "default_value": UnstructuredRestClient::UnstructuredRestClientBase::DefaultUrl,
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("UnstructuredRestClient::UnstructuredRestClientIo"),
@@ -311,6 +318,12 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
     }
 
     private {
+        # Compatibility decompositions of ligatures in Unicode's Alphabetic Presentation Forms block.
+        const Ligatures = {
+            "ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st",
+            "ﬓ": "մն", "ﬔ": "մե", "ﬕ": "մի", "ﬖ": "վն", "ﬗ": "մխ", "ﭏ": "אל",
+        };
+
         *UnstructuredRestClient::UnstructuredRestClientIo rest;
 
         #! The Platform API client, built on demand from the same credentials
@@ -348,6 +361,20 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
                 "platform_url": copts.platform_url,
             };
         }
+    }
+
+    #! Formats the partition result for both file and text requests
+    private static hash<auto> partitionResult(list<hash<auto>> elt_list, *bool expand_text_ligatures) {
+        if (expand_text_ligatures) {
+            foreach hash<auto> element in (\elt_list) {
+                if (element.text.typeCode() == NT_STRING && element.text =~ /[ﬀ-ﬆﬓ-ﬗﭏ]/) {
+                    foreach hash<auto> pair in (Ligatures.pairIterator()) {
+                        element.text = replace(element.text, pair.key, pair.value);
+                    }
+                }
+            }
+        }
+        return {"elt_list": elt_list};
     }
 
     #! Returns the Platform API client, building it on first use
@@ -473,7 +500,7 @@ public class UnstructuredPartitionFileRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*binary",
             },
             "file_path": {
-                "display_name": "File Path",
+                "display_name": "File path",
                 "short_desc": "Local path of the document to partition",
                 "desc": "Local path of the document to read and partition.\n\n"
                     "Mutually exclusive with `file_data`; exactly one of the two is required.",
@@ -481,7 +508,7 @@ public class UnstructuredPartitionFileRequestDataType inherits HashDataType {
                 "example_value": "/tmp/report.pdf",
             },
             "filename": {
-                "display_name": "File Name",
+                "display_name": "File name",
                 "short_desc": "Name to report for the document",
                 "desc": "Name reported to Unstructured for the document and returned in "
                     "`metadata.filename`.  Defaults to the base name of `file_path`, or to "
@@ -501,13 +528,13 @@ public class UnstructuredElementMetadataDataType inherits HashDataType {
     private {
         const Fields = {
             "filename": {
-                "display_name": "File Name",
+                "display_name": "File name",
                 "short_desc": "Name of the source document",
                 "desc": "Name of the source document the element came from.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "filetype": {
-                "display_name": "File Type",
+                "display_name": "File type",
                 "short_desc": "MIME type of the source document",
                 "desc": "MIME type Unstructured detected for the source document, "
                     "for example `application/pdf`.",
@@ -520,7 +547,7 @@ public class UnstructuredElementMetadataDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "page_number": {
-                "display_name": "Page Number",
+                "display_name": "Page number",
                 "short_desc": "1-based page the element appears on",
                 "desc": "1-based page the element appears on; present for paginated formats "
                     "such as PDF, DOCX and PPTX.",
@@ -557,7 +584,7 @@ public class UnstructuredElementMetadataDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "image_mime_type": {
-                "display_name": "Image MIME Type",
+                "display_name": "Image MIME type",
                 "short_desc": "MIME type of the extracted image",
                 "desc": "MIME type of the data in `image_base64`.",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -708,9 +735,9 @@ public class UnstructuredPartitionTextDataProvider inherits UnstructuredDataProv
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string text = req.text;
-        hash<auto> opts = req - "text";
+        hash<auto> opts = req - ("text", "expand_text_ligatures");
         list<hash<auto>> elt_list = rest.partitionText(text, opts);
-        return {"elt_list": elt_list};
+        return partitionResult(elt_list, req.expand_text_ligatures);
     }
 }
 
@@ -784,9 +811,9 @@ public class UnstructuredPartitionFileDataProvider inherits UnstructuredDataProv
         # NOTE the content type is both the multipart part's type and Unstructured's own
         # "content_type" hint, so it stays in the options as well
         string content_type = req.content_type ?? MimeTypeUnknown;
-        hash<auto> opts = req - ("file_data", "file_path", "filename");
+        hash<auto> opts = req - ("file_data", "file_path", "filename", "expand_text_ligatures");
         list<hash<auto>> elt_list = rest.partition(filename, content_type, body, opts);
-        return {"elt_list": elt_list};
+        return partitionResult(elt_list, req.expand_text_ligatures);
     }
 }
 

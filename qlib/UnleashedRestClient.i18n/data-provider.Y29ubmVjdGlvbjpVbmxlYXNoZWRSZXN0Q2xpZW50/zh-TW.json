@@ -8,7 +8,7 @@
           "message": "與 Unleashed Software 的 REST API 連接，用於庫存管理。\n\nUnleashed 是一個強大的基於雲端的庫存管理平台，可讓您管理產品、銷售訂單、採購訂單、客戶、供應商及庫存水準。\n\n**功能：**\n- 管理客戶與客戶聯絡人\n- 建立並追蹤銷售訂單\n- 處理信用憑證\n- 管理產品與庫存\n- 追蹤各倉庫的庫存水準\n\n**驗證方式：**\nUnleashed 使用 HMAC-SHA256 簽章驗證。API ID 與 API 金鑰皆為必要。"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Unleashed REST Connection",
+          "source": "Unleashed REST connection",
           "message": "Unleashed REST 連接"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

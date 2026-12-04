@@ -36,7 +36,7 @@ public class MemcachedConnection inherits ConnectionProvider::AbstractConnection
         #! Connection scheme information
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("MemcachedDataProvider",
             "MemcachedConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Memcached Connection",
+            "display_name": "Memcached connection",
             "short_desc": "Connection to a memcached server",
             "desc": "Connection to a memcached server for caching data using the memcached binary protocol",
             "cls": Class::forName("MemcachedDataProvider::MemcachedConnection"),

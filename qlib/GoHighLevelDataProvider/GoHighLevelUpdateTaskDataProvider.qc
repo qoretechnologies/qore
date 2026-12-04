@@ -58,13 +58,13 @@ public class GoHighLevelUpdateTaskRequestDataType inherits HashDataType {
             },
             "dueDate": {
                 "type": DateOrNothingType,
-                "display_name": "Due Date",
+                "display_name": "Due date",
                 "short_desc": "Due date in ISO 8601 format",
                 "desc": "Due date in ISO 8601 format",
             },
             "assignedTo": {
                 "type": StringOrNothingType,
-                "display_name": "Assigned To",
+                "display_name": "Assigned to",
                 "short_desc": "User ID to assign to",
                 "desc": "User ID to assign to",
             },

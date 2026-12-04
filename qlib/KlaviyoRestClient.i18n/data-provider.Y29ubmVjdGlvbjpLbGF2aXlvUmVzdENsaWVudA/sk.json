@@ -8,7 +8,7 @@
           "message": "Pripojenie k [Klaviyo](https://www.klaviyo.com) pre profily, zoznamy, segmenty, štítky, kampane, udalosti a odberové služby.\n\n**Overenie** je tok autorizácie OAuth2 s `oauth2_client_id` a `oauth2_client_secret` z aplikácie zaregistrovanej v developer portalu Klaviyo. Klaviyo vyžaduje PKCE a prijíma klientské údaje ako základné overenie HTTP na koncovom bode tokenu, čo je nastavené predvolene. Požadované oprávnenia sú tie, ktoré má zaregistrovaná aplikácia; požiadavka o oprávnenie mimo tento súbor zlyhá autorizáciu ešte pred tým, než užívateľ uvidí obrazovku súhlasu.\n\n**Súkromný kľúč API** funguje ako alternatíva pre integráciu, ktorá slúži len jednému účtu: nastavte `token` na kľúč a `token_type` na `Klaviyo-API-Key`, čo je spôsob, akým Klaviyo označuje tento údaj. Tento kľúč má plné oprávnenia účtu a nemôže byť obmedzený, preto preferujte OAuth2 tam, kde sú obidve možnosti dostupné.\n\n**Verzia API sa odosielá pri každom volaní** ako `revision: 2026-07-15`, ktorá zodpovedá popisu akcií, z ktorých sú generované. Klaviyo deklaruje tento hlavičku ako povinnú pri skoro každej operácii, a verzia sa odstráni dva roky po vydání, takže nikdy nie je nechávaná na predvolenú hodnotu.\n\nKlaviyo je ochranná známka spoločnosti Klaviyo, Inc."
         },
         "connection.S2xhdml5b1Jlc3RDbGllbnQ.scheme.S2xhdml5b1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Klaviyo REST Connection",
+          "source": "Klaviyo REST connection",
           "message": "Pripojenie REST API Klaviyo"
         },
         "connection.S2xhdml5b1Jlc3RDbGllbnQ.scheme.S2xhdml5b1Jlc3RDb25uZWN0aW9u.short_desc": {

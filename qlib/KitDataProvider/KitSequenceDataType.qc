@@ -44,7 +44,7 @@ public class KitSequenceDataType inherits HashDataType {
             },
             "created_at": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the sequence was created",
                 "desc": "The timestamp when the sequence was created",
             },

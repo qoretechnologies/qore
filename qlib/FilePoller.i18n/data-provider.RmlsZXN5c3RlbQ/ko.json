@@ -40,7 +40,7 @@
           "message": "사용할 폴링 마스크입니다. `regex`이(가) `true`인 경우 정규식으로 처리되며, 그렇지 않으면 glob 마스크로 처리됩니다"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -100,7 +100,7 @@
           "message": "내림차순 정렬입니다. 지정되지 않고 `sort_type`이 제공된 경우 오름차순 정렬로 간주됩니다."
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.c29ydF90eXBl.display_name": {
-          "source": "Sort Type",
+          "source": "Sort type",
           "message": "정렬 유형"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.c29ydF90eXBl.short_desc": {

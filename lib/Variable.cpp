@@ -1023,7 +1023,7 @@ LValueHelper::LValueHelper(const QoreValue& exp, RuntimeConfig& rc, ExceptionSin
 }
 
 // the binding of reference elements outside the lvalue locks of a store (qore#7391; see QoreReferenceBind.h)
-thread_local QoreReferenceBindProbe* qore_reference_bind_probe = nullptr;
+thread_local constinit QoreReferenceBindProbe* qore_reference_bind_probe = nullptr;
 
 //! the innermost bind of a reference in progress in the current thread (see QoreReferenceBindFrame)
 static thread_local QoreReferenceBindFrame* qore_reference_bind_frame = nullptr;
@@ -5979,7 +5979,7 @@ int LValueHelper::makeNumber(const char* desc) {
 
 int64 LValueHelper::plusEqualsBigInt(int64 va, const char* desc) {
     if (intResultNeedsConversion()) {
-        return storeIntResult(getAsBigInt() + va, desc);
+        return storeIntResult(qore_int_add(getAsBigInt(), va), desc);
     }
     if (val) {
         if (makeIntVal(desc)) {
@@ -5990,7 +5990,7 @@ int64 LValueHelper::plusEqualsBigInt(int64 va, const char* desc) {
     if (makeIntQv(desc)) {
         return 0;
     }
-    int64 newVal = qv->getAsBigInt() + va;
+    int64 newVal = qore_int_add(qv->getAsBigInt(), va);
     saveTempKept(*qv);
     qv->set(newVal);
     return newVal;
@@ -5998,7 +5998,7 @@ int64 LValueHelper::plusEqualsBigInt(int64 va, const char* desc) {
 
 int64 LValueHelper::minusEqualsBigInt(int64 va, const char* desc) {
     if (intResultNeedsConversion()) {
-        return storeIntResult(getAsBigInt() - va, desc);
+        return storeIntResult(qore_int_sub(getAsBigInt(), va), desc);
     }
     if (val) {
         if (makeIntVal(desc)) {
@@ -6009,7 +6009,7 @@ int64 LValueHelper::minusEqualsBigInt(int64 va, const char* desc) {
     if (makeIntQv(desc)) {
         return 0;
     }
-    int64 newVal = qv->getAsBigInt() - va;
+    int64 newVal = qore_int_sub(qv->getAsBigInt(), va);
     saveTempKept(*qv);
     qv->set(newVal);
     return newVal;
@@ -6017,7 +6017,7 @@ int64 LValueHelper::minusEqualsBigInt(int64 va, const char* desc) {
 
 int64 LValueHelper::multiplyEqualsBigInt(int64 va, const char* desc) {
     if (intResultNeedsConversion()) {
-        return storeIntResult(getAsBigInt() * va, desc);
+        return storeIntResult(qore_int_mul(getAsBigInt(), va), desc);
     }
     if (val) {
         if (makeIntVal(desc)) {
@@ -6028,7 +6028,7 @@ int64 LValueHelper::multiplyEqualsBigInt(int64 va, const char* desc) {
     if (makeIntQv(desc)) {
         return 0;
     }
-    int64 newVal = qv->getAsBigInt() * va;
+    int64 newVal = qore_int_mul(qv->getAsBigInt(), va);
     saveTempKept(*qv);
     qv->set(newVal);
     return newVal;
@@ -6132,7 +6132,7 @@ int64 LValueHelper::andEqualsBigInt(int64 va, const char* desc) {
 
 int64 LValueHelper::shiftLeftEqualsBigInt(int64 va, const char* desc) {
     if (intResultNeedsConversion()) {
-        return storeIntResult(getAsBigInt() << va, desc);
+        return storeIntResult(qore_int_shl(getAsBigInt(), va), desc);
     }
     if (val) {
         if (makeIntVal(desc)) {
@@ -6143,7 +6143,7 @@ int64 LValueHelper::shiftLeftEqualsBigInt(int64 va, const char* desc) {
     if (makeIntQv(desc)) {
         return 0;
     }
-    int64 newVal = qv->getAsBigInt() << va;
+    int64 newVal = qore_int_shl(qv->getAsBigInt(), va);
     saveTempKept(*qv);
     qv->set(newVal);
     return newVal;
@@ -6151,7 +6151,7 @@ int64 LValueHelper::shiftLeftEqualsBigInt(int64 va, const char* desc) {
 
 int64 LValueHelper::shiftRightEqualsBigInt(int64 va, const char* desc) {
     if (intResultNeedsConversion()) {
-        return storeIntResult(getAsBigInt() >> va, desc);
+        return storeIntResult(qore_int_shr(getAsBigInt(), va), desc);
     }
     if (val) {
         if (makeIntVal(desc)) {
@@ -6162,7 +6162,7 @@ int64 LValueHelper::shiftRightEqualsBigInt(int64 va, const char* desc) {
     if (makeIntQv(desc)) {
         return 0;
     }
-    int64 newVal = qv->getAsBigInt() >> va;
+    int64 newVal = qore_int_shr(qv->getAsBigInt(), va);
     saveTempKept(*qv);
     qv->set(newVal);
     return newVal;
@@ -6174,7 +6174,7 @@ int64 LValueHelper::preIncrementBigInt(const char* desc) {
 
 int64 LValueHelper::preDecrementBigInt(const char* desc) {
     if (intResultNeedsConversion()) {
-        return storeIntResult(getAsBigInt() - 1, desc);
+        return storeIntResult(qore_int_sub(getAsBigInt(), 1), desc);
     }
     if (val) {
         if (makeIntVal(desc)) {
@@ -6189,14 +6189,14 @@ int64 LValueHelper::preDecrementBigInt(const char* desc) {
     // value that is both stored and returned
     int64 oldVal = qv->getAsBigInt();
     saveTempKept(*qv);
-    qv->set(oldVal - 1);
-    return oldVal - 1;
+    qv->set(qore_int_sub(oldVal, 1));
+    return qore_int_sub(oldVal, 1);
 }
 
 int64 LValueHelper::postIncrementBigInt(const char* desc) {
     if (intResultNeedsConversion()) {
         int64 oldVal = getAsBigInt();
-        storeIntResult(oldVal + 1, desc);
+        storeIntResult(qore_int_add(oldVal, 1), desc);
         return oldVal;
     }
     if (val) {
@@ -6211,14 +6211,14 @@ int64 LValueHelper::postIncrementBigInt(const char* desc) {
     }
     int64 oldVal = qv->getAsBigInt();
     saveTempKept(*qv);
-    qv->set(oldVal + 1);
+    qv->set(qore_int_add(oldVal, 1));
     return oldVal;
 }
 
 int64 LValueHelper::postDecrementBigInt(const char* desc) {
     if (intResultNeedsConversion()) {
         int64 oldVal = getAsBigInt();
-        storeIntResult(oldVal - 1, desc);
+        storeIntResult(qore_int_sub(oldVal, 1), desc);
         return oldVal;
     }
     if (val) {
@@ -6232,7 +6232,7 @@ int64 LValueHelper::postDecrementBigInt(const char* desc) {
     }
     int64 oldVal = qv->getAsBigInt();
     saveTempKept(*qv);
-    qv->set(oldVal - 1);
+    qv->set(qore_int_sub(oldVal, 1));
     return oldVal;
 }
 

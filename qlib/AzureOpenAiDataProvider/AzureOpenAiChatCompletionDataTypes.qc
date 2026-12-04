@@ -54,7 +54,7 @@ public class AzureOpenAiChatCompletionRequestDataType inherits HashDataType {
                 ),
             },
             "max_tokens": {
-                "display_name": "Max Tokens",
+                "display_name": "Max tokens",
                 "short_desc": "Maximum tokens to generate",
                 "type": IntOrNothingType,
                 "desc": "Maximum tokens to generate in the response",
@@ -74,7 +74,7 @@ public class AzureOpenAiChatCompletionRequestDataType inherits HashDataType {
                 "desc": "Nucleus sampling probability mass (0..1)",
             },
             "response_format": {
-                "display_name": "Response Format",
+                "display_name": "Response format",
                 "short_desc": "Structured-output shape",
                 "type": AutoHashOrNothingType,
                 "desc": "Structured-output shape; "

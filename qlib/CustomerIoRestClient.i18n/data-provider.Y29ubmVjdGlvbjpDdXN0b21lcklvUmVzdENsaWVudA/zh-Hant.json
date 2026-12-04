@@ -8,7 +8,7 @@
           "message": "與 Customer.io REST API 的連接，用於行銷自動化、訊息傳遞和客戶參與。\n\nCustomer.io 可根據客戶行為和屬性，協助您發送精準的電子郵件、推播通知、簡訊等。\n\n**API：**\n- App API（Bearer token）：讀取資料、觸發廣播與交易訊息\n- Track API（Basic auth）：建立/更新客戶、追蹤事件\n\n**速率限制：**\n- App API：每秒 10 筆請求（標準）\n- Track API：每秒 100 筆請求"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Customer.io REST Connection",
+          "source": "Customer.io REST connection",
           "message": "Customer.io REST 連接"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

@@ -360,7 +360,7 @@ public class GeminiRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("GeminiRestClient",
             "GeminiRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Google Gemini REST Connection",
+            "display_name": "Google Gemini REST connection",
             "short_desc": "A connection to the Google Gemini REST API",
             "desc": "A connection to the [Google Gemini](https://ai.google.dev) REST API for generative AI "
                 "services including text generation, embeddings, and multimodal content.\n\n"

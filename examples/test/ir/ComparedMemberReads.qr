@@ -4,9 +4,10 @@
 # SPDX-License-Identifier: MIT
 
 # The fixture of ComparedMemberReads.qtest (qore#8233): the reads of members that compiled code makes only for a
-# comparison (a member of self read by a hard comparison, a member of a hashdecl in a local read without a
-# reference), the repeated reads of a member of self in one expression, and the unqualified self calls of
-# private:internal methods; each line of output is compared with the AST interpreter's
+# comparison (a member of self read by a hard comparison, also one that holds a reference, a member of a hashdecl in a
+# local read without a reference), the repeated reads of a member of self in one expression, and the unqualified self
+# calls of private:internal and final methods, also on objects of classes that inherit privately; each line of output
+# is compared with the AST interpreter's
 
 %modern
 %allow-weak-references
@@ -206,6 +207,177 @@ class CmHandler {
     }
 }
 
+#! members of self that hold references: the comparison that reads the member evaluates the reference, as the read
+#! does
+class CmRef {
+    private {
+        auto local_ref;
+        auto member_ref;
+        auto key_ref;
+        auto object_ref;
+        auto kept_ref;
+        int target = 1;
+    }
+
+    #! a reference to a local, which is changed directly and through the member
+    list<auto> refLocal(int v) {
+        int x = v;
+        local_ref = \x;
+        list<auto!> rv = (x === local_ref, local_ref === x, x !== local_ref, local_ref !== x, v === local_ref);
+        x = v + 1;
+        rv += (x === local_ref, local_ref === x, v === local_ref, v !== local_ref);
+        local_ref = v + 2;
+        rv += (x, x === local_ref, local_ref === x, v + 2 === local_ref, x !== local_ref);
+        local_ref++;
+        rv += (x, x === local_ref, v + 3 !== local_ref, v + 2 === local_ref);
+        return rv;
+    }
+
+    #! a reference to another member of self, which the evaluation of the reference reads under the object's lock
+    list<auto> refMember(int v) {
+        target = v;
+        member_ref = \target;
+        list<auto!> rv = (v === member_ref, target === member_ref, member_ref === target, v + 1 !== member_ref);
+        target = v + 1;
+        rv += (v === member_ref, target === member_ref, v + 1 === member_ref);
+        member_ref = v + 2;
+        rv += (target, target === member_ref, v + 2 !== member_ref);
+        return rv;
+    }
+
+    #! a reference to a member of a hash in a local
+    list<auto> refKey(int v) {
+        hash<auto!> h = {"k": v};
+        key_ref = \h.k;
+        list<auto!> rv = (v === key_ref, h.k === key_ref, key_ref === h.k);
+        h.k = "s" + v;
+        rv += (v === key_ref, h.k === key_ref, "s" + v === key_ref, "s" + v !== key_ref);
+        key_ref = NOTHING;
+        rv += (h.k === key_ref, NOTHING === key_ref, exists h.k);
+        return rv;
+    }
+
+    #! a reference to a local that holds an object: the reference is no object, its value is
+    list<auto> refObject() {
+        CmExecutor e("ref");
+        CmExecutor other("other");
+        object_ref = \e;
+        list<auto!> rv = (e === object_ref, object_ref === e, other === object_ref, e !== object_ref);
+        e = other;
+        rv += (other === object_ref, object_ref === other);
+        delete e;
+        rv += (e === object_ref, NOTHING === object_ref, other === object_ref);
+        return rv;
+    }
+
+    #! a reference to a local whose frame has ended
+    keep(int v) {
+        int x = v;
+        kept_ref = \x;
+    }
+
+    bool keptEq(auto v) {
+        return v === kept_ref;
+    }
+
+    bool keptNe(auto v) {
+        return v !== kept_ref;
+    }
+}
+
+#! the unqualified self calls of a final method and of private:internal methods on objects of classes that inherit
+#! the class privately: the call is made, or the error raised, as in the AST interpreter
+class CmAccess {
+    final string fin(int v) {
+        return sprintf("CmAccess::fin %d", v);
+    }
+
+    private:internal string pin(int v) {
+        return sprintf("CmAccess::pin %d", v);
+    }
+
+    private:internal final string pfin(int v) {
+        return sprintf("CmAccess::pfin %d", v);
+    }
+
+    private string prv(int v) {
+        return sprintf("CmAccess::prv %d", v);
+    }
+
+    string accFin(int v) {
+        return fin(v);
+    }
+
+    string accPin(int v) {
+        return pin(v);
+    }
+
+    string accPfin(int v) {
+        return pfin(v);
+    }
+
+    string accPrv(int v) {
+        return prv(v);
+    }
+
+    string accPinDeleted() {
+        delete self;
+        return pin(1);
+    }
+
+    string accFinDeleted() {
+        delete self;
+        return fin(1);
+    }
+}
+
+#! a class that inherits privately: its own method calls the final method unqualified
+class CmPrivate inherits private CmAccess {
+    string call(string name, int v) {
+        switch (name) {
+            case "fin": return accFin(v);
+            case "pin": return accPin(v);
+            case "pfin": return accPfin(v);
+            case "prv": return accPrv(v);
+            case "pin deleted": return accPinDeleted();
+            case "fin deleted": return accFinDeleted();
+            case "own fin": return privFin(v);
+        }
+        throw "CM-ERROR", name;
+    }
+
+    string privFin(int v) {
+        return fin(v);
+    }
+}
+
+#! a class that inherits private:internal: a public method of the parent class is not found by name from its code
+class CmInternal inherits private:internal CmAccess {
+    string call(string name, int v) {
+        switch (name) {
+            case "fin": return accFin(v);
+            case "pin": return accPin(v);
+            case "pfin": return accPfin(v);
+            case "prv": return accPrv(v);
+            case "pin deleted": return accPinDeleted();
+            case "fin deleted": return accFinDeleted();
+            case "own fin": return internalFin(v);
+        }
+        throw "CM-ERROR", name;
+    }
+
+    string internalFin(int v) {
+        return fin(v);
+    }
+}
+
+#! a subclass of a class that inherits privately, which declares a method of the name of a private:internal one
+class CmPrivateChild inherits CmPrivate {
+    string pin(int v) {
+        return "CmPrivateChild::pin";
+    }
+}
+
 #! a subclass that declares a method of the same name as a private:internal one, and a private:internal member of the
 #! same name as one of the base class
 class CmDerived inherits CmHandler {
@@ -309,6 +481,22 @@ show("derived own trust", d.getDerivedTrust());
 CmWide w();
 show("wide kept", w.kept());
 show("wide twice", w.twice(w.getExecutor(), NOTHING));
+
+# members that hold references
+CmRef ref();
+show("ref local", ref.refLocal(1));
+show("ref member", ref.refMember(1));
+show("ref key", ref.refKey(1));
+show("ref object", ref.refObject());
+ref.keep(5);
+show("ref kept", (ref.keptEq(5), ref.keptEq(6), ref.keptNe(5), ref.keptNe("5")));
+
+# unqualified self calls on objects of classes that inherit privately
+foreach string name in (("fin", "pin", "pfin", "prv", "own fin", "pin deleted", "fin deleted")) {
+    show_error("private " + name, string sub () { return (new CmPrivate()).call(name, 1); });
+    show_error("private child " + name, string sub () { return (new CmPrivateChild()).call(name, 2); });
+    show_error("internal " + name, string sub () { return (new CmInternal()).call(name, 3); });
+}
 
 # exceptions
 show_error("raises between", \h.raisesBetween());

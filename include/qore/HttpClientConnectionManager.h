@@ -688,8 +688,8 @@ protected:
         suffices.  The first thread sets @c creating_, others wait on
         @c create_cond_.  Wait is bounded by @ref getConnectWaitTimeoutMs()
         (@c connect_timeout_ms + @c ConnectWaitGraceMs when
-        @c connect_timeout_ms is positive, matching the creator's own ready
-        wait); a negative @c connect_timeout_ms waits without a limit; a
+        @c connect_timeout_ms is positive; covers the creator's connect wait,
+        not DNS); a negative @c connect_timeout_ms waits without a limit; a
         timeout of 0 takes over at once.  On timeout, the waiter takes over
         creation.  The wait is a cancellation point: a thread cancel or
         program interrupt ends it with @c THREAD-CANCELLED /

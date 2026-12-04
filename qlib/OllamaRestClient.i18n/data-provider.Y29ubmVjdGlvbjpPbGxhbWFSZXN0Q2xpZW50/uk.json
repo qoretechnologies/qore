@@ -8,7 +8,7 @@
           "message": "Підключення до локального [Ollama](https://ollama.com) середовища, що надає відкриті моделі LLM з локального комп’ютера.\n\nOllama працює локально за замовчуванням на `http://localhost:11434`. Для локальних розгортань не потрібна автентифікація; передавайте `apikey` лише для розгортань Ollama Cloud або з реверс-проксі.\n\nПідключення використовує схему URL `ollama://` для звичайного HTTP і `ollamas://` для серверів за TLS."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Ollama Local LLM Connection",
+          "source": "Ollama local LLM connection",
           "message": "Локальне підключення Ollama до LLM"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

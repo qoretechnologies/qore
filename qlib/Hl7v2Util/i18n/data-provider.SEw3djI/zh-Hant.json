@@ -28,7 +28,7 @@
           "message": "從檔案讀取 HL7 v2 訊息資料，並為每個區段傳回一筆具型別的記錄。"
         },
         "app.SEw3djI.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "檔案路徑"
         },
         "app.SEw3djI.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -112,7 +112,7 @@
           "message": "從已解析的區段或簡易區段記錄將 HL7 v2 訊息資料寫入檔案。回應包含輸出 `path`、序列化字元數和區段計數。"
         },
         "app.SEw3djI.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "檔案路徑"
         },
         "app.SEw3djI.action.d3JpdGU.option.cGF0aA.short_desc": {

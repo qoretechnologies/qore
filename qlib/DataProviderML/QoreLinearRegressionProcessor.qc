@@ -42,7 +42,7 @@ public class QoreLinearRegressionProcessor inherits AbstractDataProviderMLProces
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Input Fields",
+                "display_name": "Input fields",
                 "short_desc": "Numeric fields used to make predictions",
                 "desc": "A comma-separated list of numeric field names that the model uses "
                     "to predict the target; for example, if predicting price, the input "
@@ -53,7 +53,7 @@ public class QoreLinearRegressionProcessor inherits AbstractDataProviderMLProces
                 "input_field_names": True,
             },
             "target_field": <DataProviderOptionInfo>{
-                "display_name": "Target Field",
+                "display_name": "Target field",
                 "short_desc": "The field to predict",
                 "desc": "The name of the numeric field that the model will learn to predict; "
                     "for example, \"price\" or \"sales_volume\"; this field must exist in "
@@ -63,7 +63,7 @@ public class QoreLinearRegressionProcessor inherits AbstractDataProviderMLProces
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Window Size",
+                "display_name": "Window size",
                 "short_desc": "Number of records to learn from",
                 "desc": "The number of records to collect before fitting the model and "
                     "generating predictions; the model learns the relationship between "
@@ -76,7 +76,7 @@ public class QoreLinearRegressionProcessor inherits AbstractDataProviderMLProces
                 "example_value": 100,
             },
             "fit_intercept": <DataProviderOptionInfo>{
-                "display_name": "Fit Intercept",
+                "display_name": "Fit intercept",
                 "short_desc": "Include a baseline constant in the model",
                 "desc": "When enabled, the model includes a baseline constant (intercept); "
                     "this should almost always be enabled unless you know the target is "
@@ -84,7 +84,7 @@ public class QoreLinearRegressionProcessor inherits AbstractDataProviderMLProces
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "normalize": <DataProviderOptionInfo>{
-                "display_name": "Normalize Input",
+                "display_name": "Normalize input",
                 "short_desc": "Scale input fields to comparable ranges",
                 "desc": "When enabled, input fields are scaled to have similar ranges before "
                     "fitting; this can improve accuracy when input fields have very different "
@@ -93,7 +93,7 @@ public class QoreLinearRegressionProcessor inherits AbstractDataProviderMLProces
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "online": <DataProviderOptionInfo>{
-                "display_name": "Incremental Learning",
+                "display_name": "Incremental learning",
                 "short_desc": "Continuously improve predictions with new data",
                 "desc": "When enabled, the first batch of records creates the initial model "
                     "and each subsequent batch fine-tunes it, allowing predictions to improve "

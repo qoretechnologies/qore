@@ -78,7 +78,7 @@ public class GeneratedDataOutputDataType inherits HashDataType {
                     "JSON document, ready to be sent or stored with another action",
             },
             "record_count": {
-                "display_name": "Record Count",
+                "display_name": "Record count",
                 "short_desc": "The number of records the data was generated from",
                 "type": IntType,
                 "desc": "The number of records the data was generated from",

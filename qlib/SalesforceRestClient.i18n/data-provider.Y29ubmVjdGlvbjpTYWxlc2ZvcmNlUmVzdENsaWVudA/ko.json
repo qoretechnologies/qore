@@ -8,7 +8,7 @@
           "message": "REST API를 사용하는 Salesforce 인스턴스에 대한 연결"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Salesforce REST Connection",
+          "source": "Salesforce REST connection",
           "message": "Salesforce REST 연결"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.YXBp.desc": {

@@ -62,13 +62,13 @@ public class FreshsalesNoteDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "The timestamp when the note was created",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "The timestamp when the note was last updated",
             },

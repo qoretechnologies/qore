@@ -72,7 +72,7 @@ public class GoogleDriveFileDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "mime_type": {
-                "display_name": "MIME Type",
+                "display_name": "MIME type",
                 "short_desc": "The file MIME type",
                 "desc": "The MIME type of the file",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -196,7 +196,7 @@ public class GoogleDriveListFilesRequestDataType inherits HashDataType {
                 "preselected": True,
             },
             "mime_type": {
-                "display_name": "MIME Type",
+                "display_name": "MIME type",
                 "short_desc": "Match files of this MIME type",
                 "desc": "Match only files of this MIME type; use "
                     "`application/vnd.google-apps.folder` to list folders",
@@ -210,7 +210,7 @@ public class GoogleDriveListFilesRequestDataType inherits HashDataType {
                 "default_value": False,
             },
             "custom_query": {
-                "display_name": "Custom Query",
+                "display_name": "Custom query",
                 "short_desc": "A raw Drive query expression",
                 "desc": "A raw Drive query expression, used instead of the other matching options when set; see "
                     "the Drive API `files.list` documentation for the syntax",
@@ -218,7 +218,7 @@ public class GoogleDriveListFilesRequestDataType inherits HashDataType {
                 "example_value": "modifiedTime > '2026-01-01T00:00:00' and trashed = false",
             },
             "order_by": {
-                "display_name": "Order By",
+                "display_name": "Order by",
                 "short_desc": "The sort order for results",
                 "desc": "The sort order for results, as a Drive `orderBy` expression",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -249,14 +249,14 @@ public class GoogleDriveListFilesRequestDataType inherits HashDataType {
                 "default_value": True,
             },
             "page_size": {
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "The maximum number of files to return per page",
                 "desc": "The maximum number of files to return per page; the Drive API caps this at `1000`",
                 "type": AbstractDataProviderTypeMap."*int",
                 "default_value": DefaultPageSize,
             },
             "page_token": {
-                "display_name": "Page Token",
+                "display_name": "Page token",
                 "short_desc": "The token returned by a previous truncated listing",
                 "desc": "The `next_page_token` value returned by a previous listing, used to retrieve the "
                     "following page",
@@ -280,7 +280,7 @@ public class GoogleDriveListFilesResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."list",
             },
             "next_page_token": {
-                "display_name": "Next Page Token",
+                "display_name": "Next page token",
                 "short_desc": "The token to pass to retrieve the next page",
                 "desc": "The token to pass in `page_token` to retrieve the next page; absent on the last page",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -362,7 +362,7 @@ public class GoogleDriveContentResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "mime_type": {
-                "display_name": "MIME Type",
+                "display_name": "MIME type",
                 "short_desc": "The content MIME type",
                 "desc": "The MIME type of the content returned; for an export this is the requested format "
                     "rather than the document's own type",
@@ -439,7 +439,7 @@ public class GoogleDriveCreateTextFileRequestDataType inherits HashDataType {
                 "preselected": True,
             },
             "mime_type": {
-                "display_name": "MIME Type",
+                "display_name": "MIME type",
                 "short_desc": "The MIME type for the new file",
                 "desc": "The MIME type to store with the new file",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -645,7 +645,7 @@ public class GoogleDriveShareFileRequestDataType inherits HashDataType {
                 "default_value": "user",
             },
             "email_address": {
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "The email address of the user or group",
                 "desc": "The email address of the user or group; required when `type` is `user` or `group`",
                 "type": AbstractDataProviderTypeMap."*email",
@@ -739,7 +739,7 @@ public class GoogleDriveListSharedDrivesRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "page_size": {
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "The maximum number of shared drives to return per page",
                 "desc": "The maximum number of shared drives to return per page; the Drive API caps this at "
                     "`100`",
@@ -747,7 +747,7 @@ public class GoogleDriveListSharedDrivesRequestDataType inherits HashDataType {
                 "default_value": MaxDrivePageSize,
             },
             "page_token": {
-                "display_name": "Page Token",
+                "display_name": "Page token",
                 "short_desc": "The token returned by a previous truncated listing",
                 "desc": "The `next_page_token` value returned by a previous listing",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -770,7 +770,7 @@ public class GoogleDriveListSharedDrivesResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."list",
             },
             "next_page_token": {
-                "display_name": "Next Page Token",
+                "display_name": "Next page token",
                 "short_desc": "The token to pass to retrieve the next page",
                 "desc": "The token to pass in `page_token` to retrieve the next page; absent on the last page",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -835,7 +835,7 @@ public class GoogleDriveStorageQuotaDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*float",
             },
             "user_email": {
-                "display_name": "User Email",
+                "display_name": "User email",
                 "short_desc": "The email address of the account",
                 "desc": "The email address of the account the quota belongs to",
                 "type": AbstractDataProviderTypeMap."*email",
@@ -1012,13 +1012,13 @@ public class GoogleDriveRevisionDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "mime_type": {
-                "display_name": "MIME Type",
+                "display_name": "MIME type",
                 "short_desc": "The MIME type of the revision",
                 "desc": "The MIME type of the revision",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "original_filename": {
-                "display_name": "Original Filename",
+                "display_name": "Original filename",
                 "short_desc": "The name the revision was uploaded under",
                 "desc": "The name the revision was uploaded under",
                 "type": AbstractDataProviderTypeMap."*string",

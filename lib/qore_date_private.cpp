@@ -286,38 +286,76 @@ static bool is_ascii_digit(char c) {
     return c >= '0' && c <= '9';
 }
 
+//! the decimal fraction of a number: its digits after the decimal sign, and its sign (qore#6109)
+struct QoreDecimalFraction {
+    //! the digits after the decimal sign, or nullptr if the number has no decimal sign
+    const char* digits = nullptr;
+    //! the number of digits
+    size_t len = 0;
+    //! true if the number is negative
+    bool negative = false;
+    //! true if a digit is not zero; set only by get_duration_number(), for hasValue()
+    bool nonzero = false;
+
+    //! returns true if a digit is not zero
+    DLLLOCAL bool hasValue() const {
+        return nonzero;
+    }
+};
+
+//! The number of characters that a scan of the ISO 8601 duration parser reads between two cancellation checks
+/** A duration string can be of any length: a number can have any number of leading zeroes or fraction digits, and
+    white space can follow the string, so each scan of the parser that is bounded only by the string counts the
+    characters it reads in a local counter and checks for cancellation (qore_check_cancel()) each time it has read
+    this many of them, as other native loops that are bounded only by their input do.  A run shorter than the
+    interval makes no check, and the parser reads a bounded number of runs (its components are ordered).
+
+    The parser checks only when it has an exception sink for the exception of the check; without one, the string is
+    parsed to its end, as before.  A string shorter than the interval cannot reach a check in any scan, so the parser
+    reads it with the code without checks (\a Checked false in the functions below), which is as fast as before; a
+    longer string is read with the checks (\a Checked true), and gives the same result.
+*/
+static constexpr unsigned QORE_DURATION_CANCEL_INTERVAL = 100;
+
+//! Counts a character read by a scan of the ISO 8601 duration parser in the scan's counter
+/** @tparam Checked true to check for cancellation each QORE_DURATION_CANCEL_INTERVAL characters; false for no check
+
+    @param count the scan's counter
+    @param xsink the sink for the exception of a check; must not be nullptr if \a Checked is true
+
+    @return true if the thread was cancelled, with the exception raised in the sink
+*/
+template <bool Checked>
+static inline bool qore_duration_scan_step(unsigned& count, ExceptionSink* xsink) {
+    if constexpr (Checked) {
+        if (__builtin_expect(++count == QORE_DURATION_CANCEL_INTERVAL, 0)) {
+            count = 0;
+            assert(xsink);
+            return qore_check_cancel(xsink, "ISO 8601 duration parsing");
+        }
+    } else {
+        (void)count;
+        (void)xsink;
+    }
+    return false;
+}
+
 //! Reads the number of an ISO 8601 duration component: an optional \c "-", digits, and an optional fraction after a
 //! decimal sign, which is a full stop or a comma in ISO 8601
 /** Reading stops at the first character that cannot be part of the number, so it never passes the terminating NUL.
 
     @param p the position of the number; on success, the position after it
     @param val the integer part, with the sign
-    @param frac the fraction, with the same sign as the number, or 0
-    @param err set to a description of the error if the number cannot be read
+    @param frac the fraction, with the same sign as the number; its digits are nullptr if there is no decimal sign
+    @param err set to a description of the error if the number cannot be read; left nullptr if the thread was
+    cancelled
+    @param xsink for the exception of a cancellation check, if \a Checked is true
 
-    @return 0 if the number was read, -1 if not
+    @return 0 if the number was read, -1 if not, or if the thread was cancelled (with the exception raised)
 */
-//! the decimal fraction of a number: its digits after the decimal sign, and its sign (qore#6109)
-struct QoreDecimalFraction {
-    //! the digits after the decimal sign
-    const char* digits = nullptr;
-    //! the number of digits
-    size_t len = 0;
-    //! true if the number is negative
-    bool negative = false;
-
-    //! returns true if a digit is not zero
-    DLLLOCAL bool hasValue() const {
-        for (size_t i = 0; i < len; ++i) {
-            if (digits[i] != '0') {
-                return true;
-            }
-        }
-        return false;
-    }
-};
-
-static int get_duration_number(const char*& p, int& val, QoreDecimalFraction& frac, const char*& err) {
+template <bool Checked>
+static int get_duration_number(const char*& p, int& val, QoreDecimalFraction& frac, const char*& err,
+        ExceptionSink* xsink) {
     bool negative = *p == '-';
     if (negative) {
         ++p;
@@ -328,7 +366,9 @@ static int get_duration_number(const char*& p, int& val, QoreDecimalFraction& fr
         return -1;
     }
 
+    // leading zeroes can make a number in range arbitrarily long
     int64 rc = 0;
+    unsigned count = 0;
     do {
         rc = (10 * rc) + ((*p) - '0');
         if (rc > std::numeric_limits<int>::max()) {
@@ -336,6 +376,9 @@ static int get_duration_number(const char*& p, int& val, QoreDecimalFraction& fr
             return -1;
         }
         ++p;
+        if (qore_duration_scan_step<Checked>(count, xsink)) {
+            return -1;
+        }
     } while (is_ascii_digit(*p));
 
     frac = QoreDecimalFraction();
@@ -348,7 +391,13 @@ static int get_duration_number(const char*& p, int& val, QoreDecimalFraction& fr
         // the digits are kept as they are written, so that the fraction is exact (qore#6109)
         frac.digits = p;
         while (is_ascii_digit(*p)) {
+            if (*p != '0') {
+                frac.nonzero = true;
+            }
             ++p;
+            if (qore_duration_scan_step<Checked>(count, xsink)) {
+                return -1;
+            }
         }
         frac.len = p - frac.digits;
         frac.negative = negative;
@@ -1432,16 +1481,26 @@ int qore_relative_time::addSecondsTo(double secs) {
     @param unit_us the length of the component in microseconds (a year is 365 days, a month 30 days, a day 24 hours)
     @param frac the decimal fraction
     @param parts the days, hours, minutes, seconds and microseconds of the fraction, with its sign
+    @param xsink for the exception of a cancellation check of the ISO 8601 duration parser, which can give a
+    fraction of any length, if \a Checked is true (multiply() gives a bounded fraction and makes no check)
+
+    @return 0 for success, -1 if the thread was cancelled (with the exception raised)
 
     The fraction is computed exactly from all its decimal digits and truncated to microseconds, as date(float)
     truncates a fraction of a microsecond: the digits are taken from the last to the first with
     I = (digit * unit_us + I) / 10, which gives floor(unit_us * 0.d1...dn), as floor((n + f) / 10) = floor(n / 10)
     for an integer n and 0 <= f < 1; I stays below unit_us * 10 / 9, so no step can overflow.
 */
-static void qore_duration_fraction(int64 unit_us, const QoreDecimalFraction& frac, int64* parts) {
+template <bool Checked>
+static int qore_duration_fraction(int64 unit_us, const QoreDecimalFraction& frac, int64* parts,
+        ExceptionSink* xsink) {
     int64 us = 0;
+    unsigned count = 0;
     for (size_t i = frac.len; i > 0; --i) {
         us = ((frac.digits[i - 1] - '0') * unit_us + us) / 10;
+        if (qore_duration_scan_step<Checked>(count, xsink)) {
+            return -1;
+        }
     }
     if (frac.negative) {
         us = -us;
@@ -1454,12 +1513,19 @@ static void qore_duration_fraction(int64 unit_us, const QoreDecimalFraction& fra
     us %= MICROSECS_PER_MINUTE;
     parts[3] = us / MICROSECS_PER_SEC;
     parts[4] = us % MICROSECS_PER_SEC;
+    return 0;
 }
 
-//! adds the fraction of a duration component to a relative date; returns -1 if a component does not fit
-static int add_duration_fraction(qore_relative_time& r, int64 unit_us, const QoreDecimalFraction& frac) {
+//! adds the fraction of a duration component to a relative date
+/** @return 0 for success, -1 if a component does not fit, -2 if the thread was cancelled (with the exception raised)
+*/
+template <bool Checked>
+static int add_duration_fraction(qore_relative_time& r, int64 unit_us, const QoreDecimalFraction& frac,
+        ExceptionSink* xsink) {
     int64 parts[5];
-    qore_duration_fraction(unit_us, frac, parts);
+    if (qore_duration_fraction<Checked>(unit_us, frac, parts, xsink)) {
+        return -2;
+    }
     if (add_duration_value(r.day, parts[0]) || add_duration_value(r.hour, parts[1])
             || add_duration_value(r.minute, parts[2]) || add_duration_value(r.second, parts[3])
             || add_duration_value(r.us, parts[4])) {
@@ -1529,7 +1595,7 @@ int qore_relative_time::multiply(double factor) {
                 frac.len = tc.ptr - frac.digits;
                 frac.negative = p < 0;
                 int64 parts[5];
-                qore_duration_fraction(unit_us[i], frac, parts);
+                qore_duration_fraction<false>(unit_us[i], frac, parts, nullptr);
                 for (int j = 0; j < 5; ++j) {
                     qore_rel_acc_add(acc[QRM_DAY + j], parts[j]);
                 }
@@ -2440,6 +2506,16 @@ enum qore_duration_component_e {
 };
 
 int qore_relative_time::setIso8601(const char* str, ExceptionSink* xsink) {
+    // a string shorter than the interval of the cancellation checks cannot reach one; the length is found only up to
+    // the interval, so a long string is not scanned without checks
+    if (xsink && strnlen(str, QORE_DURATION_CANCEL_INTERVAL) == QORE_DURATION_CANCEL_INTERVAL) {
+        return setIso8601Impl<true>(str, xsink);
+    }
+    return setIso8601Impl<false>(str, xsink);
+}
+
+template <bool Checked>
+int qore_relative_time::setIso8601Impl(const char* str, ExceptionSink* xsink) {
     zero();
 
     const char* p = str;
@@ -2455,13 +2531,18 @@ int qore_relative_time::setIso8601(const char* str, ExceptionSink* xsink) {
             ++q;
         }
         const char* e = q;
+        // the scans bounded only by the string check for cancellation as they read it
+        unsigned count = 0;
         while (is_ascii_digit(*e)) {
             ++e;
+            if (qore_duration_scan_step<Checked>(count, xsink)) {
+                return -1;
+            }
         }
         size_t digits = e - q;
         if (!after_t && ((digits == 4 && *e == '-')
             || (digits == 8 && (*e == 'T' || *e == 't' || !*e || is_duration_trailing_ws(*e))))) {
-            return setIso8601Alternative(str, p, xsink);
+            return setIso8601Alternative<Checked>(str, p, xsink);
         }
         if (digits && *e == ':') {
             return duration_error(xsink, str, e, "a time in the alternative format must follow its date "
@@ -2490,8 +2571,12 @@ int qore_relative_time::setIso8601(const char* str, ExceptionSink* xsink) {
 
         // the end of the string, which can have trailing white space
         if (!*p || is_duration_trailing_ws(*p)) {
+            unsigned count = 0;
             while (is_duration_trailing_ws(*p)) {
                 ++p;
+                if (qore_duration_scan_step<Checked>(count, xsink)) {
+                    return -1;
+                }
             }
             if (*p) {
                 return duration_error(xsink, str, p, "unexpected text after white space");
@@ -2508,8 +2593,9 @@ int qore_relative_time::setIso8601(const char* str, ExceptionSink* xsink) {
         QoreDecimalFraction d;
         int val = 0;
         const char* err = nullptr;
-        if (get_duration_number(p, val, d, err)) {
-            return duration_error(xsink, str, p, err);
+        if (get_duration_number<Checked>(p, val, d, err, xsink)) {
+            // no error description: the thread was cancelled
+            return err ? duration_error(xsink, str, p, err) : -1;
         }
 
         // the designator of the component; the position stays on it until the component is read, so the position
@@ -2556,49 +2642,49 @@ int qore_relative_time::setIso8601(const char* str, ExceptionSink* xsink) {
             case QDC_YEAR:
                 rc = add_duration_value(year, val);
                 if (!rc && d.hasValue()) {
-                    rc = add_duration_fraction(*this, QORE_DURATION_YEAR_US, d);
+                    rc = add_duration_fraction<Checked>(*this, QORE_DURATION_YEAR_US, d, xsink);
                 }
                 break;
 
             case QDC_MONTH:
                 rc = add_duration_value(month, val);
                 if (!rc && d.hasValue()) {
-                    rc = add_duration_fraction(*this, QORE_DURATION_MONTH_US, d);
+                    rc = add_duration_fraction<Checked>(*this, QORE_DURATION_MONTH_US, d, xsink);
                 }
                 break;
 
             case QDC_WEEK:
                 rc = add_duration_value(day, static_cast<int64>(val) * 7);
                 if (!rc && d.hasValue()) {
-                    rc = add_duration_fraction(*this, 7 * MICROSECS_PER_AVG_DAY, d);
+                    rc = add_duration_fraction<Checked>(*this, 7 * MICROSECS_PER_AVG_DAY, d, xsink);
                 }
                 break;
 
             case QDC_DAY:
                 rc = add_duration_value(day, val);
                 if (!rc && d.hasValue()) {
-                    rc = add_duration_fraction(*this, MICROSECS_PER_AVG_DAY, d);
+                    rc = add_duration_fraction<Checked>(*this, MICROSECS_PER_AVG_DAY, d, xsink);
                 }
                 break;
 
             case QDC_HOUR:
                 rc = add_duration_value(hour, val);
                 if (!rc && d.hasValue()) {
-                    rc = add_duration_fraction(*this, MICROSECS_PER_HOUR, d);
+                    rc = add_duration_fraction<Checked>(*this, MICROSECS_PER_HOUR, d, xsink);
                 }
                 break;
 
             case QDC_MINUTE:
                 rc = add_duration_value(minute, val);
                 if (!rc && d.hasValue()) {
-                    rc = add_duration_fraction(*this, MICROSECS_PER_MINUTE, d);
+                    rc = add_duration_fraction<Checked>(*this, MICROSECS_PER_MINUTE, d, xsink);
                 }
                 break;
 
             case QDC_SECOND:
                 rc = add_duration_value(second, val);
                 if (!rc && d.hasValue()) {
-                    rc = add_duration_fraction(*this, MICROSECS_PER_SEC, d);
+                    rc = add_duration_fraction<Checked>(*this, MICROSECS_PER_SEC, d, xsink);
                 }
                 break;
 
@@ -2610,17 +2696,18 @@ int qore_relative_time::setIso8601(const char* str, ExceptionSink* xsink) {
             default:
                 assert(false);
         }
+        if (rc == -2) {
+            // the thread was cancelled
+            return -1;
+        }
         if (rc) {
             return duration_error(xsink, str, p, "a component value is out of range");
         }
 
         last = comp;
         // a fraction was given if the number has a decimal sign, even when its digits are zero
-        for (const char* q = num; q < p; ++q) {
-            if (*q == '.' || *q == ',') {
-                have_fraction = true;
-                break;
-            }
+        if (d.digits) {
+            have_fraction = true;
         }
         have_component = true;
         if (time) {
@@ -2657,6 +2744,7 @@ static int get_duration_alt_field(const char* str, const char*& p, int max, cons
     return 0;
 }
 
+template <bool Checked>
 int qore_relative_time::setIso8601Alternative(const char* str, const char* p, ExceptionSink* xsink) {
     // the extended format has separators: "PYYYY-MM-DDThh:mm:ss"; the basic format has none: "PYYYYMMDDThhmmss"
     bool extended = p[4] == '-';
@@ -2710,13 +2798,18 @@ int qore_relative_time::setIso8601Alternative(const char* str, const char* p, Ex
                     return duration_error(xsink, str, p, "a decimal sign is not followed by digits");
                 }
                 int dlen = 0;
+                unsigned count = 0;
                 while (is_ascii_digit(*p)) {
-                    // excess digits beyond microsecond resolution are ignored
+                    // excess digits beyond microsecond resolution are ignored, and not counted, so that the count
+                    // cannot overflow
                     if (dlen < 6) {
                         n_us = n_us * 10 + (*p - '0');
+                        ++dlen;
                     }
-                    ++dlen;
                     ++p;
+                    if (qore_duration_scan_step<Checked>(count, xsink)) {
+                        return -1;
+                    }
                 }
                 while (dlen < 6) {
                     n_us *= 10;
@@ -2726,8 +2819,12 @@ int qore_relative_time::setIso8601Alternative(const char* str, const char* p, Ex
         }
     }
 
+    unsigned count = 0;
     while (is_duration_trailing_ws(*p)) {
         ++p;
+        if (qore_duration_scan_step<Checked>(count, xsink)) {
+            return -1;
+        }
     }
     if (*p) {
         return duration_error(xsink, str, p, "unexpected text in a duration in the alternative format");

@@ -1,5 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - each Valgrind child runs the same IR shard in every parent execution mode
+# test-parallel: serial - the four Valgrind children contend for CPU and memory when their shards run together
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -7,7 +9,6 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
-%requires reflection
 %requires ../../../TestInterpreter.qm
 
 %include EnumDeclCopyOutlivesOriginal.qc

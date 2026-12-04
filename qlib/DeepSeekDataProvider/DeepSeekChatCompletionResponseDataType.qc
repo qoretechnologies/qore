@@ -81,7 +81,7 @@ public class DeepSeekChatChoiceDataType inherits HashDataType {
                 "type": new DeepSeekChatResponseMessageDataType(),
             },
             "finish_reason": {
-                "display_name": "Finish Reason",
+                "display_name": "Finish reason",
                 "desc": "Why generation stopped.  Typical values: `stop` (natural completion or "
                     "stop sequence), `length` (hit `max_tokens`), `tool_calls` (model invoked a "
                     "tool), `content_filter` (output was blocked).",
@@ -125,17 +125,17 @@ public class DeepSeekUsageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "prompt_tokens": {
-                "display_name": "Prompt Tokens",
+                "display_name": "Prompt tokens",
                 "desc": "Number of tokens consumed by the prompt.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "completion_tokens": {
-                "display_name": "Completion Tokens",
+                "display_name": "Completion tokens",
                 "desc": "Number of tokens emitted in the completion.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "total_tokens": {
-                "display_name": "Total Tokens",
+                "display_name": "Total tokens",
                 "desc": "Total number of tokens processed (prompt + completion).",
                 "type": AbstractDataProviderTypeMap."*int",
             },
@@ -171,7 +171,7 @@ public class DeepSeekChatCompletionResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Object type discriminator (`chat.completion`).",
                 "type": AbstractDataProviderTypeMap."*string",
             },

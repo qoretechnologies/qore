@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Chargebee REST-API für Abonnementabrechnung und Umsatzmanagement.\n\nChargebee ist eine Plattform für Abonnementabrechnung und Umsatzmanagement, die Unternehmen bei der Verwaltung ihres wiederkehrenden Umsatzes unterstützt. Diese Integration ermöglicht die Verwaltung von Abonnements, Kunden, Rechnungen, Gutscheinen und das Empfangen von Ereignisbenachrichtigungen.\n\n**Geschwindigkeitsbegrenzungen:**\n- ~150 Anfragen pro Minute für Testsysteme\n- planabhängige Begrenzungen für Live-Systeme\n- HTTP 429 mit Retry-After-Header, wenn überschritten"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chargebee REST Connection",
+          "source": "Chargebee REST connection",
           "message": "Chargebee REST-Verbindung"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

@@ -8,7 +8,7 @@
           "message": "Una conexión con una base de datos vectorial [Chroma](https://www.trychroma.com).\n\nChroma es una base de datos vectorial ligera y orientada al local que se combina naturalmente con embeddings locales de Ollama para RAG autoalojado.\n\nLas implementaciones locales no requieren autenticación; proporcione un `apikey` para despliegues en Chroma Cloud o mediante proxy inverso.\n\nLa conexión utiliza el esquema `chroma://` para HTTP sin cifrar y `chromas://` para servidores detrás de TLS."
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chroma Vector Store Connection",
+          "source": "Chroma vector store connection",
           "message": "Conexión al Almacén Vectorial Chroma"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

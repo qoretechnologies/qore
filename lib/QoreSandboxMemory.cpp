@@ -46,7 +46,7 @@
 #include <unordered_map>
 #include <utility>
 
-thread_local QoreSandboxMemTls qore_sb_mem = {nullptr, 0};
+thread_local constinit QoreSandboxMemTls qore_sb_mem = {nullptr, 0};
 
 //! the most a thread borrows beyond what it needs when it refills its balance
 static constexpr int64_t QORE_SB_CHUNK = 256 * 1024;

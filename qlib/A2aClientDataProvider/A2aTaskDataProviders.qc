@@ -161,13 +161,13 @@ public class A2aTaskListRequestDataType inherits HashDataType {
             },
             "pageSize": {
                 "type": IntOrNothingType,
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Number of results per page (v1.0)",
                 "desc": "Optional page size for cursor-based pagination",
             },
             "pageToken": {
                 "type": StringOrNothingType,
-                "display_name": "Page Token",
+                "display_name": "Page token",
                 "short_desc": "Pagination cursor (v1.0)",
                 "desc": "Optional cursor for retrieving the next page of results",
             },
@@ -194,7 +194,7 @@ public class A2aTaskListResultDataType inherits HashDataType {
             },
             "nextPageToken": {
                 "type": StringOrNothingType,
-                "display_name": "Next Page Token",
+                "display_name": "Next page token",
                 "short_desc": "Cursor for next page (v1.0)",
                 "desc": "Cursor token for retrieving the next page; empty if no more results",
             },

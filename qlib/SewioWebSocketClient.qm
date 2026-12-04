@@ -234,7 +234,7 @@ public class SewioWebSocketConnection inherits WebSocketClient::WebSocketConnect
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("SewioWebSocketClient",
             "SewioWebSocketConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Sewio WebSocket Connection",
+            "display_name": "Sewio WebSocket connection",
             "short_desc": "A connection to Sewio WebSocket services",
             "desc": "A connection to Sewio WebSocket services",
             "cls": Class::forName("SewioWebSocketConnection"),

@@ -84,7 +84,7 @@ public class ImapWatchDataProviderBase inherits ImapClientDataProviderBase,
                 "preselected": True,
             },
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "How often to check for new messages in seconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "How often to check for new messages, in seconds.\n\n"

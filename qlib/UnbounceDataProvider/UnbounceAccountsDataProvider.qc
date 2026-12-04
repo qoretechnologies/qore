@@ -52,7 +52,7 @@ public class UnbounceAccountsDataProvider inherits UnbounceDataProviderBase {
                 "desc": "Filter by account ID for single record lookup",
             },
             "sort_order": <DataProviderOptionInfo>{
-                "display_name": "Sort Order",
+                "display_name": "Sort order",
                 "short_desc": "Sort direction",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Sort direction for results",

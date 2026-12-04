@@ -8,7 +8,7 @@
           "message": "Připojení k instanci ServiceNow pomocí rozhraní REST"
         },
         "connection.U2VydmljZU5vd1Jlc3RDbGllbnQ.scheme.U2VydmljZU5vd1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "ServiceNow REST Connection",
+          "source": "ServiceNow REST connection",
           "message": "Připojení k ServiceNow REST"
         },
         "connection.U2VydmljZU5vd1Jlc3RDbGllbnQ.scheme.U2VydmljZU5vd1Jlc3RDb25uZWN0aW9u.option.YXBp.desc": {

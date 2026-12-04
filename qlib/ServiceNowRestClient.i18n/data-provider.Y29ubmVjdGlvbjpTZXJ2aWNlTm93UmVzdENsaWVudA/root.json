@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.U2VydmljZU5vd1Jlc3RDbGllbnQ.scheme.U2VydmljZU5vd1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "ServiceNow REST Connection",
-          "message": "ServiceNow REST Connection"
+          "source": "ServiceNow REST connection",
+          "message": "ServiceNow REST connection"
         },
         "connection.U2VydmljZU5vd1Jlc3RDbGllbnQ.scheme.U2VydmljZU5vd1Jlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to a ServiceNow instance using the REST API",

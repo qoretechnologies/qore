@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.display_name": {
-          "source": "JSON-RPC (Async I/O) Connection",
-          "message": "JSON-RPC (Async I/O) Connection"
+          "source": "JSON-RPC (async I/O) connection",
+          "message": "JSON-RPC (async I/O) connection"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.short_desc": {
           "source": "A connection to a JSON-RPC server using async I/O",

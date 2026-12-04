@@ -8,7 +8,7 @@
           "message": "Una conexión con la API REST de Anthropic Claude.\n\nRequiere una clave de API (configurada como `apikey`) desde la [Consola de Anthropic](https://console.anthropic.com/). La conexión utiliza el esquema de URL `anthropic://` y establece automáticamente el encabezado requerido `anthropic-version` en todas las solicitudes de la API"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Anthropic REST Connection",
+          "source": "Anthropic REST connection",
           "message": "Conexión REST de Anthropic"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

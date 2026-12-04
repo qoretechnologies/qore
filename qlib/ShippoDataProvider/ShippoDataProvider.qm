@@ -263,7 +263,7 @@ module ShippoDataProvider {
             },
             "options": {
                 "order_status": <ActionOptionInfo>{
-                    "display_name": "Order Status",
+                    "display_name": "Order status",
                     "short_desc": "Filter by order status",
                     "desc": "Filter orders by their status",
                     "type": AbstractDataProviderTypeMap."*string",

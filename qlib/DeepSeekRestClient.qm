@@ -251,7 +251,7 @@ public class DeepSeekRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("DeepSeekRestClient",
             "DeepSeekRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "DeepSeek REST Connection",
+            "display_name": "DeepSeek REST connection",
             "short_desc": "A connection to the DeepSeek REST API",
             "desc": "A connection to the [DeepSeek](https://platform.deepseek.com) REST API.\n\n"
                 "Requires an API key for Bearer authentication.  Get your API key from the "

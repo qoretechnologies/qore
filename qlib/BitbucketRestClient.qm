@@ -237,7 +237,7 @@ public class BitbucketRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("BitbucketRestClient",
             "BitbucketRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Bitbucket REST Connection",
+            "display_name": "Bitbucket REST connection",
             "short_desc": "A connection to the Bitbucket Cloud REST API",
             "desc": "A connection to [Bitbucket Cloud](https://bitbucket.org) for repositories, commits, "
                 "pull requests, deployments and code search.\n\n"

@@ -76,7 +76,7 @@
           "message": "Celé číslo určující minimální stáří souboru v sekundách před jeho sledováním; slouží k obcházení neatomických operací přenosu souborů.\n\nPokud je tato možnost nutná, nastavte ji na hodnotu vyšší než nejdelší předpokládaná doba přenosu souboru"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledování"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Řadit sestupně; pokud není zadáno a je zadán `sort_type`, předpokládá se vzestupné řazení"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF90eXBl.display_name": {
-          "source": "Sort Type",
+          "source": "Sort type",
           "message": "Typ řazení"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF90eXBl.short_desc": {

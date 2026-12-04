@@ -73,7 +73,7 @@ public class UnbouncePagesDataProvider inherits UnbounceDataProviderBase {
                 ),
             },
             "sort_order": <DataProviderOptionInfo>{
-                "display_name": "Sort Order",
+                "display_name": "Sort order",
                 "short_desc": "Sort direction",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Sort direction for results",

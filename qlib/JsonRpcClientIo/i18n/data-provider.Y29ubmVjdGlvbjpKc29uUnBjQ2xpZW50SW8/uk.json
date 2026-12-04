@@ -8,7 +8,7 @@
           "message": "З’єднання з сервером JSON-RPC за допомогою асинхронного введення/виведення через HttpClientIo з автоматичною діагностика протоколу (HTTP/3, HTTP/2, HTTP/1.1)"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.display_name": {
-          "source": "JSON-RPC (Async I/O) Connection",
+          "source": "JSON-RPC (async I/O) connection",
           "message": "З’єднання JSON-RPC (асинхронне введення/виведення)"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.option.dmVyc2lvbg.desc": {

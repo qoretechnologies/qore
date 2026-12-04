@@ -73,7 +73,7 @@ public class HttpClientDataProvider inherits HttpClientDataProviderBase {
                 "desc": "Sets HTTP headers to include in each outgoing request",
             },
             "http_version": <DataProviderOptionInfo>{
-                "display_name": "HTTP Version",
+                "display_name": "HTTP version",
                 "short_desc": "HTTP version to use",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The HTTP version to use: `auto` (HTTP/2 if available, default), `1.0`, `1.1`, "

@@ -217,7 +217,7 @@ module GoogleCalendarDataProvider {
             "mutates_state": False,
             "options": {
                 "timeMin": <ActionOptionInfo>{
-                    "display_name": "Start Time",
+                    "display_name": "Start time",
                     "short_desc": "Only return events that end after this time",
                     "desc": "Lower bound (exclusive) for an event's end time; only events that end after this time "
                         "are returned. The default is not to filter by end time",
@@ -226,7 +226,7 @@ module GoogleCalendarDataProvider {
                     "preselected": True,
                 },
                 "timeMax": <ActionOptionInfo>{
-                    "display_name": "End Time",
+                    "display_name": "End time",
                     "short_desc": "Only return events that start before this time",
                     "desc": "Upper bound (exclusive) for an event's start time; only events that start before this "
                         "time are returned. The default is not to filter by start time",
@@ -256,7 +256,7 @@ module GoogleCalendarDataProvider {
                     "default_value": True,
                 },
                 "orderBy": <ActionOptionInfo>{
-                    "display_name": "Order By",
+                    "display_name": "Order by",
                     "short_desc": "The order of the events returned in the result",
                     "desc": "The order of the events returned in the result; the default is an unspecified, stable "
                         "order.\n"
@@ -287,14 +287,14 @@ module GoogleCalendarDataProvider {
                     "example_value": "Lunch",
                 },
                 "pageToken": <ActionOptionInfo>{
-                    "display_name": "Page Token",
+                    "display_name": "Page token",
                     "short_desc": "Token specifying which result page to return",
                     "desc": "Token specifying which result page to return; use the `nextPageToken` value from the "
                         "previous response to retrieve the next page",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "showDeleted": <ActionOptionInfo>{
-                    "display_name": "Show Deleted",
+                    "display_name": "Show deleted",
                     "short_desc": "Include deleted events in the result",
                     "desc": "If `True`, deleted events (with `status` equal to `cancelled`) are included in the "
                         "result. Cancelled instances of recurring events (but not the underlying recurring event) "
@@ -365,7 +365,7 @@ module GoogleCalendarDataProvider {
                     "preselected": True,
                 },
                 "pageToken": <ActionOptionInfo>{
-                    "display_name": "Page Token",
+                    "display_name": "Page token",
                     "short_desc": "Token specifying which result page to return",
                     "desc": "Token specifying which result page to return; use the `nextPageToken` value from the "
                         "previous response to retrieve the next page",

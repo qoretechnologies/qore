@@ -8,7 +8,7 @@
           "message": "Połączenie z serwerem memcached do buforowania danych przy użyciu binarnego protokołu memcached"
         },
         "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.display_name": {
-          "source": "Memcached Connection",
+          "source": "Memcached connection",
           "message": "Połączenie z memcached"
         },
         "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.option.Y29ubmVjdF90aW1lb3V0.desc": {

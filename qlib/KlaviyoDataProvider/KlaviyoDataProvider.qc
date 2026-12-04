@@ -54,13 +54,13 @@ public class KlaviyoDataProvider inherits RestSchemaActions::RestSchemaActionSet
         #! Constructor options
         const ConstructorOptions = {
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The Klaviyo REST client to use",
                 "type": AbstractDataProviderType::get(new Type("KlaviyoRestClient::KlaviyoRestClientIo")),
                 "desc": "The `KlaviyoRestClientIo` object to use for API calls",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Options for the Klaviyo REST client",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for the `KlaviyoRestClientIo` constructor; only used when a client is "
@@ -75,7 +75,7 @@ public class KlaviyoDataProvider inherits RestSchemaActions::RestSchemaActionSet
                 "sensitive": True,
             },
             "token_type": <DataProviderOptionInfo>{
-                "display_name": "Token Type",
+                "display_name": "Token type",
                 "short_desc": "How the token is presented in the Authorization header",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "How the token is presented in the `Authorization` header: `Bearer` for an OAuth2 "

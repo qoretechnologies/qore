@@ -8,7 +8,7 @@
           "message": "Spojenie s REST API PDF.co pre spracovanie dokumentov.\n\nPDF.co poskytuje API pre konverziu PDF, úpravu, extrakciu dát, generovanie a čítanie čiarových kódov, triedenie dokumentov a ďalšie."
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "PDF.co REST Connection",
+          "source": "PDF.co REST connection",
           "message": "Spojenie PDF.co REST"
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

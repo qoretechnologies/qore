@@ -8,7 +8,7 @@
           "message": "[Chroma](https://www.trychroma.com) ベクターDBへの接続。\n\nChromaは、ローカル優先の軽量なベクターDBで、ローカルのOllama埋め込みと自然に連携し、自己ホスト型RAGを実現します。\n\nローカルデプロイでは認証は不要です。Chroma Cloudまたはリバースプロキシデプロイの場合のみ、`apikey` を指定してください。\n\n接続には、プレーンHTTP用の`chroma://`、TLSを介したサーバー用の`chromas://` URLスキームを使用します。"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chroma Vector Store Connection",
+          "source": "Chroma vector store connection",
           "message": "Chroma ベクター格納場所接続"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

@@ -70,7 +70,7 @@ public class CustomerIoPeopleDataProvider inherits CustomerIoDataProviderBase {
                 "desc": "Page number for pagination (starting at 1)",
             },
             "page_size": <DataProviderOptionInfo>{
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Number of results per page",

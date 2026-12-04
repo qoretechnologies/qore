@@ -129,7 +129,7 @@ static bool qore_get_http_header_value(const QoreValue& v, std::string& out) {
             str.sprintf(QLLD, v.getAsBigInt());
             break;
         case NT_FLOAT:
-            str.sprintf("%f", v.getAsFloat());
+            q_concat_float_printf(str, "%f", v.getAsFloat());
             // issue 1556: external modules that call setlocale() can change the decimal point character
             q_fix_decimal(&str, 0);
             break;
@@ -7032,7 +7032,7 @@ int my_socket_priv::checkOpenAndNotSsl(ExceptionSink* xsink) {
     return 0;
 }
 
-thread_local qore_socket_private* qore_socket_private::current_socket;
+thread_local constinit qore_socket_private* qore_socket_private::current_socket;
 
 static int q_ssl_verify_accept_all(int preverify_ok, X509_STORE_CTX* x509_ctx) {
     //printd(5, "q_ssl_verify_accept_all() preverify_ok: %d x509_ctx: %p\n", preverify_ok, x509_ctx);
@@ -15215,7 +15215,7 @@ int qore_socket_check_unix_path(const char* path, const char* err, ExceptionSink
 
     @return 0 if allowed, -1 if denied (an exception is raised)
 */
-int qore_socket_check_unix_sandbox_rules(QoreSandboxManager& sm, const char* path, bool bind,
+DLLLOCAL int qore_socket_check_unix_sandbox_rules(QoreSandboxManager& sm, const char* path, bool bind,
         ExceptionSink* xsink, const char* canon) {
     if (qore_socket_check_unix_path(path, bind ? "SOCKET-BIND-ERROR" : "SOCKET-CONNECT-ERROR", xsink)) {
         return -1;

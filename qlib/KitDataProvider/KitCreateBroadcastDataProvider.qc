@@ -55,13 +55,13 @@ public class KitCreateBroadcastRequestDataType inherits HashDataType {
             },
             "email_address": {
                 "type": EmailOrNothingType,
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "The sender email address",
                 "desc": "The email address used as the sender for the broadcast",
             },
             "email_template_id": {
                 "type": StringOrNothingType,
-                "display_name": "Email Template ID",
+                "display_name": "Email template ID",
                 "short_desc": "The email template ID",
                 "desc": "The identifier of the email template to use for the broadcast",
             },
@@ -73,7 +73,7 @@ public class KitCreateBroadcastRequestDataType inherits HashDataType {
             },
             "published_at": {
                 "type": DateOrNothingType,
-                "display_name": "Published At",
+                "display_name": "Published at",
                 "short_desc": "When to publish the broadcast",
                 "desc": "The timestamp when the broadcast should be published",
             },

@@ -8,7 +8,7 @@
           "message": "Connettiti a [Pinecone Admin](https://docs.pinecone.io/guides/organizations/manage-service-accounts) per provisioning di progetti e gestione degli accessi.\n\n- Usa l'**ID cliente** e il **Segreto cliente** del servizio account\n- Acquisisce e rinnova automaticamente i token bearer OAuth2\n- Verifica le credenziali elencando i progetti accessibili\n\nCrea l'account servizio nella tua organizzazione Pinecone e assegna i ruoli necessari ai flussi di lavoro."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Pinecone Admin Connection",
+          "source": "Pinecone Admin connection",
           "message": "Connessione a Pinecone Admin"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9pZA.desc": {
@@ -40,7 +40,7 @@
           "message": "Una connessione a [Pinecone](https://www.pinecone.io) — un database vettoriale gestito per la ricerca semantica, la ricerca ibrida e la generazione aumentata con recupero.\n\nRichiede una chiave API, inviata come intestazione `Api-Key` (NON `Authorization: Bearer`). Creane una nella [console Pinecone](https://app.pinecone.io/); una chiave è limitata a un singolo progetto, quindi la connessione raggiunge solo gli indici di quel progetto.\n\nPinecone ha un'architettura a **due piani**, e questa connessione raggiunge entrambi. Il piano di controllo all'indirizzo `https://api.pinecone.io` crea e descrive indici, backup e raccolte. Il piano dati — ricerca, inserimento e recupero, ovvero le operazioni che *sono* Pinecone — risiede su un **host separato per ogni indice**, che è noto solo al piano di controllo. Le azioni che lo raggiungono includono l'indice come opzione e l'host viene risolto e memorizzato nella cache automaticamente, quindi non è necessario configurarlo per ogni indice.\n\nLa versione API obsoleta è fissata da questo modulo e inviata in ogni chiamata, quindi un cambiamento nel valore predefinito lato server non può alterare il comportamento di un flusso già in esecuzione."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Pinecone Vector Database Connection",
+          "source": "Pinecone vector database connection",
           "message": "Connessione al database vettoriale Pinecone"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

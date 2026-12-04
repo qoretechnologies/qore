@@ -70,7 +70,15 @@ public class DgcCollectHandoffRaceTest inherits QUnit::Test {
         second.push(obj);
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     lifetimeTest() {
+        requireGc();
         Queue first();
         Queue second();
         DgcCollectHandoffRaceTest::makeCycle(first, second);
@@ -83,6 +91,7 @@ public class DgcCollectHandoffRaceTest inherits QUnit::Test {
     }
 
     handoffTest() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the hooks that order the dereferences are only in debug builds");
         }

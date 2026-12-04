@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires json
+%requires ConnectionProvider
 %requires QUnit
 %requires HttpServer
 %requires Logger
@@ -590,6 +591,10 @@ class McpClientTest inherits QUnit::Test {
     }
 
     connectionSchemeTest() {
+        foreach string scheme in ("mcp", "mcps") {
+            assertEq("MCP connection",
+                ConnectionProvider::ConnectionSchemeCache::getSchemeEx(scheme).display_name);
+        }
         # Test MCP connection scheme info
         hash<auto> scheme_info = McpConnection::ConnectionScheme;
 

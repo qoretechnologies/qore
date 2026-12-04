@@ -91,10 +91,18 @@ class ForkVanishedRsectionTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     #! The parent forks while scan A holds the rsection of X exclusively
     /** A is the thread started last, so a foreign thread of the child would get its TID if it were given out again.
     */
     scanHolderTest() {
+        requireGc();
         checkHooks();
         graph = makeCycle(new FvX(), new FvY(), new FvZ());
         # the set is committed, so that a dereference in the child has a decision to make
@@ -136,6 +144,7 @@ class ForkVanishedRsectionTest inherits QUnit::Test {
 
     #! The parent forks while thread H holds the write lock of X
     writeLockTest() {
+        requireGc();
         checkHooks();
         graph = makeCycle(new FvX(), new FvY(), new FvZ());
         hash<auto> h = call_function("dbg_rset_scan", graph, 1, True);
@@ -172,6 +181,7 @@ class ForkVanishedRsectionTest inherits QUnit::Test {
 
     #! The parent forks while dereference D holds the rsection of X
     derefHolderTest() {
+        requireGc();
         checkHooks();
         graph = makeCycle(new FvX(), new FvY(), new FvZ());
         hash<auto> h = call_function("dbg_rset_scan", graph, 1, True);
@@ -211,6 +221,7 @@ class ForkVanishedRsectionTest inherits QUnit::Test {
         gets it, while A, started before it, is running.
     */
     freeTidTest() {
+        requireGc();
         checkHooks();
         Counter a_held(1);
         Counter a_release(1);

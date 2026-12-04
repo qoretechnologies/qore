@@ -77,7 +77,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
         #! Constructor options
         const ConstructorOptions = {
             "model_path": <DataProviderOptionInfo>{
-                "display_name": "Model File Path",
+                "display_name": "Model file path",
                 "short_desc": "Path to the pre-trained ONNX model",
                 "desc": "The filesystem path to a pre-trained ONNX model file (.onnx); "
                     "ONNX is a standard format for machine learning models that can be "
@@ -86,7 +86,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "required": True,
             },
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Input Field Names",
+                "display_name": "Input field names",
                 "short_desc": "Record fields to feed into the model",
                 "desc": "A comma-separated list of numeric field names from the input records "
                     "to pass to the model as input features; the fields are provided to the "
@@ -97,7 +97,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Batch Size",
+                "display_name": "Batch size",
                 "short_desc": "Number of records to process at once",
                 "desc": "The number of records to collect before sending them to the model "
                     "for inference as a batch; larger batches may be more efficient but "
@@ -109,7 +109,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": 10,
             },
             "input_tensor": <DataProviderOptionInfo>{
-                "display_name": "Input Tensor Name",
+                "display_name": "Input tensor name",
                 "short_desc": "Which model input to use (advanced)",
                 "desc": "The name of the specific model input to feed data into; only needed "
                     "for models with multiple inputs; if not specified, the model's first "
@@ -117,7 +117,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "input_map": <DataProviderOptionInfo>{
-                "display_name": "Input Tensor Field Map",
+                "display_name": "Input tensor field map",
                 "short_desc": "Map ONNX input tensors to record fields",
                 "desc": "A hash mapping ONNX input tensor names to field lists. Use this for "
                     "models with multiple inputs, for example `{\"ids\": \"token_ids\", "
@@ -128,7 +128,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": {"X": ("x", "y")},
             },
             "output_names": <DataProviderOptionInfo>{
-                "display_name": "Output Tensor Names",
+                "display_name": "Output tensor names",
                 "short_desc": "Only materialize selected ONNX outputs",
                 "desc": "Optional output tensor names to request from ONNX Runtime. "
                     "Use this for multi-output models when downstream steps only need "
@@ -138,7 +138,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": ("probabilities",),
             },
             "output_mode": <DataProviderOptionInfo>{
-                "display_name": "Output Mode",
+                "display_name": "Output mode",
                 "short_desc": "How to return ONNX inference results",
                 "desc": "Controls the output representation. `events` preserves the existing "
                     "one-event-per-record structure with nested `record_values` and "
@@ -150,14 +150,14 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "default_value": "events",
                 "example_value": "columns",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "events", "display_name": "Event Records"},
-                    <AllowedValueInfo>{"value": "columns", "display_name": "Column Output"},
-                    <AllowedValueInfo>{"value": "dataframe", "display_name": "DataFrame Columns"},
-                    <AllowedValueInfo>{"value": "tensor", "display_name": "Tensor Output"},
+                    <AllowedValueInfo>{"value": "events", "display_name": "Event records"},
+                    <AllowedValueInfo>{"value": "columns", "display_name": "Column output"},
+                    <AllowedValueInfo>{"value": "dataframe", "display_name": "DataFrame columns"},
+                    <AllowedValueInfo>{"value": "tensor", "display_name": "Tensor output"},
                 ),
             },
             "include_input_fields": <DataProviderOptionInfo>{
-                "display_name": "Include Input Fields",
+                "display_name": "Include input fields",
                 "short_desc": "Whether compact output includes original feature columns",
                 "desc": "When `output_mode` is `columns` or `dataframe`, include the original "
                     "input feature columns alongside ONNX output columns. Disable this when "
@@ -168,7 +168,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": False,
             },
             "execution_providers": <DataProviderOptionInfo>{
-                "display_name": "Execution Providers",
+                "display_name": "Execution providers",
                 "short_desc": "Comma-separated execution providers (e.g. CUDA,TensorRT)",
                 "desc": "A comma-separated list of ONNX execution provider names in priority "
                     "order; providers are tried in order and the first available one is used; "
@@ -177,7 +177,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "cuda_device_id": <DataProviderOptionInfo>{
-                "display_name": "CUDA Device ID",
+                "display_name": "CUDA device ID",
                 "short_desc": "GPU device index for CUDA provider",
                 "desc": "The GPU device index to use with the CUDA execution provider; "
                     "only used when 'CUDA' is listed in `execution_providers`; "
@@ -185,7 +185,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "device_binding": <DataProviderOptionInfo>{
-                "display_name": "Enable Device Binding",
+                "display_name": "Enable device binding",
                 "short_desc": "Bind inputs/outputs on the provider device (zero-copy GPU)",
                 "desc": "Enables device-aware input/output binding so compatible GPU/accelerator "
                     "buffers stay resident on the device instead of copying through host memory. "
@@ -197,7 +197,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": True,
             },
             "output_device": <DataProviderOptionInfo>{
-                "display_name": "Output Device",
+                "display_name": "Output device",
                 "short_desc": "Where ONNX Runtime allocates outputs",
                 "desc": "Target device for provider-managed outputs when `device_binding` is "
                     "enabled: `cpu` forces host output memory, `provider` uses the active "
@@ -208,7 +208,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": "provider",
             },
             "materialize_outputs": <DataProviderOptionInfo>{
-                "display_name": "Materialize Outputs",
+                "display_name": "Materialize outputs",
                 "short_desc": "Copy device outputs to host before returning",
                 "desc": "When `device_binding` is enabled, force returned device outputs to host "
                     "storage before returning (records one device-to-host transfer per output). "
@@ -219,7 +219,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": False,
             },
             "allow_host_fallback": <DataProviderOptionInfo>{
-                "display_name": "Allow Host Fallback",
+                "display_name": "Allow host fallback",
                 "short_desc": "Permit host copies when a device path is unavailable",
                 "desc": "When `device_binding` is enabled, allow host copies when a requested "
                     "device input/output path is unavailable instead of raising an error. "
@@ -229,7 +229,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": False,
             },
             "require_zero_copy": <DataProviderOptionInfo>{
-                "display_name": "Require Zero-Copy",
+                "display_name": "Require zero-copy",
                 "short_desc": "Reject device transfers that are not zero-copy",
                 "desc": "When `device_binding` is enabled, reject device inputs that cannot be "
                     "bound without a host copy and outputs that cannot be returned as "
@@ -240,7 +240,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": False,
             },
             "intra_op_threads": <DataProviderOptionInfo>{
-                "display_name": "Intra-Op Threads",
+                "display_name": "Intra-op threads",
                 "short_desc": "Threads within each model operation",
                 "desc": "The number of threads used to speed up individual model operations "
                     "(e.g. a single matrix multiplication); increasing this helps with large "
@@ -248,7 +248,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "inter_op_threads": <DataProviderOptionInfo>{
-                "display_name": "Inter-Op Threads",
+                "display_name": "Inter-op threads",
                 "short_desc": "Threads across independent operations",
                 "desc": "The number of threads used to run independent model operations in "
                     "parallel (e.g. two branches of a neural network that don't depend on "
@@ -256,7 +256,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "graph_optimization_level": <DataProviderOptionInfo>{
-                "display_name": "Graph Optimization",
+                "display_name": "Graph optimization",
                 "short_desc": "Level of model graph optimization",
                 "desc": "Controls how aggressively the runtime optimizes the model graph "
                     "before running inference; higher levels can improve speed but take "
@@ -270,7 +270,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 ),
             },
             "log_severity": <DataProviderOptionInfo>{
-                "display_name": "Log Severity",
+                "display_name": "Log severity",
                 "short_desc": "ONNX Runtime log verbosity level",
                 "desc": "Controls how much diagnostic information the ONNX Runtime logs; "
                     "lower values produce more output, which is useful for troubleshooting "
@@ -285,7 +285,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 ),
             },
             "enable_profiling": <DataProviderOptionInfo>{
-                "display_name": "Enable Profiling",
+                "display_name": "Enable profiling",
                 "short_desc": "Collect ONNX Runtime profile events",
                 "desc": "Enable ONNX Runtime profiling for this processor. Use "
                     "`getDiagnostics(True)` after processing to finish profiling and "
@@ -296,7 +296,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": True,
             },
             "profile_file_prefix": <DataProviderOptionInfo>{
-                "display_name": "Profile File Prefix",
+                "display_name": "Profile file prefix",
                 "short_desc": "Prefix for ONNX Runtime profile JSON files",
                 "desc": "Filesystem prefix used by ONNX Runtime when profiling is enabled. "
                     "When omitted, ONNX Runtime chooses its default prefix.",
@@ -304,7 +304,7 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": "/var/tmp/customer-score-profile",
             },
             "content_identity": <DataProviderOptionInfo>{
-                "display_name": "Content Identity",
+                "display_name": "Content identity",
                 "short_desc": "Capture an authoritative identity of the loaded model content",
                 "desc": "Whether to capture an immutable identity of the content actually loaded "
                     "into the ONNX session: the model graph bytes and every external tensor byte "
@@ -319,12 +319,12 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": "required",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "disabled", "display_name": "Disabled (default)"},
-                    <AllowedValueInfo>{"value": "best_effort", "display_name": "Best Effort"},
+                    <AllowedValueInfo>{"value": "best_effort", "display_name": "Best effort"},
                     <AllowedValueInfo>{"value": "required", "display_name": "Required"},
                 ),
             },
             "include_diagnostics": <DataProviderOptionInfo>{
-                "display_name": "Include Diagnostics",
+                "display_name": "Include diagnostics",
                 "short_desc": "Attach runtime diagnostics to output events",
                 "desc": "When output mode is `events`, include provider diagnostics and "
                     "current inference counters on each emitted event. Leave disabled for "

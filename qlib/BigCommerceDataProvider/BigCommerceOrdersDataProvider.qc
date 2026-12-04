@@ -100,13 +100,13 @@ public class BigCommerceOrdersDataProvider inherits BigCommerceDataProviderBase 
                 "desc": "Filter orders modified on or after this date (RFC 2822 format)",
             },
             "min_total": <DataProviderOptionInfo>{
-                "display_name": "Min Total",
+                "display_name": "Min total",
                 "short_desc": "Minimum order total",
                 "type": AbstractDataProviderType::get(SoftFloatOrNothingType),
                 "desc": "Filter orders with total greater than or equal to this value",
             },
             "max_total": <DataProviderOptionInfo>{
-                "display_name": "Max Total",
+                "display_name": "Max total",
                 "short_desc": "Maximum order total",
                 "type": AbstractDataProviderType::get(SoftFloatOrNothingType),
                 "desc": "Filter orders with total less than or equal to this value",
@@ -118,7 +118,7 @@ public class BigCommerceOrdersDataProvider inherits BigCommerceDataProviderBase 
                 "desc": "Filter by whether orders are deleted",
             },
             "payment_method": <DataProviderOptionInfo>{
-                "display_name": "Payment Method",
+                "display_name": "Payment method",
                 "short_desc": "Filter by payment method",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter orders by payment method (e.g., `Credit Card`)",

@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "ElevenLabs REST Connection",
-          "message": "ElevenLabs REST Connection"
+          "source": "ElevenLabs REST connection",
+          "message": "ElevenLabs REST connection"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the ElevenLabs REST API",

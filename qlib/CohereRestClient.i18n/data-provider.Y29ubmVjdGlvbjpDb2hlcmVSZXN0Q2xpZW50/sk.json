@@ -8,7 +8,7 @@
           "message": "Pripojenie k REST API [Cohere](https://cohere.com) pre čaty, vloženie, znovu usporiadanie a klasifikáciu.\n\nVyžaduje kľúč API pre overenie typu Bearer. Získajte si svoj kľúč API z [konzoly Cohere](https://dashboard.cohere.com/api-keys).\n\nModely používané pri výbere tohto pripojenia pre čaty, vloženie a znovu usporiadanie sú nastavené samostatne pomocou možností `chat-model`, `embedding-model` a `rerank-model`.\n\nOtestovanie pripojenia overí kľúč API bez generovania obsahu. Úspešné testovanie neznamená, že má kľúč pre pokusnú verziu zostávajúci kvóta pre inferenciu."
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Cohere REST Connection",
+          "source": "Cohere REST connection",
           "message": "Spojenie REST Cohere"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

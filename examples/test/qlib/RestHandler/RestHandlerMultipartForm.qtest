@@ -1,0 +1,124 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP request body decoding over a loopback socket
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests for multipart and URL-encoded POST bodies on a REST route using the default validator
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires RestHandler
+%requires json
+
+%exec-class RestHandlerMultipartFormTest
+
+const NestedFile = "--inner\r\nContent-Type: text/plain\r\n\r\nbody\r\n--inner--\r\n";
+
+class FormRoute inherits AbstractRestClass {
+    string name() {
+        return "form";
+    }
+
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> args) {
+        return RestHandler::makeResponse(200, {
+            "action": cx.body."List-Unsubscribe",
+            "argument": args."List-Unsubscribe",
+            "tag": args.tag,
+            "file_matches": cx.body.file === <00ff8041>,
+            "document_matches": cx.body.document === binary(NestedFile),
+        });
+    }
+}
+
+class RestHandlerMultipartFormTest inherits QUnit::Test {
+    private {
+        HTTPClient client;
+    }
+
+    constructor() : Test("RestHandlerMultipartFormTest", "1.0") {
+        addTestCase("one-click form encodings and query arguments", \oneClick());
+        addTestCase("repeated parts and a binary file", \fileAndFields());
+        addTestCase("malformed and oversized forms", \invalidForms());
+        HttpServer server(<HttpServerOptionInfo>{"max_request_body_size": 4096});
+        on_exit server.stop();
+        RestHandler handler();
+        handler.addClass(new FormRoute());
+        server.setDefaultHandler("form", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        client = new HTTPClient({"url": sprintf("http://127.0.0.1:%d/", port), "timeout": 30000});
+        client.setErrorPassthru(True);
+        set_return_value(main());
+    }
+
+    private hash<auto> send(string type, data body, string path = "/form") {
+        return client.send(body, "POST", path, {"Content-Type": type, "Accept": MimeTypeJson});
+    }
+
+    private oneClick() {
+        string payload = "--click\r\nContent-Disposition: form-data; name=\"List-Unsubscribe\"\r\n\r\n"
+            "One-Click\r\n--click--\r\n";
+        foreach hash<auto> form in ({"type": MimeTypeFormUrlEncoded, "body": "List-Unsubscribe=One-Click"},
+                {"type": "multipart/form-data; boundary=click", "body": payload}) {
+            hash<auto> reply = send(form.type, form.body, "/form?List-Unsubscribe=query");
+            assertEq(200, reply.status_code);
+            hash<auto> values = parse_json(reply.body);
+            assertEq("One-Click", values.action);
+            assertEq("query", values.argument);
+        }
+    }
+
+    private fileAndFields() {
+        MultiPartFormDataMessage msg();
+        msg.addPart("first", "tag");
+        msg.addRepeatedPart("second", "tag");
+        msg.addRepeatedPart("third", "tag");
+        msg.addPart(<00ff8041>, "file", "sample.bin", MimeTypeOctetStream);
+        msg.addPart(binary(NestedFile), "document", "document.mime", "multipart/related; boundary=inner; type=\"text/html\"");
+        hash<MessageInfo> encoded = msg.getMsgAndHeaders();
+        hash<auto> reply = send(encoded.hdr."Content-Type" + "; charset=UTF-8", encoded.body);
+        assertEq(200, reply.status_code);
+        hash<auto> values = parse_json(reply.body);
+        assertEq(("first", "second", "third"), values.tag);
+        assertTrue(values.file_matches);
+        assertTrue(values.document_matches);
+    }
+
+    private invalidForms() {
+        hash<auto> reply = send("multipart/form-data", "missing boundary");
+        assertEq(400, reply.status_code);
+        assertRegex("DESERIALIZATION-ERROR", reply.body.toString());
+        reply = send("multipart/form-data; boundary=test", "--test\r\n");
+        assertEq(400, reply.status_code);
+        assertRegex("DESERIALIZATION-ERROR", reply.body.toString());
+        reply = send("multipart/form-data; boundary=test", "--test\r\nContent-Disposition: attachment; name=foo"
+            "\r\n\r\nvalue\r\n--test--\r\n");
+        assertEq(400, reply.status_code);
+        assertRegex("DESERIALIZATION-ERROR", reply.body.toString());
+        reply = send("multipart/form-data; boundary=test", sprintf("%4097s", "x"));
+        assertEq(413, reply.status_code);
+    }
+}

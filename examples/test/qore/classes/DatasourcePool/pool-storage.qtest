@@ -47,6 +47,11 @@ class DatasourcePoolCopyProbe inherits DatasourcePool {
     The storage is read with dbg_dsp_storage_info() and its growth made to fail with dbg_dsp_fail_storage_growth(),
     which exist only in debug builds.  The "dbitest" mock driver, which needs no server, reports its open connections
     in the "live-connections" option and fails the nth connection that it opens after DbiTest::fail_open(n).
+
+    The count of open connections is that of the process, so a block that uses a pool in other threads deletes the
+    pool when it ends: a thread holds the closure that refers to the pool, and so the pool and its connections, until
+    the thread has ended, which can be after the block, and the count of the next check would then include them
+    (qore#8428).  The tests keep one such thread alive past the end of its block to check this.
 */
 class DatasourcePoolStorageTest inherits QUnit::Test {
     public {
@@ -180,10 +185,17 @@ class DatasourcePoolStorageTest inherits QUnit::Test {
     }
 
     testGrowth() {
+        # the seventh thread of the first block waits here until the test ends, so it outlives its block
+        Queue linger();
+        on_exit linger.push(True);
+
         # the storage is not grown beyond the maximum, and a thread waits for a free connection at the maximum
+        int base0 = liveConnections();
         {
-            int base = liveConnections();
+            int base = base0;
             DatasourcePool pool(ConnStr + "{min=2,max=6}");
+            # the threads of the block can hold the pool after it ends
+            on_exit delete pool;
             assertEq({"capacity": 2, "connections": 2}, storage(pool), "before growth");
             # the result of a seventh thread, which waits for a connection that another thread holds
             Queue got();
@@ -197,6 +209,8 @@ class DatasourcePoolStorageTest inherits QUnit::Test {
                     } catch (hash<ExceptionInfo> ex) {
                         got.push(ex.err);
                     }
+                    # the closure, and with it the pool, is held until the test ends
+                    linger.get();
                 }();
                 assertTrue(call_function("dbg_dsp_wait_for_waiters", pool, 1, 30000), "a thread waits");
                 assertEq({"capacity": 6, "connections": 6}, storage(pool), "while a thread waits");
@@ -207,11 +221,15 @@ class DatasourcePoolStorageTest inherits QUnit::Test {
             assertEq({"capacity": 6, "connections": 6}, storage(pool), "after the threads released the connections");
             assertEq(base + 6, liveConnections(), "the connections stay open in the pool");
         }
+        # a thread still holds the pool, whose connections are closed nevertheless
+        assertEq(base0, liveConnections(), "the connections are closed with the pool");
 
         # with the documented maximum, the storage grows with the connections that are opened
         {
             int base = liveConnections();
             DatasourcePool pool(ConnStr + sprintf("{min=1,max=%d}", MaxConnections));
+            # the threads of holdConnections() can hold the pool after the block ends
+            on_exit delete pool;
             assertEq({"capacity": 1, "connections": 1}, storage(pool), "max " + MaxConnections + ": before growth");
             list<hash<ExceptionInfo>> errs = holdConnections(pool, 5, sub () {
                 hash<auto> h = storage(pool);
@@ -223,12 +241,19 @@ class DatasourcePoolStorageTest inherits QUnit::Test {
             });
             assertEq((), errs, "max " + MaxConnections + ": no thread failed");
         }
+        assertEq(base0, liveConnections(), "max " + MaxConnections + ": the connections are closed with the pool");
     }
 
     testGrowthFailure() {
+        # the thread of the block waits here until the test ends, so it outlives its block
+        Queue linger();
+        on_exit linger.push(True);
+
         int base = liveConnections();
         {
             DatasourcePool pool(ConnStr + "{min=1,max=10}");
+            # the thread of the block holds the pool after it ends; the pool is deleted after the rollback below
+            on_exit delete pool;
             assertEq({"capacity": 1, "connections": 1}, storage(pool), "before growth");
             # this thread holds the only connection, so another thread needs a new one
             pool.beginTransaction();
@@ -254,6 +279,8 @@ class DatasourcePoolStorageTest inherits QUnit::Test {
                     push l, ex.err;
                 }
                 res.push(l);
+                # the closure, and with it the pool, is held until the test ends
+                linger.get();
             }();
             list<auto> l = res.get();
             assertEq("MEMORY-ALLOCATION-ERROR", l[0], "the failed growth raises an exception");
@@ -263,6 +290,7 @@ class DatasourcePoolStorageTest inherits QUnit::Test {
             string str = pool.toString();
             assertRegex("thread_map = \\(tid [0-9]+: 0\\), free_list = \\(1\\)$", str, "allocations");
         }
+        # a thread still holds the pool, whose connections are closed nevertheless
         assertEq(base, liveConnections(), "the connections are closed with the pool");
     }
 

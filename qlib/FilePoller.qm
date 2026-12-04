@@ -1122,7 +1122,7 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
             },
 
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "The poll interval in seconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "The interval in seconds between polling for files",
@@ -1162,7 +1162,7 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
             },
 
             "sort_type": <DataProviderOptionInfo>{
-                "display_name": "Sort Type",
+                "display_name": "Sort type",
                 "short_desc": "Field to sort files on",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Either `name` or `date` for the data to use for sorting",
@@ -1525,7 +1525,7 @@ public class FilePollerFileEventInfoDataType inherits HashDataType {
                 "example_value": "example-file.txt",
             },
             "filepath":  {
-                "display_name": "File Path",
+                "display_name": "File path",
                 "short_desc": "The remote filepath relative to the root directory",
                 "desc": "The remote filepath relative to the root directory",
                 "example_value": "./example-file.txt",

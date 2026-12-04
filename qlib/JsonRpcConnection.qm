@@ -123,7 +123,7 @@ public class JsonRpcConnection inherits ConnectionProvider::HttpBasedConnection 
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("JsonRpcConnection",
             "JsonRpcConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "JSON-RPC Connection",
+            "display_name": "JSON-RPC connection",
             "short_desc": "A connection to a JSON-RPC server",
             "desc": "A connection to a JSON-RPC server",
             "cls": Class::forName("JsonRpcConnection"),

@@ -8,7 +8,7 @@
           "message": "Připojení k [Intercom](https://www.intercom.com) pro kontakty, společnosti, konverzace, štítky, poznámky, datové události a články v centru pomoci.\n\n**Ověření** probíhá pomocí tokenu OAuth2 authorization code flow s `oauth2_client_id` a `oauth2_client_secret` z aplikace vytvořené v Intercom developer hubu, nebo s `token` pro integraci, která funguje vždy jen ve svém vlastním pracovním prostředí – Intercom vydává jeden takový klíč na každou aplikaci. Intercom v tokenu nevyhodnocuje oprávnění: co může token dělat, určují oprávnění přidělená aplikaci v jejím vlastním dashboardu, takže potřebnou schopnost přidáte tam, nikoli zde.\n\n**Verze API je odesílána na každém volání** jako `Intercom-Version: 2.16`, odpovídající popisu akcí, z nichž jsou generovány. Bez ní by volání používalo verzi, kterou pracovní prostředí v aktuálním balíčku aplikací používá, takže stejná integrace by mohla v různých pracovních prostředích chovat jinak.\n\n**Regionální hostování**: pracovní prostředí je umístěno v USA (`api.intercom.io`), Evropě (`api.eu.intercom.io`) nebo Austrálii (`api.au.intercom.io`). Intercom směruje volání na správný region, takže obvykle nemusíte region upravovat; nastavíte-li URL na regionální hostitele, přistupujete přímo k němu.\n\nIntercom je ochranná známka společnosti Intercom, Inc."
         },
         "connection.SW50ZXJjb21SZXN0Q2xpZW50.scheme.SW50ZXJjb21SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Intercom REST Connection",
+          "source": "Intercom REST connection",
           "message": "Připojení k Intercom REST"
         },
         "connection.SW50ZXJjb21SZXN0Q2xpZW50.scheme.SW50ZXJjb21SZXN0Q29ubmVjdGlvbg.short_desc": {

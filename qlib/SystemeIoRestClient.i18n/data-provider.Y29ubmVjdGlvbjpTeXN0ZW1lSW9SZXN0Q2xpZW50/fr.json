@@ -8,7 +8,7 @@
           "message": "Une connexion à l’API REST Systeme.io pour gérer les contacts, les balises, les cours, les communautés et les abonnements.\n\nSysteme.io est une plateforme tout-en-un de marketing en ligne pour créer des funnel de vente, lancer des campagnes email, gérer des cours et communautés, et gérer des programmes d’affiliation.\n\n**Pour obtenir votre clé API :**\n1. Connectez-vous à votre compte Systeme.io\n2. Allez dans **Paramètres du profil**\n3. Accédez à la section **Clés API publiques**\n4. Cliquez sur **Créer** pour générer une nouvelle clé\n5. Copiez immédiatement la clé (elle ne peut pas être récupérée ultérieurement)\n\n**Remarque :** Maximum 3 clés API par compte. Les clés sont partagées entre toutes les intégrations API."
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Systeme.io REST Connection",
+          "source": "Systeme.io REST connection",
           "message": "Connexion REST Systeme.io"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

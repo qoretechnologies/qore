@@ -8,7 +8,7 @@
           "message": "Połączenie z API REST Squarespace Commerce do zamówień, produktów, zapasów i transakcji"
         },
         "connection.U3F1YXJlc3BhY2VSZXN0Q2xpZW50.scheme.U3F1YXJlc3BhY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Squarespace REST Connection",
+          "source": "Squarespace REST connection",
           "message": "Połączenie REST Squarespace"
         },
         "connection.U3F1YXJlc3BhY2VSZXN0Q2xpZW50.scheme.U3F1YXJlc3BhY2VSZXN0Q29ubmVjdGlvbg.short_desc": {

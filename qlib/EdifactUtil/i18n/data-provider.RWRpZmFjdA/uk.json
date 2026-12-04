@@ -136,7 +136,7 @@
           "message": "Записати дані повідомлення EDIFACT у зазначене розташування файлу"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Шлях до файлу"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.cGF0aA.short_desc": {

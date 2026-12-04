@@ -8,7 +8,7 @@
           "message": "Une connexion à une instance ZeyOS avec l’API REST"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "ZeyOS Connection",
+          "source": "ZeyOS connection",
           "message": "Connexion ZeyOS"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.YXBwc2VjcmV0.desc": {

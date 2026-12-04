@@ -8,7 +8,7 @@
           "message": "Una connessione a un server IMAP4rev1 per leggere e gestire la posta elettronica.\n\nIMAP conserva i messaggi sul server, quindi la posta può essere cercata, recuperata, contrassegnata e spostata senza scaricarla e cancellarla. Questo è il metodo standard per integrarsi con i provider di posta elettronica che non pubblicano la propria API"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.display_name": {
-          "source": "IMAP Connection",
+          "source": "IMAP connection",
           "message": "Connessione IMAP"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

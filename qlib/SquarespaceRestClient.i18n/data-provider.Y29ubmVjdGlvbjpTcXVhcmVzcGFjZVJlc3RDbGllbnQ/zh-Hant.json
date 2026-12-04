@@ -8,7 +8,7 @@
           "message": "用於訂單、產品、庫存和交易的 Squarespace 商業 REST API 連接"
         },
         "connection.U3F1YXJlc3BhY2VSZXN0Q2xpZW50.scheme.U3F1YXJlc3BhY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Squarespace REST Connection",
+          "source": "Squarespace REST connection",
           "message": "Squarespace REST 連接"
         },
         "connection.U3F1YXJlc3BhY2VSZXN0Q2xpZW50.scheme.U3F1YXJlc3BhY2VSZXN0Q29ubmVjdGlvbg.short_desc": {

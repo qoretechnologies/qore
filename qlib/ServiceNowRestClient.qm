@@ -335,7 +335,7 @@ public class ServiceNowRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ServiceNowRestClient",
             "ServiceNowRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "ServiceNow REST Connection",
+            "display_name": "ServiceNow REST connection",
             "short_desc": "A connection to a ServiceNow instance using the REST API",
             "desc": "A connection to a ServiceNow instance using the REST API",
             "cls": Class::forName("ServiceNowRestConnection"),

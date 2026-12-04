@@ -8,7 +8,7 @@
           "message": "З’єднання з [GitHub](https://github.com) для репозиторіїв, завдань, запитів на злиття, випусків та секретів Actions.\n\n**Автентифікація** може бути:\n- особистим доступом до токена в `token`, дрібно-гранульованим або класичним, надсилається як bearer-токен. Дрібно-гранульований токен може бути обмежений одним репозиторієм, що є найвужчим варіантом; або\n- потоком авторизації OAuth2 з `oauth2_client_id` та `oauth2_client_secret` від OAuth-додатка, зареєстрованого на GitHub.\n\nКожен запит надсилає `X-GitHub-Api-Version: 2022-11-28`, оскільки GitHub версіонує свій REST API за датою, і відсутність версії означає прийняття поточної за замовчуванням.\n\nGitHub — торговельна марка компанії GitHub, Inc."
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitHub REST Connection",
+          "source": "GitHub REST connection",
           "message": "З’єднання з REST API GitHub"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.aGVhZGVycw.desc": {

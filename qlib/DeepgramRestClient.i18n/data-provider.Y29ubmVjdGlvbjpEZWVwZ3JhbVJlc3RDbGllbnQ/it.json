@@ -8,7 +8,7 @@
           "message": "Una connessione all'API vocale [Deepgram](https://deepgram.com).\n\nDeepgram offre riconoscimento automatico del parlato (ASR) tramite `/v1/listen` e sintesi vocale (TTS) tramite `/v1/speak`, oltre allo streaming in tempo reale tramite WebSocket in entrambe le direzioni.\n\nRichiede una chiave API per l'autenticazione `Authorization: Token` (nota: Deepgram utilizza `Token`, NON `Bearer`). Ottieni la tua chiave API dalla [console Deepgram](https://console.deepgram.com)."
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Deepgram REST Connection",
+          "source": "Deepgram REST connection",
           "message": "Connessione REST di Deepgram"
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

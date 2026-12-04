@@ -31,7 +31,7 @@ public class LemlistBaseEventDataType inherits HashDataType {
         const Fields = {
             "type": {
                 "type": StringOrNothingType,
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "The type of event that occurred",
                 "desc": "The Lemlist event type (e.g., `emailsSent`, `emailsOpened`)",
             },
@@ -61,13 +61,13 @@ public class LemlistBaseEventDataType inherits HashDataType {
             },
             "sequenceStepId": {
                 "type": StringOrNothingType,
-                "display_name": "Sequence Step ID",
+                "display_name": "Sequence step ID",
                 "short_desc": "Sequence step that triggered the event",
                 "desc": "The identifier of the sequence step that triggered this event",
             },
             "createdAt": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Event timestamp",
                 "desc": "ISO 8601 timestamp when the event occurred",
             },

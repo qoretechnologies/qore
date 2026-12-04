@@ -8,7 +8,7 @@
           "message": "[Unstructured.io](https://unstructured.io)への接続で、ドキュメントをAIアプリケーションが利用できるデータに変換します。\n\n1つの接続でUnstructuredの2つのAPIを同時に利用できます。同じキーを使用します：\n- **Partition API**：PDF、Officeファイル、HTML、画像、メールを型付きの要素ツリーに分割\n- **Platform API**：ソースおよび宛先のコネクタ、それらをつなぐワークフロー、実行されるジョブを管理\n\nホストされたデプロイメントとセルフホストされたデプロイメントの両方に対応 — 同じモジュール、異なるURL。APIキーは1つのデプロイメント用に発行され、他のデプロイメントでは拒否されます。設定されたデプロイメントがキーを拒否した場合、接続は次のピングで他の既知のデプロイメントを試み、受け入れた方へ自動的に移動します。\n\n認証：`unstructured-api-key`ヘッダーで、ピングが検証します。"
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Unstructured.io Connection",
+          "source": "Unstructured.io connection",
           "message": "Unstructured.io 接続"
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

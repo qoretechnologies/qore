@@ -48,7 +48,7 @@ public class ChromaRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("chroma");
-        assertEq("Chroma Vector Store Connection", info.display_name);
+        assertEq("Chroma vector store connection", info.display_name);
         assertTrue(info.schemes.chroma);
         # local-first — no required options
         assertEq(NOTHING, info.required_options);

@@ -1194,7 +1194,7 @@ public class TelnetConnection inherits ConnectionProvider::AbstractConnectionWit
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("TelnetClient",
             "TelnetConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Telnet Connection",
+            "display_name": "Telnet connection",
             "short_desc": "A connection to a telnet server",
             "desc": "A connection to a telnet server",
             "cls": Class::forName("TelnetConnection"),

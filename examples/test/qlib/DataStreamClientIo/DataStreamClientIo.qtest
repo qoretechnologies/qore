@@ -17,6 +17,7 @@
 %requires DataStreamRequestHandler
 %requires Connect
 %requires RestHandler
+%requires ConnectionProvider
 %requires QUnit
 
 %exec-class DataStreamClientIoTest
@@ -369,6 +370,10 @@ l50Xb2GWQesIt9k5jF5IOw==
     # ---- Connection class tests ----
 
     testConnectionClass() {
+        assertEq("DataStream REST connection (multiplexed I/O)",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("dsio").display_name);
+        assertEq("DataStream REST connection (multiplexed I/O)",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("dsios").display_name);
         # Verify connection scheme registration
         string url = getHttpUrl();
         url =~ s/^http:/dsio:/;

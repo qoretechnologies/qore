@@ -37,7 +37,7 @@ public class OllamaDataProviderCommon inherits DataProvider::AbstractDataProvide
                 "default_value": DefaultOllamaUrl,
             },
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "Optional Bearer token (Ollama Cloud / proxied deployments)",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Optional API key for hosted Ollama Cloud or reverse-proxied "
@@ -45,7 +45,7 @@ public class OllamaDataProviderCommon inherits DataProvider::AbstractDataProvide
                 "sensitive": True,
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo"), NOTHING, {
@@ -54,7 +54,7 @@ public class OllamaDataProviderCommon inherits DataProvider::AbstractDataProvide
                 "desc": "The REST client object to use",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "The options to use when creating a REST client",
                 "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
                     DTT_ClientOnly: True,

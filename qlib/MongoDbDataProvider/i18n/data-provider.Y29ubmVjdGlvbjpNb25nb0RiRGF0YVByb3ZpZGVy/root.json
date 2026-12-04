@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.display_name": {
-          "source": "MongoDB Connection",
-          "message": "MongoDB Connection"
+          "source": "MongoDB connection",
+          "message": "MongoDB connection"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.short_desc": {
           "source": "A connection to a MongoDB server or an Atlas cluster",

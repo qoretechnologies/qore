@@ -1,0 +1,156 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the fixture of AOTParamBindingAllocFailure.qtest (qore#8015, fix-up of step 2b): a call whose parameter of the plain
+# type hash or list, or of the type `any`, is given a container with a complex type copies it without the type, which
+# can fail only by running out of memory (dbg_fail_allocation()); the call must raise MEMORY-ALLOCATION-ERROR as the
+# binding on the runtime stack does, run no part of the body, leak nothing, and the next call must work.  One line per
+# case: the case, "=", the result of the call (the error code, or the value), and the number of calls that bound
+# parameters on the runtime stack in the rounds after the first ones (debug builds)
+
+%modern
+
+const Rounds = 20;
+
+int sub take_hash(hash h) { return h.a; }
+int sub take_list(list l) { return l[0]; }
+int sub take_any(any a) { return a.a; }
+int sub take_two(any h1, any h2) { return h1.a + h2.a; }
+
+# the callee that has run is noted here: the body of a call that raised must not run
+int body_runs = 0;
+int sub take_noted(hash h) { ++body_runs; return h.a; }
+
+# armed in the thread that makes the call: the first allocation fails; the argument is made before it is armed
+sub arm_hash_member() { dbg_fail_allocation(1, -1); }
+sub arm_second_hash_member() { dbg_fail_allocation(2, -1); }
+sub arm_list_storage() { dbg_fail_allocation(1, 0); }
+# a failure that no call has met stays armed, in each of the two counters (hash members, list and string storage)
+sub disarm() { dbg_fail_allocation(0, -1); dbg_fail_allocation(0, 0); }
+
+# the call is made with the failure armed; the failure is disarmed whatever the result (no on_exit: a function with a
+# handler is not given the call forms of the cases)
+string sub c_hash() {
+    hash<string, int> n = {"a": 7};
+    string r;
+    arm_hash_member();
+    try {
+        r = sprintf("%d", take_hash(n));
+    } catch (hash<ExceptionInfo> ex) {
+        r = ex.err;
+    }
+    disarm();
+    return r;
+}
+
+string sub c_list() {
+    list<int> n = (7, 8);
+    string r;
+    arm_list_storage();
+    try {
+        r = sprintf("%d", take_list(n));
+    } catch (hash<ExceptionInfo> ex) {
+        r = ex.err;
+    }
+    disarm();
+    return r;
+}
+
+string sub c_any() {
+    hash<string, int> n = {"a": 7};
+    string r;
+    arm_hash_member();
+    try {
+        r = sprintf("%d", take_any(n));
+    } catch (hash<ExceptionInfo> ex) {
+        r = ex.err;
+    }
+    disarm();
+    return r;
+}
+
+# the failing parameter is the second: the first, bound before it, is released with it
+string sub c_two() {
+    hash<string, int> h1 = {"a": 7};
+    hash<string, int> h2 = {"a": 8};
+    string r;
+    arm_second_hash_member();
+    try {
+        r = sprintf("%d", take_two(h1, h2));
+    } catch (hash<ExceptionInfo> ex) {
+        r = ex.err;
+    }
+    disarm();
+    return r;
+}
+
+string sub c_noted() {
+    hash<string, int> n = {"a": 7};
+    string r;
+    arm_hash_member();
+    try {
+        r = sprintf("%d", take_noted(n));
+    } catch (hash<ExceptionInfo> ex) {
+        r = ex.err;
+    }
+    disarm();
+    return r;
+}
+
+# a call after the failure binds as usual
+string sub c_after() {
+    hash<string, int> n = {"a": 7};
+    return sprintf("%d", take_hash(n));
+}
+
+# a hash with no complex type is bound as it is, so an armed failure is not met by the call
+string sub c_plain_given() {
+    hash n;
+    n.a = 7;
+    string r;
+    arm_hash_member();
+    try {
+        r = sprintf("%d", take_hash(n));
+    } catch (hash<ExceptionInfo> ex) {
+        r = ex.err;
+    }
+    disarm();
+    return r;
+}
+
+sub run(string name, code body) {
+    string result;
+    int before = 0;
+    for (int i = 0; i < Rounds; ++i) {
+%ifdef HAVE_LIBRARY_DEBUGGING
+        if (i == 10) {
+            before = dbg_aot_stack_bound_calls();
+        }
+%endif
+        try {
+            result = body();
+        } catch (hash<ExceptionInfo> ex) {
+            result = ex.err;
+        }
+    }
+    int bound = 0;
+%ifdef HAVE_LIBRARY_DEBUGGING
+    bound = dbg_aot_stack_bound_calls() - before;
+%endif
+    printf("%s=%s %d\n", name, result, bound);
+}
+
+sub main() {
+    run("hash", \c_hash());
+    run("list", \c_list());
+    run("any", \c_any());
+    run("two", \c_two());
+    body_runs = 0;
+    run("noted", \c_noted());
+    printf("noted_body_runs=%d 0\n", body_runs);
+    run("after", \c_after());
+    run("plain_given", \c_plain_given());
+}
+
+main();

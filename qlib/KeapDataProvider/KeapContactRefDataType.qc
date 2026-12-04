@@ -38,14 +38,14 @@ public class KeapContactRefDataType inherits HashDataType {
             },
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The contact's first name",
                 "desc": "The first name of the referenced contact",
                 "example_value": "John",
             },
             "last_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The contact's last name",
                 "desc": "The last name of the referenced contact",
                 "example_value": "Smith",
@@ -59,13 +59,13 @@ public class KeapContactRefDataType inherits HashDataType {
             },
             "company_name": {
                 "type": StringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "The contact's company",
                 "desc": "The company name associated with the referenced contact",
             },
             "job_title": {
                 "type": StringOrNothingType,
-                "display_name": "Job Title",
+                "display_name": "Job title",
                 "short_desc": "The contact's job title",
                 "desc": "The job title of the referenced contact",
             },

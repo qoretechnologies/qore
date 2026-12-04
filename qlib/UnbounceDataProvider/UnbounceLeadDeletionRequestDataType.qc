@@ -42,19 +42,19 @@ public class UnbounceLeadDeletionRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "created_by": {
-                "display_name": "Created By",
+                "display_name": "Created by",
                 "short_desc": "Creator identifier",
                 "desc": "The identifier of the user or process that created the deletion request",
                 "type": SoftStringOrNothingType,
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "When the deletion request was created",
                 "type": SoftDateOrNothingType,
             },
             "completed_at": {
-                "display_name": "Completed At",
+                "display_name": "Completed at",
                 "short_desc": "Completion timestamp",
                 "desc": "When the deletion request was completed",
                 "type": SoftDateOrNothingType,

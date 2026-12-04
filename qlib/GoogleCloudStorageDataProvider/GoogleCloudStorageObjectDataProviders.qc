@@ -179,7 +179,7 @@ public class GoogleCloudStorageListObjectsRequestDataType inherits HashDataType 
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "start_offset": {
-                "display_name": "Start Offset",
+                "display_name": "Start offset",
                 "short_desc": "List only objects at or after this name",
                 "desc": "List only objects whose name is lexicographically greater than or equal to "
                     "this value",
@@ -187,7 +187,7 @@ public class GoogleCloudStorageListObjectsRequestDataType inherits HashDataType 
                 "example_value": "reports/2026/m",
             },
             "end_offset": {
-                "display_name": "End Offset",
+                "display_name": "End offset",
                 "short_desc": "List only objects before this name",
                 "desc": "List only objects whose name is lexicographically less than this value",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -208,7 +208,7 @@ public class GoogleCloudStorageListObjectsRequestDataType inherits HashDataType 
                 "example_value": 100,
             },
             "page_token": {
-                "display_name": "Page Token",
+                "display_name": "Page token",
                 "short_desc": "Token identifying the page to return",
                 "desc": "The `next_page_token` from a previous call, to retrieve the following page",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -369,7 +369,7 @@ public class GoogleCloudStorageUpdateObjectMetadataRequestDataType inherits Hash
                 "example_value": "reports/2026/q1.csv",
             },
             "content_type": {
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "short_desc": "The MIME type to set",
                 "desc": "The MIME type served with the object's content",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -411,7 +411,7 @@ public class GoogleCloudStorageUpdateObjectMetadataRequestDataType inherits Hash
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "custom_time": {
-                "display_name": "Custom Time",
+                "display_name": "Custom time",
                 "short_desc": "The user-specified timestamp to set",
                 "desc": "A user-specified date and time on the object, usable in lifecycle rules",
                 "type": DateOrNothingType,
@@ -611,7 +611,7 @@ public class GoogleCloudStorageCopyObjectRequestDataType inherits HashDataType {
                 "example_value": "COLDLINE",
             },
             "content_type": {
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "short_desc": "The MIME type for the copy",
                 "desc": "The MIME type the copy should have; when omitted the source's is kept",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -757,7 +757,7 @@ public class GoogleCloudStorageComposeRequestDataType inherits HashDataType {
                 "example_value": ("reports/2026/q1.csv", "reports/2026/q2.csv"),
             },
             "content_type": {
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "short_desc": "The MIME type for the destination",
                 "desc": "The MIME type the composed object should have.  Google Cloud Storage does "
                     "not infer it from the sources, so it should be set explicitly",

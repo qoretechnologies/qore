@@ -6,6 +6,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires JsonRpcClientIo
 %requires JsonRpcConnection
+%requires ConnectionProvider
 %requires QUnit
 
 %exec-class JsonRpcClientTest
@@ -92,6 +93,10 @@ class JsonRpcClientTest inherits QUnit::Test {
     }
 
     testConnectionSchemeInfo() {
+        foreach string scheme in ("jsonrpc", "jsonrpcs") {
+            assertEq("JSON-RPC connection",
+                ConnectionProvider::ConnectionSchemeCache::getSchemeEx(scheme).display_name);
+        }
         # Test connection scheme info
         hash<ConnectionSchemeInfo> scheme_info = JsonRpcConnection::ConnectionScheme;
 

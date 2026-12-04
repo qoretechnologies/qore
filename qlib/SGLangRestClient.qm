@@ -259,7 +259,7 @@ public class SGLangRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("SGLangRestClient",
             "SGLangRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "SGLang REST Connection",
+            "display_name": "SGLang REST connection",
             "short_desc": "A connection to an SGLang model server",
             "desc": "A connection to an [SGLang](https://github.com/sgl-project/sglang) "
                 "model server.\n\n"

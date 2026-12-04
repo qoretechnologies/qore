@@ -4,7 +4,7 @@
     "zh-TW": {
       "messages": {
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "ConvertAPI REST Connection",
+          "source": "ConvertAPI REST connection",
           "message": "ConvertAPI REST 連線"
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.short_desc": {

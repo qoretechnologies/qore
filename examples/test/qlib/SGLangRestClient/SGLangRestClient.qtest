@@ -33,7 +33,9 @@ public class SGLangRestClientTest inherits QUnit::Test {
 
     private schemeTest() {
         hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getScheme("sglang");
-        assertEq("SGLang REST Connection", info.display_name);
+        assertEq("SGLang REST connection", info.display_name);
+        assertEq("SGLang REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("sglangs").display_name);
         assertTrue(info.schemes.sglang);
         # the URL of a self-hosted server cannot be derived from connection options
         assertFalse(info.auto_url);

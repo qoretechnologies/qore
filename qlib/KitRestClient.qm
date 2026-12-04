@@ -239,7 +239,7 @@ public class KitRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("KitRestClient",
             "KitRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Kit REST Connection",
+            "display_name": "Kit REST connection",
             "short_desc": "A connection to the Kit REST API",
             "desc": "A connection to the Kit REST API for email marketing including subscribers, tags, "
                 "custom fields, broadcasts, forms, sequences, and purchases",

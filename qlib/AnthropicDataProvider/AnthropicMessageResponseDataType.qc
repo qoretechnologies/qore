@@ -35,7 +35,7 @@ public class AnthropicContainerDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "expires_at": {
-                "display_name": "Expires At",
+                "display_name": "Expires at",
                 "short_desc": "ISO 8601 timestamp when the container expires",
                 "desc": "ISO 8601 timestamp when the container expires and stored context is no longer available",
                 "type": AbstractDataProviderTypeMap."string",
@@ -210,7 +210,7 @@ public class AnthropicMessageResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "type": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "Object type",
                 "desc": "Object type. Always `message` for Messages API responses",
                 "type": AbstractDataProviderTypeMap."string",

@@ -1,0 +1,145 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - AOT code generation and loading of modules calling each other's native fast entries
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class AOTObjectParamCrossModuleTest
+
+#! A function of another module takes an object of a class for its \c object parameter through its fast entry (qore#8015)
+/** The consumer module (\c AOTObjectParamCrossModule/OpConsumer.qm) calls OpProvider::take(object) with objects of two
+    classes of its own (the static type of the argument is the class).  An \c object parameter accepts the object of every
+    class and binding does no conversion for it, so the call takes the fast entry that the provider registered, and
+    nothing about the call depends on the body of the provider or on the classes of the consumer (unlike a container
+    parameter that the callee never reaches, AOTContainerParamCrossModule.qtest).  The results are those of the same
+    sources loaded from source, in each execution mode of the calling script, and a deleted object is refused with the
+    same error; in a debug build, the compiled consumer binds no parameters on the stack for these calls.
+*/
+class AOTObjectParamCrossModuleTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string fixture_dir;
+
+        const Modes = ("ast", "ir", "tiered", "jit");
+    }
+
+    constructor() : QUnit::Test("AOTObjectParamCrossModuleTest", "1.0", \ARGV) {
+        ExecModeHarness::set_default_check(ExecModeHarness::NativeCheck::Jit);
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        fixture_dir = get_script_dir() + "/AOTObjectParamCrossModule";
+
+        addTestCase("compiled modules give the results of the sources", \testCompiled());
+        addTestCase("without the rule the same results", \testRuleOff());
+
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! the environment that makes the loader find the library of the build, for qore and the executables (the variable
+    #! of the platform: DYLD_LIBRARY_PATH on macOS, LD_LIBRARY_PATH elsewhere)
+    private string loaderEnv() {
+        return (PlatformOS == "Darwin" ? "DYLD_LIBRARY_PATH=" : "LD_LIBRARY_PATH=") + quote(libqore_dir) + " ";
+    }
+
+    #! runs a command, which must succeed, and returns its output on stdout; a warning on stderr is not output
+    private string runChecked(string cmd, string what) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, sprintf("%s: exit status: %s", what, r.out));
+        return r.stdout;
+    }
+
+    #! copies the module sources into \a dir
+    private copyModules(string dir) {
+        copy_file(fixture_dir + "/OpProvider.qm", dir + "/OpProvider.qm");
+        copy_file(fixture_dir + "/OpConsumer.qm", dir + "/OpConsumer.qm");
+    }
+
+    #! Compiles a module source in \a dir to a .qmod; \a env sets environment variables for the compiler
+    private compileModule(string dir, string name, string env = "") {
+        runChecked(sprintf("%sQORE_MODULE_DIR=%s %s%s -b --compile-module --strip-source --opt-level=2 --output %s %s",
+            loaderEnv(), quote(dir), env, quote(qore_bin), quote(dir + "/" + name + ".qmod"),
+            quote(dir + "/" + name + ".qm")), "compiling " + name);
+        assertTrue(is_file(dir + "/" + name + ".qmod"), "compiled " + name);
+    }
+
+    #! Returns the output of the script of the fixture in \a mode with the modules in \a module_dir
+    private string result(string module_dir, string mode, string env = "") {
+        return trim(runChecked(sprintf("%s%sQORE_MODULE_DIR=%s %s -b --exec-mode=%s %s", loaderEnv(), env,
+            quote(module_dir), quote(qore_bin), mode, quote(fixture_dir + "/run.qr")), "run.qr, exec-mode=" + mode));
+    }
+
+    #! splits the output of the script into the result of run(), the result of run_deleted() and the number of calls
+    #! that bound parameters on the stack
+    private hash<auto> parse(string out) {
+        *list<*string> m = (out =~ x/^(.*) ("?[A-Za-z0-9_-]+"?) (\d+)$/);
+        if (!m) {
+            throw "CHILD-OUTPUT-ERROR", sprintf("unexpected output: %s", out);
+        }
+        return {"result": m[0], "deleted": m[1], "bound": m[2].toInt()};
+    }
+
+    #! the sources, and the compiled modules in each mode, give the same results
+    private checkModes(string what, TmpDir src, TmpDir aot, string env = "") {
+        # run() returns 5 + 100 + 7 + 200 for the two calls of each round: 312
+        hash<auto> expected = parse(result(src.path, "ast"));
+        assertEq("312", expected.result, "the result of the sources");
+        assertEq("\"RUNTIME-OVERLOAD-ERROR\"", expected.deleted, "the deleted object is refused");
+        foreach string mode in (Modes) {
+            hash<auto> source_result = parse(result(src.path, mode));
+            assertEq(expected.result, source_result.result, sprintf("%s: sources, exec-mode=%s", what, mode));
+            assertEq(expected.deleted, source_result.deleted, sprintf("%s: sources, deleted, exec-mode=%s", what, mode));
+            hash<auto> compiled = parse(result(aot.path, mode, env));
+            assertEq(expected.result, compiled.result, sprintf("%s: compiled, exec-mode=%s", what, mode));
+            assertEq(expected.deleted, compiled.deleted, sprintf("%s: compiled, deleted, exec-mode=%s", what, mode));
+        }
+    }
+
+    testCompiled() {
+        TmpDir src("qore-aot-opx-src-");
+        copyModules(src.path);
+        TmpDir aot("qore-aot-opx-qmod-");
+        copyModules(aot.path);
+        compileModule(aot.path, "OpProvider");
+        compileModule(aot.path, "OpConsumer");
+        unlink(aot.path + "/OpProvider.qm");
+        unlink(aot.path + "/OpConsumer.qm");
+        checkModes("rule on", src, aot);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # the compiled consumer's calls of the provider take its fast entry: no parameters are bound on the stack
+            hash<auto> compiled = parse(result(aot.path, "jit"));
+            assertEq(0, compiled.bound, "the compiled calls of the provider bind no parameters on the stack");
+        }
+    }
+
+    testRuleOff() {
+        TmpDir src("qore-aot-opx-off-src-");
+        copyModules(src.path);
+        TmpDir aot("qore-aot-opx-off-qmod-");
+        copyModules(aot.path);
+        compileModule(aot.path, "OpProvider");
+        # the switch is read when the consumer is compiled
+        compileModule(aot.path, "OpConsumer", "QORE_DISABLE_AOT_OBJECT_PARAM_FAST_ENTRY=1 ");
+        unlink(aot.path + "/OpProvider.qm");
+        unlink(aot.path + "/OpConsumer.qm");
+        checkModes("rule off", src, aot);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            hash<auto> compiled = parse(result(aot.path, "jit"));
+            assertTrue(compiled.bound > 0, "the compiled calls bind parameters on the stack without the rule");
+        }
+    }
+}

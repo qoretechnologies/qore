@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Unleashed REST Connection",
-          "message": "Unleashed REST Connection"
+          "source": "Unleashed REST connection",
+          "message": "Unleashed REST connection"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Unleashed Software API",

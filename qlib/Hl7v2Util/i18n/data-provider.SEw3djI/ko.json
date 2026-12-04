@@ -28,7 +28,7 @@
           "message": "파일에서 HL7 v2 메시지 데이터를 읽고 세그먼트당 하나의 형식화된 레코드를 반환합니다."
         },
         "app.SEw3djI.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "파일 경로"
         },
         "app.SEw3djI.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -112,7 +112,7 @@
           "message": "파싱된 세그먼트 또는 단순 세그먼트 레코드로부터 파일에 HL7 v2 메시지 데이터를 씁니다. 응답에는 출력 `path`, 직렬화된 문자 수 및 세그먼트 수가 포함됩니다."
         },
         "app.SEw3djI.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "파일 경로"
         },
         "app.SEw3djI.action.d3JpdGU.option.cGF0aA.short_desc": {

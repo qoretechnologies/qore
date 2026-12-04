@@ -40,7 +40,7 @@ public class TableauUpdateUserRequestDataType inherits HashDataType {
             },
             "full_name": {
                 "type": StringOrNothingType,
-                "display_name": "Full Name",
+                "display_name": "Full name",
                 "short_desc": "The user's full name",
                 "desc": "The new full name of the user",
                 "example_value": "John Smith",

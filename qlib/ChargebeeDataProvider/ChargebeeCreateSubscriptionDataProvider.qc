@@ -57,7 +57,7 @@ public class ChargebeeCreateSubscriptionRequestDataType inherits HashDataType {
             },
             "start_date": {
                 "type": IntOrNothingType,
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "Subscription start timestamp",
                 "desc": "The time at which the subscription starts (Unix timestamp in seconds)",
             },
@@ -73,7 +73,7 @@ public class ChargebeeCreateSubscriptionRequestDataType inherits HashDataType {
             },
             "po_number": {
                 "type": StringOrNothingType,
-                "display_name": "PO Number",
+                "display_name": "PO number",
                 "short_desc": "Purchase order number",
                 "desc": "The purchase order number for this subscription",
             },

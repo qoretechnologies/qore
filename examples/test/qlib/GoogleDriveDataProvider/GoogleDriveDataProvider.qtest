@@ -313,6 +313,9 @@ public class GoogleDriveDataProviderTest inherits QUnit::Test {
     }
 
     actionCatalogTest() {
+        assertEq("Order by",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("GoogleDrive", "list-files")
+                .options{"order_by"}.display_name);
         hash<DataProviderAppInfo> app = DataProviderActionCatalog::getAppEx(App);
         assertEq("GoogleDrive", app.name);
         assertEq("en", app.presentation_source_locale,

@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "BigCommerce REST Connection",
-          "message": "BigCommerce REST Connection"
+          "source": "BigCommerce REST connection",
+          "message": "BigCommerce REST connection"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to the BigCommerce REST API",

@@ -411,6 +411,9 @@ public class JotformDataProviderTest inherits QUnit::Test {
 
     #! Metadata tests - verify provider info structure
     metadataTests() {
+        assertEq("Order by",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("JotForm", "get-forms")
+                .options{"orderby"}.display_name);
         checkJson();
         *JotformDataProvider::JotformDataProvider prov = tryCreateProvider();
         if (!prov) {

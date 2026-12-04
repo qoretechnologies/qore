@@ -31,7 +31,7 @@ public class WooCommerceSystemStatusThemeDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "name": {
-                "display_name": "Theme Name",
+                "display_name": "Theme name",
                 "short_desc": "Active theme name",
                 "type": StringOrNothingType,
                 "desc": "The name of the active WordPress theme",
@@ -43,7 +43,7 @@ public class WooCommerceSystemStatusThemeDataType inherits HashDataType {
                 "desc": "The version of the active theme",
             },
             "version_latest": {
-                "display_name": "Latest Version",
+                "display_name": "Latest version",
                 "short_desc": "Latest available theme version",
                 "type": StringOrNothingType,
                 "desc": "The latest available version of the theme",
@@ -55,43 +55,43 @@ public class WooCommerceSystemStatusThemeDataType inherits HashDataType {
                 "desc": "The URL of the theme author",
             },
             "is_child_theme": {
-                "display_name": "Child Theme",
+                "display_name": "Child theme",
                 "short_desc": "Whether this is a child theme",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, the active theme is a child theme",
             },
             "has_woocommerce_support": {
-                "display_name": "WooCommerce Support",
+                "display_name": "WooCommerce support",
                 "short_desc": "Theme has WooCommerce support",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, the theme declares WooCommerce support",
             },
             "has_woocommerce_file": {
-                "display_name": "WooCommerce File",
+                "display_name": "WooCommerce file",
                 "short_desc": "Theme has woocommerce.php file",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, the theme has a `woocommerce.php` template file",
             },
             "has_outdated_templates": {
-                "display_name": "Outdated Templates",
+                "display_name": "Outdated templates",
                 "short_desc": "Theme has outdated templates",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, the theme has outdated WooCommerce template overrides",
             },
             "overrides": {
-                "display_name": "Template Overrides",
+                "display_name": "Template overrides",
                 "short_desc": "List of template overrides",
                 "type": new ListDataType("Overrides", AutoHashType, True),
                 "desc": "List of WooCommerce templates overridden by the theme",
             },
             "parent_name": {
-                "display_name": "Parent Theme Name",
+                "display_name": "Parent theme name",
                 "short_desc": "Parent theme name",
                 "type": StringOrNothingType,
                 "desc": "The name of the parent theme (if using a child theme)",
             },
             "parent_version": {
-                "display_name": "Parent Version",
+                "display_name": "Parent version",
                 "short_desc": "Parent theme version",
                 "type": StringOrNothingType,
                 "desc": "The version of the parent theme",

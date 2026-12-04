@@ -38,7 +38,7 @@ public class SquareCompletePaymentRequestDataType inherits HashDataType {
             },
             "version_token": {
                 "type": StringOrNothingType,
-                "display_name": "Version Token",
+                "display_name": "Version token",
                 "short_desc": "Payment version token",
                 "desc": "Used for optimistic concurrency. If provided, the request fails if "
                     "the current payment version doesn't match.",

@@ -36,7 +36,7 @@ public class OneDriveUploadSessionDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "expirationDateTime": {
-                "display_name": "Expiration Date",
+                "display_name": "Expiration date",
                 "short_desc": "When the upload session expires",
                 "desc": "The date and time in UTC that the upload session will expire. The complete file "
                     "must be uploaded before this time",

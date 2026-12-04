@@ -76,7 +76,7 @@
           "message": "ファイルがポーリングされるまでの最小のファイル経過時間（秒単位）を示す整数。これはアトミックでないファイル転送操作に対処するためのものです。\n\nこのオプションが必要な場合は、ファイルの転送にかかる最長時間よりも大きい値に設定してください"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -196,7 +196,7 @@
           "message": "降順でソートします。指定されていない場合、`sort_type` が指定されていれば昇順ソートとみなされます"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF90eXBl.display_name": {
-          "source": "Sort Type",
+          "source": "Sort type",
           "message": "ソートタイプ"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF90eXBl.short_desc": {

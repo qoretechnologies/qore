@@ -8,7 +8,7 @@
           "message": "與 [Groq](https://groq.com) LPU 推理 REST API 的連接。\n\nGroq 透過其自訂 LPU 硬體以極高吞吐量提供開源權重模型，並透過 OpenAI 兼容的 API 表面提供服務；請參閱 [Groq 模型文件](https://console.groq.com/docs/models) 以了解目前可用的模型。\n\n需要 API 金鑰進行 Bearer 認證。請從 [Groq Console](https://console.groq.com/keys) 取得您的 API 金鑰"
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Groq REST Connection",
+          "source": "Groq REST connection",
           "message": "Groq REST 連接"
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {

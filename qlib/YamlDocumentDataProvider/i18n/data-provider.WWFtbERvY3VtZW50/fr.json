@@ -88,7 +88,7 @@
           "message": "Le chemin du système de fichiers vers le fichier YAML contenant un ou plusieurs documents. Les documents sont séparés par des marqueurs `---`."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Chemin du fichier"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Le chemin du système de fichiers où écrire le flux de documents YAML. Les documents sont séparés par des marqueurs `---`."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Chemin du fichier"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.cGF0aA.short_desc": {

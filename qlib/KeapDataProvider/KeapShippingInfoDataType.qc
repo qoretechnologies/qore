@@ -32,20 +32,20 @@ public class KeapShippingInfoDataType inherits HashDataType {
         const Fields = {
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Recipient first name",
                 "desc": "The first name of the shipping recipient",
                 "example_value": "John",
             },
             "middle_name": {
                 "type": StringOrNothingType,
-                "display_name": "Middle Name",
+                "display_name": "Middle name",
                 "short_desc": "Recipient middle name",
                 "desc": "The middle name of the shipping recipient",
             },
             "last_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Recipient last name",
                 "desc": "The last name of the shipping recipient",
             },
@@ -57,14 +57,14 @@ public class KeapShippingInfoDataType inherits HashDataType {
             },
             "line1": {
                 "type": StringOrNothingType,
-                "display_name": "Address Line 1",
+                "display_name": "Address line 1",
                 "short_desc": "The first address line",
                 "desc": "The first line of the shipping address",
                 "example_value": "123 Main Street",
             },
             "line2": {
                 "type": StringOrNothingType,
-                "display_name": "Address Line 2",
+                "display_name": "Address line 2",
                 "short_desc": "The second address line",
                 "desc": "The second line of the shipping address",
             },
@@ -84,7 +84,7 @@ public class KeapShippingInfoDataType inherits HashDataType {
             },
             "country_code": {
                 "type": StringOrNothingType,
-                "display_name": "Country Code",
+                "display_name": "Country code",
                 "short_desc": "The shipping country code",
                 "desc": "The country code of the shipping address",
                 "example_value": "US",

@@ -54,7 +54,7 @@ public class UnbounceAccountDataType inherits HashDataType {
                 ),
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "When the account was created",
                 "type": SoftDateOrNothingType,

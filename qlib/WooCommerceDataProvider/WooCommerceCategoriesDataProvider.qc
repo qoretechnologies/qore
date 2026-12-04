@@ -61,13 +61,13 @@ public class WooCommerceCategoriesDataProvider inherits WooCommerceDataProviderB
                 "desc": "Filter categories by parent category ID",
             },
             "hide_empty": <DataProviderOptionInfo>{
-                "display_name": "Hide Empty",
+                "display_name": "Hide empty",
                 "short_desc": "Hide empty categories",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "If `True`, hide categories with no products",
             },
             "per_page": <DataProviderOptionInfo>{
-                "display_name": "Per Page",
+                "display_name": "Per page",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Maximum number of items to return per page (max 100)",
@@ -89,7 +89,7 @@ public class WooCommerceCategoriesDataProvider inherits WooCommerceDataProviderB
                 ),
             },
             "orderby": <DataProviderOptionInfo>{
-                "display_name": "Order By",
+                "display_name": "Order by",
                 "short_desc": "Sort by field",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Sort collection by the given attribute",

@@ -8,7 +8,7 @@
           "message": "Połączenie z publicznym API Segment do zarządzania obszarem pracy platformy Customer Data Platform.\n\nSegment pomaga zbierać, czyszczyć i kontrolować dane klientów.\n\n**Obsługiwane operacje:**\n- Źródła: zarządzanie punktami zbierania danych\n- Docelowe: konfiguracja celów integracji\n- Magazyny: zarządzanie połączeniami z magazynami danych\n- Planowanie śledzenia: definiowanie i wymuszanie schematów zdarzeń\n- Etykiety: organizowanie i tagowanie zasobów"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Segment REST Connection",
+          "source": "Segment REST connection",
           "message": "Połączenie REST Segment"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

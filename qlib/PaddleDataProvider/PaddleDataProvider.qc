@@ -53,20 +53,20 @@ public class PaddleDataProvider inherits RestSchemaActions::RestSchemaActionSetD
         #! Constructor options
         const ConstructorOptions = {
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The Paddle REST client to use",
                 "type": AbstractDataProviderType::get(new Type("PaddleRestClient::PaddleRestClientIo")),
                 "desc": "The `PaddleRestClientIo` object to use for API calls",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Options for the Paddle REST client",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for the `PaddleRestClientIo` constructor; only used when a client is "
                     "created for a call",
             },
             "token": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "A Paddle API key",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "A Paddle API key (`pdl_live_apikey_…` or `pdl_sdbx_apikey_…`), sent as a bearer "
@@ -74,7 +74,7 @@ public class PaddleDataProvider inherits RestSchemaActions::RestSchemaActionSetD
                 "sensitive": True,
             },
             "instance_type": <DataProviderOptionInfo>{
-                "display_name": "Instance Type",
+                "display_name": "Instance type",
                 "short_desc": "The Paddle environment to connect to",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Paddle environment to work against: `api` for production, `sandbox-api` for "

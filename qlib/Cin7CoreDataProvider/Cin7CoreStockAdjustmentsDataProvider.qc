@@ -46,7 +46,7 @@ public class Cin7CoreStockAdjustmentsDataProvider inherits Cin7CoreDataProviderB
         #! Search options
         const SearchOptions = {
             "ID": <DataProviderOptionInfo>{
-                "display_name": "Stock Adjustment ID",
+                "display_name": "Stock adjustment ID",
                 "short_desc": "Filter by adjustment ID",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Return a specific stock adjustment by ID",

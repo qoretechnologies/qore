@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Unstructured.io Connection",
-          "message": "Unstructured.io Connection"
+          "source": "Unstructured.io connection",
+          "message": "Unstructured.io connection"
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Unstructured.io REST APIs",

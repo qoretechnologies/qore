@@ -8,7 +8,7 @@
           "message": "[GitHub](https://github.com) への接続：リポジトリ、イシュー、プルリクエスト、リリース、Actions シークレットの操作。\n\n**認証**は以下のいずれか：\n- 本番用アクセストークン（`token`）をベアラー形式で送信。細粒度トークンは1つのリポジトリに限定可能（最も狭い範囲）；または\n- GitHub で登録した OAuth アプリからの **OAuth2 認証コードフロー** で `oauth2_client_id` と `oauth2_client_secret` を使用。\n\nすべてのリクエストで `X-GitHub-Api-Version: 2022-11-28` を送信する必要があります。GitHub は REST API を日付でバージョン管理しており、バージョンを指定しないと現在のデフォルトバージョンが使用されます。\n\nGitHub は GitHub, Inc. の商標です。"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitHub REST Connection",
+          "source": "GitHub REST connection",
           "message": "GitHub REST 接続"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.aGVhZGVycw.desc": {

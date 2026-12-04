@@ -308,6 +308,9 @@ public class CloseDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Phone numbers",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Close", "create-contact")
+                .options{"phones"}.display_name);
         checkJson();
 
         # Test lead data type
@@ -502,6 +505,7 @@ public class CloseDataProviderTest inherits QUnit::Test {
         # Verify connection scheme is registered
         *hash<auto> scheme = ConnectionSchemeCache::getScheme("closerest");
         assertTrue(exists scheme, "closerest scheme registered");
+        assertEq("Close CRM REST connection", scheme.display_name);
         assertTrue(exists scheme.cls, "closerest scheme has class");
     }
 

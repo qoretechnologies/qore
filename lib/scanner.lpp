@@ -3922,6 +3922,7 @@ cast<\*{WS}*({WORD}::)*{WORD}!?{WS}*(<[a-zA-Z<>:_0-9 \t,\*!=?]*>)?{WS}*> yylval-
 @[Nn][Aa][Nn]@n                         yylval->num = new QoreNumberNode("@nan@"); return NUMBER;
 @[Ii][Nn][Ff]@n                         yylval->num = new QoreNumberNode("@inf@"); return NUMBER;
 @discard                               return TOK_DISCARD;
+@override/[^A-Za-z0-9_]                return TOK_OVERRIDE;
 @assert/{WS}*\(                         {
                                            if (getProgram()->getParseOptions() & PO_ENABLE_DEBUG) {
                                                return TOK_ASSERT;

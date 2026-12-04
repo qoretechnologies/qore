@@ -136,7 +136,7 @@
           "message": "在每筆記錄的字串欄位上執行搜尋與取代；支援逐字字串比對和規則運算式模式"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.ZmllbGQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.ZmllbGQ.short_desc": {
@@ -316,7 +316,7 @@
           "message": "要計算分析的欄位名稱清單；輸入記錄中的每個欄位都必須包含數值；巢狀欄位支援點記法（例如 `sensor.temperature`）"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "視窗大小"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.d2luZG93X3NpemU.short_desc": {
@@ -352,7 +352,7 @@
           "message": "要計算分析的欄位名稱清單；輸入記錄中的每個欄位都必須包含數值；巢狀欄位支援點記法（例如 `sensor.temperature`）"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "視窗大小"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.d2luZG93X3NpemU.short_desc": {
@@ -400,7 +400,7 @@
           "message": "要計算分析的欄位名稱清單；輸入記錄中的每個欄位都必須包含數值；巢狀欄位支援點記法（例如 `sensor.temperature`）"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "視窗大小"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.d2luZG93X3NpemU.short_desc": {
@@ -448,7 +448,7 @@
           "message": "要計算分析的欄位名稱清單；輸入記錄中的每個欄位都必須包含數值；巢狀欄位支援點記法（例如 `sensor.temperature`）"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "視窗大小"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.d2luZG93X3NpemU.short_desc": {
@@ -496,7 +496,7 @@
           "message": "要計算分析的欄位名稱清單；輸入記錄中的每個欄位都必須包含數值；巢狀欄位支援點記法（例如 `sensor.temperature`）"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "視窗大小"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.d2luZG93X3NpemU.short_desc": {
@@ -544,7 +544,7 @@
           "message": "要計算相關性的數值欄位名稱清單；至少需要 2 個欄位；巢狀欄位支援點記法（例如 `sensor.temperature`）"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "視窗大小"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.d2luZG93X3NpemU.short_desc": {
@@ -592,7 +592,7 @@
           "message": "第二個數值欄位；正延遲表示此欄位相對於 `field_x` 產生延遲；巢狀欄位支援點記法"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "視窗大小"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.d2luZG93X3NpemU.short_desc": {
@@ -640,7 +640,7 @@
           "message": "要計算分析的欄位名稱清單；輸入記錄中的每個欄位都必須包含數值；巢狀欄位支援點記法（例如 `sensor.temperature`）"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "視窗大小"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.d2luZG93X3NpemU.short_desc": {
@@ -708,7 +708,7 @@
           "message": "要計算分析的欄位名稱清單；輸入記錄中的每個欄位都必須包含數值；巢狀欄位支援點記法（例如 `sensor.temperature`）"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "視窗大小"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.d2luZG93X3NpemU.short_desc": {
@@ -756,7 +756,7 @@
           "message": "要計算分析的欄位名稱清單；輸入記錄中的每個欄位都必須包含數值；巢狀欄位支援點記法（例如 `sensor.temperature`）"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "視窗大小"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.d2luZG93X3NpemU.short_desc": {
@@ -828,7 +828,7 @@
           "message": "要計算分析的欄位名稱清單；輸入記錄中的每個欄位都必須包含數值；巢狀欄位支援點記法（例如 `sensor.temperature`）"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "視窗大小"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.d2luZG93X3NpemU.short_desc": {

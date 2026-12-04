@@ -31,13 +31,13 @@ public class ZohoBooksPurchaseOrderDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "purchaseorder_id": {
-                "display_name": "Purchase Order ID",
+                "display_name": "Purchase order ID",
                 "short_desc": "Unique identifier for the purchase order",
                 "desc": "The unique identifier for this purchase order in Zoho Books",
                 "type": SoftStringType,
             },
             "purchaseorder_number": {
-                "display_name": "Purchase Order Number",
+                "display_name": "Purchase order number",
                 "short_desc": "Purchase order number",
                 "desc": "The purchase order number",
                 "type": SoftStringOrNothingType,
@@ -49,7 +49,7 @@ public class ZohoBooksPurchaseOrderDataType inherits HashDataType {
                 "type": SoftStringType,
             },
             "vendor_name": {
-                "display_name": "Vendor Name",
+                "display_name": "Vendor name",
                 "short_desc": "Vendor name",
                 "desc": "The name of the vendor",
                 "type": SoftStringOrNothingType,
@@ -67,7 +67,7 @@ public class ZohoBooksPurchaseOrderDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "delivery_date": {
-                "display_name": "Delivery Date",
+                "display_name": "Delivery date",
                 "short_desc": "Expected delivery date",
                 "desc": "The expected date of delivery",
                 "type": SoftStringOrNothingType,
@@ -79,13 +79,13 @@ public class ZohoBooksPurchaseOrderDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "currency_code": {
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Currency code",
                 "desc": "The currency code (e.g., USD, EUR)",
                 "type": SoftStringOrNothingType,
             },
             "exchange_rate": {
-                "display_name": "Exchange Rate",
+                "display_name": "Exchange rate",
                 "short_desc": "Currency exchange rate",
                 "desc": "The exchange rate for currency conversion",
                 "type": SoftFloatOrNothingType,
@@ -97,7 +97,7 @@ public class ZohoBooksPurchaseOrderDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "tax_total": {
-                "display_name": "Tax Total",
+                "display_name": "Tax total",
                 "short_desc": "Total tax amount",
                 "desc": "The total tax amount on the purchase order",
                 "type": SoftFloatOrNothingType,
@@ -115,13 +115,13 @@ public class ZohoBooksPurchaseOrderDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "reference_number": {
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "An optional reference number",
                 "type": SoftStringOrNothingType,
             },
             "line_items": {
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Purchase order line items",
                 "desc": "The line items on the purchase order",
                 "type": new SoftListDataType("LineItems", new ZohoBooksLineItemDataType(), True),
@@ -145,13 +145,13 @@ public class ZohoBooksPurchaseOrderDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "created_time": {
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "When the purchase order was created",
                 "desc": "The timestamp when the purchase order was created",
                 "type": SoftStringOrNothingType,
             },
             "last_modified_time": {
-                "display_name": "Last Modified Time",
+                "display_name": "Last modified time",
                 "short_desc": "When the purchase order was last modified",
                 "desc": "The timestamp when the purchase order was last modified",
                 "type": SoftStringOrNothingType,

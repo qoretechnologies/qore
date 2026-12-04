@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mailgun REST Connection",
-          "message": "Mailgun REST Connection"
+          "source": "Mailgun REST connection",
+          "message": "Mailgun REST connection"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the Mailgun REST API",

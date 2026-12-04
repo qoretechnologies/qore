@@ -8,7 +8,7 @@
           "message": "與 [DeepSeek](https://platform.deepseek.com) REST API 的連接。\n\n需要 API 金鑰以進行 Bearer 認證。請從 [DeepSeek 平台](https://platform.deepseek.com/api_keys) 取得您的 API 金鑰。"
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "DeepSeek REST Connection",
+          "source": "DeepSeek REST connection",
           "message": "DeepSeek REST 連接"
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.allowed_values.c3RyaW5nOmRlZXBzZWVrLWZsYXNo.display_name": {

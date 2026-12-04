@@ -280,8 +280,8 @@ QoreCounter tp_thread_counter;
 
 // the counts that the current thread adds to thread_counter and tp_thread_counter: a child process created with fork()
 // by this thread keeps only these, since the other threads do not exist in the child
-thread_local int qore_thread_counter_share = 0;
-thread_local int qore_tp_thread_counter_share = 0;
+thread_local constinit int qore_thread_counter_share = 0;
+thread_local constinit int qore_tp_thread_counter_share = 0;
 
 ThreadCleanupList tclist;
 
@@ -2289,6 +2289,10 @@ public:
     //! the number of cancellations and interrupts raised in the thread by qore_check_cancel(); written and read by the
     //! thread only (see qore_get_cancel_raise_count())
     unsigned cancel_raise_count = 0;
+
+    //! the number of the checks of qore_check_cancel() in the thread that found a request pending, with or without an
+    //! exception sink; written and read by the thread only (see qore_cancel_stopped())
+    unsigned cancel_found_count = 0;
 
     //! true if the thread is a foreign thread
     /** Read by other threads (over the list of threads, for the module programs' uncounted entries), so it is not a
@@ -8738,9 +8742,9 @@ std::atomic<bool> module_cleanup_abandoned{false};
 
 //! the work of the module cleanup that the current thread runs and that the cleanup counts: the owner of the
 //! dispatcher item, if any (see QoreModuleCleanupCountedWorkScope)
-thread_local const std::string* qore_module_cleanup_counted_owner = nullptr;
+thread_local constinit const std::string* qore_module_cleanup_counted_owner = nullptr;
 //! true while the current thread runs a dispatcher item that the module cleanup counts
-thread_local bool qore_module_cleanup_counted_item_running = false;
+thread_local constinit bool qore_module_cleanup_counted_item_running = false;
 
 int qore_set_module_cleanup_handover_grace(int64 grace_ms) {
     if (grace_ms < 0) {
@@ -9254,7 +9258,7 @@ uint64_t qore_module_entry_refusals() {
     return td ? td->module_entry_refusals : 0;
 }
 
-thread_local bool qore_module_cleanup_task_running = false;
+thread_local constinit bool qore_module_cleanup_task_running = false;
 
 bool qore_module_cleanup_handed_over_work() {
     if (module_programs_closed_tid.load(std::memory_order_seq_cst) < 0) {
@@ -10762,6 +10766,22 @@ bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found) {
             *found = true;
         }
         return sm->getUncontrolledApiPolicy();
+    };
+    return visit_thread_sandbox_stack(td, nullptr, policy, false, allows)
+        && visit_thread_provenance(td, policy, false, allows);
+}
+
+bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found) {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return true;
+    }
+    // as qore_thread_sandbox_allows_uncontrolled_apis(): the first manager that denies them ends the walk (qore#8320)
+    auto allows = [found](QoreSandboxManager* sm) -> bool {
+        if (found) {
+            *found = true;
+        }
+        return sm->getRawDatasourcePolicy();
     };
     return visit_thread_sandbox_stack(td, nullptr, policy, false, allows)
         && visit_thread_provenance(td, policy, false, allows);
@@ -21421,7 +21441,7 @@ int q_remove_thread_local_data(int key, q_user_tld& data, bool run_destructor) {
 // --- Thread Cancellation API ---
 
 #ifdef DEBUG
-thread_local std::function<void()>* qore_dbg_cancel_before_publish = nullptr;
+thread_local constinit std::function<void()>* qore_dbg_cancel_before_publish = nullptr;
 #endif
 
 //! returns true if a cancellation request with the given scope applies to the code of a background thread's Program
@@ -22246,8 +22266,8 @@ void QoreThreadList::wakeCondWaiter(int tid, bool limit) {
 
 #ifndef NDEBUG
 namespace qore_fast_route_guard {
-    thread_local int depth = 0;
-    thread_local int* probe = nullptr;
+    thread_local constinit int depth = 0;
+    thread_local constinit int* probe = nullptr;
 
     void violation(const char* where) {
         if (probe) {
@@ -22862,6 +22882,9 @@ static QORE_INTERN_NOINLINE bool qore_check_cancel_pending(ThreadData* td, Excep
     if (!qore_check_cancel_intern<check_sandbox>(td, xsink, operation)) {
         return false;
     }
+    if (td) {
+        ++td->cancel_found_count;
+    }
     // a cancellation or an interrupt raised in the thread is counted: see qore_get_cancel_raise_count()
     if (xsink && td) {
         ++td->cancel_raise_count;
@@ -22919,6 +22942,17 @@ extern "C" DLLEXPORT void qore_rt_check_cancel_poll(ExceptionSink* xsink, const 
 unsigned qore_get_cancel_raise_count() {
     ThreadData* td = thread_data.get();
     return td ? td->cancel_raise_count : 0;
+}
+
+unsigned qore_get_cancel_found_count() {
+    ThreadData* td = thread_data.get();
+    return td ? td->cancel_found_count : 0;
+}
+
+bool qore_cancel_stopped(unsigned found_count, ExceptionSink* xsink, const char* operation) {
+    // read before the check below, which counts itself if it finds a request
+    bool found = qore_get_cancel_found_count() != found_count;
+    return qore_check_cancel(xsink, operation) || found;
 }
 
 bool qore_check_io_interrupt(ExceptionSink* xsink, const char* operation) {

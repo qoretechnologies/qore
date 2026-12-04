@@ -65,21 +65,21 @@ public class ZohoInventoryContactDataType inherits HashDataType {
             },
             "contact_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Contact Name",
+                "display_name": "Contact name",
                 "short_desc": "Name of the contact",
                 "desc": "The display name of the contact",
                 "example_value": "John Smith",
             },
             "company_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "Company name",
                 "desc": "The company name of the contact",
                 "example_value": "Acme Corporation",
             },
             "contact_type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Contact Type",
+                "display_name": "Contact type",
                 "short_desc": "Type of contact",
                 "desc": "The type of the contact",
                 "allowed_values": (
@@ -95,7 +95,7 @@ public class ZohoInventoryContactDataType inherits HashDataType {
             },
             "payment_terms": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Payment Terms",
+                "display_name": "Payment terms",
                 "short_desc": "Net payment terms",
                 "desc": "Net payment terms in days",
             },
@@ -107,7 +107,7 @@ public class ZohoInventoryContactDataType inherits HashDataType {
             },
             "currency_code": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Currency code",
                 "desc": "The currency code (e.g., USD, EUR)",
                 "example_value": "USD",
@@ -139,31 +139,31 @@ public class ZohoInventoryContactDataType inherits HashDataType {
             },
             "billing_address": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Billing Address",
+                "display_name": "Billing address",
                 "short_desc": "Billing address",
                 "desc": "The billing address of the contact (hash with address, city, state, zip, country, fax)",
             },
             "shipping_address": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Shipping Address",
+                "display_name": "Shipping address",
                 "short_desc": "Shipping address",
                 "desc": "The shipping address of the contact (hash with address, city, state, zip, country, fax)",
             },
             "has_transaction": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Has Transaction",
+                "display_name": "Has transaction",
                 "short_desc": "Has transactions",
                 "desc": "Whether the contact has any transactions",
             },
             "created_time": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "Creation timestamp",
                 "desc": "The date and time when the contact was created",
             },
             "last_modified_time": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Last Modified Time",
+                "display_name": "Last modified time",
                 "short_desc": "Last modification timestamp",
                 "desc": "The date and time when the contact was last modified",
             },
@@ -181,7 +181,7 @@ public class ZohoInventoryContactCreateDataType inherits HashDataType {
         const Fields = ZohoInventoryDataProviderBase::OrganizationIdField + {
             "contact_name": {
                 "type": SoftStringType,
-                "display_name": "Contact Name",
+                "display_name": "Contact name",
                 "short_desc": "Name of the contact",
                 "desc": "The display name of the contact",
                 "example_value": "John Smith",
@@ -189,13 +189,13 @@ public class ZohoInventoryContactCreateDataType inherits HashDataType {
             },
             "company_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "Company name",
                 "desc": "The company name of the contact",
             },
             "contact_type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Contact Type",
+                "display_name": "Contact type",
                 "short_desc": "Type of contact",
                 "desc": "The type of the contact",
                 "allowed_values": (
@@ -205,7 +205,7 @@ public class ZohoInventoryContactCreateDataType inherits HashDataType {
             },
             "payment_terms": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Payment Terms",
+                "display_name": "Payment terms",
                 "short_desc": "Net payment terms in days",
                 "desc": "Net payment terms in days",
             },
@@ -241,13 +241,13 @@ public class ZohoInventoryContactCreateDataType inherits HashDataType {
             },
             "billing_address": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Billing Address",
+                "display_name": "Billing address",
                 "short_desc": "Billing address",
                 "desc": "The billing address (hash with address, city, state, zip, country, fax)",
             },
             "shipping_address": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Shipping Address",
+                "display_name": "Shipping address",
                 "short_desc": "Shipping address",
                 "desc": "The shipping address (hash with address, city, state, zip, country, fax)",
             },
@@ -272,19 +272,19 @@ public class ZohoInventoryContactUpdateDataType inherits HashDataType {
             },
             "contact_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Contact Name",
+                "display_name": "Contact name",
                 "short_desc": "Name of the contact",
                 "desc": "The new display name of the contact",
             },
             "company_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "Company name",
                 "desc": "The new company name of the contact",
             },
             "contact_type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Contact Type",
+                "display_name": "Contact type",
                 "short_desc": "Type of contact",
                 "desc": "The type of the contact",
                 "allowed_values": (
@@ -294,7 +294,7 @@ public class ZohoInventoryContactUpdateDataType inherits HashDataType {
             },
             "payment_terms": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Payment Terms",
+                "display_name": "Payment terms",
                 "short_desc": "Net payment terms in days",
                 "desc": "Net payment terms in days",
             },
@@ -330,13 +330,13 @@ public class ZohoInventoryContactUpdateDataType inherits HashDataType {
             },
             "billing_address": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Billing Address",
+                "display_name": "Billing address",
                 "short_desc": "Billing address",
                 "desc": "The billing address (hash with address, city, state, zip, country, fax)",
             },
             "shipping_address": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Shipping Address",
+                "display_name": "Shipping address",
                 "short_desc": "Shipping address",
                 "desc": "The shipping address (hash with address, city, state, zip, country, fax)",
             },
@@ -356,7 +356,7 @@ public class ZohoInventoryContactPersonDataType inherits HashDataType {
         const Fields = {
             "contact_person_id": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Contact Person ID",
+                "display_name": "Contact person ID",
                 "short_desc": "Unique contact person identifier",
                 "desc": "The unique identifier of the contact person",
             },
@@ -374,14 +374,14 @@ public class ZohoInventoryContactPersonDataType inherits HashDataType {
             },
             "first_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "First name",
                 "desc": "The first name of the contact person",
                 "example_value": "John",
             },
             "last_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Last name",
                 "desc": "The last name of the contact person",
                 "example_value": "Smith",
@@ -418,7 +418,7 @@ public class ZohoInventoryContactPersonDataType inherits HashDataType {
             },
             "is_primary_contact": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Primary",
+                "display_name": "Is primary",
                 "short_desc": "Whether this is the primary contact",
                 "desc": "Whether this is the primary contact person",
             },
@@ -443,14 +443,14 @@ public class ZohoInventoryContactPersonCreateDataType inherits HashDataType {
             },
             "first_name": {
                 "type": SoftStringType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "First name",
                 "desc": "The first name of the contact person",
                 "required": True,
             },
             "last_name": {
                 "type": SoftStringType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Last name",
                 "desc": "The last name of the contact person",
                 "required": True,
@@ -512,20 +512,20 @@ public class ZohoInventoryContactPersonUpdateDataType inherits HashDataType {
             },
             "contact_person_id": {
                 "type": SoftStringType,
-                "display_name": "Contact Person ID",
+                "display_name": "Contact person ID",
                 "short_desc": "Contact person to update",
                 "desc": "The ID of the contact person to update",
                 "required": True,
             },
             "first_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "First name",
                 "desc": "The new first name of the contact person",
             },
             "last_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Last name",
                 "desc": "The new last name of the contact person",
             },
@@ -600,7 +600,7 @@ public class ZohoInventoryItemDataType inherits HashDataType {
             },
             "purchase_rate": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Purchase Rate",
+                "display_name": "Purchase rate",
                 "short_desc": "Purchase price",
                 "desc": "The purchase price of the item",
             },
@@ -619,7 +619,7 @@ public class ZohoInventoryItemDataType inherits HashDataType {
             },
             "item_type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Item Type",
+                "display_name": "Item type",
                 "short_desc": "Type of item",
                 "desc": "The type of the item",
                 "allowed_values": (
@@ -632,7 +632,7 @@ public class ZohoInventoryItemDataType inherits HashDataType {
             },
             "product_type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Product Type",
+                "display_name": "Product type",
                 "short_desc": "Product type",
                 "desc": "The product type of the item (goods or service)",
             },
@@ -644,7 +644,7 @@ public class ZohoInventoryItemDataType inherits HashDataType {
             },
             "purchase_description": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Purchase Description",
+                "display_name": "Purchase description",
                 "short_desc": "Purchase description",
                 "desc": "The purchase description of the item",
             },
@@ -656,19 +656,19 @@ public class ZohoInventoryItemDataType inherits HashDataType {
             },
             "reorder_level": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Reorder Level",
+                "display_name": "Reorder level",
                 "short_desc": "Reorder level",
                 "desc": "The reorder level/point for the item",
             },
             "stock_on_hand": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Stock On Hand",
+                "display_name": "Stock on hand",
                 "short_desc": "Current stock",
                 "desc": "The current stock on hand",
             },
             "available_stock": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Available Stock",
+                "display_name": "Available stock",
                 "short_desc": "Available stock",
                 "desc": "The available stock quantity",
             },
@@ -680,19 +680,19 @@ public class ZohoInventoryItemDataType inherits HashDataType {
             },
             "vendor_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Vendor Name",
+                "display_name": "Vendor name",
                 "short_desc": "Preferred vendor name",
                 "desc": "The name of the preferred vendor",
             },
             "created_time": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "Creation timestamp",
                 "desc": "The date and time when the item was created",
             },
             "last_modified_time": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Last Modified Time",
+                "display_name": "Last modified time",
                 "short_desc": "Last modification timestamp",
                 "desc": "The date and time when the item was last modified",
             },
@@ -737,7 +737,7 @@ public class ZohoInventoryItemCreateDataType inherits HashDataType {
             },
             "item_type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Item Type",
+                "display_name": "Item type",
                 "short_desc": "Type of item",
                 "desc": "The type of the item",
                 "allowed_values": (
@@ -756,19 +756,19 @@ public class ZohoInventoryItemCreateDataType inherits HashDataType {
             },
             "purchase_rate": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Purchase Rate",
+                "display_name": "Purchase rate",
                 "short_desc": "Purchase price",
                 "desc": "The purchase price of the item",
             },
             "purchase_description": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Purchase Description",
+                "display_name": "Purchase description",
                 "short_desc": "Purchase description",
                 "desc": "The purchase description of the item",
             },
             "reorder_level": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Reorder Level",
+                "display_name": "Reorder level",
                 "short_desc": "Reorder level",
                 "desc": "The reorder level/point for the item",
             },
@@ -829,19 +829,19 @@ public class ZohoInventoryItemUpdateDataType inherits HashDataType {
             },
             "purchase_rate": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Purchase Rate",
+                "display_name": "Purchase rate",
                 "short_desc": "Purchase price",
                 "desc": "The new purchase price of the item",
             },
             "purchase_description": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Purchase Description",
+                "display_name": "Purchase description",
                 "short_desc": "Purchase description",
                 "desc": "The new purchase description of the item",
             },
             "reorder_level": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Reorder Level",
+                "display_name": "Reorder level",
                 "short_desc": "Reorder level",
                 "desc": "The new reorder level/point for the item",
             },
@@ -873,7 +873,7 @@ public class ZohoInventoryItemGroupDataType inherits HashDataType {
             },
             "group_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Group Name",
+                "display_name": "Group name",
                 "short_desc": "Group name",
                 "desc": "The name of the item group",
                 "example_value": "Electronics",
@@ -904,7 +904,7 @@ public class ZohoInventoryItemGroupDataType inherits HashDataType {
             },
             "product_type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Product Type",
+                "display_name": "Product type",
                 "short_desc": "Product type",
                 "desc": "The product type (goods or service)",
             },
@@ -922,13 +922,13 @@ public class ZohoInventoryItemGroupDataType inherits HashDataType {
             },
             "created_time": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "Creation timestamp",
                 "desc": "The date and time when the item group was created",
             },
             "last_modified_time": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Last Modified Time",
+                "display_name": "Last modified time",
                 "short_desc": "Last modification timestamp",
                 "desc": "The date and time when the item group was last modified",
             },
@@ -946,7 +946,7 @@ public class ZohoInventoryItemGroupCreateDataType inherits HashDataType {
         const Fields = ZohoInventoryDataProviderBase::OrganizationIdField + {
             "group_name": {
                 "type": SoftStringType,
-                "display_name": "Group Name",
+                "display_name": "Group name",
                 "short_desc": "Group name",
                 "desc": "The name of the item group",
                 "example_value": "Electronics",
@@ -1004,7 +1004,7 @@ public class ZohoInventoryItemGroupUpdateDataType inherits HashDataType {
             },
             "group_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Group Name",
+                "display_name": "Group name",
                 "short_desc": "Group name",
                 "desc": "The new name of the item group",
             },
@@ -1060,7 +1060,7 @@ public class ZohoInventoryItemAdjustmentDataType inherits HashDataType {
             },
             "adjustment_type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Adjustment Type",
+                "display_name": "Adjustment type",
                 "short_desc": "Type of adjustment",
                 "desc": "The type of inventory adjustment",
                 "allowed_values": (
@@ -1082,7 +1082,7 @@ public class ZohoInventoryItemAdjustmentDataType inherits HashDataType {
             },
             "reference_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "The reference number for the adjustment",
             },
@@ -1094,7 +1094,7 @@ public class ZohoInventoryItemAdjustmentDataType inherits HashDataType {
             },
             "line_items": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Adjustment line items",
                 "desc": "The list of line items in the adjustment",
             },
@@ -1106,13 +1106,13 @@ public class ZohoInventoryItemAdjustmentDataType inherits HashDataType {
             },
             "created_time": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "Creation timestamp",
                 "desc": "The date and time when the adjustment was created",
             },
             "last_modified_time": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Last Modified Time",
+                "display_name": "Last modified time",
                 "short_desc": "Last modification timestamp",
                 "desc": "The date and time when the adjustment was last modified",
             },
@@ -1130,7 +1130,7 @@ public class ZohoInventoryItemAdjustmentCreateDataType inherits HashDataType {
         const Fields = ZohoInventoryDataProviderBase::OrganizationIdField + {
             "adjustment_type": {
                 "type": SoftStringType,
-                "display_name": "Adjustment Type",
+                "display_name": "Adjustment type",
                 "short_desc": "Type of adjustment",
                 "desc": "The type of inventory adjustment",
                 "required": True,
@@ -1148,7 +1148,7 @@ public class ZohoInventoryItemAdjustmentCreateDataType inherits HashDataType {
             },
             "line_items": {
                 "type": SoftAutoListType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Adjustment line items",
                 "desc": "The list of line items in the adjustment",
                 "required": True,
@@ -1161,7 +1161,7 @@ public class ZohoInventoryItemAdjustmentCreateDataType inherits HashDataType {
             },
             "reference_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "The reference number for the adjustment",
             },
@@ -1193,7 +1193,7 @@ public class ZohoInventoryInvoiceDataType inherits HashDataType {
             },
             "invoice_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Invoice Number",
+                "display_name": "Invoice number",
                 "short_desc": "Invoice number",
                 "desc": "The invoice number",
                 "example_value": "INV-001",
@@ -1206,7 +1206,7 @@ public class ZohoInventoryInvoiceDataType inherits HashDataType {
             },
             "customer_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Customer Name",
+                "display_name": "Customer name",
                 "short_desc": "Customer name",
                 "desc": "The name of the customer",
             },
@@ -1218,13 +1218,13 @@ public class ZohoInventoryInvoiceDataType inherits HashDataType {
             },
             "due_date": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Due Date",
+                "display_name": "Due date",
                 "short_desc": "Payment due date",
                 "desc": "The payment due date (YYYY-MM-DD)",
             },
             "payment_terms": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Payment Terms",
+                "display_name": "Payment terms",
                 "short_desc": "Net payment terms in days",
                 "desc": "Net payment terms in days",
             },
@@ -1245,7 +1245,7 @@ public class ZohoInventoryInvoiceDataType inherits HashDataType {
             },
             "line_items": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Invoice line items",
                 "desc": "The list of line items on the invoice",
             },
@@ -1263,13 +1263,13 @@ public class ZohoInventoryInvoiceDataType inherits HashDataType {
             },
             "sub_total": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Sub Total",
+                "display_name": "Sub total",
                 "short_desc": "Sub total",
                 "desc": "The sub total before tax and discounts",
             },
             "tax_total": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Tax Total",
+                "display_name": "Tax total",
                 "short_desc": "Total tax",
                 "desc": "The total tax amount",
             },
@@ -1281,7 +1281,7 @@ public class ZohoInventoryInvoiceDataType inherits HashDataType {
             },
             "shipping_charge": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Shipping Charge",
+                "display_name": "Shipping charge",
                 "short_desc": "Shipping charge",
                 "desc": "The shipping charge on the invoice",
             },
@@ -1299,19 +1299,19 @@ public class ZohoInventoryInvoiceDataType inherits HashDataType {
             },
             "reference_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "The reference number for the invoice",
             },
             "created_time": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "Creation timestamp",
                 "desc": "The date and time when the invoice was created",
             },
             "last_modified_time": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Last Modified Time",
+                "display_name": "Last modified time",
                 "short_desc": "Last modification timestamp",
                 "desc": "The date and time when the invoice was last modified",
             },
@@ -1336,14 +1336,14 @@ public class ZohoInventoryInvoiceCreateDataType inherits HashDataType {
             },
             "line_items": {
                 "type": SoftAutoListType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Invoice line items",
                 "desc": "The list of line items on the invoice",
                 "required": True,
             },
             "invoice_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Invoice Number",
+                "display_name": "Invoice number",
                 "short_desc": "Invoice number",
                 "desc": "The invoice number (auto-generated if not provided)",
             },
@@ -1355,13 +1355,13 @@ public class ZohoInventoryInvoiceCreateDataType inherits HashDataType {
             },
             "due_date": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Due Date",
+                "display_name": "Due date",
                 "short_desc": "Payment due date",
                 "desc": "The payment due date (YYYY-MM-DD)",
             },
             "payment_terms": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Payment Terms",
+                "display_name": "Payment terms",
                 "short_desc": "Net payment terms in days",
                 "desc": "Net payment terms in days",
             },
@@ -1373,7 +1373,7 @@ public class ZohoInventoryInvoiceCreateDataType inherits HashDataType {
             },
             "shipping_charge": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Shipping Charge",
+                "display_name": "Shipping charge",
                 "short_desc": "Shipping charge",
                 "desc": "The shipping charge on the invoice",
             },
@@ -1391,7 +1391,7 @@ public class ZohoInventoryInvoiceCreateDataType inherits HashDataType {
             },
             "reference_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "The reference number for the invoice",
             },
@@ -1422,7 +1422,7 @@ public class ZohoInventoryInvoiceUpdateDataType inherits HashDataType {
             },
             "line_items": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Invoice line items",
                 "desc": "The new list of line items on the invoice",
             },
@@ -1434,13 +1434,13 @@ public class ZohoInventoryInvoiceUpdateDataType inherits HashDataType {
             },
             "due_date": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Due Date",
+                "display_name": "Due date",
                 "short_desc": "Payment due date",
                 "desc": "The new payment due date (YYYY-MM-DD)",
             },
             "payment_terms": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Payment Terms",
+                "display_name": "Payment terms",
                 "short_desc": "Net payment terms in days",
                 "desc": "Net payment terms in days",
             },
@@ -1452,7 +1452,7 @@ public class ZohoInventoryInvoiceUpdateDataType inherits HashDataType {
             },
             "shipping_charge": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Shipping Charge",
+                "display_name": "Shipping charge",
                 "short_desc": "Shipping charge",
                 "desc": "The new shipping charge on the invoice",
             },
@@ -1470,7 +1470,7 @@ public class ZohoInventoryInvoiceUpdateDataType inherits HashDataType {
             },
             "reference_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "The new reference number for the invoice",
             },
@@ -1490,13 +1490,13 @@ public class ZohoInventorySalesOrderDataType inherits HashDataType {
         const Fields = {
             "salesorder_id": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Sales Order ID",
+                "display_name": "Sales order ID",
                 "short_desc": "Unique sales order identifier",
                 "desc": "The unique identifier of the sales order",
             },
             "salesorder_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Sales Order Number",
+                "display_name": "Sales order number",
                 "short_desc": "Sales order number",
                 "desc": "The sales order number",
                 "example_value": "SO-001",
@@ -1509,7 +1509,7 @@ public class ZohoInventorySalesOrderDataType inherits HashDataType {
             },
             "customer_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Customer Name",
+                "display_name": "Customer name",
                 "short_desc": "Customer name",
                 "desc": "The name of the customer",
             },
@@ -1534,19 +1534,19 @@ public class ZohoInventorySalesOrderDataType inherits HashDataType {
             },
             "shipment_date": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Shipment Date",
+                "display_name": "Shipment date",
                 "short_desc": "Expected shipment date",
                 "desc": "The expected shipment date (YYYY-MM-DD)",
             },
             "reference_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "The reference number for the sales order",
             },
             "line_items": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Order line items",
                 "desc": "The list of line items in the sales order",
             },
@@ -1558,19 +1558,19 @@ public class ZohoInventorySalesOrderDataType inherits HashDataType {
             },
             "sub_total": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Sub Total",
+                "display_name": "Sub total",
                 "short_desc": "Sub total",
                 "desc": "The sub total before tax and discounts",
             },
             "tax_total": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Tax Total",
+                "display_name": "Tax total",
                 "short_desc": "Total tax",
                 "desc": "The total tax amount",
             },
             "shipping_charge": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Shipping Charge",
+                "display_name": "Shipping charge",
                 "short_desc": "Shipping charge",
                 "desc": "The shipping charge on the sales order",
             },
@@ -1594,13 +1594,13 @@ public class ZohoInventorySalesOrderDataType inherits HashDataType {
             },
             "created_time": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "Creation timestamp",
                 "desc": "The date and time when the sales order was created",
             },
             "last_modified_time": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Last Modified Time",
+                "display_name": "Last modified time",
                 "short_desc": "Last modification timestamp",
                 "desc": "The date and time when the sales order was last modified",
             },
@@ -1625,14 +1625,14 @@ public class ZohoInventorySalesOrderCreateDataType inherits HashDataType {
             },
             "line_items": {
                 "type": SoftAutoListType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Order line items",
                 "desc": "The list of line items in the sales order",
                 "required": True,
             },
             "salesorder_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Sales Order Number",
+                "display_name": "Sales order number",
                 "short_desc": "Sales order number",
                 "desc": "The sales order number (auto-generated if not provided)",
             },
@@ -1644,13 +1644,13 @@ public class ZohoInventorySalesOrderCreateDataType inherits HashDataType {
             },
             "shipment_date": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Shipment Date",
+                "display_name": "Shipment date",
                 "short_desc": "Expected shipment date",
                 "desc": "The expected shipment date (YYYY-MM-DD)",
             },
             "reference_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "The reference number for the sales order",
             },
@@ -1662,7 +1662,7 @@ public class ZohoInventorySalesOrderCreateDataType inherits HashDataType {
             },
             "shipping_charge": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Shipping Charge",
+                "display_name": "Shipping charge",
                 "short_desc": "Shipping charge",
                 "desc": "The shipping charge on the sales order",
             },
@@ -1692,7 +1692,7 @@ public class ZohoInventorySalesOrderUpdateDataType inherits HashDataType {
         const Fields = ZohoInventoryDataProviderBase::OrganizationIdField + {
             "salesorder_id": {
                 "type": SoftStringType,
-                "display_name": "Sales Order ID",
+                "display_name": "Sales order ID",
                 "short_desc": "The sales order to update",
                 "desc": "The ID of the sales order to update",
                 "required": True,
@@ -1705,7 +1705,7 @@ public class ZohoInventorySalesOrderUpdateDataType inherits HashDataType {
             },
             "line_items": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Order line items",
                 "desc": "The new list of line items",
             },
@@ -1717,13 +1717,13 @@ public class ZohoInventorySalesOrderUpdateDataType inherits HashDataType {
             },
             "shipment_date": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Shipment Date",
+                "display_name": "Shipment date",
                 "short_desc": "Expected shipment date",
                 "desc": "The new expected shipment date (YYYY-MM-DD)",
             },
             "reference_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "The new reference number for the sales order",
             },
@@ -1735,7 +1735,7 @@ public class ZohoInventorySalesOrderUpdateDataType inherits HashDataType {
             },
             "shipping_charge": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Shipping Charge",
+                "display_name": "Shipping charge",
                 "short_desc": "Shipping charge",
                 "desc": "The new shipping charge",
             },
@@ -1767,13 +1767,13 @@ public class ZohoInventoryPurchaseOrderDataType inherits HashDataType {
         const Fields = {
             "purchaseorder_id": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Purchase Order ID",
+                "display_name": "Purchase order ID",
                 "short_desc": "Unique purchase order identifier",
                 "desc": "The unique identifier of the purchase order",
             },
             "purchaseorder_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Purchase Order Number",
+                "display_name": "Purchase order number",
                 "short_desc": "Purchase order number",
                 "desc": "The purchase order number",
                 "example_value": "PO-001",
@@ -1786,7 +1786,7 @@ public class ZohoInventoryPurchaseOrderDataType inherits HashDataType {
             },
             "vendor_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Vendor Name",
+                "display_name": "Vendor name",
                 "short_desc": "Vendor name",
                 "desc": "The name of the vendor",
             },
@@ -1798,19 +1798,19 @@ public class ZohoInventoryPurchaseOrderDataType inherits HashDataType {
             },
             "expected_delivery_date": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Expected Delivery Date",
+                "display_name": "Expected delivery date",
                 "short_desc": "Expected delivery date",
                 "desc": "The expected delivery date (YYYY-MM-DD)",
             },
             "delivery_date": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Date",
+                "display_name": "Delivery date",
                 "short_desc": "Actual delivery date",
                 "desc": "The actual delivery date (YYYY-MM-DD)",
             },
             "reference_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "The reference number for the purchase order",
             },
@@ -1828,7 +1828,7 @@ public class ZohoInventoryPurchaseOrderDataType inherits HashDataType {
             },
             "line_items": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Order line items",
                 "desc": "The list of line items in the purchase order",
             },
@@ -1840,13 +1840,13 @@ public class ZohoInventoryPurchaseOrderDataType inherits HashDataType {
             },
             "sub_total": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Sub Total",
+                "display_name": "Sub total",
                 "short_desc": "Sub total",
                 "desc": "The sub total before tax",
             },
             "tax_total": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Tax Total",
+                "display_name": "Tax total",
                 "short_desc": "Total tax",
                 "desc": "The total tax amount",
             },
@@ -1864,13 +1864,13 @@ public class ZohoInventoryPurchaseOrderDataType inherits HashDataType {
             },
             "created_time": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "Creation timestamp",
                 "desc": "The date and time when the purchase order was created",
             },
             "last_modified_time": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Last Modified Time",
+                "display_name": "Last modified time",
                 "short_desc": "Last modification timestamp",
                 "desc": "The date and time when the purchase order was last modified",
             },
@@ -1895,14 +1895,14 @@ public class ZohoInventoryPurchaseOrderCreateDataType inherits HashDataType {
             },
             "line_items": {
                 "type": SoftAutoListType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Order line items",
                 "desc": "The list of line items in the purchase order",
                 "required": True,
             },
             "purchaseorder_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Purchase Order Number",
+                "display_name": "Purchase order number",
                 "short_desc": "Purchase order number",
                 "desc": "The purchase order number (auto-generated if not provided)",
             },
@@ -1914,19 +1914,19 @@ public class ZohoInventoryPurchaseOrderCreateDataType inherits HashDataType {
             },
             "expected_delivery_date": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Expected Delivery Date",
+                "display_name": "Expected delivery date",
                 "short_desc": "Expected delivery date",
                 "desc": "The expected delivery date (YYYY-MM-DD)",
             },
             "delivery_date": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Date",
+                "display_name": "Delivery date",
                 "short_desc": "Actual delivery date",
                 "desc": "The actual delivery date (YYYY-MM-DD)",
             },
             "reference_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "The reference number for the purchase order",
             },
@@ -1956,7 +1956,7 @@ public class ZohoInventoryPurchaseOrderUpdateDataType inherits HashDataType {
         const Fields = ZohoInventoryDataProviderBase::OrganizationIdField + {
             "purchaseorder_id": {
                 "type": SoftStringType,
-                "display_name": "Purchase Order ID",
+                "display_name": "Purchase order ID",
                 "short_desc": "The purchase order to update",
                 "desc": "The ID of the purchase order to update",
                 "required": True,
@@ -1969,7 +1969,7 @@ public class ZohoInventoryPurchaseOrderUpdateDataType inherits HashDataType {
             },
             "line_items": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Order line items",
                 "desc": "The new list of line items",
             },
@@ -1981,19 +1981,19 @@ public class ZohoInventoryPurchaseOrderUpdateDataType inherits HashDataType {
             },
             "expected_delivery_date": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Expected Delivery Date",
+                "display_name": "Expected delivery date",
                 "short_desc": "Expected delivery date",
                 "desc": "The new expected delivery date (YYYY-MM-DD)",
             },
             "delivery_date": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Date",
+                "display_name": "Delivery date",
                 "short_desc": "Actual delivery date",
                 "desc": "The new actual delivery date (YYYY-MM-DD)",
             },
             "reference_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "The new reference number",
             },
@@ -2031,20 +2031,20 @@ public class ZohoInventoryPackageDataType inherits HashDataType {
             },
             "package_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Package Number",
+                "display_name": "Package number",
                 "short_desc": "Package number",
                 "desc": "The package number",
                 "example_value": "PKG-001",
             },
             "salesorder_id": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Sales Order ID",
+                "display_name": "Sales order ID",
                 "short_desc": "Associated sales order",
                 "desc": "The ID of the associated sales order",
             },
             "salesorder_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Sales Order Number",
+                "display_name": "Sales order number",
                 "short_desc": "Associated sales order number",
                 "desc": "The number of the associated sales order",
             },
@@ -2056,7 +2056,7 @@ public class ZohoInventoryPackageDataType inherits HashDataType {
             },
             "customer_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Customer Name",
+                "display_name": "Customer name",
                 "short_desc": "Customer name",
                 "desc": "The name of the customer",
             },
@@ -2068,7 +2068,7 @@ public class ZohoInventoryPackageDataType inherits HashDataType {
             },
             "line_items": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Package line items",
                 "desc": "The list of line items in the package",
             },
@@ -2080,19 +2080,19 @@ public class ZohoInventoryPackageDataType inherits HashDataType {
             },
             "total_quantity": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Total Quantity",
+                "display_name": "Total quantity",
                 "short_desc": "Total quantity",
                 "desc": "The total quantity of items in the package",
             },
             "created_time": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "Creation timestamp",
                 "desc": "The date and time when the package was created",
             },
             "last_modified_time": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Last Modified Time",
+                "display_name": "Last modified time",
                 "short_desc": "Last modification timestamp",
                 "desc": "The date and time when the package was last modified",
             },
@@ -2110,21 +2110,21 @@ public class ZohoInventoryPackageCreateDataType inherits HashDataType {
         const Fields = ZohoInventoryDataProviderBase::OrganizationIdField + {
             "salesorder_id": {
                 "type": SoftStringType,
-                "display_name": "Sales Order ID",
+                "display_name": "Sales order ID",
                 "short_desc": "Associated sales order",
                 "desc": "The ID of the sales order to create a package for",
                 "required": True,
             },
             "line_items": {
                 "type": SoftAutoListType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Package line items",
                 "desc": "The list of line items in the package",
                 "required": True,
             },
             "package_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Package Number",
+                "display_name": "Package number",
                 "short_desc": "Package number",
                 "desc": "The package number (auto-generated if not provided)",
             },
@@ -2161,14 +2161,14 @@ public class ZohoInventoryPackageUpdateDataType inherits HashDataType {
             },
             "salesorder_id": {
                 "type": SoftStringType,
-                "display_name": "Sales Order ID",
+                "display_name": "Sales order ID",
                 "short_desc": "Associated sales order",
                 "desc": "The ID of the associated sales order",
                 "required": True,
             },
             "line_items": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Package line items",
                 "desc": "The new list of line items",
             },
@@ -2206,19 +2206,19 @@ public class ZohoInventoryShipmentOrderDataType inherits HashDataType {
             },
             "shipment_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Shipment Number",
+                "display_name": "Shipment number",
                 "short_desc": "Shipment number",
                 "desc": "The shipment number",
             },
             "salesorder_id": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Sales Order ID",
+                "display_name": "Sales order ID",
                 "short_desc": "Associated sales order",
                 "desc": "The ID of the associated sales order",
             },
             "salesorder_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Sales Order Number",
+                "display_name": "Sales order number",
                 "short_desc": "Associated sales order number",
                 "desc": "The number of the associated sales order",
             },
@@ -2236,19 +2236,19 @@ public class ZohoInventoryShipmentOrderDataType inherits HashDataType {
             },
             "delivery_method": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Method",
+                "display_name": "Delivery method",
                 "short_desc": "Delivery method",
                 "desc": "The delivery method for the shipment",
             },
             "tracking_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "Tracking number",
                 "desc": "The tracking number for the shipment",
             },
             "shipping_charge": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Shipping Charge",
+                "display_name": "Shipping charge",
                 "short_desc": "Shipping charge",
                 "desc": "The shipping charge for the shipment",
             },
@@ -2260,7 +2260,7 @@ public class ZohoInventoryShipmentOrderDataType inherits HashDataType {
             },
             "line_items": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Shipment line items",
                 "desc": "The list of line items in the shipment",
             },
@@ -2278,13 +2278,13 @@ public class ZohoInventoryShipmentOrderDataType inherits HashDataType {
             },
             "created_time": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "Creation timestamp",
                 "desc": "The date and time when the shipment was created",
             },
             "last_modified_time": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Last Modified Time",
+                "display_name": "Last modified time",
                 "short_desc": "Last modification timestamp",
                 "desc": "The date and time when the shipment was last modified",
             },
@@ -2302,7 +2302,7 @@ public class ZohoInventoryShipmentOrderCreateDataType inherits HashDataType {
         const Fields = ZohoInventoryDataProviderBase::OrganizationIdField + {
             "salesorder_id": {
                 "type": SoftStringType,
-                "display_name": "Sales Order ID",
+                "display_name": "Sales order ID",
                 "short_desc": "Associated sales order",
                 "desc": "The ID of the sales order to create a shipment for",
                 "required": True,
@@ -2315,19 +2315,19 @@ public class ZohoInventoryShipmentOrderCreateDataType inherits HashDataType {
             },
             "delivery_method": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Method",
+                "display_name": "Delivery method",
                 "short_desc": "Delivery method",
                 "desc": "The delivery method for the shipment",
             },
             "tracking_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "Tracking number",
                 "desc": "The tracking number for the shipment",
             },
             "shipping_charge": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Shipping Charge",
+                "display_name": "Shipping charge",
                 "short_desc": "Shipping charge",
                 "desc": "The shipping charge for the shipment",
             },
@@ -2339,7 +2339,7 @@ public class ZohoInventoryShipmentOrderCreateDataType inherits HashDataType {
             },
             "line_items": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Shipment line items",
                 "desc": "The list of line items in the shipment",
             },
@@ -2376,19 +2376,19 @@ public class ZohoInventoryShipmentOrderUpdateDataType inherits HashDataType {
             },
             "delivery_method": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Method",
+                "display_name": "Delivery method",
                 "short_desc": "Delivery method",
                 "desc": "The new delivery method",
             },
             "tracking_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "Tracking number",
                 "desc": "The new tracking number",
             },
             "shipping_charge": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Shipping Charge",
+                "display_name": "Shipping charge",
                 "short_desc": "Shipping charge",
                 "desc": "The new shipping charge",
             },
@@ -2400,7 +2400,7 @@ public class ZohoInventoryShipmentOrderUpdateDataType inherits HashDataType {
             },
             "line_items": {
                 "type": SoftAutoListOrNothingType,
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Shipment line items",
                 "desc": "The new list of line items",
             },

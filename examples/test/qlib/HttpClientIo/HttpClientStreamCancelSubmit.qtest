@@ -64,8 +64,10 @@ class AcquireHookManager inherits HttpClientConnectionManager {
         after_acquire = hook;
     }
 
-    HttpClientStreamHandle acquireStream(string url, *bool non_blocking, *timeout timeout_ms) {
-        HttpClientStreamHandle rv = HttpClientConnectionManager::acquireStream(url, non_blocking, timeout_ms);
+    HttpClientStreamHandle acquireStream(string url, *bool non_blocking, *timeout timeout_ms,
+            *reference<bool> expired_before_wait) {
+        HttpClientStreamHandle rv = HttpClientConnectionManager::acquireStream(url, non_blocking, timeout_ms,
+            \expired_before_wait);
         if (after_acquire) {
             code<nothing()> hook = after_acquire;
             remove after_acquire;

@@ -112,7 +112,7 @@ public class HuggingFaceChatCompletionsRequestDataType inherits HashDataType {
                 "required": True,
             },
             "max_tokens": {
-                "display_name": "Max Tokens",
+                "display_name": "Max tokens",
                 "short_desc": "Maximum tokens to generate",
                 "desc": "The maximum number of tokens to generate in the response",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -163,7 +163,7 @@ public class HuggingFaceChatCompletionsRequestDataType inherits HashDataType {
                 "type": new ListDataType("StopSequences", SoftStringType, True),
             },
             "response_format": {
-                "display_name": "Response Format",
+                "display_name": "Response format",
                 "short_desc": "Output format for the response",
                 "desc": "Specifies the output format. Use `json_object` to force the model to output "
                     "valid JSON. The model must be instructed via the prompt to produce JSON output",
@@ -237,7 +237,7 @@ public class HuggingFaceChatChoiceDataType inherits HashDataType {
                 "type": HuggingFaceChatChoiceMessageDataType,
             },
             "finish_reason": {
-                "display_name": "Finish Reason",
+                "display_name": "Finish reason",
                 "short_desc": "Why generation stopped",
                 "desc": "The reason the model stopped generating tokens "
                     "(e.g. `stop`, `length`, `tool_calls`)",
@@ -258,19 +258,19 @@ public class HuggingFaceChatUsageDataType inherits HashDataType {
     public {
         const Fields = {
             "prompt_tokens": {
-                "display_name": "Prompt Tokens",
+                "display_name": "Prompt tokens",
                 "short_desc": "Number of tokens in the prompt",
                 "desc": "The number of tokens in the prompt",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "completion_tokens": {
-                "display_name": "Completion Tokens",
+                "display_name": "Completion tokens",
                 "short_desc": "Number of tokens in the completion",
                 "desc": "The number of tokens in the generated completion",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "total_tokens": {
-                "display_name": "Total Tokens",
+                "display_name": "Total tokens",
                 "short_desc": "Total tokens used",
                 "desc": "The total number of tokens used (prompt + completion)",
                 "type": AbstractDataProviderTypeMap."*int",
