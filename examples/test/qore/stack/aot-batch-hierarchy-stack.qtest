@@ -61,7 +61,6 @@ class AotBatchHierarchyStackTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string timeout_cmd;
         TmpDir tmp("qore-aot-batch-hierarchy-");
@@ -70,10 +69,6 @@ class AotBatchHierarchyStackTest inherits QUnit::Test {
     constructor() : QUnit::Test("AotBatchHierarchyStackTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QORE_QCC_EXECUTABLE ?? libqore_dir + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
         timeout_cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
             "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true");
         trim timeout_cmd;
@@ -129,18 +124,16 @@ class AotBatchHierarchyStackTest inherits QUnit::Test {
         assertEq("", r.stderr, label + ": stderr");
     }
 
-    private checkQcc() {
+    private checkStackGuard() {
         if (!Option::HAVE_STACK_GUARD) {
             testSkip("Qore library was not built with stack protection support");
-        }
-        if (!is_file(qcc_bin) && !strlen(backquote("command -v qcc 2>/dev/null || true"))) {
-            testSkip("qcc is not available");
         }
     }
 
     testExecutable() {
-        checkQcc();
+        checkStackGuard();
         # the sources in this order make the object of the derived class the first image of the batch
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         hash<ExecModeHarness::ModeRunResult> r = run(sprintf("%s -O3 -o exe main.q chain.q", qcc_bin));
         assertEq(0, r.rc, "compile: " + r.out);
         foreach int kb in (StackSizesKb) {
@@ -151,9 +144,10 @@ class AotBatchHierarchyStackTest inherits QUnit::Test {
     }
 
     testPreload() {
-        checkQcc();
+        checkStackGuard();
         mkdir(tmp.path + DirSep + "d1");
         mkdir(tmp.path + DirSep + "d2");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         hash<ExecModeHarness::ModeRunResult> r = run(sprintf("%s -O0 -c -o d2/chain.qo chain.q && %s -O0 -c -L d2 "
             "-o d1/main.qo main.q", qcc_bin, qcc_bin));
         assertEq(0, r.rc, "objects: " + r.out);

@@ -30,11 +30,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string code = "%modern
 
@@ -166,10 +162,19 @@ string sub runAot(string suffix, string compile_env) {
 }
 
 string expected = "10:10:1000\n";
+if (ast != expected) {
+    printf("interpreter output mismatch: ast=%y expected=%y\n", ast, expected);
+    test_exit(2);
+}
+
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
 string enabled = runAot("enabled", "");
 string disabled = runAot("disabled",
     "QORE_DISABLE_AOT_REFERENCE_FREE_CLEANUP_ELISION=1");
-if (ast != expected || enabled != expected || disabled != expected) {
+if (enabled != expected || disabled != expected) {
     printf("execution mismatch:\nexpected:\n%sAST:\n%sEnabled:\n%sDisabled:\n%s",
         expected, ast, enabled, disabled);
     test_exit(2);

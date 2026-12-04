@@ -242,7 +242,6 @@ int main(int argc, char** argv) {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string source_root;
         string env;
@@ -251,8 +250,6 @@ int main(int argc, char** argv) {
     constructor() : QUnit::Test("AOTStaticModuleMetadataTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = normalize_dir(ENV.QORE_LIBDIR ?? dirname(qore_bin));
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         source_root = realpath(dirname(get_script_path()) + "/../../..");
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
             libqore_dir);
@@ -355,6 +352,7 @@ int main(int argc, char** argv) {
 %endif
 } }");
         string obj = tmp.path + "/StatMod.qo";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s QORE_MODULE_DIR=%s %s -c -o %s %s", env, src_dir, qcc_bin, obj,
             src_dir + "/StatMod.qm"));
         assertTrue(is_file(obj), "compiled the module object: " + out);
@@ -402,6 +400,7 @@ int main(int argc, char** argv) {
 %endif
 } }");
         string obj = tmp.path + "/StatMod.qo";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s QORE_MODULE_DIR=%s %s -c -o %s %s", env, src_dir, qcc_bin, obj,
             src_dir + "/StatMod.qm"));
         assertTrue(is_file(obj), "compiled the module object: " + out);
@@ -466,6 +465,7 @@ int main(int argc, char** argv) {
         writeModule(src_dir, "StatPlain", "", "public namespace StatPlain { public string sub value() { "
             "return \"plain\"; } }");
         string obj = tmp.path + "/StatPlain.qo";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s QORE_MODULE_DIR=%s %s -c -o %s %s", env, src_dir, qcc_bin, obj,
             src_dir + "/StatPlain.qm"));
         assertTrue(is_file(obj), "compiled the module object: " + out);

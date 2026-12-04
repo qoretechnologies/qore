@@ -251,7 +251,6 @@ done
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string src;
     }
 
@@ -267,8 +266,6 @@ done
             }
         }
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
         src = tmp_location() + sprintf("/qore-thread-exit-try-catch-%d.qr", getpid());
         File f();
         f.open2(src, O_WRONLY | O_CREAT | O_TRUNC);
@@ -299,13 +296,11 @@ done
     }
 
     private aotTest() {
-        if (!is_file(qcc_bin)) {
-            testSkip(sprintf("no qcc binary at %y", qcc_bin));
-        }
         string bin = src + ".bin";
         on_exit if (is_file(bin)) {
             unlink(bin);
         }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile = run(sprintf("%s -o %s %s", qcc_bin, bin, src));
         assertTrue(is_file(bin), compile);
         assertEq(Expected, run(bin), "AOT");

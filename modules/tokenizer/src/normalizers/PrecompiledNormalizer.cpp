@@ -11,6 +11,8 @@
 #include "normalizers/PrecompiledNormalizer.h"
 #include "utils/qore_helpers.h"
 
+#include <climits>
+
 using namespace QoreTokenizer;
 
 namespace QoreTokenizer {
@@ -43,6 +45,13 @@ PrecompiledNormalizer::PrecompiledNormalizer(const QoreHashNode* config, Excepti
     if (charsmap.empty()) {
         xsink->raiseException("TOKENIZER-NORMALIZER-ERROR",
             "PrecompiledNormalizer config missing 'precompiled_charsmap' field");
+        return;
+    }
+
+    if (charsmap.size() > static_cast<size_t>(INT_MAX)) {
+        xsink->raiseException("TOKENIZER-NORMALIZER-ERROR",
+            "PrecompiledNormalizer: precompiled_charsmap length %zu exceeds maximum supported size",
+            charsmap.size());
         return;
     }
 

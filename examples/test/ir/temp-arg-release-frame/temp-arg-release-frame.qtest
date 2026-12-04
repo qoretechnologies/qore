@@ -36,15 +36,12 @@ class TempArgReleaseFrameTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string env;
     }
 
     constructor() : QUnit::Test("temporary argument release frame", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         # the functions are compiled to native code before they run, not in the background
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_JIT_SYNC_COMPILE=1", libqore_dir, libqore_dir);
 
@@ -149,6 +146,7 @@ class TempArgReleaseFrameTest inherits QUnit::Test {
     #! compiles the script with qcc -O0 and -O3 and checks that the executables give the output of the AST
     #! interpreter
     private aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }

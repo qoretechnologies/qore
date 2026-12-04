@@ -62,7 +62,8 @@ static bool qore_ir_debug_forced_cancel(const char* operation) {
         size_t n = 0;
     };
     static std::atomic<size_t> seen{0};
-    static const Target target = []() {
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const Target& target = *new Target([]() {
         Target t;
         QoreEnvironmentValue value_holder("QORE_DEBUG_IR_ANALYSIS_CANCEL");
         const char* value = value_holder.c_str();
@@ -75,7 +76,7 @@ static bool qore_ir_debug_forced_cancel(const char* operation) {
             }
         }
         return t;
-    }();
+    }());
     if (!target.n || target.operation != operation) {
         return false;
     }
@@ -534,6 +535,7 @@ static bool qore_ir_instruction_may_modify_caller_runtime_locals(
         case QoreIROpcode::PopAny:
         case QoreIROpcode::PushAny:
         case QoreIROpcode::SpliceLValue: {
+            assert(qore_ir_inst_cast<const QoreIRLValueInstruction*>(inst));
             const auto* lvalue_inst =
                 static_cast<const QoreIRLValueInstruction*>(inst);
             return qore_ir_var_ref_write_may_modify_caller_runtime_locals(
@@ -614,6 +616,7 @@ const LocalVar* qore_ir_get_written_local(
         case QoreIROpcode::PopAny:
         case QoreIROpcode::PushAny:
         case QoreIROpcode::SpliceLValue: {
+            assert(qore_ir_inst_cast<const QoreIRLValueInstruction*>(inst));
             const auto* lvalue =
                 static_cast<const QoreIRLValueInstruction*>(inst);
             const VarRefNode* base = extractLValueBaseVarRef(lvalue->lvalue);
@@ -1461,6 +1464,7 @@ bool qore_ir_instruction_may_invalidate_caller_caches(
         case QoreIROpcode::PopAny:
         case QoreIROpcode::PushAny:
         case QoreIROpcode::SpliceLValue: {
+            assert(qore_ir_inst_cast<const QoreIRLValueInstruction*>(inst));
             auto* lvalue_inst = static_cast<const QoreIRLValueInstruction*>(inst);
             return qore_ir_var_ref_write_may_invalidate_caller_caches(
                 func, extractLValueBaseVarRef(lvalue_inst->lvalue));
@@ -7359,24 +7363,28 @@ static bool qore_ir_pure_fold_get_literal(const QoreIRInstruction* def, bool sam
     if (!def) {
         return false;
     }
-    const auto* cinst = static_cast<const QoreIRConstInstruction*>(def);
+    // the instruction is a QoreIRConstInstruction only for the constant opcodes, so it is cast only for them
+    // (qore#8365)
+    auto constant = [def]() -> const auto& {
+        return static_cast<const QoreIRConstInstruction*>(def)->constant;
+    };
     switch (def->opcode) {
         case QoreIROpcode::ConstInt:
-            arg = QoreValue(cinst->constant.int_value);
+            arg = QoreValue(constant().int_value);
             return true;
         case QoreIROpcode::ConstFloat:
-            arg = QoreValue(cinst->constant.float_value);
+            arg = QoreValue(constant().float_value);
             return true;
         case QoreIROpcode::ConstBool:
         case QoreIROpcode::ConstBoolBoxed:
-            arg = QoreValue(cinst->constant.bool_value);
+            arg = QoreValue(constant().bool_value);
             return true;
         case QoreIROpcode::ConstString:
             // Keep the existing same-host restriction for folds involving string arguments.
             if (!same_host) {
                 return false;
             }
-            arg = QoreValue(new QoreStringNode(cinst->constant.string_value, QCS_UTF8));
+            arg = QoreValue(new QoreStringNode(constant().string_value, QCS_UTF8));
             return true;
         // a date literal carries a timezone and there is no IR constant for a number, so neither is
         // folded here
@@ -11767,11 +11775,15 @@ static QoreIRValueRepresentation qore_ir_conditional_native_representation(
 /** @param track_closure_locals when true, LoadClosure values are proven from the flow-sensitive
     @ref known_locals set exactly like LoadLocal values instead of falling back to the
     flow-insensitive parse-time value facts. Only callers that also track closure-variable stores
-    (and therefore kill closure variables at reference-passing calls) may enable this. */
+    (and therefore kill closure variables at reference-passing calls) may enable this.
+
+    @tparam KnownLocals a set of locals with count(const LocalVar*): a hash set, or the bitset of
+    qore_ir_refine_local_value_facts() (QoreIRKnownLocalBits) */
+template <typename KnownLocals>
 static bool qore_ir_value_is_proven_assigned(
         const QoreIRFunction& func, QoreIRValue value,
         const std::unordered_map<uint32_t, const QoreIRInstruction*>& definitions,
-        const std::unordered_set<const LocalVar*>* known_locals,
+        const KnownLocals* known_locals,
         std::unordered_set<uint32_t>& visiting, size_t& check_count,
         bool track_closure_locals = false) {
     // the proof recurses through the definitions of the operands; when the stack reserve is reached, the value is
@@ -11824,35 +11836,56 @@ static bool qore_ir_value_is_proven_assigned(
         && facts->never_nothing);
 }
 
-//! Refines the facts of the loads of local ints, floats and bools with a dataflow of the locals proven assigned
-/** @param forwarded_loads the results of the loads that the fixed-aggregate scalar replacement forwarded with a native
-    representation (see qore_ir_scalar_replace_fixed_aggregates()), which keep it.  The replacement forwards only a
-    value whose facts are native and never NOTHING; the lowering gives a local load such facts only where the read
-    itself is assigned: the parse records the assignment state of each read (qore#5937), and a read that may be
-    unassigned, or of a local that delete or remove can clear (qore#5710), has its type or NOTHING
-    (QoreIRLowering::getAnalysis()), so it is never NOTHING only where it has a value, and its value stays boxed
-    otherwise.  This dataflow is less precise (a handler entry starts with nothing known, and a call that can take
-    references clears what is known), and a forwarded value
-    that it took as possibly unassigned would get boxed facts, so the interpreter would keep it as a temp of the
-    statement that loaded it and release it there, before the reads of the members in later statements ran: they read
-    NOTHING (qore#7356)
+//! The locals proven assigned at a point of qore_ir_refine_local_value_facts(): a bitset over its numbering of the
+//! native scalar locals of the function, with the count() of a set of locals for qore_ir_value_is_proven_assigned()
+struct QoreIRKnownLocalBits {
+    //! the number of each local of the dataflow
+    const std::unordered_map<const LocalVar*, size_t>& index;
+    //! the words of the set
+    const uint64_t* words;
+
+    size_t count(const LocalVar* local) const {
+        auto it = index.find(local);
+        return it != index.end() && ((words[it->second / 64] >> (it->second % 64)) & 1);
+    }
+};
+
+//! The dataflow of the locals proven assigned that qore_ir_refine_local_value_facts() refines the facts of the loads
+//! of local ints, floats and bools with
+/** @param on_load called for each load (LoadLocal) of a native scalar local with a result, in the order of the blocks
+    and their instructions, with the load and whether the local is proven assigned there
+    @param work_units incremented by the steps of the dataflow: the instructions that it visits and the words of the
+    sets of locals that it processes (qore#8353)
+    @param local_count if not null, set to the number of native scalar locals of the dataflow
+
+    @return false if the dataflow was cancelled; \a on_load has then been called for the loads before the point of
+    cancellation, if any
+
+    The sets of locals are bitsets over a dense numbering of the native scalar locals, stored flat per block: a set
+    costs one bit per local and no allocation, where a hash set of the same locals cost an allocation per element and
+    the sets of all blocks were blocks x locals elements, copied and compared element by element for each block and
+    pass (qore#8353).
 */
-static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
-        const QoreIRControlFlowGraph& cfg, size_t& check_count,
-        const std::unordered_set<uint32_t>* forwarded_loads = nullptr) {
-    if (QORE_ENV_IS_SET("QORE_DISABLE_IR_LOCAL_VALUE_FACTS")
-            || func.blocks.empty() || func.has_opaque_ast_local_access) {
-        return 0;
+template <typename OnLoad>
+static bool qore_ir_local_value_facts_dataflow(const QoreIRFunction& func, const QoreIRControlFlowGraph& cfg,
+        size_t& check_count, size_t& work_units, size_t* local_count, OnLoad&& on_load) {
+    if (local_count) {
+        *local_count = 0;
+    }
+    if (func.blocks.empty() || func.has_opaque_ast_local_access) {
+        return true;
     }
 
-    std::unordered_set<const LocalVar*> universe;
+    // the native scalar locals, numbered in the order in which the instructions give them
+    std::unordered_map<const LocalVar*, size_t> local_index;
     std::unordered_map<uint32_t, const QoreIRInstruction*> definitions;
     for (const auto& block : func.blocks) {
         for (const auto& inst : block->instructions) {
             if (qore_ir_analysis_cancelled(check_count,
                     "IR local value fact candidate analysis")) {
-                return 0;
+                return false;
             }
+            ++work_units;
             if (inst->result.isValid()) {
                 definitions.emplace(inst->result.id, inst.get());
             }
@@ -11873,44 +11906,90 @@ static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
                 if (local && !local->closureUse()
                         && !QoreTypeInfo::isReference(type)
                         && native_scalar) {
-                    universe.insert(local);
+                    local_index.emplace(local, local_index.size());
                 }
             }
         }
     }
-    if (universe.empty()) {
-        return 0;
+    if (local_index.empty()) {
+        return true;
+    }
+    if (local_count) {
+        *local_count = local_index.size();
     }
 
-    std::unordered_set<const LocalVar*> initially_known;
+    using Word = uint64_t;
+    constexpr size_t word_bits = 64;
+    // the number of words of a set
+    const size_t words = (local_index.size() + word_bits - 1) / word_bits;
+    auto find_bit = [&local_index](const LocalVar* local, size_t& bit) -> bool {
+        auto it = local ? local_index.find(local) : local_index.end();
+        if (it == local_index.end()) {
+            return false;
+        }
+        bit = it->second;
+        return true;
+    };
+    auto set_bit = [](Word* set, size_t bit) {
+        set[bit / word_bits] |= Word(1) << (bit % word_bits);
+    };
+    auto test_bit = [](const Word* set, size_t bit) -> bool {
+        return (set[bit / word_bits] >> (bit % word_bits)) & 1;
+    };
+    // removes a local from a set; a local that is not numbered is in no set
+    auto erase_local = [&](Word* set, const LocalVar* local) {
+        size_t bit;
+        if (find_bit(local, bit)) {
+            set[bit / word_bits] &= ~(Word(1) << (bit % word_bits));
+        }
+    };
+    auto contains_local = [&](const Word* set, const LocalVar* local) -> bool {
+        size_t bit;
+        return find_bit(local, bit) && test_bit(set, bit);
+    };
+    auto copy_set = [&](Word* dst, const Word* src) {
+        std::copy(src, src + words, dst);
+        work_units += words;
+    };
+    auto clear_set = [&](Word* set) {
+        std::fill(set, set + words, Word(0));
+        work_units += words;
+    };
+    auto equal_sets = [&](const Word* a, const Word* b) -> bool {
+        work_units += words;
+        return std::equal(a, a + words, b);
+    };
+
+    // the parameters that are assigned on entry
+    std::vector<Word> initially_known(words);
     for (const auto& [index, local] : func.param_local_vars) {
         (void)index;
         if (qore_ir_analysis_cancelled(check_count,
                 "IR local value fact parameter analysis")) {
-            return 0;
+            return false;
         }
-        if (local && universe.count(local)
+        size_t bit;
+        if (find_bit(local, bit)
                 && !QoreTypeInfo::parseAcceptsReturns(
                     local->getTypeInfo(), NT_NOTHING)) {
-            initially_known.insert(local);
+            set_bit(initially_known.data(), bit);
         }
     }
 
-    auto transfer_instruction = [&](const QoreIRInstruction* inst,
-            std::unordered_set<const LocalVar*>& known) -> bool {
+    auto transfer_instruction = [&](const QoreIRInstruction* inst, Word* known) -> bool {
         if (qore_ir_analysis_cancelled(check_count,
                 "IR local value fact transfer")) {
             return false;
         }
+        ++work_units;
         if (inst->opcode == QoreIROpcode::StoreLocal) {
             const auto* store =
                 static_cast<const QoreIRLocalInstruction*>(inst);
-            if (!store->local || !universe.count(store->local)
+            size_t bit;
+            if (!find_bit(store->local, bit)
                     || store->operands.size() != 1 || store->mode != AssignmentMode::Normal
                     || store->is_ref || store->is_closure) {
-                if (store->local) {
-                    known.erase(store->local);
-                }
+                erase_local(known, store->local);
                 return true;
             }
             std::unordered_set<uint32_t> visiting;
@@ -11920,21 +11999,18 @@ static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
             bool may_store_nothing = QoreTypeInfo::parseAcceptsReturns(store->local->getTypeInfo(), NT_NOTHING)
                 && (!value_facts || !QoreTypeInfo::hasType(value_facts->type_info)
                     || QoreTypeInfo::parseReturns(value_facts->type_info, NT_NULL) != QTI_NOT_EQUAL);
+            QoreIRKnownLocalBits known_bits{local_index, known};
             if (!may_store_nothing && qore_ir_value_is_proven_assigned(func,
-                    store->operands[0], definitions, &known, visiting,
+                    store->operands[0], definitions, &known_bits, visiting,
                     check_count)) {
-                known.insert(store->local);
+                set_bit(known, bit);
             } else {
-                known.erase(store->local);
+                known[bit / word_bits] &= ~(Word(1) << (bit % word_bits));
             }
             return true;
         }
         if (inst->opcode == QoreIROpcode::UninstantiateLocal) {
-            const auto* local =
-                static_cast<const QoreIRLocalInstruction*>(inst);
-            if (local->local) {
-                known.erase(local->local);
-            }
+            erase_local(known, static_cast<const QoreIRLocalInstruction*>(inst)->local);
             return true;
         }
         if (inst->opcode == QoreIROpcode::LoadLocal) {
@@ -11949,10 +12025,11 @@ static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
         if (inst->opcode == QoreIROpcode::AddAssignLocalInt) {
             const auto* add = static_cast<const
                 QoreIRAddAssignLocalIntInstruction*>(inst);
-            if (add->target && universe.count(add->target)
-                    && (!known.count(add->target)
-                        || !add->source || !known.count(add->source))) {
-                known.erase(add->target);
+            size_t bit;
+            if (find_bit(add->target, bit)
+                    && (!test_bit(known, bit)
+                        || !add->source || !contains_local(known, add->source))) {
+                known[bit / word_bits] &= ~(Word(1) << (bit % word_bits));
             }
             return true;
         }
@@ -11975,7 +12052,7 @@ static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
                         == QoreIROpcode::InvokeDotEvalMethodDirect)
                 && callee);
         if (direct_call && (!callee || has_ref_args)) {
-            known.clear();
+            clear_set(known);
             return true;
         }
         bool read_only_pseudo =
@@ -11985,34 +12062,35 @@ static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
                     func, inst)) {
             const LocalVar* written = qore_ir_get_written_local(inst);
             if (written) {
-                known.erase(written);
+                erase_local(known, written);
             } else {
-                known.clear();
+                clear_set(known);
             }
         }
         return true;
     };
+
+    const size_t block_count = func.blocks.size();
     // for the block that a debugger's flow request at a step event enters: the locals known at the event, the input of
-    // the block (#6201); represent unvisited Top symbolically via flow_out_valid/out_valid to avoid O(B * |U|)
-    // materialization of universe (qore#8322)
-    std::vector<std::unordered_set<const LocalVar*>> flow_out(
-        cfg.debug_flow_sources.empty() ? 0 : func.blocks.size());
-    std::vector<uint8_t> flow_out_valid(
-        cfg.debug_flow_sources.empty() ? 0 : func.blocks.size(), 0);
+    // the block (#6201); a block whose event has not been visited has the top element (every local known), which is
+    // not stored: flow_out_valid is 0 for it (qore#8322)
+    std::vector<Word> flow_out(cfg.debug_flow_sources.empty() ? 0 : block_count * words);
+    std::vector<uint8_t> flow_out_valid(cfg.debug_flow_sources.empty() ? 0 : block_count, 0);
     bool flow_changed = false;
-    auto transfer = [&](size_t block_id,
-            std::unordered_set<const LocalVar*>& known) -> bool {
+    auto transfer = [&](size_t block_id, Word* known) -> bool {
         // the paths of the debugger's flow requests leave the block before an instruction
         QoreIRDebugFlowCursor flow_cursor;
         for (const auto& inst : func.blocks[block_id]->instructions) {
             if (!flow_out.empty()) {
                 flow_cursor.visit(inst.get(), [&](QoreIRBasicBlock* target) {
                         auto it = target ? cfg.block_ids.find(target) : cfg.block_ids.end();
-                        if (it != cfg.block_ids.end()
-                                && (!flow_out_valid[it->second] || flow_out[it->second] != known)) {
-                            flow_out_valid[it->second] = 1;
-                            flow_out[it->second] = known;
-                            flow_changed = true;
+                        if (it != cfg.block_ids.end()) {
+                            Word* target_in = flow_out.data() + it->second * words;
+                            if (!flow_out_valid[it->second] || !equal_sets(target_in, known)) {
+                                flow_out_valid[it->second] = 1;
+                                copy_set(target_in, known);
+                                flow_changed = true;
+                            }
                         }
                     });
             }
@@ -12023,92 +12101,90 @@ static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
         return true;
     };
 
-    std::vector<std::unordered_set<const LocalVar*>> in(func.blocks.size());
-    std::vector<std::unordered_set<const LocalVar*>> out(func.blocks.size());
-    std::vector<uint8_t> out_valid(func.blocks.size(), 0);
+    // the sets at the starts and ends of the blocks; a block not visited yet has the top element (every local known)
+    // as its end set, which is not stored: out_valid is 0 for it, and a join leaves it out as the identity of the
+    // intersection (qore#8322)
+    std::vector<Word> in(block_count * words);
+    std::vector<Word> out(block_count * words);
+    std::vector<uint8_t> out_valid(block_count, 0);
+    std::vector<Word> next(words);
     bool changed = true;
     while (changed) {
         changed = false;
-        for (size_t block_id = 0; block_id < func.blocks.size(); ++block_id) {
+        for (size_t block_id = 0; block_id < block_count; ++block_id) {
             if (qore_ir_analysis_cancelled(check_count,
                     "IR local value fact fixed-point analysis")) {
-                return 0;
+                return false;
             }
-            // Visit both normally-reachable and exception-only blocks (catch bodies) so exception_only predecessors
-            // contribute their concrete state at joins and multi-block catch bodies keep full precision (qore#6334).
-            // Skipping truly dead blocks (!cfg.reachable && !cfg.exception_only) and dead predecessors is sound:
-            // cfg.reachable (via qore_ir_visit_successors + debug_flow_sources) and cfg.exception_only (via
-            // exception_successors) cover every runtime edge, so blocks outside them cannot execute or feed live joins.
+            // Both normally reachable and exception-only blocks (catch bodies) are visited, so that exception-only
+            // predecessors contribute their state at joins and catch bodies of several blocks keep full precision
+            // (qore#6334).  Skipping the blocks that neither reaches, and leaving them out of the joins as predecessors,
+            // is sound: cfg.reachable (the normal successors and the debugger's flow requests) and cfg.exception_only
+            // (the exception successors) cover every edge that can run, so such a block can neither run nor feed a join
+            // that runs (qore#8322); its in set stays empty: nothing is known in it.
             if (!cfg.reachable[block_id] && !cfg.exception_only[block_id]) {
                 continue;
             }
-            std::unordered_set<const LocalVar*> next;
-            bool have_concrete = false;
-            bool saw_running_pred = false;
-            if (block_id == 0) {
-                next = initially_known;
-                have_concrete = true;
+            if (!block_id) {
+                copy_set(next.data(), initially_known.data());
             } else if (cfg.getDebugFlowSource(block_id)) {
                 // the only predecessor of the block that a debugger's flow request enters, with the state at the
-                // request's step event
+                // request's step event; the block waits for the event to be visited
                 if (!flow_out_valid[block_id]) {
                     continue;
                 }
-                next = flow_out[block_id];
-                have_concrete = true;
+                copy_set(next.data(), flow_out.data() + block_id * words);
             // a handler entry, which an exception enters from anywhere in the blocks that it handles, starts with
             // nothing known whatever its predecessors (issue #6334)
             } else if (cfg.exception_entry[block_id] || cfg.predecessors[block_id].empty()) {
-                have_concrete = true;
+                clear_set(next.data());
             } else {
-                for (size_t pred_index = 0;
-                        pred_index < cfg.predecessors[block_id].size();
-                        ++pred_index) {
+                // the intersection of the end sets of the predecessors that can run and have been visited; with
+                // predecessors that can run but none visited, the block waits for them; with none that can run,
+                // nothing is known
+                const std::vector<size_t>& preds = cfg.predecessors[block_id];
+                bool have_concrete = false;
+                bool saw_running_pred = false;
+                for (size_t pred_index = 0; pred_index < preds.size(); ++pred_index) {
                     if (pred_index && !(pred_index % 100)
                             && qore_ir_analysis_cancelled(check_count,
                                 "IR local value fact predecessor intersection")) {
-                        return 0;
+                        return false;
                     }
-                    size_t pred = cfg.predecessors[block_id][pred_index];
+                    size_t pred = preds[pred_index];
                     if (!cfg.reachable[pred] && !cfg.exception_only[pred]) {
                         continue;
                     }
                     saw_running_pred = true;
                     if (!out_valid[pred]) {
-                        // symbolic Top (unvisited) is the identity element of intersection
                         continue;
                     }
-                    const auto& predecessor = out[pred];
+                    const Word* predecessor = out.data() + pred * words;
                     if (!have_concrete) {
-                        next = predecessor;
+                        copy_set(next.data(), predecessor);
                         have_concrete = true;
                         continue;
                     }
-                    size_t local_count = 0;
-                    for (auto it = next.begin(); it != next.end();) {
-                        if (++local_count % 100 == 0
-                                && qore_ir_analysis_cancelled(check_count,
-                                    "IR local value fact set intersection")) {
-                            return 0;
-                        }
-                        if (!predecessor.count(*it)) {
-                            it = next.erase(it);
-                        } else {
-                            ++it;
-                        }
+                    for (size_t w = 0; w < words; ++w) {
+                        next[w] &= predecessor[w];
                     }
+                    work_units += words;
                 }
-                if (saw_running_pred && !have_concrete) {
-                    continue;
+                if (!have_concrete) {
+                    if (saw_running_pred) {
+                        continue;
+                    }
+                    clear_set(next.data());
                 }
             }
-            in[block_id] = next;
-            if (!transfer(block_id, next)) {
-                return 0;
+            copy_set(in.data() + block_id * words, next.data());
+            if (!transfer(block_id, next.data())) {
+                return false;
             }
-            if (!out_valid[block_id] || out[block_id] != next) {
+            Word* block_out = out.data() + block_id * words;
+            if (!out_valid[block_id] || !equal_sets(block_out, next.data())) {
                 out_valid[block_id] = 1;
-                out[block_id] = std::move(next);
+                copy_set(block_out, next.data());
                 changed = true;
             }
             if (flow_changed) {
@@ -12118,66 +12194,142 @@ static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
         }
     }
 
-    size_t refined = 0;
-    for (size_t block_id = 0; block_id < func.blocks.size(); ++block_id) {
-        std::unordered_set<const LocalVar*> known = in[block_id];
+    for (size_t block_id = 0; block_id < block_count; ++block_id) {
+        copy_set(next.data(), in.data() + block_id * words);
         for (const auto& inst_ptr : func.blocks[block_id]->instructions) {
             if (qore_ir_analysis_cancelled(check_count,
                     "IR local value fact annotation")) {
-                return refined;
+                return false;
             }
             const QoreIRInstruction* inst = inst_ptr.get();
             if (inst->opcode == QoreIROpcode::LoadLocal) {
                 const auto* load =
                     static_cast<const QoreIRLocalInstruction*>(inst);
-                if (load->local && universe.count(load->local)
-                        && inst->result.isValid()) {
-                    QoreIRValueFacts facts;
-                    if (const QoreIRValueFacts* current =
-                            func.getValueFacts(inst->result)) {
-                        facts = *current;
-                    }
-                    QoreIRValueFacts refined_facts = facts;
-                    bool forwarded = forwarded_loads && forwarded_loads->count(inst->result.id);
-                    // the replacement recorded the load only with these facts, which nothing has changed since
-                    assert(!forwarded || (facts.never_nothing
-                        && (facts.representation == QoreIRValueRepresentation::NativeInt
-                            || facts.representation == QoreIRValueRepresentation::NativeFloat)));
-                    bool assigned = known.count(load->local) || forwarded;
-                    // a load where the local may not have been assigned has its type or NOTHING (qore#5937): its
-                    // declared type alone would let the optimizers take the value as one of the type
-                    refined_facts.type_info = assigned
-                        ? load->local->getTypeInfo()
-                        : get_or_nothing_type_check(load->local->getTypeInfo());
-                    refined_facts.assigned_state = assigned
-                        ? QoreIRAssignedState::Assigned
-                        : QoreIRAssignedState::MaybeAssigned;
-                    refined_facts.never_nothing = assigned;
-                    const QoreTypeInfo* value_type =
-                        qore_get_value_type(refined_facts.type_info);
-                    refined_facts.representation = !assigned
-                        ? QoreIRValueRepresentation::Boxed
-                        : QoreTypeInfo::isPlainType(value_type, NT_INT)
-                            ? QoreIRValueRepresentation::NativeInt
-                            : QoreTypeInfo::isPlainType(value_type, NT_FLOAT)
-                                ? QoreIRValueRepresentation::NativeFloat
-                                : QoreIRValueRepresentation::NativeBool;
-                    if (facts.assigned_state != refined_facts.assigned_state
-                            || facts.never_nothing
-                                != refined_facts.never_nothing
-                            || facts.type_info != refined_facts.type_info
-                            || facts.representation
-                                != refined_facts.representation) {
-                        func.setValueFacts(inst->result, refined_facts);
-                        ++refined;
-                    }
+                size_t bit;
+                if (find_bit(load->local, bit) && inst->result.isValid()) {
+                    on_load(load, test_bit(next.data(), bit));
                 }
             }
-            if (!transfer_instruction(inst, known)) {
-                return refined;
+            if (!transfer_instruction(inst, next.data())) {
+                return false;
             }
         }
     }
+    return true;
+}
+
+#ifdef DEBUG
+//! the dataflows of qore_ir_refine_local_value_facts() that it appends to on this thread, if set
+static thread_local std::vector<QoreIRLocalValueFactsAnalysis>* qore_ir_local_value_facts_capture = nullptr;
+#endif
+
+void qore_ir_capture_local_value_facts(std::vector<QoreIRLocalValueFactsAnalysis>* capture) {
+#ifdef DEBUG
+    qore_ir_local_value_facts_capture = capture;
+#else
+    (void)capture;
+#endif
+}
+
+//! Refines the facts of the loads of local ints, floats and bools with a dataflow of the locals proven assigned
+/** @param forwarded_loads the results of the loads that the fixed-aggregate scalar replacement forwarded with a native
+    representation (see qore_ir_scalar_replace_fixed_aggregates()), which keep it.  The replacement forwards only a
+    value whose facts are native and never NOTHING; the lowering gives a local load such facts only where the read
+    itself is assigned: the parse records the assignment state of each read (qore#5937), and a read that may be
+    unassigned, or of a local that delete or remove can clear (qore#5710), has its type or NOTHING
+    (QoreIRLowering::getAnalysis()), so it is never NOTHING only where it has a value, and its value stays boxed
+    otherwise.  This dataflow is less precise (a handler entry starts with nothing known, and a call that can take
+    references clears what is known), and a forwarded value
+    that it took as possibly unassigned would get boxed facts, so the interpreter would keep it as a temp of the
+    statement that loaded it and release it there, before the reads of the members in later statements ran: they read
+    NOTHING (qore#7356)
+
+    The dataflow is qore_ir_local_value_facts_dataflow(); if it is cancelled, the loads before the point of
+    cancellation keep their refined facts, each of which holds on its own.
+*/
+static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
+        const QoreIRControlFlowGraph& cfg, size_t& check_count,
+        const std::unordered_set<uint32_t>* forwarded_loads = nullptr) {
+    if (QORE_ENV_IS_SET("QORE_DISABLE_IR_LOCAL_VALUE_FACTS")) {
+        return 0;
+    }
+
+    size_t refined = 0;
+    size_t work_units = 0;
+#ifdef DEBUG
+    QoreIRLocalValueFactsAnalysis* capture = nullptr;
+    if (qore_ir_local_value_facts_capture) {
+        qore_ir_local_value_facts_capture->emplace_back();
+        capture = &qore_ir_local_value_facts_capture->back();
+        capture->func = &func;
+        capture->name = func.name;
+        capture->blocks = func.blocks.size();
+        for (const auto& block : func.blocks) {
+            capture->instructions += block->instructions.size();
+        }
+    }
+#endif
+    bool complete = qore_ir_local_value_facts_dataflow(func, cfg, check_count, work_units,
+#ifdef DEBUG
+        capture ? &capture->locals : nullptr,
+#else
+        nullptr,
+#endif
+        [&](const QoreIRLocalInstruction* load, bool known) {
+#ifdef DEBUG
+            if (capture) {
+                capture->loads.emplace_back(load->local, known);
+            }
+#endif
+            const QoreIRInstruction* inst = load;
+            QoreIRValueFacts facts;
+            if (const QoreIRValueFacts* current =
+                    func.getValueFacts(inst->result)) {
+                facts = *current;
+            }
+            QoreIRValueFacts refined_facts = facts;
+            bool forwarded = forwarded_loads && forwarded_loads->count(inst->result.id);
+            // the replacement recorded the load only with these facts, which nothing has changed since
+            assert(!forwarded || (facts.never_nothing
+                && (facts.representation == QoreIRValueRepresentation::NativeInt
+                    || facts.representation == QoreIRValueRepresentation::NativeFloat)));
+            bool assigned = known || forwarded;
+            // a load where the local may not have been assigned has its type or NOTHING (qore#5937): its
+            // declared type alone would let the optimizers take the value as one of the type
+            refined_facts.type_info = assigned
+                ? load->local->getTypeInfo()
+                : get_or_nothing_type_check(load->local->getTypeInfo());
+            refined_facts.assigned_state = assigned
+                ? QoreIRAssignedState::Assigned
+                : QoreIRAssignedState::MaybeAssigned;
+            refined_facts.never_nothing = assigned;
+            const QoreTypeInfo* value_type =
+                qore_get_value_type(refined_facts.type_info);
+            refined_facts.representation = !assigned
+                ? QoreIRValueRepresentation::Boxed
+                : QoreTypeInfo::isPlainType(value_type, NT_INT)
+                    ? QoreIRValueRepresentation::NativeInt
+                    : QoreTypeInfo::isPlainType(value_type, NT_FLOAT)
+                        ? QoreIRValueRepresentation::NativeFloat
+                        : QoreIRValueRepresentation::NativeBool;
+            if (facts.assigned_state != refined_facts.assigned_state
+                    || facts.never_nothing
+                        != refined_facts.never_nothing
+                    || facts.type_info != refined_facts.type_info
+                    || facts.representation
+                        != refined_facts.representation) {
+                func.setValueFacts(inst->result, refined_facts);
+                ++refined;
+            }
+        });
+#ifdef DEBUG
+    if (capture) {
+        capture->complete = complete;
+        capture->work_units = work_units;
+    }
+#else
+    (void)complete;
+#endif
     return refined;
 }
 
@@ -22168,7 +22320,8 @@ const std::vector<uint32_t>* qore_ir_exception_catch_returns(const QoreIRFunctio
         }
         for (const auto& inst : block->instructions) {
             if (inst->opcode == QoreIROpcode::CatchException) {
-                static const std::vector<uint32_t> no_returns;
+                // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+                static const std::vector<uint32_t>& no_returns = *new std::vector<uint32_t>;
                 auto r = func.catch_interrupted_returns.find(inst.get());
                 return r == func.catch_interrupted_returns.end() ? &no_returns : &r->second;
             }
@@ -22281,6 +22434,7 @@ bool qore_ir_instruction_may_release_object(const QoreIRInstruction* inst) {
         case QoreIROpcode::ShiftLValue:
         case QoreIROpcode::PopAny:
         case QoreIROpcode::SpliceLValue:
+            assert(qore_ir_inst_cast<const QoreIRLValueInstruction*>(inst));
             return qore_ir_var_ref_may_hold_object(extractLValueBaseVarRef(
                 static_cast<const QoreIRLValueInstruction*>(inst)->lvalue));
         // the expression forms of the removing and assigning operators carry no lvalue that the analysis can type

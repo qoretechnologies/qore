@@ -30,12 +30,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc"
-        : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string source = "%modern
 # the unassigned values are deliberate: their run-time handling is tested
@@ -132,6 +127,10 @@ foreach string mode in (("ir", "tiered", "jit")) {
     }
 }
 
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
 string enabled_compile = backquote(sprintf(
     "LD_LIBRARY_PATH=%s QORE_IR_OPT_STATS=1 %s -O3 -c"
         + " --output-dir=%s %s 2>&1",

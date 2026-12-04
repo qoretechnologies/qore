@@ -5,13 +5,16 @@
 
 # The fixture of SelfCallPrivateInternalParent.qtest (qore#8359): unqualified self calls of private:internal,
 # private:internal final and private methods from the code of their class on objects of classes that inherit the
-# class with private and private:internal inheritance and of their subclasses, also when self is deleted before the
-# call or by its arguments, with positional and named arguments; each line of output is compared with the AST
-# interpreter's
+# class with private and private:internal inheritance and of their subclasses (also one that another Program
+# declares, and one that mixes private inheritance with a private:internal method of the same name), also when self is
+# deleted before the call or by its arguments, with positional and named arguments, from closures and from background
+# code, and through one call site on objects of several classes in rotation; each line of output is compared with the
+# AST interpreter's
 
 %modern
 
-class ScAccess {
+#! public, as ScInternal, so that the Program below inherits it
+public class ScAccess {
     private:internal string pin(int v) {
         return sprintf("ScAccess::pin %d", v);
     }
@@ -34,6 +37,11 @@ class ScAccess {
 
     string accPrv(int v) {
         return prv(v);
+    }
+
+    #! an argument with a visible effect: the call target is checked before it, by name on an object of a subclass
+    string accPrvArg(int v) {
+        return prv(rotation_arg(v));
     }
 
     string accPinDeleted() {
@@ -69,6 +77,33 @@ class ScAccess {
         code c = string sub () { return pin(v); };
         return c();
     }
+
+    #! the call made repeatedly through a closure, so that the call site cache of the check answers it there
+    string accPinClosureRepeated(int v) {
+        code c = string sub (int i) { return pin(i); };
+        int n = 0;
+        for (int i = 0; i < 20; ++i) {
+            if (c(i) == sprintf("ScAccess::pin %d", i)) {
+                ++n;
+            }
+        }
+        return sprintf("%d %s", n, c(v));
+    }
+
+    #! the call made in background code, in a new thread with the class context of the method
+    string accPinBackground(int v) {
+        Queue q();
+        background q.push(pin(v));
+        return q.get();
+    }
+
+    #! the call made from a closure in background code
+    string accPinBackgroundClosure(int v) {
+        Queue q();
+        code c = sub () { q.push(pin(v)); };
+        background c();
+        return q.get();
+    }
 }
 
 #! a class that inherits privately
@@ -78,30 +113,38 @@ class ScPrivate inherits private ScAccess {
             case "pin": return accPin(v);
             case "pfin": return accPfin(v);
             case "prv": return accPrv(v);
+            case "prv arg": return accPrvArg(v);
             case "pin deleted": return accPinDeleted();
             case "pin args": return accPinArgs();
             case "pfin args": return accPfinArgs();
             case "pin closure": return accPinClosure(v);
             case "pin named": return accPinNamed(v);
             case "pin named args": return accPinNamedArgs();
+            case "pin closure repeated": return accPinClosureRepeated(v);
+            case "pin background": return accPinBackground(v);
+            case "pin background closure": return accPinBackgroundClosure(v);
         }
         throw "SC-ERROR", name;
     }
 }
 
 #! a class that inherits private:internal: a public method of the parent class is not found by name from its code
-class ScInternal inherits private:internal ScAccess {
+public class ScInternal inherits private:internal ScAccess {
     string call(string name, int v) {
         switch (name) {
             case "pin": return accPin(v);
             case "pfin": return accPfin(v);
             case "prv": return accPrv(v);
+            case "prv arg": return accPrvArg(v);
             case "pin deleted": return accPinDeleted();
             case "pin args": return accPinArgs();
             case "pfin args": return accPfinArgs();
             case "pin closure": return accPinClosure(v);
             case "pin named": return accPinNamed(v);
             case "pin named args": return accPinNamedArgs();
+            case "pin closure repeated": return accPinClosureRepeated(v);
+            case "pin background": return accPinBackground(v);
+            case "pin background closure": return accPinBackgroundClosure(v);
         }
         throw "SC-ERROR", name;
     }
@@ -125,6 +168,24 @@ class ScInternalChildPin inherits ScInternal {
     }
 }
 
+#! multiple levels with mixed access: a class that inherits ScInternalChildPin (which declares a public method of the
+#! name of the private:internal one) privately and declares a private:internal method of that name itself
+class ScMixedChild inherits private ScInternalChildPin {
+    private:internal string pin(int v) {
+        return "ScMixedChild::pin";
+    }
+
+    string call(string name, int v) {
+        return ScInternal::call(name, v);
+    }
+}
+
+#! prints the argument of the call that it is the argument of
+int sub rotation_arg(int v) {
+    printf("rotation arg %d\n", v);
+    return v;
+}
+
 sub show_error(string label, code c) {
     try {
         printf("%s: %y\n", label, c());
@@ -133,13 +194,22 @@ sub show_error(string label, code c) {
     }
 }
 
-foreach string name in (("pin", "pfin", "prv", "pin deleted", "pin args", "pfin args", "pin closure",
-        "pin named", "pin named args")) {
+# a subclass that another Program declares: its class is not one of this Program's, whose method lookups the call
+# site caches of the checks do not keep
+Program child_pgm(PO_NEW_STYLE);
+child_pgm.parse("class ScProgramChild inherits ScInternal {} "
+    "ScInternal sub get_child() { return new ScProgramChild(); }", "child");
+child_pgm.run();
+
+const Names = ("pin", "pfin", "prv", "pin deleted", "pin args", "pfin args", "pin closure", "pin named",
+    "pin named args", "pin closure repeated", "pin background", "pin background closure");
+foreach string name in (Names) {
     show_error("private " + name, string sub () { return (new ScPrivate()).call(name, 1); });
     show_error("private child " + name, string sub () { return (new ScPrivateChild()).call(name, 2); });
     show_error("internal " + name, string sub () { return (new ScInternal()).call(name, 3); });
     show_error("internal child " + name, string sub () { return (new ScInternalChild()).call(name, 4); });
     show_error("internal child pin " + name, string sub () { return (new ScInternalChildPin()).call(name, 5); });
+    show_error("program child " + name, string sub () { return child_pgm.callFunction("get_child").call(name, 6); });
 }
 # repeated calls, so that the call site caches of the checks are used
 ScInternalChild c();
@@ -150,3 +220,40 @@ for (int i = 0; i < 50; ++i) {
     }
 }
 printf("repeated: %d\n", n);
+# and on objects of the subclass of the other Program
+ScInternal pc = child_pgm.callFunction("get_child");
+n = 0;
+for (int i = 0; i < 50; ++i) {
+    if (pc.call("pin", i) == sprintf("ScAccess::pin %d", i)) {
+        ++n;
+    }
+}
+printf("repeated program child: %d\n", n);
+
+# one call site on objects of several classes in rotation:
+# - ScAccess::accPin(): the private:internal method, which the check finds by name for every class (also beside a
+#   public and a private:internal method of the same name of subclasses);
+# - ScAccess::accPrvArg(): the private method with an argument that prints, so that the target is checked before the
+#   argument: the check finds the method for the classes that inherit ScAccess privately, and its cache keeps that,
+#   and raises METHOD-DOES-NOT-EXIST before the argument for the others, also right after a call that set the cache
+#   for another class
+list<object> rotation = (new ScPrivate(), new ScPrivateChild(), new ScInternal(), new ScInternalChild(),
+    new ScInternalChildPin(), new ScMixedChild(), child_pgm.callFunction("get_child"));
+hash<string, list<string>> rotated;
+for (int i = 0; i < 3 * rotation.size(); ++i) {
+    object o = rotation[i % rotation.size()];
+    rotated{o.className()} += o.call("pin", i);
+}
+foreach object o in (rotation) {
+    printf("rotation pin %s: %y\n", o.className(), rotated{o.className()});
+}
+for (int i = 0; i < 3 * rotation.size(); ++i) {
+    object o = rotation[i % rotation.size()];
+    string result;
+    try {
+        result = sprintf("%y", o.call("prv arg", i));
+    } catch (hash<ExceptionInfo> ex) {
+        result = ex.err;
+    }
+    printf("rotation prv arg %s %d: %s\n", o.className(), i, result);
+}

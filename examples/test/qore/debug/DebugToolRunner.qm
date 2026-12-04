@@ -1,5 +1,5 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
-#! @file DebugToolRunner.qm runs the debugger tools for tests in child processes that the test ends
+#! @file DebugToolRunner.qm runs the debugger tools for tests in child processes that end with the test
 
 /*  DebugToolRunner.qm Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -25,33 +25,95 @@
 %modern
 
 %requires FsUtil
-
-%try-module process >= 2.2
-%define NoProcess
-%endtry
+%requires process >= 2.2
 
 module DebugToolRunner {
     version = "1.0";
-    desc    = "runs the debugger tools for tests in child processes that the test ends";
+    desc    = "runs the debugger tools for tests in child processes that end with the test";
     author  = "Qore Technologies, s.r.o.";
     url     = "http://qore.org";
     license = "MIT";
 }
 
-#! Runs commands, such as a debugger tool, in child processes for a test and ends the ones that still run
-/** A command runs with its standard output and standard error in one output, as with \c 2>&1, and the run waits for
-    its end, without a time limit.  With the \c process module, the child is ended when the run ends in any way, as
-    with an exception, and by stopAll(), which a test calls in its cleanup (QUnit::Test::tearDown() and
-    QUnit::Test::globalTearDown()); on Linux the kernel also ends it when the test's thread ends.  This does not
-    depend on the \c kill_on_parent_exit option of the process module, which only Linux has.  Without the
-    \c process module, the command runs with backquote(), and the end of the test's run ends it.
+#! A child process of a test that ends when the test's process ends, however it ends
+/** The process module starts a child in a process group of its own, which a signal to the test's process group, as
+    from run_tests.sh when a test exceeds its time limit, does not reach; so the child is started with the
+    \c kill_on_parent_exit option of the process module, which kills it when the test's process ends, also when it is
+    killed: on Linux with the parent-death signal of the kernel, when the thread that started the child ends, and on
+    macOS with a watcher in the child's process group, which kills the group when the test's process ends.  A platform
+    without the option fails the test (see DebugToolRunner::checkKillOnParentExit()).
+*/
+public class DebugToolChild {
+    public {
+        #! the command
+        Process p;
+    }
+
+    private {
+        #! True when end() has completed
+        bool ended;
+    }
+
+    #! Starts a command as a child that ends when the test's process ends
+    /** @param command the command
+        @param args the arguments of the command
+        @param dir the folder that the child runs in
+        @param env the environment variables that are set for the child, in addition to those of the process
+        @param opts other options of the process, such as its standard input and output; \c cwd, \c env and
+        \c kill_on_parent_exit are set here
+
+        @throw DEBUG-TOOL-RUNNER-ERROR the process module has no \c kill_on_parent_exit option on this platform
+    */
+    constructor(string command, list<string> args, string dir, hash<string, string> env, *hash<auto> opts) {
+        DebugToolRunner::checkKillOnParentExit();
+        p = new Process(command, args, (opts ?? {}) + {
+            "cwd": dir,
+            "env": Process::getEnvironment() + env,
+            "kill_on_parent_exit": True,
+        });
+    }
+
+    #! Ends the running tool and its process tree, and waits for the tool
+    /** Calls Process::terminateTree() while the tool is running. Tools must join their workers before exiting, as
+        a reaped process can no longer identify its tree. Can be called more than once. An error leaves the tool
+        available to a later call.
+    */
+    end() {
+        if (ended) {
+            return;
+        }
+        if (p.running()) {
+            p.terminateTree();
+        }
+        p.wait();
+        ended = True;
+    }
+}
+
+#! Runs commands, such as a debugger tool, in child processes for a test, and ends the ones that still run
+/** Each child is a DebugToolChild, which ends when the test's process ends, however it ends.  run() waits for the end
+    of its child without a time limit and ends it when it returns or raises an error; start() returns a child that the
+    caller talks to, which the caller ends with DebugToolChild::end(), as in an @ref on_exit statement, and stopAll()
+    ends the children that remain, as the test's QUnit::Test::tearDown() and QUnit::Test::globalTearDown() do.
 */
 public class DebugToolRunner {
     private {
-%ifndef NoProcess
-        #! the children that were started, which stopAll() ends when they still run
-        list<Process> children = ();
-%endif
+        #! the children of start() that have not been ended by stopAll()
+        list<DebugToolChild> children = ();
+    }
+
+    #! Raises an error if the process module has no \c kill_on_parent_exit option on this platform
+    /** A child that could outlive a test that is killed is not started: the test fails, as its children would be left
+        running
+
+        @throw DEBUG-TOOL-RUNNER-ERROR the process module has no \c kill_on_parent_exit option on this platform
+    */
+    static checkKillOnParentExit() {
+        if (!HAVE_PROCESS_KILL_ON_PARENT_EXIT) {
+            throw "DEBUG-TOOL-RUNNER-ERROR", sprintf("the process module (%s) has no kill_on_parent_exit option on "
+                "%s; a process module with it (on macOS since the process module of qoretechnologies/module-process"
+                "#75) is required", get_module_hash().process.version, PlatformOS);
+        }
     }
 
     #! Runs a command in a folder and returns its output (standard output and standard error) and exit code
@@ -63,74 +125,67 @@ public class DebugToolRunner {
         @return a hash with \c out, the output of the command, and \c rc, its exit code
     */
     public hash<auto> run(string dir, hash<string, string> env, list<string> argv, *string stdin_path) {
-        string input = sprintf(" < %s", DebugToolRunner::quote(stdin_path ?? "/dev/null"));
-        string args = (map DebugToolRunner::quote($1), argv).join(" ");
-%ifdef NoProcess
-        string vars = (map sprintf("%s=%s ", $1.key, DebugToolRunner::quote($1.value)), env.pairIterator()).join("");
-        int rc;
-        string out = backquote(sprintf("cd %s && %s%s%s 2>&1", DebugToolRunner::quote(dir), vars, args, input), \rc);
-        return {"out": out, "rc": rc};
-%else
         TmpDir tmp("qore-debug-tool-");
         string out_path = tmp.path + "/output";
-        # the shell replaces itself with the command, so ending the child ends the command
-        string cmd = sprintf("exec %s%s > %s 2>&1", args, input, DebugToolRunner::quote(out_path));
-        Process p("/bin/sh", ("-c", cmd), childOptions(dir, env));
-        push children, p;
-        on_exit DebugToolRunner::stop(p);
-        p.wait();
-        return {"out": ReadOnlyFile::readTextFile(out_path), "rc": p.exitCode()};
-%endif
+        File input();
+        input.open2(stdin_path ?? "/dev/null", O_RDONLY);
+        File output();
+        output.open2(out_path, O_CREAT | O_WRONLY | O_TRUNC);
+        list<string> args = argv;
+        string command = shift args;
+        # the standard output and standard error of the command are one file, as with 2>&1
+        DebugToolChild child = newChild(command, args, dir, env, {
+            "stdin": input,
+            "stdout": output,
+            "stderr": output,
+        });
+        on_exit child.end();
+        child.p.wait();
+        return {"out": ReadOnlyFile::readTextFile(out_path), "rc": child.p.exitCode()};
     }
 
-%ifndef NoProcess
-    #! Starts a child that the caller communicates with, which stopAll() ends if it still runs
+    #! Starts a child that the caller communicates with, which stopAll() ends if the caller does not
     /** @param command the command
         @param args the arguments of the command
         @param dir the folder that the child runs in
         @param env the environment variables that are set for the child, in addition to those of the process
+        @param opts other options of the process; see DebugToolChild::constructor()
 
-        @return the child; the caller ends it, as with stop() in an @ref on_exit statement
+        @return the child; the caller ends it with DebugToolChild::end(), as in an @ref on_exit statement
     */
-    public Process start(string command, list<string> args, string dir, hash<string, string> env) {
-        Process p(command, args, childOptions(dir, env));
-        push children, p;
-        return p;
+    public DebugToolChild start(string command, list<string> args, string dir, hash<string, string> env,
+            *hash<auto> opts) {
+        DebugToolChild child = newChild(command, args, dir, env, opts);
+        push children, child;
+        return child;
     }
-%endif
 
-    #! Ends the children that still run
+    #! Ends the children of start() that still run
+    /** Each child is ended, also when ending another one raises an error; the children that could not be ended are
+        kept for a later call, and the first error is raised after all children have been tried
+    */
     public stopAll() {
-%ifndef NoProcess
-        on_exit children = ();
-        foreach Process p in (children) {
-            DebugToolRunner::stop(p);
+        list<DebugToolChild> failed = ();
+        *hash<ExceptionInfo> error;
+        foreach DebugToolChild child in (children) {
+            try {
+                child.end();
+            } catch (hash<ExceptionInfo> ex) {
+                push failed, child;
+                if (!error) {
+                    error = ex;
+                }
+            }
         }
-%endif
-    }
-
-%ifndef NoProcess
-    #! Returns the options of a child that runs in the folder given, with the environment variables given in addition
-    #! to those of the process; on Linux the kernel ends the child when the thread that started it ends
-    static hash<auto> childOptions(string dir, hash<string, string> env) {
-        hash<auto> opts = {"cwd": dir, "env": Process::getEnvironment() + env};
-        if (HAVE_PROCESS_KILL_ON_PARENT_EXIT) {
-            opts.kill_on_parent_exit = True;
-        }
-        return opts;
-    }
-
-    #! Ends a child if it still runs, and waits for its end
-    static stop(Process p) {
-        if (p.running()) {
-            p.terminate();
-            p.wait();
+        children = failed;
+        if (error) {
+            throw error.err, error.desc, error.arg;
         }
     }
-%endif
 
-    #! Returns a string quoted for the shell
-    static string quote(string str) {
-        return "'" + replace(str, "'", "'\\''") + "'";
+    #! Creates a child; a subclass can return a subclass of DebugToolChild, as a test of the runner does
+    private DebugToolChild newChild(string command, list<string> args, string dir, hash<string, string> env,
+            *hash<auto> opts) {
+        return new DebugToolChild(command, args, dir, env, opts);
     }
 }

@@ -140,7 +140,9 @@ does nothing and leaves the call to the generic path:
   which it accepts as it is (`closureDirectArgsNeedNoBinding()`, as for a closure: an
   argument of exactly the parameter's type; an `auto` parameter takes the generic path);
 - the reference's Program, the explicit Program of its generic call, is the caller's
-  current Program, and its creator context is the current one
+  current Program or the function's own Program (a reference that another Program made
+  to its own function, or one taken with `Program::getCallReference()`, qore#8342), so
+  that the call needs no call Program, and its creator context is the current one
   (`ResolvedCallReferenceNodeIntern::creatorContextIsCurrent()`: the same effective parse
   options as the creator recorded, the same kind of Program, and no sandbox provenance or
   origin restrictions recorded for the reference), so that the generic path would apply
@@ -157,8 +159,23 @@ does nothing and leaves the call to the generic path:
   of which read the variant's signature, is made before any Program is entered and
   without a reference to it, as entering one runs its thread entry handlers and charges a
   sandbox's budgets, and only there can the signature not be freed meanwhile
-  (qore#5822); a function of another Program, which can be deleted, takes the generic
-  path;
+  (qore#5822); a module's Program is held for the call (`QoreFunctionReferenceCall::pin`,
+  `QoreNativeCallProgramPin`) before anything of the variant's code is read (qore#8241).
+  The function may also run in the reference's Program when that is not the caller's
+  and not a module's (qore#8342): the reference keeps the Program allocated
+  (`FunctionCallReferenceNode::pgm`), and the admission holds it the same way, which
+  counts the thread in it without switching to it (no entry handler, no budget), so that
+  the checks cannot see its data freed and its deletion waits for the call; a Program
+  whose deletion has started refuses the hold, a miss that leaves no trace, and the
+  generic path refuses the call. That call is made by `qore_rt_call_fast_held()`, which
+  enters the Program as the generic path does (its context, entry handler, sandbox
+  budgets and isolation refusals; a parse or commit in progress refuses it) without a
+  count of its own (`ProgramThreadCountContextHelper::setHeld()`, qore#8250), and makes
+  the reference's Program the call Program context of the call, as the generic path
+  does (`QoreFunction::evalFunction()`: `ProgramCallContextHelper`), so that the frame of
+  the call records it. A function of another Program that the caller's Program imported
+  takes the generic path, as nothing keeps that Program allocated, and so does a
+  module's reference to its own function;
 - the callee's Program is not being deleted (`UserVariantBase::pgm_deleted`) and has no
   debugger attached (`qore_rt_debugger_attached()`, as `qore_rt_call_fast()` tests it).
 
@@ -272,7 +289,8 @@ call slot): the Program with the thread's count taken before its deletion is che
 started is refused as the call path refuses it), the runtime parse options of its code (`QoreRtUserCallOverrideHelper`),
 its call Program context (`QoreFunctionCallProgramContextHelper`, qore#7394) and the caller's Program for the frame of
 the call (qore#7101), then pushes the frame and calls the entry.  A callee of another Program without module lifetime
-takes the generic path, as the variant's signature could not be read before the Program is entered.  The admission's
+takes the generic path, as the variant's signature could not be read before the Program is entered; for a function of
+the reference's Program, that is the runtime's fast call through the reference, which holds the Program (qore#8342).  The admission's
 creator-context check of a function reference applies unchanged.  `callref-closure-entry.qtest` compares the results
 with the AST interpreter.
 
@@ -1425,6 +1443,34 @@ entries of the calls' tables at each exit: then the instructions can drop by a
 few (about 2 for each inline release, against about 7 for each call added), and
 the compile cost, which grows with the inline releases, stays bounded by the cap
 (ir/TempReleaseSplit.qtest checks the sizes around 16 and 32 temporaries).
+
+The inline releases of the sequences are repeated in each sequence that
+releases the first temporaries, so a function with thousands of statements that
+hold temporaries (the 2700 of `big()` in qore/threads/FrameCheckStack-1.qtest)
+had about 2600 of them, and went over the JIT's compile budget
+(`QoreJIT::getMaxJITLLVMInstructions()`, 52000 at opt level 3) that its table
+form was within (qore#8411). They are bounded per function by
+`getTempCodeBudget()` (`QORE_JIT_TEMP_CODE_BUDGET`, 256 by default; 0: no
+limit): the release sequences count their inline releases that tables could
+make instead (`temp_release_budget_releases`, of the temporaries with an entry
+in the table: `hasTempReleaseTableEntry()`; a release that the ordered
+error-return edges share counts once), and the first sequence that would take
+them over it (`checkTempReleaseInlineBudget()`) sets the function's split
+(`temp_release_inline_temps`) to 0, so that
+it and the later sequences release every eligible temporary (one that has a
+table entry) with the tables, and the exits release none of them inline (their
+split follows it). The releases of the temporaries without an entry stay inline
+and do not count; once the table has overflowed (a slot that cannot be a slot of
+the frame, or more slots than the rough capacity estimate) none has one, a
+defensive path that no test exercises.
+The temporaries that the earlier sequences released inline are slots of the
+cleanup frame then, which their inline releases read. The same budget, a second
+bound of the one knob, bounds the stores of the `temps_held` flag of the gated exit calls (below), which grow with
+the statements that hold temporaries too: over it, the calls are not guarded
+with the flag. A function without a cleanup frame has no tables and releases its
+temporaries inline whatever the budget. The functions of the perf rows have at
+most 203 inline releases in their sequences (the top-level code of
+bench-hasheq.q; 23 in a function), within the budget (ir/TempCodeBudget.qtest).
 
 Both budgets are the same in every mode (JIT, the size reference mode and AOT),
 so they record no size reduction (`SizeReductions`). `QoreIRToLLVM.cpp` is in

@@ -21185,43 +21185,40 @@ QoreHashNode* QoreThreadList::getParentCallerLocation(const QoreStackLocation* s
 // static
 QoreHashNode* QoreThreadList::getCallStackHash(qore_call_t call_type, const std::string& code,
         const QoreProgramLocation& loc) {
-    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclCallStackInfo, nullptr), nullptr);
+    // the hash has the members that the hashdecl initializes (the columns), with the values of the location, in the
+    // order that its initialization gives them; each other member is added without looking it up first, in the order
+    // it always had
+    ReferenceHolder<QoreHashNode> h(qore_new_call_stack_info_hash(static_cast<int64>(loc.start_column),
+        static_cast<int64>(loc.end_column)), nullptr);
 
     qore_hash_private* ph = qore_hash_private::get(**h);
+    auto add = [ph](const char* key, QoreValue value) {
+        assert(!ph->findMember(key));
+        ph->setKeyValueKnownAbsentIntern(key, value);
+    };
 
-    ph->setKeyValueIntern("function", new QoreStringNode(code));
-    ph->setKeyValueIntern("line",     loc.start_line);
-    ph->setKeyValueIntern("endline",  loc.end_line);
-    ph->setKeyValueIntern("start_column", static_cast<int64>(loc.start_column));
-    ph->setKeyValueIntern("end_column", static_cast<int64>(loc.end_column));
-    ph->setKeyValueIntern("file",     new QoreStringNode(loc.getFileValue()));
+    add("function", new QoreStringNode(code));
+    add("line",     loc.start_line);
+    add("endline",  loc.end_line);
+    add("file",     new QoreStringNode(loc.getFileValue()));
     // do not set "source" to NOTHING as it must be set to a value according to the hashdecl
     {
         const char* src = loc.getSource();
         if (src) {
-            ph->setKeyValueIntern("source", new QoreStringNode(src));
+            add("source", new QoreStringNode(src));
         }
     }
-    ph->setKeyValueIntern("offset",   loc.offset);
-    ph->setKeyValueIntern("lang",     new QoreStringNode(loc.getLanguageValue()));
-    ph->setKeyValueIntern("typecode", call_type);
-    // CT_RETHROW is only aded manually
-    switch (call_type) {
-        case CT_USER:
-            ph->setKeyValueIntern("type",  new QoreStringNode("user"));
-            break;
-        case CT_BUILTIN:
-            ph->setKeyValueIntern("type",  new QoreStringNode("builtin"));
-            break;
-        case CT_NEWTHREAD:
-            ph->setKeyValueIntern("type",  new QoreStringNode("new-thread"));
-            break;
-        case CT_RETHROW:
-            ph->setKeyValueIntern("type",  new QoreStringNode("rethrow"));
-            break;
-        case CT_UNUSED:
-        default:
-            assert(false);
+    add("offset",   loc.offset);
+    // the language and call type strings are shared (see qore_exception_strings)
+    add("lang",     qore_exception_strings::getLanguage(loc.getLanguageValue()));
+    add("typecode", call_type);
+    // CT_RETHROW is only aded manually; any other call type (CT_UNUSED) has no type string
+    {
+        QoreStringNode* type_str = qore_exception_strings::getCallType(call_type);
+        assert(type_str);
+        if (type_str) {
+            add("type", type_str);
+        }
     }
 
     return h.release();
@@ -21236,12 +21233,14 @@ QoreHashNode* QoreThreadList::getCallStackHash(const QoreStackLocation& stack_lo
     if (pgm) {
         qore_hash_private* ph = qore_hash_private::get(**h);
 
-        ph->setKeyValueIntern("programid", pgm->getProgramId());
+        // getCallStackHash() above adds neither member
+        assert(!ph->findMember("programid") && !ph->findMember("statementid"));
+        ph->setKeyValueKnownAbsentIntern("programid", pgm->getProgramId());
         const AbstractStatement* statement = stack_loc.getStatement();
         if (statement) {
             unsigned long sid = pgm->getStatementId(statement);
             if (sid) {
-                ph->setKeyValueIntern("statementid", sid);
+                ph->setKeyValueKnownAbsentIntern("statementid", sid);
             }
         }
     }

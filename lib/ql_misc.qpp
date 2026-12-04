@@ -2599,9 +2599,9 @@ Transform get_base64_encoder(softint max_line_length = -1) [flags=NAMED_ARGS] {
 
 //! Returns a @ref Transform object that decodes base64 data for use with @ref TransformInputStream and @ref TransformOutputStream
 /** The output for the whole of the data written is the same as that of parse_base64_string() for the same data, however
-    the data is divided into blocks: CR and LF characters in the data are skipped, a \c "=" padding character (and a
-    NUL character where a group of four characters starts) ends the data, and any other character that is not a base64
-    character is an error; after an error, the transformation raises an error for any further data.
+    the data is divided into blocks: CR and LF characters in the data are skipped, a \c "=" padding character after the
+    second or third character of a group ends the data, and any other character before the padding that is not a base64
+    character (including NUL bytes) is an error; after an error, the transformation raises an error for any further data.
 
     @par Example:
     @code{.py}

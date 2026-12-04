@@ -40,6 +40,9 @@ class QccTestLibqoreTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("QccTestLibqoreTest", "1.0", \ARGV) {
         addTestCase("a build without qcc: no qcc from the PATH", \noQccBuildTest());
+        addTestCase("only an executable sibling qualifies as an inferred compiler", \siblingPermissionsTest());
+        addTestCase("compiler overrides use the documented precedence", \overrideOrderTest());
+        addTestCase("a required compiler skips its case when unavailable", \requiredCompilerTest());
         addTestCase("the constant ownership suite skips a build without qcc", \ownershipSuiteWithoutQccTest());
         addTestCase("a program compiled by the build's qcc loads the build's libqore", \buildQccTest());
         set_return_value(main());
@@ -182,7 +185,7 @@ class QccTestLibqoreTest inherits QUnit::Test {
         f.write(sprintf("%%modern\n%%requires %s\nprint(TestInterpreter::qcc_compiler() ?? \"<none>\");\n",
             realpath(get_script_dir() + "/../TestInterpreter.qm")));
         f.close();
-        hash<auto> r = run(sprintf("env -u QCC -u QORE_QCC -u QORE_QCC_EXECUTABLE -u QORE_BIN -u QORE_EXECUTABLE "
+        hash<auto> r = run(sprintf("env -u QCC -u QORE_QCC -u QORE_QCC_EXECUTABLE -u QCC_BIN -u QORE_BIN -u QORE_EXECUTABLE "
             "PATH=%s QORE_BINARY=%s %s %s", shellQuote(decoy_bin + ":" + ENV.PATH), shellQuote(stand_in + "/qore"),
             shellQuote(stand_in + "/qore"), shellQuote(probe)));
         assertEq(0, r.status, r.out);
@@ -193,6 +196,82 @@ class QccTestLibqoreTest inherits QUnit::Test {
                 sprintf("a program compiled by the qcc that a build without qcc is given (%s)", given));
         }
         assertEq("<none>", given, "the qcc given to the tests of a build without qcc");
+    }
+
+    #! Runs the compiler selector in a child so its overrides cannot leak into other cases
+    private hash<auto> selectCompiler(string env, string body) {
+        string probe = tmp.path + "/select-compiler.q";
+        File f();
+        f.open2(probe, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(sprintf("%%modern\n%%requires %s\n%s\n", realpath(get_script_dir() + "/../TestInterpreter.qm"),
+            body));
+        f.close();
+        return run(sprintf("env -u QCC -u QORE_QCC -u QORE_QCC_EXECUTABLE -u QCC_BIN -u QORE_BIN "
+            "-u QORE_BINARY -u QORE_EXECUTABLE %s %s %s", env, shellQuote(TestInterpreter::qore_interpreter()),
+            shellQuote(probe)));
+    }
+
+    siblingPermissionsTest() {
+        if (!Option::HAVE_IS_EXECUTABLE) {
+            testSkip("this platform cannot inspect executable permissions");
+        }
+        string dir = tmp.path + "/sibling";
+        string bin = tmp.path + "/path";
+        mkdir(dir);
+        mkdir(bin);
+        string sibling = dir + "/qcc";
+        string installed = bin + "/qcc";
+        File f();
+        foreach string compiler in ((sibling, installed)) {
+            f.open2(compiler, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("#!/bin/sh\nexit 0\n");
+            f.close();
+        }
+        chmod(installed, 0755);
+        chmod(sibling, 0644);
+        string env = "QORE_BINARY=" + shellQuote(dir + "/qore") + " PATH=" + shellQuote(bin + ":" + ENV.PATH);
+        string probe = "print(TestInterpreter::qcc_compiler() ?? \"<none>\");";
+        hash<auto> r = selectCompiler(env, probe);
+        assertEq(0, r.status, r.out);
+        assertEq(installed, trim(r.out), "an installed interpreter can find an executable on PATH");
+
+        f.open2(dir + "/CMakeCache.txt", O_WRONLY | O_CREAT | O_TRUNC);
+        f.close();
+        r = selectCompiler(env, probe);
+        assertEq(0, r.status, r.out);
+        assertEq("<none>", trim(r.out), "a configured build with a non-executable qcc cannot use PATH");
+
+        chmod(sibling, 0755);
+        r = selectCompiler(env, probe);
+        assertEq(0, r.status, r.out);
+        assertEq(sibling, trim(r.out), "making the sibling executable makes it the build compiler");
+    }
+
+    overrideOrderTest() {
+        list<string> names = ("QCC", "QORE_QCC", "QORE_QCC_EXECUTABLE", "QCC_BIN");
+        foreach int i in (0..3) {
+            list<string> env;
+            foreach int j in (i..3) {
+                push env, names[j] + "=" + shellQuote(tmp.path + "/" + names[j]);
+            }
+            hash<auto> r = selectCompiler(env.join(" "), "print(TestInterpreter::qcc_compiler() ?? \"<none>\");");
+            assertEq(0, r.status, r.out);
+            assertEq(tmp.path + "/" + names[i], trim(r.out), env.join(" "));
+        }
+    }
+
+    requiredCompilerTest() {
+        string tree = tmp.path + "/require-without-qcc";
+        mkdir(tree);
+        File f();
+        f.open2(tree + "/CMakeCache.txt", O_WRONLY | O_CREAT | O_TRUNC);
+        f.close();
+        hash<auto> r = selectCompiler("QORE_BINARY=" + shellQuote(tree + "/qore"),
+            "try { TestInterpreter::require_qcc_compiler(); } catch (hash<ExceptionInfo> ex) { "
+            "printf(\"%s\\n%s\", ex.err, ex.desc); }");
+        assertEq(0, r.status, r.out);
+        assertEq("TEST-SKIPPED-EXCEPTION\nqcc is unavailable for the selected interpreter " + tree + "/qore",
+            trim(r.out));
     }
 
     #! exercises the suite's own compiler selection with an executable PATH decoy

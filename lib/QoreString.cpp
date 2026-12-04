@@ -4286,11 +4286,11 @@ void QoreString::concatHex(const QoreString* str) {
 
 // endian-agnostic base64 string -> binary object function
 BinaryNode *QoreString::parseBase64(ExceptionSink* xsink) const {
-    return ::parseBase64(priv->effective_buf(), priv->len, xsink);
+    return qore_parse_base64(priv->effective_buf(), priv->len, xsink);
 }
 
 QoreString* QoreString::parseBase64ToString(const QoreEncoding* qe, ExceptionSink* xsink) const {
-    SimpleRefHolder<BinaryNode> b(::parseBase64(priv->effective_buf(), priv->len, xsink));
+    SimpleRefHolder<BinaryNode> b(qore_parse_base64(priv->effective_buf(), priv->len, xsink));
     return binary_to_string<QoreString>(b.release(), qe);
 }
 
@@ -4300,11 +4300,11 @@ QoreString* QoreString::parseBase64ToString(ExceptionSink* xsink) const {
 
 // endian-agnostic base64 URL-encoded string -> binary object function
 BinaryNode *QoreString::parseBase64Url(ExceptionSink* xsink) const {
-    return ::parseBase64Url(priv->effective_buf(), priv->len, xsink);
+    return qore_parse_base64_url(priv->effective_buf(), priv->len, xsink);
 }
 
 QoreString* QoreString::parseBase64UrlToString(const QoreEncoding* qe, ExceptionSink* xsink) const {
-    SimpleRefHolder<BinaryNode> b(::parseBase64Url(priv->effective_buf(), priv->len, xsink));
+    SimpleRefHolder<BinaryNode> b(qore_parse_base64_url(priv->effective_buf(), priv->len, xsink));
     return binary_to_string<QoreString>(b.release(), qe);
 }
 

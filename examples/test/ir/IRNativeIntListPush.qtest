@@ -13,26 +13,24 @@
 %requires ../ExecModeHarness.qm
 %exec-class IRNativeIntListPushTest
 
-/*  An exact int pushed to a fresh list<int> in place is appended by qore_rt_list_push_int_in_place_unchecked_v1()
-    (a native int) or qore_rt_list_push_int_bits_in_place_unchecked_v1() (a NaN-boxed int, whose box is shared) in
+/*  An exact int pushed to a fresh list<int> in place is appended by qore_rt_list_push_int_in_place_unchecked_v1() in
     native code (#5578 port of ee546336e7).  The fixture's results must equal the AST interpreter's in ir, jit and
     tiered mode and in qcc executables, with and without the specialization
     (QORE_DISABLE_IR_NATIVE_IN_PLACE_LIST_PUSH), for full-width ints, snapshots, aliases (copy-on-write), enums and
-    the other element types that keep the generic push.  AOT native code references the helpers weakly, with the
-    generic push for a runtime without them.  qore-native-int-list-push-test checks the helpers' ownership.
+    the other element types that keep the generic push.  AOT native code references the helper weakly, with the
+    generic push for a runtime without it.  qore-native-int-list-push-test checks the helper's ownership.
 */
 class IRNativeIntListPushTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
         string source = get_script_dir() + "/IRNativeIntListPush.qr";
     }
 
     constructor() : Test("native int in-place list push", "1.0", \ARGV) {
         addTestCase("wide values, snapshots, ownership and fallback in each mode", \checkModes());
         addTestCase("qcc executables", \checkQcc());
-        addTestCase("native and boxed helper ownership", \nativeOwnership());
+        addTestCase("native helper ownership", \nativeOwnership());
         set_return_value(main());
     }
 
@@ -82,6 +80,7 @@ class IRNativeIntListPushTest inherits QUnit::Test {
                 "QORE_DISABLE_IR_NATIVE_IN_PLACE_LIST_PUSH=1 ", "MAKEFLAGS= QCC_JOBS=4 QCC_SPLIT_THRESHOLD=1 ")) {
             foreach string level in (("-O0", "-O3")) {
                 string executable = dir.path + "/fixture";
+                string qcc = TestInterpreter::require_qcc_compiler();
                 string ir = run((qcc, level, "--strip-source", "-o", executable, source),
                     prefix + "QORE_DUMP_LLVM_IR=1 ");
                 bool enabled = prefix !~ /QORE_DISABLE_IR_NATIVE/;

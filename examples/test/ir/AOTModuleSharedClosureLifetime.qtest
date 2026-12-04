@@ -44,15 +44,12 @@ class AOTModuleSharedClosureLifetimeTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTModuleSharedClosureLifetimeTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("module loaded from source", \testSourceModule());
         addTestCase("module loaded from an AOT image", \testAotModule());
@@ -179,7 +176,7 @@ class AOTModuleSharedClosureLifetimeTest inherits QUnit::Test {
         string mdir = ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "";
         string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s%s "
             "%s --module --strip-source -o %s %s 2>&1",
-            libqore_dir, libqore_dir, tmp.path, mdir, qcc_bin, qmod, src));
+            libqore_dir, libqore_dir, tmp.path, mdir, TestInterpreter::require_qcc_compiler(), qmod, src));
         if (!is_file(qmod)) {
             testSkip("qcc could not compile the probe module: " + compile_out);
         }

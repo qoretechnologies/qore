@@ -204,13 +204,29 @@ class GenMISub<T> inherits Box<T>, GenA<T> {
     @override T set(T x) { return Box::set(x); }
     @override T f(T x) { return GenA::f(x); }
 }
+class GenMIOp1<T> {
+    int p1(*T x) { return exists x ? 1 : 0; }
+}
+class GenMIOp2<T> {
+    int p2(list<*T> x) { return x.size(); }
+}
+class GenMIOpSub<T> inherits GenMIOp1<T>, GenMIOp2<T> {
+    @override int p1(*T x) { return GenMIOp1::p1(x) + 10; }
+    @override int p2(list<*T> x) { return GenMIOp2::p2(x) + 20; }
+}
 class DiamRoot<T> {
     T val(T x) { return x; }
+    int optVal(*T x) { return exists x ? 1 : 0; }
 }
 class DiamLeft<T> inherits DiamRoot<T> {}
 class DiamRight<T> inherits DiamRoot<T> {}
 class DiamBottom<T> inherits DiamLeft<T>, DiamRight<T> {
     @override T val(T x) { return DiamRoot::val(x); }
+    @override int optVal(*T x) { return DiamRoot::optVal(x) + 5; }
+}
+class MidBoxOpt<T> inherits Box<*T> {}
+class SubMidBoxOpt<U> inherits MidBoxOpt<U> {
+    @override *U set(*U x) { return Box::set(x); }
 }
 typedef MyInt = int;
 class TypedefBase {
@@ -240,7 +256,13 @@ hash<auto> sub runAll() {
     GenClassAndMethodSub<int> gcms();
     GenMI gmi();
     GenMISub<int> gmis();
+    GenMIOpSub<int> gmiop();
+    GenMIOp1<int> mi_first = gmiop;
+    GenMIOp2<int> mi_second = gmiop;
     DiamBottom<string> diam();
+    DiamLeft<string> diam_left = diam;
+    DiamRight<string> diam_right = diam;
+    SubMidBoxOpt<int> smbo();
     TypedefSub tds();
     return {
         \"gp\": c.gp(5),
@@ -274,7 +296,13 @@ hash<auto> sub runAll() {
         \"gen_mi_int\": gmi.set(6),
         \"gen_mi_str\": gmi.f(\"hi\"),
         \"gen_mi_sub\": gmis.set(11) + gmis.f(12),
+        \"mi_first\": mi_first.p1(NOTHING),
+        \"mi_second\": mi_second.p2((1, NOTHING)),
         \"gen_diamond\": diam.val(\"dia\"),
+        \"diamond_left\": diam_left.optVal(NOTHING),
+        \"diamond_right\": diam_right.optVal(\"present\"),
+        \"mid_box_opt\": smbo.set(NOTHING),
+        \"mid_box_value\": smbo.set(17),
         \"typedef_match\": tds.f(6),
     };
 }
@@ -312,7 +340,13 @@ hash<auto> sub runAll() {
         assertEq(10, r.gen_mi_int, "multiple inheritance with generics (int) " + mode);
         assertEq("hi!", r.gen_mi_str, "multiple inheritance with generics (string) " + mode);
         assertEq(23, r.gen_mi_sub, "generic child with multiple inheritance " + mode);
+        assertEq(10, r.mi_first, "p1 through GenMIOp1<int> " + mode);
+        assertEq(22, r.mi_second, "p2 through GenMIOp2<int> " + mode);
         assertEq("dia", r.gen_diamond, "generic diamond inheritance " + mode);
+        assertEq(5, r.diamond_left, "optVal through DiamLeft<string> " + mode);
+        assertEq(6, r.diamond_right, "optVal through DiamRight<string> " + mode);
+        assertEq(NOTHING, r.mid_box_opt, "Mid<T> inherits Box<*T> -> Sub<U> inherits Mid<U> " + mode);
+        assertEq(17, r.mid_box_value, "SubMidBoxOpt<int> preserves a present value " + mode);
         assertEq(10, r.typedef_match, "typedef resolving to same type " + mode);
 
         # out-of-line @override definition (requires non-PO_STRONG_ENCAPSULATION Program, AST mode only)
@@ -403,9 +437,9 @@ class BadHashOpt<T> inherits Box<T> { @override int f(hash<string, T> x) { retur
 ", "does not match any inherited variant of 'f\\(\\)'", "Sub<T> hash<string,*T> vs hash<string,T> rejected");
 
         assertParseError("%modern
-class Box<T> { int f(union<string, *T> x) { return 0; } }
-class BadUnionOpt<T> inherits Box<T> { @override int f(union<int, *T> x) { return 1; } }
-", "does not match any inherited variant of 'f\\(\\)'", "Sub<T> union<string,*T> vs union<int,*T> rejected");
+class Box<T> { int f(union<string, list<*T>> x) { return 0; } }
+class BadUnionOpt<T> inherits Box<T> { @override int f(union<string, list<T>> x) { return 1; } }
+", "does not match any inherited variant of 'f\\(\\)'", "union member list<*T> narrowed to list<T>");
 
         assertParseError("%modern
 class Box<T> { int f(code<int(*T)> x) { return 0; } }
@@ -416,6 +450,34 @@ class BadCodeOpt<T> inherits Box<T> { @override int f(code<int(T)> x) { return 1
 class Base { int m<U>(list<*U> x) { return 0; } }
 class Sub inherits Base { @override int m<U>(list<U> x) { return 1; } }
 ", "does not match any inherited variant of 'm\\(\\)'", "generic method list<*U> vs list<U> rejected");
+
+        # Multiple inheritance and diamond with *T mismatch must be rejected
+        assertParseError("%modern
+class P1<T> { int p1(*T x) { return 0; } }
+class P2<T> { int p2(list<*T> x) { return 0; } }
+class BadMI<T> inherits P1<T>, P2<T> { @override int p2(list<T> x) { return 1; } }
+", "does not match any inherited variant of 'p2\\(\\)'", "generic MI list<*T> vs list<T> rejected");
+
+        assertParseError("%modern
+class DR<T> { int optVal(list<*T> x) { return 0; } }
+class DL<T> inherits DR<T> {}
+class DR2<T> inherits DR<T> {}
+class BadDiam<T> inherits DL<T>, DR2<T> { @override int optVal(list<T> x) { return 1; } }
+", "does not match any inherited variant of 'optVal\\(\\)'", "diamond root parameter list<*T> narrowed to list<T>");
+
+        # Abstract generic method implemented with wrong nested nullability (list<U> vs list<*U>) must be rejected
+        assertParseError("%modern
+class AbsBase { abstract int m<U>(list<*U> x); }
+class BadAbsSub inherits AbsBase { int m<U>(list<U> x) { return 0; } }
+BadAbsSub sub mk() { return new BadAbsSub(); }
+", "unimplemented abstract variants", "abstract generic method list<*U> vs list<U> rejected");
+
+        # Multi-level Mid<T> inherits Box<*T> -> Sub<U> inherits Mid<U> must reject bare U against *U
+        assertParseError("%modern
+class Box<T> { int f(T x) { return 0; } }
+class Mid<T> inherits Box<*T> {}
+class BadSubMid<U> inherits Mid<U> { @override int f(U x) { return 1; } }
+", "does not match any inherited variant of 'f\\(\\)'", "Mid<T> inherits Box<*T> -> Sub<U> bare U rejected");
 
         # Generic method: different type-parameter arity and different bounds must be rejected
         assertParseError("%modern

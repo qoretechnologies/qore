@@ -89,13 +89,14 @@ static int expectedOperands(QoreIROpcode op) {
 }
 
 static const std::string& getOpcodeRegistryValidationError() {
-    static const std::string registry_error = []() {
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const std::string& registry_error = *new std::string([]() {
         std::string error;
         if (!qore_ir_validate_opcode_registry(error)) {
             return "IR opcode registry validation failed: " + error;
         }
         return std::string();
-    }();
+    }());
     return registry_error;
 }
 
@@ -353,9 +354,11 @@ int qore_ir_verify_released_operand(const QoreIRInstruction& inst, QoreIRVerifyR
     arguments of a fold) changes no container of the function (qore#5809).
 */
 const std::vector<QoreIROpcode>* qore_ir_verify_container_definers(const QoreIRInstruction& inst) {
-    static const std::vector<QoreIROpcode> lists = {QoreIROpcode::CreateEmptyList, QoreIROpcode::CreateSizedList,
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    using opcodes_t = std::vector<QoreIROpcode>;
+    static const opcodes_t& lists = *new opcodes_t{QoreIROpcode::CreateEmptyList, QoreIROpcode::CreateSizedList,
         QoreIROpcode::MakeList};
-    static const std::vector<QoreIROpcode> hashes = {QoreIROpcode::MakeHash};
+    static const opcodes_t& hashes = *new opcodes_t{QoreIROpcode::MakeHash};
     // a SetImplicitArgv with two operands sets the values themselves in a list of its own (qore#5809)
     if (inst.opcode == QoreIROpcode::SetImplicitArgv && inst.operands.size() == 2) {
         return nullptr;
@@ -3285,11 +3288,13 @@ static const QoreValue* getInstructionExpr(const QoreIRInstruction* inst) {
         case QoreIROpcode::CastComplexHash:
         case QoreIROpcode::CastObject:
         case QoreIROpcode::CastEnum: {
+            assert(qore_ir_inst_cast<const QoreIRExprInstruction*>(inst));
             const auto* expr_inst = static_cast<const QoreIRExprInstruction*>(inst);
             return expr_inst->operands.empty() ? &expr_inst->expr : nullptr;
         }
 
         case QoreIROpcode::ListAssignAny: {
+            assert(qore_ir_inst_cast<const QoreIRExprInstruction*>(inst));
             const auto* expr_inst = static_cast<const QoreIRExprInstruction*>(inst);
             return expr_inst->operands.size() >= 2 ? nullptr : &expr_inst->expr;
         }
@@ -3343,6 +3348,7 @@ static const QoreValue* getInstructionExpr(const QoreIRInstruction* inst) {
             if (qore_ir_inst_cast<const QoreIRBackgroundInstruction*>(inst)) {
                 return nullptr;
             }
+            assert(qore_ir_inst_cast<const QoreIRExprInstruction*>(inst));
             return &static_cast<const QoreIRExprInstruction*>(inst)->expr;
 
         default:

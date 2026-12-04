@@ -8907,13 +8907,14 @@ static std::string describeIRLoweringExpr(const QoreValue& expr) {
 }
 
 static const std::string& getIRExprRegistryValidationError() {
-    static const std::string registry_error = []() {
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const std::string& registry_error = *new std::string([]() {
         std::string error;
         if (!qore_ir_validate_expr_registry(error)) {
             return "IR expression registry validation failed: " + error;
         }
         return std::string();
-    }();
+    }());
     return registry_error;
 }
 

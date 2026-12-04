@@ -119,13 +119,10 @@ map printf(\"%s=%s\\n\", $1.key, $1.value ? \"True\" : \"False\"), h.pairIterato
 
     private {
         string qore_bin;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("AOTRuntimeDependentConstantTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
-        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         foreach list<string> c in (Constants) {
             string cname = c[0];
@@ -185,17 +182,11 @@ map printf(\"%s=%s\\n\", $1.key, $1.value ? \"True\" : \"False\"), h.pairIterato
 
     #! Compiles with qcc; returns the output if it failed
     private *string compile(string args, string what, string env = "") {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string output = backquote(sprintf("%s%s %s 2>&1; echo \"rc=$?\"", env ? env + " " : "", qcc_bin, args));
         *list<*string> rc = (output =~ x/rc=([0-9]+)\s*$/);
         assertEq("0", rc[0], sprintf("qcc compiles %s: %s", what, output));
         return rc[0] == "0" ? NOTHING : output;
-    }
-
-    private skipWithoutQcc() {
-        if (qcc_bin =~ /\// ? !is_executable(qcc_bin)
-                : system(sprintf("command -v %s > /dev/null 2>&1", qcc_bin))) {
-            testSkip(sprintf("qcc is not available at %y", qcc_bin));
-        }
     }
 
     testInterpreted(string cname, string opt) {
@@ -221,7 +212,6 @@ map printf(\"%s=%s\\n\", $1.key, $1.value ? \"True\" : \"False\"), h.pairIterato
     }
 
     testCompiledModule(string cname, string opt) {
-        skipWithoutQcc();
         TmpDir tmp("qore-aot-rtdep-module-");
         string src = tmp.path + "/src";
         string mod = tmp.path + "/mod";
@@ -254,7 +244,6 @@ map printf(\"%s=%s\\n\", $1.key, $1.value ? \"True\" : \"False\"), h.pairIterato
     }
 
     testCompiledExecutable(string cname) {
-        skipWithoutQcc();
         TmpDir tmp("qore-aot-rtdep-exe-");
         string script = tmp.path + "/forms.q";
         writeFile(script, "%modern\n" + forConstant(FormsSource, cname));

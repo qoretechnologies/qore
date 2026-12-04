@@ -82,10 +82,9 @@ compiled with qcc -g that runs while a debugger is attached.  The native code de
 entries above, so that an image reaches the AOT runtime identity check on a runtime without it; the declaration is a
 runtime-identity source, so such images require the matching runtime identity.
 
-`qore_rt_list_push_int_in_place_unchecked_v1()` and `qore_rt_list_push_int_bits_in_place_unchecked_v1()` add exported
-functions under API 2.4 (#5578): the push of an exact int to a fresh list<int> in place.  The native code declares them
-weakly in the same way (strongly in an executable linked statically, qcc -S), and pushes with the generic in-place
-helper if they are not defined.
+`qore_rt_list_push_int_in_place_unchecked_v1()` adds an exported function under API 2.4 (#5578): the push of an exact
+int to a fresh list<int> in place.  The native code declares it weakly in the same way (strongly in an executable
+linked statically, qcc -S), and pushes with the generic in-place helper if it is not defined.
 
 `qore_get_startup_environment()` and `qore_get_startup_environment_value()`, with their feature macro
 `_QORE_HAS_STARTUP_ENVIRONMENT` (qore/SystemEnvironment.h), add exported functions under API 2.4 (#8215); no
@@ -93,10 +92,19 @@ existing declaration or layout changes.
 
 `QoreClass::setVariantCallableCheck()`, its callback type `q_external_variant_callable_t` and the code flag
 `QCF_CONDITIONAL_ACCESS` (feature macro `_QORE_HAS_QCF_CONDITIONAL_ACCESS`) are added under API 2.4 (#8285); the
-class layout is unchanged, and a module built with the previous headers does not use them.
+class layout is unchanged, and a module built with the previous headers does not use them.  Since #8463 the callback
+type has no exception specification (it was `noexcept` in the first #8285 headers, which did not compile before C++17
+and mangled the setter differently); the change was recorded without an API increment because no released module
+uses the interface, and a module built against those interim headers must be rebuilt.
 
 `DateTime::formatErrorInput()` adds an exported function under API 2.4 (#8427); no existing declaration or layout
 changes, and a module built with the previous headers does not use it.
+
+`qore_rt_object_param_mark()` adds an exported function under API 2.4 (#8337): the mark of the object of an object
+parameter with a real reference on the fast entry of native code.  The native code declares it weakly (unless it is
+linked statically with libqore), so that an image loaded eagerly (`LD_BIND_NOW`) by a runtime without it reaches the AOT
+runtime identity check; where the symbol is absent the code marks the object with `qore_rt_object_slot_replace()` as
+before.  The declaration is a runtime-identity source, so such images require the matching runtime identity.
 
 ## Guard
 

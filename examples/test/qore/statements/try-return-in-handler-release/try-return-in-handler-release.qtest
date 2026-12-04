@@ -44,14 +44,12 @@ u5[1]: [\"c:U5\", \"~u5-body\", \"~u5-h\", \"ex:DTOR-u5-body\"]
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string script;
     }
 
     constructor() : QUnit::Test("TryReturnInHandlerReleaseTest", "1.0") {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         script = get_script_dir() + "/TryReturnInHandlerRelease.q";
         foreach string mode in (ExecModeHarness::ExecModes) {
             addTestCase(mode + ": a return in a try statement of a handler", \modeTest(), (mode,));
@@ -71,6 +69,7 @@ u5[1]: [\"c:U5\", \"~u5-body\", \"~u5-h\", \"ex:DTOR-u5-body\"]
     aotTest(int opt) {
         TmpDir tmp("qore-try-return-in-handler-release-");
         string exe = tmp.path + DirSep + "try-return-in-handler-release";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -O%d -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
             script));
         assertTrue(is_file(exe), "compiled the executable: " + out);

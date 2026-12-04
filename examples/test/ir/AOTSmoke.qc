@@ -11,7 +11,6 @@ class AOTSmokeBase inherits QUnit::Test {
         int part;
 
         string qore_bin;
-        string qcc_bin;
         string timeout_cmd;
         string libqore_dir;
     }
@@ -23,13 +22,6 @@ class AOTSmokeBase inherits QUnit::Test {
         # Determine the directory containing libqore (for compile/link)
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
 
-        qcc_bin = ENV.QORE_QCC_EXECUTABLE ?? libqore_dir + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = dirname(qore_bin) + "/qcc";
-        }
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
         timeout_cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
             "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true");
         trim timeout_cmd;
@@ -464,11 +456,13 @@ class AOTSmokeBase inherits QUnit::Test {
 
     private string dumpQccInfo(string path, bool symbols) {
         string opts = symbols ? "--dump-info --dump-symbols" : "--dump-info";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         return backquote(sprintf("LD_LIBRARY_PATH=%s %s %s %s 2>&1",
             libqore_dir, qcc_bin, opts, path));
     }
 
     private string dumpQccSections(string path) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         return backquote(sprintf("LD_LIBRARY_PATH=%s %s --dump-info --dump-sections %s 2>&1",
             libqore_dir, qcc_bin, path));
     }
@@ -4312,6 +4306,7 @@ sub enable_debug_other() {
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O0 -c --parse-option=PO_ENABLE_DEBUG --output-dir=%s %s %s "
             "2>&1; echo EXIT=$?", libqore_dir, libqore_dir, qcc_bin, qo_dir, src_path, src2_path));
@@ -4378,6 +4373,7 @@ sub main() {
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O0 --strip-source -c --parse-option=PO_ALLOW_DEBUGGER --output-dir=%s %s 2>&1; echo EXIT=$?",
             libqore_dir, libqore_dir, qcc_bin, qo_dir, src_path));
@@ -5700,11 +5696,13 @@ public namespace BuiltinFeatureDepTest {
         hash<auto> result = compileModuleFile(qm_path, qmod_path);
         assertTrue(result.compiled, "builtin-feature-deps: module compiled: " + result.compile_out);
 
-        string dump_out = dumpQccInfo(qmod_path, False);
-        assertTrue(dump_out.regex("dependencies:\\s+\\(none\\)"),
-            "implicit Qore builtin features are not serialized as module dependencies: " + dump_out);
-        assertTrue(dump_out.regex("imports:\\s+\\(none\\)"),
-            "implicit Qore builtin features are not serialized as module imports: " + dump_out);
+        if (TestInterpreter::qcc_compiler()) {
+            string dump_out = dumpQccInfo(qmod_path, False);
+            assertTrue(dump_out.regex("dependencies:\\s+\\(none\\)"),
+                "implicit Qore builtin features are not serialized as module dependencies: " + dump_out);
+            assertTrue(dump_out.regex("imports:\\s+\\(none\\)"),
+                "implicit Qore builtin features are not serialized as module imports: " + dump_out);
+        }
 
         string script_path = tmp_dir + "/run.qr";
         {
@@ -5752,11 +5750,13 @@ public namespace ExplicitDebugFeatureDepTest {
             assertTrue(debug_result.compiled,
                 "explicit-debug-feature-deps: module compiled: " + debug_result.compile_out);
 
-            string debug_dump_out = dumpQccInfo(debug_qmod_path, False);
-            assertTrue(debug_dump_out.regex("dependencies:\\s+debug"),
-                "explicit %requires debug is serialized as a dependency: " + debug_dump_out);
-            assertTrue(debug_dump_out.regex("imports:\\s+debug"),
-                "explicit %requires debug is serialized as a module import: " + debug_dump_out);
+            if (TestInterpreter::qcc_compiler()) {
+                string debug_dump_out = dumpQccInfo(debug_qmod_path, False);
+                assertTrue(debug_dump_out.regex("dependencies:\\s+debug"),
+                    "explicit %requires debug is serialized as a dependency: " + debug_dump_out);
+                assertTrue(debug_dump_out.regex("imports:\\s+debug"),
+                    "explicit %requires debug is serialized as a module import: " + debug_dump_out);
+            }
         }
     }
 
@@ -6193,15 +6193,17 @@ public namespace ModB {
         };
         assertTrue(rb.compiled, "ModB compiled: " + rb.compile_out);
 
-        # Symbols must be distinct (prefixed and namespace-qualified).
-        string dump_a = dumpQccInfo(tmp_dir + "/ModA.qmod", True);
-        string dump_b = dumpQccInfo(tmp_dir + "/ModB.qmod", True);
-        assertTrue(dump_a.regex("function[[:space:]]+ModA::shared_fn\\(string\\)[^\\n]*"
-                "native=_qaot_ModA_ModA__shared_fn_string__h[0-9a-f]+"),
-            "qcc dump-symbols reports ModA shared_fn Qore symbol with native body: " + dump_a);
-        assertTrue(dump_b.regex("function[[:space:]]+ModB::shared_fn\\(string\\)[^\\n]*"
-                "native=_qaot_ModB_ModB__shared_fn_string__h[0-9a-f]+"),
-            "qcc dump-symbols reports ModB shared_fn Qore symbol with native body: " + dump_b);
+        if (TestInterpreter::qcc_compiler()) {
+            # Symbols must be distinct (prefixed and namespace-qualified).
+            string dump_a = dumpQccInfo(tmp_dir + "/ModA.qmod", True);
+            string dump_b = dumpQccInfo(tmp_dir + "/ModB.qmod", True);
+            assertTrue(dump_a.regex("function[[:space:]]+ModA::shared_fn\\(string\\)[^\\n]*"
+                    "native=_qaot_ModA_ModA__shared_fn_string__h[0-9a-f]+"),
+                "qcc dump-symbols reports ModA shared_fn Qore symbol with native body: " + dump_a);
+            assertTrue(dump_b.regex("function[[:space:]]+ModB::shared_fn\\(string\\)[^\\n]*"
+                    "native=_qaot_ModB_ModB__shared_fn_string__h[0-9a-f]+"),
+                "qcc dump-symbols reports ModB shared_fn Qore symbol with native body: " + dump_b);
+        }
 
         # Run a script that loads both modules and calls each — a correct
         # dispatch yields ModA direct="A:x" and ModB wrapper="A:y:B".
@@ -6276,6 +6278,7 @@ sub main() {
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_main = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -c --stub=%s -o %s %s 2>&1; echo EXIT=$?",
             libqore_dir, libqore_dir, qcc_bin, stub_path, main_qo, main_path));
@@ -6348,6 +6351,7 @@ sub main() {
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -c --define=QorusServer -o %s %s 2>&1; echo EXIT=$?",
             libqore_dir, libqore_dir, qcc_bin, qo_path, src_path));
@@ -6397,6 +6401,7 @@ sub main() {
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -c --output-dir=%s %s 2>&1; echo EXIT=$?",
             libqore_dir, libqore_dir, qcc_bin, qo_dir, src_path));
@@ -6542,6 +6547,7 @@ public int sub ok() {
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string missing_out = backquote(sprintf(
             "QORE_LIBDIR=%s QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s -m %s -o %s 2>&1; echo EXIT=$?",
             libqore_dir, prependModulePath(qlib_dir), libqore_dir, qcc_bin, missing_dir, missing_qmod));
@@ -6732,9 +6738,11 @@ public namespace AOTVariantParseOptionsMod {
         hash<auto> result = compileModuleFile(qm_path, qmod_path, ("--strip-source",));
         assertTrue(result.compiled, "variant parse options module compiled: " + result.compile_out);
 
-        string dump_out = dumpQccInfo(qmod_path, False);
-        assertTrue(dump_out.regex("variant-parse-options"),
-            "qcc dump reports variant parse option metadata: " + dump_out);
+        if (TestInterpreter::qcc_compiler()) {
+            string dump_out = dumpQccInfo(qmod_path, False);
+            assertTrue(dump_out.regex("variant-parse-options"),
+                "qcc dump reports variant parse option metadata: " + dump_out);
+        }
 
         string script_code = sprintf("%%modern
 %%requires AOTVariantParseOptionsMod
@@ -9876,10 +9884,12 @@ printf(\"%d %d\\n\", h.x, h.y);
             libqore_dir, qore_bin, paths.src, paths.out);
         backquote(compile_cmd);
 
-        string info = dumpQccInfo(paths.out, False);
-        assertTrue(info =~ /build info:/, "the binary has build info: " + info);
-        assertFalse(info =~ /source-size:/, "AOT build info records no source size: " + info);
-        assertFalse(info =~ /source-mtime-ns:/, "AOT build info records no source mtime: " + info);
+        if (TestInterpreter::qcc_compiler()) {
+            string info = dumpQccInfo(paths.out, False);
+            assertTrue(info =~ /build info:/, "the binary has build info: " + info);
+            assertFalse(info =~ /source-size:/, "AOT build info records no source size: " + info);
+            assertFalse(info =~ /source-mtime-ns:/, "AOT build info records no source mtime: " + info);
+        }
 
         string run_cmd = sprintf("LD_LIBRARY_PATH=%s %s -b", libqore_dir, paths.out);
         checkExecutable(run_cmd, "hello\n", "The binary runs");
@@ -9945,6 +9955,7 @@ public int sub value() {
                 string out_dir = tmp_dir + "/out-" + stamp;
                 mkdir(out_dir);
                 string qmod = out_dir + "/" + mod.name + ".qmod";
+                string qcc_bin = TestInterpreter::require_qcc_compiler();
                 string out = backquote(sprintf(
                     "QORE_LIBDIR=%s LD_LIBRARY_PATH=%s %s -m %s -o %s 2>&1; echo EXIT=$?",
                     libqore_dir, libqore_dir, qcc_bin, mod.src, qmod));
@@ -10270,6 +10281,7 @@ exit(0);
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -o %s %s %s 2>&1; echo EXIT=$?",
             libqore_dir, libqore_dir, qcc_bin, app_path, lib_path, main_path));
@@ -10322,6 +10334,7 @@ printf(\"%d\\n\", FastEntryProbe::add(20, 22));
             backquote(sprintf("rm -f %s %s", tmp.src, tmp.out));
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_DISABLE_AOT_CROSS_OBJECT_LEAF_INLINE=1 QORE_DUMP_LLVM_IR=1 "
                 + "%s -o %s %s 2>&1; echo EXIT=$?",
@@ -10406,6 +10419,7 @@ sub main() {
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -c --output-dir=%s %s %s %s 2>&1; echo EXIT=$?",
             libqore_dir, libqore_dir, qcc_bin, qo_dir, common_path, job_path, main_path));
@@ -10528,6 +10542,7 @@ sub main() {
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -c --output-dir=%s %s %s %s %s 2>&1; echo EXIT=$?",
             libqore_dir, libqore_dir, qcc_bin, qo_dir, common_path, user_path,
@@ -10593,6 +10608,7 @@ int sub large() {
             f.close();
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf(
             "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -c --output-dir=%s %s %s 2>&1; echo EXIT=$?",
             libqore_dir, libqore_dir, qcc_bin, qo_dir, small_path, large_path));
@@ -10733,14 +10749,16 @@ printf(\"%d\\n\", probe(3));
             libqore_dir, qore_bin, paths.out, paths.src));
         assertTrue(compile_out.regex("EXIT=0"), "slot expression probe compiles: " + compile_out);
 
-        string dump_out = dumpQccSections(paths.out);
-        assertTrue(dump_out.regex("expr-slots=[1-9]"), "probe generated slot expressions: " + dump_out);
-        assertTrue(dump_out.regex("malformed=0"),
-            "qcc dump parses the slot expression payloads: " + dump_out);
-        foreach string kind in ("PLUS_EQ", "MINUS_EQ", "MULTIPLY_EQ", "DIVIDE_EQ", "MODULO_EQ", "AND_EQ", "OR_EQ",
-                "XOR_EQ", "SHL_EQ", "SHR_EQ", "LOG_AEQ", "LOG_ANE", "STREAMING", "ITERATE") {
-            assertTrue(dump_out.regex("\\b" + kind + "\\s+\\([0-9]+\\): [1-9]"),
-                "qcc dump reports the " + kind + " expression kind: " + dump_out);
+        if (TestInterpreter::qcc_compiler()) {
+            string dump_out = dumpQccSections(paths.out);
+            assertTrue(dump_out.regex("expr-slots=[1-9]"), "probe generated slot expressions: " + dump_out);
+            assertTrue(dump_out.regex("malformed=0"),
+                "qcc dump parses the slot expression payloads: " + dump_out);
+            foreach string kind in ("PLUS_EQ", "MINUS_EQ", "MULTIPLY_EQ", "DIVIDE_EQ", "MODULO_EQ", "AND_EQ", "OR_EQ",
+                    "XOR_EQ", "SHL_EQ", "SHR_EQ", "LOG_AEQ", "LOG_ANE", "STREAMING", "ITERATE") {
+                assertTrue(dump_out.regex("\\b" + kind + "\\s+\\([0-9]+\\): [1-9]"),
+                    "qcc dump reports the " + kind + " expression kind: " + dump_out);
+            }
         }
 
         # the compiled program gives the result of the interpreted one
@@ -10764,6 +10782,7 @@ printf(\"ok\\n\");
             unlink(obj);
         }
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s -c -o %s %s 2>&1; echo EXIT=$?",
             libqore_dir, qcc_bin, obj, paths.src));
         assertTrue(compile_out.regex("EXIT=0"), "section probe compiles: " + compile_out);
@@ -11510,6 +11529,7 @@ printf(\"%s %s %s %s %s\\n\", L[0].format(\"IF\"), L[1].format(\"IF\"), H.w.form
             unlink(paths.out);
         }
         foreach int opt in ((0, 3)) {
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O%d -o %s %s 2>&1; "
                 "echo EXIT=$?", libqore_dir, libqore_dir, qcc_bin, opt, paths.out, paths.src));
             assertRegex("EXIT=0\n$", compile_out, "qcc -O" + opt);
@@ -11588,6 +11608,7 @@ public namespace TzPathMod {
             "} catch (hash<ExceptionInfo> ex) {\n    printf(\"%s: %s\\n\", ex.err, ex.desc);\n}\n");
         f.close();
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf("cd %s && LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O3 -o TzPathMod.qmod "
             "TzPathMod.qm 2>&1; echo EXIT=$?", dir, libqore_dir, libqore_dir, qcc_bin));
         assertRegex("EXIT=0\n$", compile_out, "qcc module");

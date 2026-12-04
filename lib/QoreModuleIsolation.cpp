@@ -421,14 +421,15 @@ void qore_check_library_plt_entries(qore_copy_reloc_scan& res) {
     QCS_DEFAULT as NULL, for example.  Isolation is therefore done only in an executable without such copies.
 */
 const qore_copy_reloc_scan& qore_executable_copy_relocs() {
-    static const qore_copy_reloc_scan rv = []() -> qore_copy_reloc_scan {
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const qore_copy_reloc_scan& rv = *new qore_copy_reloc_scan([]() -> qore_copy_reloc_scan {
         qore_copy_reloc_scan res;
         dl_iterate_phdr(qore_find_executable, &res);
         if (res.safe && !res.plt.empty()) {
             qore_check_library_plt_entries(res);
         }
         return res;
-    }();
+    }());
     return rv;
 }
 

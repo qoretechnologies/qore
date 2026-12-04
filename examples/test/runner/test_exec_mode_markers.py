@@ -282,6 +282,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   process of the qore interpreter started without an execution mode, whose output the test checks
         # - module-init-frames (#7289): its probes run in child processes that set their own --exec-mode, with the
         #   modules loaded from source and compiled with qcc, as a module is initialized once in a process
+        # - teardown-statics-at-exit (#8424): its checks run in child processes that set their own --exec-mode, as the
+        #   checks are of the code that a static Program runs while the process ends
         # - EnumDeclCopyOutlivesOriginal (#8351): each of the four Valgrind children runs its shard in IR.
         #   The in-process reflection case runs separately in each selected execution mode.
         # - type-retirement-aot-parent (#7464): its script runs in child processes without an execution mode, with the
@@ -441,7 +443,8 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "modules/logger_bin/test/short-string-access.qtest",
                                  "modules/tokenizer/test/short-string-access.qtest",
                                  "examples/test/qore/misc/module-init-frames.qtest",
-                                 "examples/test/qore/misc/library-module-trust/library-module-trust.qtest"]),
+                                 "examples/test/qore/misc/library-module-trust/library-module-trust.qtest",
+                                 "examples/test/qore/misc/teardown-statics-at-exit/teardown-statics-at-exit.qtest"]),
                          sorted(non_harness_children))
 
     def test_children_tests_check_nothing_in_their_own_process(self):

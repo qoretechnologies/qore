@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - debugger tools in child processes over pipes, FIFOs, WebSockets and signals
 #
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -11,11 +12,13 @@
 %requires FsUtil
 %requires Util
 %requires json
-%requires ./DebugToolRunner.qm
 
 %try-module process >= 2.2
 %define NoProcess
 %endtry
+%ifndef NoProcess
+%requires ./DebugToolRunner.qm
+%endif
 
 %include QdbgScript.qc
 

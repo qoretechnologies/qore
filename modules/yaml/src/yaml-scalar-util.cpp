@@ -670,20 +670,38 @@ static QoreValue yaml_parse_int(const char* val, size_t len, ExceptionSink* xsin
     return static_cast<int64>(v);
 }
 
+static bool yaml_is_null_scalar(const char* val, size_t len) {
+    return !len
+        || (len == 1 && val[0] == '~')
+        || (len == 4 && (!memcmp(val, "null", 4) || !memcmp(val, "Null", 4) || !memcmp(val, "NULL", 4)));
+}
+
 QoreValue yaml_parse_tagged_scalar(const char* val, size_t len, const char* tag, ExceptionSink* xsink) {
     if (!strcmp(tag, YAML_TIMESTAMP_TAG))
         return yaml_parse_absolute_date(val, len, xsink);
-    if (!strcmp(tag, YAML_BINARY_TAG))
-        return parseBase64(val, len, xsink);
+    if (!strcmp(tag, YAML_BINARY_TAG)) {
+        if (len > static_cast<size_t>(INT_MAX)) {
+            xsink->raiseException(QY_PARSE_ERR, "binary scalar length %zu exceeds maximum supported size", len);
+            return QoreValue();
+        }
+        return parseBase64(val, static_cast<int>(len), xsink);
+    }
     if (!strcmp(tag, YAML_STR_TAG))
         return new QoreStringNode(val, len, QCS_UTF8);
-    if (!strcmp(tag, YAML_NULL_TAG))
+    if (!strcmp(tag, YAML_NULL_TAG)) {
+        if (yaml_is_null_scalar(val, len)) {
+            return QoreValue();
+        }
+        QoreString quoted(QCS_UTF8);
+        DateTime::formatErrorInput(quoted, val, len);
+        xsink->raiseException(QY_PARSE_ERR, "cannot parse null value %s", quoted.c_str());
         return QoreValue();
+    }
     if (!strcmp(tag, YAML_BOOL_TAG)) {
-        if (len == 4 && !memcmp(val, "true", 4)) {
+        if (len == 4 && (!memcmp(val, "true", 4) || !memcmp(val, "True", 4) || !memcmp(val, "TRUE", 4))) {
             return true;
         }
-        if (len == 5 && !memcmp(val, "false", 5)) {
+        if (len == 5 && (!memcmp(val, "false", 5) || !memcmp(val, "False", 5) || !memcmp(val, "FALSE", 5))) {
             return false;
         }
         QoreString quoted(QCS_UTF8);
@@ -718,10 +736,19 @@ QoreValue yaml_parse_tagged_scalar(const char* val, size_t len, const char* tag,
     }
     if (!strcmp(tag, QORE_YAML_NUMBER_TAG))
         return yaml_parse_number(val, len, xsink);
-    if (!strcmp(tag, QORE_YAML_SQLNULL_TAG))
-        return &Null;
+    if (!strcmp(tag, QORE_YAML_SQLNULL_TAG)) {
+        if (yaml_is_null_scalar(val, len) || (len == 7 && !memcmp(val, "sqlnull", 7))) {
+            return &Null;
+        }
+        QoreString quoted(QCS_UTF8);
+        DateTime::formatErrorInput(quoted, val, len);
+        xsink->raiseException(QY_PARSE_ERR, "cannot parse null value %s", quoted.c_str());
+        return QoreValue();
+    }
 
-    xsink->raiseException(QY_PARSE_ERR, "don't know how to parse scalar tag '%s'", tag);
+    QoreString quoted(QCS_UTF8);
+    DateTime::formatErrorInput(quoted, tag, strlen(tag));
+    xsink->raiseException(QY_PARSE_ERR, "don't know how to parse scalar tag %s", quoted.c_str());
     return QoreValue();
 }
 
