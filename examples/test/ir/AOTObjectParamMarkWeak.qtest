@@ -198,9 +198,13 @@ class AOTObjectParamMarkWeakTest inherits QUnit::Test {
         }
         string dir = tmp.path + "/patched";
         mkdir(dir);
-        string out = backquote(sprintf("LC_ALL=C sed 's/qore_rt_object_param_mark/qore_rt_object_param_marX/g' %s > %s "
-            "2>&1", shellQuote(lib), shellQuote(dir + "/" + basename(lib))));
-        assertTrue(is_file(dir + "/" + basename(lib)), "copied the library: " + out);
+        # the copy writes the library to a file, so its standard output is empty: what it reports on standard error goes
+        # to a file of its own, which the assertion shows
+        string err_path = dir + "/sed.err";
+        backquote(sprintf("LC_ALL=C sed 's/qore_rt_object_param_mark/qore_rt_object_param_marX/g' %s > %s 2> %s",
+            shellQuote(lib), shellQuote(dir + "/" + basename(lib)), shellQuote(err_path)));
+        assertTrue(is_file(dir + "/" + basename(lib)), "copied the library: " + (is_file(err_path)
+            ? ReadOnlyFile::readTextFile(err_path) : ""));
         # the executable names the library by its SONAME, which the file also has
         string soname = trim(backquote(sprintf("readelf -d %s 2>/dev/null | sed -n 's/.*SONAME.*\\[\\(.*\\)\\]/\\1/p'",
             shellQuote(lib))));
