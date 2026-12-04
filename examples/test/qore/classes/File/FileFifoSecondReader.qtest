@@ -74,6 +74,7 @@ class FileFifoSecondReaderTest inherits QUnit::Test {
         addTestCase("a later reader after isDataAvailable() took the end", \laterReaderAfterAvailableEndTest());
         addTestCase("a waiting later reader when an older one takes the end", \waitingLaterReaderTest());
         addTestCase("a reader whose file is closed while it waits", \closedWhileWaitingTest());
+        addTestCase("a nonblocking reader opened after the end without a writer", \nonblockingAfterEndTest());
         set_return_value(main());
     }
 
@@ -413,8 +414,9 @@ class FileFifoSecondReaderTest inherits QUnit::Test {
     /** ReadOnlyFile::read() waits without the File's lock, so the file can be closed meanwhile.  The wait is held by
         dbg_hold_fd_wait() right before it waits, after it has been registered; the file is closed, and another named
         pipe with a writer and no data gets the descriptor's number (the lowest free one) before the wait is released.
-        On macOS, the close signals the registered wait, which finds the file closed instead of waiting for the other
-        pipe until its timeout.  The other platforms do not register the waits
+        The wait polls the descriptor that it started with, whose number is now the other pipe's; on macOS, the close
+        has signalled the registered wait, which then finds the file closed instead of waiting for the other pipe until
+        its timeout.  The other platforms do not register the waits
     */
     closedWhileWaitingTest() {
         if (!HAVE_UNIX_FILEMGT) {
@@ -454,6 +456,39 @@ class FileFifoSecondReaderTest inherits QUnit::Test {
         File w = fifo.writer;
         w.close();
         xw.close();
+    }
+
+    #! a nonblocking reader opened after the end, when the pipe has no writer, reads the end at once in every read
+    /** No wait reports the end on macOS, as the first reader has read it before this reader was opened; the reads of
+        lines, characters and binary integers read a nonblocking descriptor at once, as the other reads do
+    */
+    nonblockingAfterEndTest() {
+        if (!HAVE_UNIX_FILEMGT) {
+            testSkip("no FIFOs on this platform");
+        }
+        hash<string, code> reads = {
+            "readLine()": auto sub (File f) { return f.readLine(); },
+            "getchar()": auto sub (File f) { return f.getchar(); },
+            "readi4()": auto sub (File f) { return f.readi4(); },
+            "read() with a timeout": auto sub (File f) { return f.read(-1, ReadTimeout); },
+            "readBinary()": auto sub (File f) { return f.readBinary(-1); },
+        };
+        foreach hash<auto> i in (reads.pairIterator()) {
+            hash<auto> fifo = openFifo();
+            File w = fifo.writer;
+            w.write("x");
+            w.close();
+            File a = fifo.readers[0];
+            assertEq(binary("x"), a.readBinary(-1, ReadTimeout), i.key + ": the first reader reads the data and the "
+                "end");
+            # the pipe has no writer: a nonblocking open does not wait
+            File c();
+            c.open2(fifo.path, O_RDONLY | O_NONBLOCK);
+            hash<auto> rv = waitRead(fifo.path, startRead(fifo.path, c, i.value));
+            assertEq(NOTHING, rv.err, i.key + ": the read raised no exception");
+            assertEq(NOTHING, rv.hang, i.key + ": the read did not hang");
+            assertEq(NOTHING, rv.value, i.key + ": the reader opened after the end reads the end");
+        }
     }
 
     #! makes a FIFO and opens it with two blocking readers and a writer; returns them with the path
