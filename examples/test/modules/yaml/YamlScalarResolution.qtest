@@ -25,6 +25,7 @@ class YamlScalarResolutionTest inherits QUnit::Test {
         addTestCase("duration scalars", \testDurationScalars());
         addTestCase("core schema parsing", \testCoreSchema());
         addTestCase("timestamp fractional precision", \testTimestampFraction());
+        addTestCase("bounded duration and timestamp parse errors", \testBoundedDateAndDurationErrors());
         set_return_value(main());
     }
 
@@ -347,5 +348,106 @@ class YamlScalarResolutionTest inherits QUnit::Test {
         assertThrows("YAML-PARSER-ERROR", \parse_yaml(), ("v: 0xffffffffffffffffff", core));
         assertThrows("YAML-OPTION-ERROR", \parse_yaml(), ("v: 1", 1 << 10));
         assertThrows("YAML-PARSER-ERROR", \parse_yaml(), ("v: [1", core));
+    }
+
+    private hash<ExceptionInfo> expectYamlParseError(string yaml, string label) {
+        try {
+            auto v = parse_yaml(yaml);
+            fail(sprintf("%s: expected YAML-PARSER-ERROR, got %Y", label, v));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("YAML-PARSER-ERROR", ex.err, label + " err");
+            return ex;
+        }
+    }
+
+    testBoundedDateAndDurationErrors() {
+        # >64-byte invalid !duration: bounded to 64 bytes with length marker, keeping failure reason
+        string long_dur = "P" + strmul("x", 200);
+        hash<ExceptionInfo> ex = expectYamlParseError("v: !duration " + long_dur, "long duration");
+        assertTrue(ex.desc.find("cannot parse duration value 'P" + strmul("x", 63) + "'... (201 bytes): ") == 0,
+            sprintf("long duration prefix: %Y", ex.desc));
+        assertTrue(ex.desc.find("cannot parse ISO 8601 duration string") > 0,
+            sprintf("long duration reason: %Y", ex.desc));
+        assertEq(-1, ex.desc.find(strmul("x", 64)), "long duration does not leak past 64 bytes");
+
+        # exact 64-byte invalid !duration: quoted in full without truncation marker
+        string exact_dur = "P" + strmul("a", 63);
+        ex = expectYamlParseError("v: !duration " + exact_dur, "exact 64-byte duration");
+        assertTrue(ex.desc.find("cannot parse duration value '" + exact_dur + "': ") == 0,
+            sprintf("exact 64-byte duration: %Y", ex.desc));
+        assertEq(-1, ex.desc.find("... (64 bytes)"), "exact 64-byte duration has no truncation marker");
+
+        # 65-byte invalid !duration: truncated at 64 bytes with length marker
+        string dur_65 = "P" + strmul("a", 64);
+        ex = expectYamlParseError("v: !duration " + dur_65, "65-byte duration");
+        assertTrue(ex.desc.find("cannot parse duration value 'P" + strmul("a", 63) + "'... (65 bytes): ") == 0,
+            sprintf("65-byte duration: %Y", ex.desc));
+
+        # >64-byte invalid !!timestamp: bounded to 64 bytes with length marker, keeping failure reason
+        string long_ts = "2026-01-01T00:00:00Z" + strmul("y", 200);
+        ex = expectYamlParseError("v: !!timestamp " + long_ts, "long timestamp");
+        assertEq("cannot parse timestamp value '" + long_ts.substr(0, 64)
+            + "'... (220 bytes): invalid characters after time value", ex.desc, "long timestamp desc");
+
+        # exact 64-byte invalid !!timestamp: quoted in full without truncation marker
+        string exact_ts = "2026-01-01T00:00:00Z" + strmul("b", 44);
+        assertEq(64, exact_ts.size());
+        ex = expectYamlParseError("v: !!timestamp " + exact_ts, "exact 64-byte timestamp");
+        assertEq("cannot parse timestamp value '" + exact_ts + "': invalid characters after time value",
+            ex.desc, "exact 64-byte timestamp desc");
+
+        # 65-byte invalid !!timestamp: truncated at 64 bytes with length marker
+        string ts_65 = "2026-01-01T00:00:00Z" + strmul("b", 45);
+        assertEq(65, ts_65.size());
+        ex = expectYamlParseError("v: !!timestamp " + ts_65, "65-byte timestamp");
+        assertEq("cannot parse timestamp value '" + ts_65.substr(0, 64)
+            + "'... (65 bytes): invalid characters after time value", ex.desc, "65-byte timestamp desc");
+
+        # multi-byte UTF-8 boundary split at byte 64 (2-byte, 3-byte, 4-byte): never split mid-character
+        list<hash<auto>> utf8_cases = (
+            {"name": "2-byte", "ch": "\xc3\xa9", "pad": 63},
+            {"name": "3-byte", "ch": "\xe2\x82\xac", "pad": 62},
+            {"name": "4-byte", "ch": "\xf0\x9f\x98\x80", "pad": 61},
+        );
+        foreach hash<auto> c in (utf8_cases) {
+            # !duration: prefix starts with "P", total pad ASCII bytes before multi-byte char + "z"
+            string d_prefix = "P" + strmul("d", c.pad - 1);
+            string d_val = d_prefix + c.ch + "z";
+            int d_len = d_val.size();
+            ex = expectYamlParseError("v: !duration \"" + d_val + "\"", "utf8 split duration " + c.name);
+            assertTrue(ex.desc.find(sprintf("cannot parse duration value '%s'... (%d bytes): ", d_prefix, d_len)) == 0,
+                sprintf("utf8 split duration %s: %Y", c.name, ex.desc));
+            assertEq(-1, ex.desc.find(c.ch), "utf8 split duration omits split char " + c.name);
+
+            # !!timestamp: prefix starts with "2026-01-01T00:00:00Z" (20 bytes)
+            string t_prefix = "2026-01-01T00:00:00Z" + strmul("t", c.pad - 20);
+            string t_val = t_prefix + c.ch + "z";
+            int t_len = t_val.size();
+            ex = expectYamlParseError("v: !!timestamp \"" + t_val + "\"", "utf8 split timestamp " + c.name);
+            assertEq(sprintf("cannot parse timestamp value '%s'... (%d bytes): invalid characters after time value",
+                t_prefix, t_len), ex.desc, "utf8 split timestamp " + c.name);
+        }
+
+        # multi-byte UTF-8 character that fits completely within 64 bytes is kept intact
+        string fit_dur = "P" + strmul("d", 61) + "\xc3\xa9";
+        assertEq(64, fit_dur.size());
+        ex = expectYamlParseError("v: !duration \"" + fit_dur + "\"", "utf8 fit 64-byte duration");
+        assertTrue(ex.desc.find("cannot parse duration value '" + fit_dur + "': ") == 0,
+            sprintf("utf8 fit 64-byte duration: %Y", ex.desc));
+
+        string fit_ts = "2026-01-01T00:00:00Z" + strmul("t", 42) + "\xc3\xa9";
+        assertEq(64, fit_ts.size());
+        ex = expectYamlParseError("v: !!timestamp \"" + fit_ts + "\"", "utf8 fit 64-byte timestamp");
+        assertEq("cannot parse timestamp value '" + fit_ts + "': invalid characters after time value",
+            ex.desc, "utf8 fit 64-byte timestamp");
+
+        # control characters, quotes, backslashes, and DEL are escaped
+        ex = expectYamlParseError("v: !duration \"P1\\t'\\\\\\x01\\x7f\"", "escaped duration");
+        assertTrue(ex.desc.find("cannot parse duration value 'P1\\x09\\'\\\\\\x01\\x7f': ") == 0,
+            sprintf("escaped duration: %Y", ex.desc));
+
+        ex = expectYamlParseError("v: !!timestamp \"2026-01-01\\t'\\\\\\x01\\x7f\"", "escaped timestamp");
+        assertEq("cannot parse timestamp value '2026-01-01\\x09\\'\\\\\\x01\\x7f': invalid date/time separator character",
+            ex.desc, "escaped timestamp");
     }
 }
