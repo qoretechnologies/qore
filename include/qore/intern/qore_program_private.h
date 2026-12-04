@@ -8515,19 +8515,21 @@ public:
             return;
         }
 
-        QoreStringNode* desc = new QoreStringNode;
+        // the description is owned until the exception takes it, as the steps before can fail (qore#8452)
+        SimpleRefHolder<QoreStringNode> desc(new QoreStringNode);
         while (true) {
             va_list args;
             va_start(args, fmt);
             int rc = desc->vsprintf(fmt, args);
             va_end(args);
-            if (!rc)
+            if (!rc) {
                 break;
+            }
         }
         if (pgm->priv->collect_diagnostics) {
             pgm->priv->diagnostics.push_back(QoreDiagnostic(false, warn, code, loc, desc->c_str()));
         }
-        QoreException *ne = new ParseException(loc, warn, desc);
+        QoreException *ne = new ParseException(loc, warn, desc.release());
         if (pgm->priv->collect_diagnostics) {
             pgm->priv->markDiagnostic(*ne);
         }
@@ -8535,19 +8537,20 @@ public:
     }
 
     DLLLOCAL static void makeParseWarning(QoreProgram* pgm, const QoreProgramLocation& loc, int code,
-            const char* warn, QoreStringNode* desc) {
+            const char* warn, QoreStringNode* n_desc) {
+        // the description is owned until the exception takes it, as the steps before can fail (qore#8452)
+        SimpleRefHolder<QoreStringNode> desc(n_desc);
         //printd(5, "QoreProgram::makeParseWarning(code: %d, warn: '%s', desc: '%s') priv->pwo.warn_mask: %d "
         //    "priv->warnSink: %p %s\n", code, warn, desc->c_str(), priv->pwo.warn_mask, priv->warnSink,
         //    priv->warnSink && (code & priv->pwo.warn_mask) ? "OK" : "SKIPPED");
         if (!pgm || !pgm->priv->warnSink || !(code & pgm->priv->pwo.getWarnMask())) {
-            desc->deref();
             return;
         }
 
         if (pgm->priv->collect_diagnostics) {
             pgm->priv->diagnostics.push_back(QoreDiagnostic(false, warn, code, loc, desc->c_str()));
         }
-        QoreException *ne = new ParseException(loc, warn, desc);
+        QoreException *ne = new ParseException(loc, warn, desc.release());
         if (pgm->priv->collect_diagnostics) {
             pgm->priv->markDiagnostic(*ne);
         }
@@ -8556,16 +8559,17 @@ public:
 
     //! Raises a parse warning and attaches structured metadata when diagnostic collection is enabled
     DLLLOCAL static void makeParseWarning(QoreProgram* pgm, const QoreProgramLocation& loc, int code,
-            const char* warn, QoreStringNode* desc, const QoreDiagnosticMetadata& metadata) {
+            const char* warn, QoreStringNode* n_desc, const QoreDiagnosticMetadata& metadata) {
+        // the description is owned until the exception takes it, as the steps before can fail (qore#8452)
+        SimpleRefHolder<QoreStringNode> desc(n_desc);
         if (!pgm || !pgm->priv->warnSink || !(code & pgm->priv->pwo.getWarnMask())) {
-            desc->deref();
             return;
         }
 
         if (pgm->priv->collect_diagnostics) {
             pgm->priv->diagnostics.push_back(QoreDiagnostic(false, warn, code, loc, desc->c_str(), &metadata));
         }
-        QoreException* ne = new ParseException(loc, warn, desc);
+        QoreException* ne = new ParseException(loc, warn, desc.release());
         if (pgm->priv->collect_diagnostics) {
             pgm->priv->markDiagnostic(*ne);
         }

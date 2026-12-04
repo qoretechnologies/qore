@@ -47070,6 +47070,17 @@ static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig
         qore_dbg_fail_aot_parse_ref_alloc(get_param_value(params, 0).getAsBigInt());
         return QoreValue();
     }
+    // -6 makes an allocation of the construction of an exception fail instead (qore#8452)
+    if (min_size == -6) {
+        qore_dbg_fail_exception_construction(get_param_value(params, 0).getAsBigInt());
+        return QoreValue();
+    }
+    // -7 counts only the allocations of a string's or a list's storage made while an exception is constructed
+    // (qore#8452)
+    if (min_size == -7) {
+        qore_dbg_fail_allocation_in_exception_construction(get_param_value(params, 0).getAsBigInt());
+        return QoreValue();
+    }
     // -2 makes a value that an lvalue helper saves to release after its lock fail instead (qore#8034)
     if (min_size == -2) {
         qore_dbg_fail_lvalue_temp_save(get_param_value(params, 0).getAsBigInt());
@@ -47081,6 +47092,54 @@ static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig
         return QoreValue();
     }
     qore_dbg_fail_allocation(get_param_value(params, 0).getAsBigInt(), min_size > 0 ? (size_t)min_size : 0);
+    return QoreValue();
+}
+
+//! Raises an exception with the given values with one of the raise functions of ExceptionSink (qore#8452): for the
+//! tests of the construction of an exception that fails (dbg_fail_allocation(n, -6))
+/** @param how the raise function: 0: raiseExceptionArg(err, arg, desc), 1: the same with a call stack, 2:
+    raiseExceptionArg(err, arg, fmt, ...), 3: raiseException(err, desc, arg) with an error string, 4:
+    raiseExceptionArg(loc, err, arg, desc), 5: raiseException(loc, err, arg, desc) with a description of any type, 6:
+    raiseException(err, desc)
+*/
+static QoreValue f_dbg_raise_exception(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 how = get_param_value(params, 0).getAsBigInt();
+    QoreValue desc = get_param_value(params, 2);
+    // every function but 5 takes a string description
+    if (how != 5 && desc.getType() != NT_STRING) {
+        return xsink->raiseException("DBG-RAISE-EXCEPTION-ERROR", "the description must be a string for %lld", how);
+    }
+    // the strings as nodes: a short string can be held inline in the value
+    QoreStringNodeValueHelper err(get_param_value(params, 1));
+    QoreStringNodeValueHelper desc_str(how == 5 ? QoreValue() : desc);
+    QoreValue arg = get_param_value(params, 3);
+    switch (how) {
+        case 0:
+            xsink->raiseExceptionArg(err->c_str(), arg.refSelf(), desc_str.getReferencedValue());
+            break;
+        case 1: {
+            QoreCallStack stack;
+            xsink->raiseExceptionArg(err->c_str(), arg.refSelf(), desc_str.getReferencedValue(), stack);
+            break;
+        }
+        case 2:
+            xsink->raiseExceptionArg(err->c_str(), arg.refSelf(), "%s", desc_str->c_str());
+            break;
+        case 3:
+            xsink->raiseException(err.getReferencedValue(), desc_str.getReferencedValue(), arg.refSelf());
+            break;
+        case 4:
+            xsink->raiseExceptionArg(loc_builtin, err->c_str(), arg.refSelf(), desc_str.getReferencedValue());
+            break;
+        case 5:
+            xsink->raiseException(loc_builtin, err->c_str(), arg.refSelf(), desc.refSelf());
+            break;
+        case 6:
+            xsink->raiseException(err->c_str(), desc_str.getReferencedValue());
+            break;
+        default:
+            return xsink->raiseException("DBG-RAISE-EXCEPTION-ERROR", "unknown raise function %lld", how);
+    }
     return QoreValue();
 }
 
@@ -48271,6 +48330,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_fail_allocation", f_dbg_fail_allocation,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "n", bigIntTypeInfo, QoreValue((int64)0), "min_size");
+    qns.addBuiltinVariant("dbg_raise_exception", f_dbg_raise_exception, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "how", stringTypeInfo, QORE_PARAM_NO_ARG, "err",
+        anyTypeInfo, QORE_PARAM_NO_ARG, "desc", anyTypeInfo, QORE_PARAM_NO_ARG, "arg");
     qns.addBuiltinVariant("dbg_live_hash_count", f_dbg_live_hash_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_fail_call_context_apply", f_dbg_fail_call_context_apply,

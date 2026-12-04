@@ -6221,13 +6221,36 @@ static thread_local size_t qore_dbg_alloc_fail_min_size = 0;
 
 std::atomic<int64> qore_aot_stack_bound_calls{0};
 
+//! true if only the allocations made while an exception is constructed count for qore_dbg_alloc_fail_countdown
+//! (qore#8452)
+static thread_local bool qore_dbg_alloc_fail_in_exception_construction = false;
+//! the constructions of exceptions in progress in this thread (see QoreDbgExceptionConstructionScope)
+static thread_local int qore_dbg_exception_construction_depth = 0;
+
 void qore_dbg_fail_allocation(int64 n, size_t min_size) {
     qore_dbg_alloc_fail_countdown = n > 0 ? n : 0;
     qore_dbg_alloc_fail_min_size = min_size;
+    qore_dbg_alloc_fail_in_exception_construction = false;
+}
+
+void qore_dbg_fail_allocation_in_exception_construction(int64 n) {
+    qore_dbg_alloc_fail_countdown = n > 0 ? n : 0;
+    qore_dbg_alloc_fail_min_size = 0;
+    qore_dbg_alloc_fail_in_exception_construction = n > 0;
+}
+
+QoreDbgExceptionConstructionScope::QoreDbgExceptionConstructionScope() {
+    ++qore_dbg_exception_construction_depth;
+}
+
+QoreDbgExceptionConstructionScope::~QoreDbgExceptionConstructionScope() {
+    --qore_dbg_exception_construction_depth;
 }
 
 bool qore_dbg_allocation_fails(size_t size) {
-    return qore_dbg_alloc_fail_countdown && size >= qore_dbg_alloc_fail_min_size && !--qore_dbg_alloc_fail_countdown;
+    return qore_dbg_alloc_fail_countdown && size >= qore_dbg_alloc_fail_min_size
+        && (!qore_dbg_alloc_fail_in_exception_construction || qore_dbg_exception_construction_depth)
+        && !--qore_dbg_alloc_fail_countdown;
 }
 
 //! the creations of hash members left in this thread before one fails; 0: none fails
@@ -6304,6 +6327,17 @@ void qore_dbg_fail_aot_parse_ref_alloc(int64 n) {
 
 bool qore_dbg_aot_parse_ref_alloc_fails() {
     return qore_dbg_aot_parse_ref_alloc_fail_countdown && !--qore_dbg_aot_parse_ref_alloc_fail_countdown;
+}
+
+//! the allocations of the construction of an exception left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_exception_construction_fail_countdown = 0;
+
+void qore_dbg_fail_exception_construction(int64 n) {
+    qore_dbg_exception_construction_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_exception_construction_fails() {
+    return qore_dbg_exception_construction_fail_countdown && !--qore_dbg_exception_construction_fail_countdown;
 }
 
 //! the allocations of the state of a copy of a RuntimeConfig left in this thread before one fails; 0: none fails
