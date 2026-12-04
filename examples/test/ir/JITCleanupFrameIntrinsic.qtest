@@ -354,17 +354,18 @@ class JITCleanupFrameIntrinsicTest inherits QUnit::Test {
     #! returns qcc for the selected interpreter (TestInterpreter::qcc_compiler()); skips the test case without one
     private string requireQcc() {
         if (!qcc) {
-            testSkip("qcc is unavailable for the selected interpreter " + qore_bin);
+            testSkip("qcc is unavailable for the selected interpreter %s", qore_bin);
         }
         return qcc ?? "";
     }
 
     #! compiles \a source with qcc at \a level with the dumps and statistics on; returns its output
     private hash<auto> runQcc(int level, string exe, string source, string env) {
+        string qcc_bin = requireQcc();
         int status;
         string out = backquote(sprintf("%sQORE_DUMP_IR_BEFORE_OPT=1 QORE_DUMP_IR_AFTER_OPT=1 QORE_IR_OPT_STATS=1 "
             "LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -O%d --strip-source -o %s %s 2>&1", env, quote(libdir),
-            quote(libdir), quote(requireQcc()), level, quote(exe), quote(source)), \status);
+            quote(libdir), quote(qcc_bin), level, quote(exe), quote(source)), \status);
         assertEq(0, status, out.substr(-2000));
         return {"out": out};
     }

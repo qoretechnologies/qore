@@ -92,6 +92,7 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
             assertEq(ast, r.stdout, "O" + level);
             checkFrame(r.stderr, "rec@[^ ]+", "O" + level);
         }
+        string qcc_bin = requireQcc();
         TmpDir dir("qore-frame-unwind-");
         string source = dir.path + "/unwind.qr";
         File f();
@@ -103,7 +104,7 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
             int status;
             string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_JIT_EXIT_CLEANUP_INLINE_CAP=0 "
                 "QORE_IR_OPT_STATS=1 %s -O%d --strip-source -o %s %s 2>&1", quote(libdir), quote(libdir),
-                quote(requireQcc()), level, quote(exe), quote(source)), \status);
+                quote(qcc_bin), level, quote(exe), quote(source)), \status);
             assertEq(0, status, out.substr(-2000));
             # the function and its fast entry each have a frame
             checkFrame(out, "rec_int_int__h[0-9a-f]+", "qcc -O" + level);
@@ -131,6 +132,7 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
 
     testAot() {
         string ast = getAst();
+        string qcc_bin = requireQcc();
         TmpDir dir("qore-frame-unwind-");
         string source = dir.path + "/unwind.qr";
         File f();
@@ -141,7 +143,7 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
             string exe = dir.path + "/unwind" + level;
             int status;
             string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -O%d --strip-source -o %s %s "
-                "2>&1", quote(libdir), quote(libdir), quote(requireQcc()), level, quote(exe), quote(source)), \status);
+                "2>&1", quote(libdir), quote(libdir), quote(qcc_bin), level, quote(exe), quote(source)), \status);
             assertEq(0, status, out.substr(-2000));
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
                 "DYLD_LIBRARY_PATH=%s %s", quote(libdir), quote(libdir), quote(exe)), NOTHING, "QORE_JIT_TIMING=1");
@@ -192,7 +194,7 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
     #! returns qcc for the selected interpreter (TestInterpreter::qcc_compiler()); skips the test case without one
     private string requireQcc() {
         if (!qcc) {
-            testSkip("qcc is unavailable for the selected interpreter " + qore_bin);
+            testSkip("qcc is unavailable for the selected interpreter %s", qore_bin);
         }
         return qcc ?? "";
     }
