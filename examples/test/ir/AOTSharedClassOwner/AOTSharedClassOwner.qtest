@@ -68,6 +68,15 @@ class AOTSharedClassOwnerTest inherits QUnit::Test {
         TmpDir images("qore-aot-dependent-class-");
         checkPrerequisites(images.path);
 
+        # Check the capability of the loaded jni build independently of the ownership behavior under test.
+        string supported = run((qore_bin, "-l", "jni", "-e",
+            "string feature = \"Jni::org::qore::jni::class_owner_module_supported\"; "
+            "printf(\"%y\\n\", exists_function(feature) && call_function(feature));"));
+        if (supported == "False\n") {
+            testSkip("this jni build lacks support for recording the owner of imported Java classes (#7858)");
+        }
+        assertEq("True\n", supported, "jni class ownership capability");
+
         string src = get_script_dir() + "/qmod";
         # compiled with the sources of the modules that they require, as a module is compiled before the images of
         # the modules that it requires exist: DependentJava is parsed when DependentJavaClient is compiled
