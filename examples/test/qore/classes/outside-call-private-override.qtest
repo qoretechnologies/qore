@@ -75,10 +75,7 @@ class OutsideCallPrivateOverrideTest inherits QUnit::Test {
     }
 
     testCompiled() {
-        string qcc_bin = ENV.QCC ?? ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-outside-call-private-override-");
         foreach string opt in (("0", "3")) {
             string exe = sprintf("%s/%s-O%s", tmp.path, Name, opt);

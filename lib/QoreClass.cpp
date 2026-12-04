@@ -31,6 +31,7 @@
 
 #include "qore/intern/LexicalReflection.h"
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreRuntimeDiagnostic.h"
 #include "qore/intern/QoreClassIntern.h"
@@ -52,6 +53,7 @@
 #include "qore/intern/FastRouteGuard.h"
 #include "qore/intern/QC_SandboxSerializable.h"
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/QorePendingClassIntern.h"
 
 #include <algorithm>
 #include <atomic>
@@ -764,9 +766,11 @@ struct NoEdgeCut {
 
 
 // global class ID sequence
-DLLLOCAL Sequence classIDSeq(1);
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<Sequence> classIDSeq_storage(1);
+DLLLOCAL Sequence& classIDSeq = classIDSeq_storage.value;
 // class IDs can be allocated in a child process created with fork() (see QoreForkHandlers.h)
-static QoreForkThreadLock class_id_fork_handler(classIDSeq, QFLR_LEAF, "class_ids");
+static QoreNeverDestroyed<QoreForkThreadLock> class_id_fork_handler(classIDSeq, QFLR_LEAF, "class_ids");
 
 uint64_t qore_class_next_allocation_id() {
     static std::atomic<uint64_t> seq{0};
@@ -810,7 +814,8 @@ public:
     }
 };
 
-ClassDataLocksForkHandler class_data_locks_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<ClassDataLocksForkHandler> class_data_locks_fork_handler;
 }
 
 static std::atomic<uint64_t> qore_method_dispatch_epoch{1};
@@ -858,6 +863,9 @@ static QoreProgram* qore_check_pgm_context(QoreProgram* pgm) {
 std::atomic<qore_class_private::dbg_source_program_taken_t> qore_class_private::dbg_source_program_taken{nullptr};
 std::atomic<bool> qore_dbg_keep_pending_entry{false};
 std::atomic<qore_class_private::dbg_class_release_t> qore_class_private::dbg_class_release{nullptr};
+// makes the next call that the IR interpreter would run inline decline before it enters the method's Program, as when
+// the method's native code appears meanwhile (see dbg_decline_next_ir_inline_method_call(), qore#8395)
+std::atomic<bool> qore_dbg_ir_inline_method_decline{false};
 #endif
 
 //! Returns the Program that a method of the class runs in; \a holder keeps the source Program for the call
@@ -2560,6 +2568,12 @@ qore_class_private::~qore_class_private() {
     }
     releaseMethodsAndData(false);
 
+    // the placeholder class of a pending class: the records that name its types are removed before they are freed
+    // (qore#7703)
+    if (pending_placeholder) {
+        qore_pending_placeholder_destroyed(this);
+    }
+
     // the next class allocated can reuse these addresses and this class's
     qore_purge_derived_types(cls, owns_typeinfo ? typeInfo : nullptr,
         owns_ornothingtypeinfo ? orNothingTypeInfo : nullptr);
@@ -4208,57 +4222,68 @@ QORE_INTERN_ALWAYS_INLINE QoreObject* qore_class_private::execConstructorImpl(Le
         object_pgm = getProgram();
     }
     QoreObject* self = new QoreObject(object_class, object_pgm);
-    if (instantiated_type) {
-        self->setInstantiatedTypeInfo(instantiated_type);
-    }
-
-    ReferenceHolder<BCEAList> bceal(scl ? new BCEAList : nullptr, xsink);
-
-    printd(5, "qore_class_private::execConstructor() class: %p %s::constructor() o: %p variant: %p\n", cls,
-        name.c_str(), self, variant);
-
-    // if we made at least one assignment, then scan the object for recursive references after all assignments
-    bool need_scan = false;
-
+    // the object is released as after an exception when a failure that is not one, such as a std::bad_alloc while
+    // its members or the arguments of its constructor are made, ends the construction; the failure goes on to the
+    // caller, which converts it (qore#8468)
     bool constructor_completed = false;
-
-    // instantiate members first
-    initMembers(*self, need_scan, xsink);
-
-    // scan object for recursive references after all member assignments
-    if (need_scan) {
-        LValueHelper lvh(*self, xsink);
-    }
-
-    if (!qore_constructor_has_event(xsink)) {
-        // it's possible for constructor = 0 and variant != 0, when a class is instantiated to initialize a constant
-        // and the matched variant is pending
-        if (!constructor && !variant) {
-            if (scl) { // execute superconstructors if any
-                // the constructors of the base classes run in the class's Program with its runtime parse options, as
-                // a constructor of the class would run them (qore#7513)
-                std::optional<QoreImplicitConstructorProgramHelper> icph;
-                QoreImplicitConstructorProgramHelper::enter(icph, *cls, rc, xsink);
-                if (!*xsink) {
-                    CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, this);
-                    // the class has no constructor, so its call site is the location of no frame: the constructors
-                    // of the base classes are located where their calls are given, as in a class with a constructor
-                    QoreHideCallSiteHelper hide_call_site(true);
-
-                    scl->execConstructors(self, *bceal, rc, xsink);
-                }
-            }
-        } else {
-            if (!constructor) {
-                hm_method_t::const_iterator i = hm.find("constructor");
-                assert(i != hm.end());
-                constructor_completed = i->second->priv->evalConstructorWithPolicy<Lexical>(policy, variant, self,
-                    args, *bceal, rc, xsink, tmp_args);
-            } else
-                constructor_completed = constructor->priv->evalConstructorWithPolicy<Lexical>(policy, variant, self,
-                    args, *bceal, rc, xsink, tmp_args);
-            printd(5, "qore_class_private::execConstructor() class: %p %s done\n", cls, name.c_str());
+    try {
+        if (instantiated_type) {
+            self->setInstantiatedTypeInfo(instantiated_type);
         }
+
+        ReferenceHolder<BCEAList> bceal(scl ? new BCEAList : nullptr, xsink);
+
+        printd(5, "qore_class_private::execConstructor() class: %p %s::constructor() o: %p variant: %p\n", cls,
+            name.c_str(), self, variant);
+
+        // if we made at least one assignment, then scan the object for recursive references after all assignments
+        bool need_scan = false;
+
+        // instantiate members first
+        initMembers(*self, need_scan, xsink);
+
+        // scan object for recursive references after all member assignments
+        if (need_scan) {
+            LValueHelper lvh(*self, xsink);
+        }
+
+        if (!qore_constructor_has_event(xsink)) {
+            // it's possible for constructor = 0 and variant != 0, when a class is instantiated to initialize a constant
+            // and the matched variant is pending
+            if (!constructor && !variant) {
+                if (scl) { // execute superconstructors if any
+                    // the constructors of the base classes run in the class's Program with its runtime parse
+                    // options, as a constructor of the class would run them (qore#7513)
+                    std::optional<QoreImplicitConstructorProgramHelper> icph;
+                    QoreImplicitConstructorProgramHelper::enter(icph, *cls, rc, xsink);
+                    if (!*xsink) {
+                        CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, this);
+                        // the class has no constructor, so its call site is the location of no frame: the constructors
+                        // of the base classes are located where their calls are given, as in a class with a constructor
+                        QoreHideCallSiteHelper hide_call_site(true);
+
+                        scl->execConstructors(self, *bceal, rc, xsink);
+                    }
+                }
+            } else {
+                if (!constructor) {
+                    hm_method_t::const_iterator i = hm.find("constructor");
+                    assert(i != hm.end());
+                    constructor_completed = i->second->priv->evalConstructorWithPolicy<Lexical>(policy, variant, self,
+                        args, *bceal, rc, xsink, tmp_args);
+                } else {
+                    constructor_completed = constructor->priv->evalConstructorWithPolicy<Lexical>(policy, variant,
+                        self, args, *bceal, rc, xsink, tmp_args);
+                }
+                printd(5, "qore_class_private::execConstructor() class: %p %s done\n", cls, name.c_str());
+            }
+        }
+    } catch (...) {
+        // constructor_completed is false here: a failure in the call of the constructor, also one in the release of
+        // its arguments after its code ran, leaves the object as a partial construction is left (obliterated, with no
+        // destructor run)
+        qore_release_failed_construction(self, constructor_completed, xsink);
+        throw;
     }
 
     if (qore_constructor_has_event(xsink)) {
@@ -9525,8 +9550,8 @@ static const QoreClass* getStackClass() {
 //! serializes the API's member additions with the marking of classes as reachable (issue #6422)
 static std::mutex qore_class_member_add_lock;
 //! a child of fork() gets the lock free (qore#7554); its holders add a member, which takes leaf locks
-static QoreForkStdMutex qore_class_member_add_fork_handler(qore_class_member_add_lock, QFLR_CLASS_MEMBER_ADD,
-    "class_member_add");
+static QoreNeverDestroyed<QoreForkStdMutex> qore_class_member_add_fork_handler(qore_class_member_add_lock,
+    QFLR_CLASS_MEMBER_ADD, "class_member_add");
 
 //! the builtin classes committed into a namespace during the module initialization running in this thread, which
 //! become reachable when it returns (QoreModuleInitClassesHelper), or nullptr outside a module's initialization
@@ -11246,12 +11271,22 @@ QoreValue qore_class_private::evalMemberGate(QoreObject* self, const char* nme, 
     return self->evalMethod(*memberGate, *args, xsink);
 }
 
+bool qore_class_private::runtimeMethodCheckCacheableSlow() const {
+    // a class with a source Program, in a thread whose trusted build, if any, has no isolation, whose refusal of the
+    // Program the lookup raises (qore#6536); the source Program is tested as defence in depth: it is released only in
+    // the teardown of the Program (deleteClassData()), after the method dispatch epoch has changed, which makes the
+    // entries of the class stale, and a builtin class, which has none, is never in another Program's teardown
+    // (qore#8451)
+    return spgm.load(std::memory_order_acquire) && !qore_sandbox_isolation_active();
+}
+
 int qore_class_private::checkMethodForEval(const QoreObject* self, const char* nme,
         const qore_class_private* class_ctx, ExceptionSink* xsink, bool* found_method) const {
     // Compiled modes' CheckCallTarget pre-check before evaluating call arguments: intentionally uses a scoped
     // getMethodForEval() entry without a QoreMethodDispatchEntry hand-over so the target Program's thread_count is
-    // never held across side-effecting argument expressions.  For classes in other non-module Programs
-    // (runtimeMethodLookupIsStable() == false), this pre-check is permanent by design (qore#8207).
+    // never held across side-effecting argument expressions (qore#8207); a check that succeeded is cached by the call
+    // site (runtimeMethodCheckCacheable()), so that its later calls enter no Program before their arguments
+    // (qore#8451)
     if (!strcmp(nme, "copy")) {
         return 0;
     }
@@ -11525,6 +11560,20 @@ QoreValue qore_class_private::evalStableMissingMethodPseudoMethod(const QoreMeth
 }
 
 template <bool Lexical>
+QORE_INTERN_ALWAYS_INLINE QoreValue qore_class_private::evalFoundMethod(LexicalSemanticPolicy policy, QoreObject* self,
+        const QoreMethod& w, const QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc,
+        ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation,
+        QoreProgram* pgm_ctx) const {
+    // a static method called through the object checks it after the arguments (issue #6056)
+    if (qore_method_private::get(w)->static_flag) {
+        return qore_method_private::evalStaticOnObject<Lexical>(policy, w, xsink, rc, self, args, class_ctx,
+            pgm_ctx, explicit_type_param_instantiation);
+    }
+    return qore_method_private::evalWithPolicy<Lexical>(policy, w, xsink, rc, self, args, class_ctx, pgm_ctx, nullptr,
+        explicit_type_param_instantiation);
+}
+
+template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE QoreValue qore_class_private::evalMethodImpl(LexicalSemanticPolicy policy, QoreObject* self, const char* nme, const QoreListNode* args,
         const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
         const QoreTypeParamInstantiation* explicit_type_param_instantiation, QoreProgram* pgm_ctx) const {
@@ -11560,16 +11609,32 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_class_private::evalMethodImpl(LexicalSe
     }
 
     if (w) {
-        // a static method called through the object checks it after the arguments (issue #6056)
-        if (qore_method_private::get(*w)->static_flag) {
-            return qore_method_private::evalStaticOnObject<Lexical>(policy, *w, xsink, rc, self, args, class_ctx,
-                pgm_ctx, explicit_type_param_instantiation);
-        }
-        return qore_method_private::evalWithPolicy<Lexical>(policy, *w, xsink, rc, self, args, class_ctx, pgm_ctx, nullptr,
-            explicit_type_param_instantiation);
+        return evalFoundMethod<Lexical>(policy, self, *w, args, class_ctx, rc, xsink,
+            explicit_type_param_instantiation, pgm_ctx);
     }
 
     return qore_eval_missing_method<Lexical>(*this, policy, self, nme, args, class_ctx, rc, xsink);
+}
+
+QoreValue qore_class_private::evalResolvedMethod(QoreObject* self, const char* nme, const QoreMethod& w,
+        QoreMethodDispatchEntry& entry, const QoreListNode* args, const qore_class_private* class_ctx,
+        RuntimeConfig& rc, ExceptionSink* xsink) const {
+    if (qore_object_private::get(*self)->status == OS_DELETED) {
+        entry.release();
+        return evalMethod(self, nme, args, class_ctx, rc, xsink);
+    }
+    return evalFoundMethod<false>({}, self, w, args, class_ctx, rc, xsink, nullptr, nullptr);
+}
+
+QoreValue qore_class_private::evalResolvedMethodGivenArgs(QoreObject* self, const char* nme, const QoreMethod& w,
+        QoreMethodDispatchEntry& entry, QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc,
+        ExceptionSink* xsink) const {
+    if (qore_object_private::get(*self)->status == OS_DELETED) {
+        entry.release();
+        return evalMethodGivenArgs(self, nme, args, class_ctx, rc, xsink, nullptr);
+    }
+    // as evalMethodGivenArgs() calls the method it finds
+    return qore_method_private::evalGivenArgs(w, xsink, rc, self, args, class_ctx, nullptr);
 }
 
 QoreValue qore_class_private::evalMethod(QoreObject* self, const char* nme, const QoreListNode* args,
@@ -11683,7 +11748,16 @@ QoreObject* QoreClass::execSystemConstructor(int code, ...) const {
     QoreObject* o = new QoreObject(this, nullptr);
 
     va_start(args, code);
-    priv->execSystemConstructor(o, code, args);
+    try {
+        priv->execSystemConstructor(o, code, args);
+    } catch (...) {
+        // a constructor that fails with a C++ exception (std::bad_alloc) leaves the object as a partial construction
+        // (qore#8468)
+        va_end(args);
+        ExceptionSink xsink;
+        qore_release_failed_construction(o, false, &xsink);
+        throw;
+    }
     va_end(args);
 
     printd(5, "QoreClass::execSystemConstructor() %s::execSystemConstructor() returning %p\n", priv->name.c_str(), o);

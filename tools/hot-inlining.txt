@@ -84,6 +84,16 @@ QoreIRInterpreter::execute QoreEnvFlag::get
 # always inlined; these lines fail if it calls the variants of the other callers (eval(), tryEval()) out of line
 VarRefNode::evalRaw LocalVar::eval
 VarRefNode::evalRaw LocalVar::tryEval
+# the test of the flags of a global variable on each write: finalized, and watched by a data breakpoint, in one load
+# (qore#5565: a write of a variable that is not watched runs the same instructions; one that is continues in the
+# out-of-line Var::getLValueFlagged(), which getLValueIntern() tail-calls)
+Var::getLValueIntern Var::hasWriteFlags
+# the lvalue type of a global declared with auto!, called by getLValueIntern() and getLValueFlagged(): inlined, as an
+# out-of-line call keeps the LValueHelper live in getLValueIntern(), which then saves a register in its prologue
+Var::getLValueIntern get_no_narrow_lvalue_type
+# the end of a call frame (qore#5565): popFrameBoundary() is inlined explicitly; the release of the locals that a frame
+# left on the stack is out of line (ThreadLocalVariableData::uninstantiateCold(), qore#8342)
+thread_pop_frame_boundary ThreadLocalVariableData::popFrameBoundary
 # the local variables of a block, in the block's run (qore#8410: the destructor was dropped by GCC when the unit grew
 # elsewhere, a call in each iteration of a loop whose body has no local variables; +26 instructions per iteration of
 # the ast rows)
@@ -96,3 +106,9 @@ StatementBlock::execImpl LVListInstantiator::~LVListInstantiator
 # call, so that set() stays as GCC compiles it for its other callers
 executeInterpreterInlineIRMethodTarget QoreSourceProgramHolder::setInline
 tryExecuteInterpreterInlineIRStaticMethod QoreSourceProgramHolder::setInline
+# the location of the statement, in each AST statement's run (qore#8450: the constructor was called out of line when
+# the unit grew elsewhere, +37 instructions per iteration of the fc ast row; with the constructor pinned alone, GCC
+# called swap_runtime_statement_location out of line instead, so its call is flattened: rc_swap_thread_location)
+AbstractStatement::exec RuntimeConfigLocationHelper::RuntimeConfigLocationHelper
+AbstractStatement::exec RuntimeConfigLocationHelper::~RuntimeConfigLocationHelper
+AbstractStatement::exec swap_runtime_statement_location

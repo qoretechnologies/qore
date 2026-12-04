@@ -268,6 +268,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   standard streams are /dev/null, as the calls redirect and reopen the standard streams of the process
         # - stdio-std-descriptor-sandbox (#8347): its checks run in child interpreters that set their own --exec-mode,
         #   started with a standard descriptor closed
+        # - stdio-std-descriptor-refill (#8347): its checks run in child interpreters that set their own --exec-mode,
+        #   which close standard descriptors before a sandbox is activated
         # - short-string-native-access (#7038): its probes run in child processes that set their own --exec-mode and
         #   as qcc executables
         # - short-string-access of the dataframe, i18n, logger_bin and tokenizer modules (#7062): their probes run in
@@ -280,6 +282,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   interpreter in the default mode, under a limit of its address space
         # - HttpServerControllerCallbackError (#7698): each server whose controller callback raises runs in a child
         #   process of the qore interpreter started without an execution mode, whose output the test checks
+        # - HttpServerHandlerPoolDeletedControllerTask (#7011): a case of HttpServerHandlerPoolOutlivesController runs
+        #   in child processes of the qore interpreter that set their own --exec-mode, whose standard error it checks
         # - module-init-frames (#7289): its probes run in child processes that set their own --exec-mode, with the
         #   modules loaded from source and compiled with qcc, as a module is initialized once in a process
         # - teardown-statics-at-exit (#8424): its checks run in child processes that set their own --exec-mode, as the
@@ -314,6 +318,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   as the binding of the symbols of a library is fixed when the process loads it
         # - caller-ambient-repeated (#8154): its checks run in child interpreters whose script makes the calls in each
         #   execution mode itself, as the answers of a lent object's method are compared over repeated calls
+        # - HttpServerUtilMaskNoJit (#8498): its checks run in a child process of the qore interpreter started without
+        #   an execution mode and without PCRE2 JIT, which a process can turn off only from its start
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
@@ -356,6 +362,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/security/stdio-sandbox-change.qtest",
                                  "examples/test/qore/security/stdio-redirect-sandbox.qtest",
                                  "examples/test/qore/security/stdio-std-descriptor-sandbox.qtest",
+                                 "examples/test/qore/security/stdio-std-descriptor-refill.qtest",
                                  "examples/test/qore/classes/FtpClient/FtpPortAcceptUnreferenced.qtest",
                                  "examples/test/qore/functions/user-functional-domains/library-registry-origin.qtest",
                                  "examples/test/qore/lists/broken-list-range-past-end.qtest",
@@ -411,6 +418,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qlib/HttpClientIo/ModuleCleanupCancel.qtest",
                                  "examples/test/qlib/HttpServer/HttpServerRecvGrowFailure.qtest",
                                  "examples/test/qlib/HttpServer/HttpServerControllerCallbackError.qtest",
+                                 "examples/test/qlib/HttpServer/HttpServerHandlerPoolDeletedControllerTask.qtest",
                                  "examples/test/qlib/ConnectionProvider/NamedConnectionCreation.qtest",
                                  "examples/test/qlib/RestSchemaActions/RestSchemaModuleLazyTypes-1.qtest",
                                  "examples/test/qlib/RestSchemaActions/RestSchemaModuleLazyTypes-2.qtest",
@@ -430,6 +438,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qlib/WebSocketHandler/WebSocketHandlerRestrictedTimers.qtest",
                                  "examples/test/qlib/WebSocketHandler/WebSocketProgramEnd.qtest",
                                  "examples/test/qore/classes/Program/entry-cpp-exception/entry-cpp-exception.qtest",
+                                 "examples/test/qlib/HttpServerUtil/HttpServerUtilMaskNoJit.qtest",
                                  "examples/test/qlib/QUnit/global-error-label.qtest",
                                  "examples/test/qlib/QUnit/globalsetup-stop.qtest",
                                  "examples/test/qlib/QUnit/result-counts.qtest",

@@ -1278,13 +1278,13 @@ void DatasourcePool::setMutationObserver(ResolvedCallReferenceNode* observer, in
 }
 
 #ifdef DEBUG
-void DatasourcePool::dbgArmConnectionAbort(const char* op_id, int when) {
+void DatasourcePool::dbgArmConnectionAbort(const char* op_id, int when, bool observer_statement) {
     SqlMutationContext* mctx;
     {
         AutoLocker al((QoreThreadLock*)this);
         mctx = getOrCreateMutationContext();
     }
-    mctx->dbgArmFault(op_id, when);
+    mctx->dbgArmFault(op_id, when, observer_statement);
 }
 
 bool DatasourcePool::dbgWaitForWaiters(unsigned count, int timeout_ms) {

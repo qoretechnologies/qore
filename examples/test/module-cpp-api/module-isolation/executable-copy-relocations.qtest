@@ -32,8 +32,8 @@ class ExecutableCopyRelocationsTest inherits QUnit::Test {
         return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 
-    #! Returns isohost, the host program with a copy of QCS_DEFAULT (see isohost.cpp), if it was built
-    private *string isohost() {
+    #! Returns the host program with the given name (see isohost.cpp), if it was built
+    private *string isohost(string name) {
         try {
             load_module("isomoda");
         } catch (hash<ExceptionInfo> ex) {
@@ -41,15 +41,18 @@ class ExecutableCopyRelocationsTest inherits QUnit::Test {
         }
         # isomoda is built as module-cpp-api/<dir>/isomoda/isomoda-api-<ver>.qmod; the hosts beside the allocator
         string dir = dirname(dirname(get_module_hash().isomoda.filename));
-        string h = dir + DirSep + "isomalloc" + DirSep + "isohost";
+        string h = dir + DirSep + "isomalloc" + DirSep + name;
         return is_executable(h) ? h : NOTHING;
     }
 
     #! The qore and qcc executables of the build and an executable that qcc writes have no copies of libqore's data
     /** A copy relocation of data that libqore defines (ex: QCS_DEFAULT) makes Qore decline isolation in the process
-        (see testCopyRelocationHost() in module-isolation.qtest); the executables are compiled position-independent so that they have none
-        (qore#8402).  Copies of the data of other libraries (the standard streams of the C library, which Qore
-        accepts) are not counted.  isohost, which has a copy of QCS_DEFAULT on purpose, checks the check.
+        (see testCopyRelocationHost() in module-isolation.qtest); the executables are compiled position-independent
+        so that they have none (qore#8402).  Copies of the data of other libraries (the standard streams of the C
+        library, which Qore accepts) are not counted.  isohost-copy-nopie, which has a copy of QCS_DEFAULT on purpose
+        on every architecture, checks the check, and so does isohost, which reports whether it has the copy (it has
+        one where the compiler gives position-independent executables copies of data, as on x86_64, and none where it
+        reads the data through the GOT, as on aarch64).
     */
     testExecutableCopyRelocations() {
         if (PlatformOS != "Linux") {
@@ -67,9 +70,13 @@ class ExecutableCopyRelocationsTest inherits QUnit::Test {
         hash<string, bool> data = libraryData(readelf, lib);
         assertTrue(data.QCS_DEFAULT ?? False, "libqore defines QCS_DEFAULT");
 
-        # the check finds the copy that isohost has on purpose
-        if (*string h = isohost()) {
-            assertTrue(inlist("QCS_DEFAULT", libraryCopies(readelf, h, data)), "isohost");
+        # the check finds the copy that isohost-copy-nopie has on purpose
+        if (*string h = isohost("isohost-copy-nopie")) {
+            assertTrue(inlist("QCS_DEFAULT", libraryCopies(readelf, h, data)), "isohost-copy-nopie");
+        }
+        # and agrees with isohost, which tells whether QCS_DEFAULT is in its own image
+        if (*string h = isohost("isohost")) {
+            assertEq(hostHasCopy(h), inlist("QCS_DEFAULT", libraryCopies(readelf, h, data)), "isohost");
         }
 
         assertEq((), libraryCopies(readelf, qore_bin, data), "qore");
@@ -93,6 +100,24 @@ class ExecutableCopyRelocationsTest inherits QUnit::Test {
             quote(err)));
         assertEq(0, rc, sprintf("qcc: %s", ReadOnlyFile::readTextFile(err)));
         assertEq((), libraryCopies(readelf, exe, data), "qcc executable");
+    }
+
+    #! Returns whether the host program reports a copy of QCS_DEFAULT in its own image (see isohost.cpp)
+    private bool hostHasCopy(string host) {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string script = dir + DirSep + "empty.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n");
+        f.close();
+        # the report is on stdout; stderr, where a warning of the module loader would be, is left to the test's
+        int rc;
+        string out = backquote(sprintf("%s %s", quote(host), quote(script)), \rc);
+        assertEq(0, rc, out);
+        *list<*string> m = out =~ x/^isohost copy (True|False)$/m;
+        assertTrue(exists m, out);
+        return m[0] == "True";
     }
 
     #! Returns the data objects that the dynamic symbol table of the library defines

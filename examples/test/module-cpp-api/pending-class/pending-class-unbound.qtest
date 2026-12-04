@@ -1,0 +1,84 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+# the "pendingprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires pendingprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class PendingClassUnboundTest
+
+#! Tests pending class types that are never bound (qore#7703)
+/** The pending class of ::PendingProbe::Target is not bound in this process, which ends with it unbound: the module is
+    deleted (its classes, whose declarations use the types, then its reference to the pending class) and the library
+    is cleaned up with it unbound.  PendingProbe::unboundLifetime() creates a pending class that is never bound, uses
+    its types in the declarations of a class and in compound types, frees the class and releases the pending class.
+    Run under valgrind to check the lifetimes.
+*/
+class PendingClassUnboundTest inherits QUnit::Test {
+    public {
+        const NotAvailable = "class '::PendingProbe::Target' is not available yet";
+    }
+
+    constructor() : QUnit::Test("pending class types that are never bound", "1.0", \ARGV) {
+        addTestCase("unbound semantics", \unboundTest());
+        addTestCase("lifetime of a pending class that is never bound", \lifetimeTest());
+        addTestCase("validation without binding", \validationTest());
+        set_return_value(main());
+    }
+
+    unboundTest() {
+        assertFalse(PendingProbe::isBound());
+        PendingProbe::Holder h();
+        PendingProbe::Target t();
+        assertFalse(h.takeOpt());
+        assertEq("target", h.pick());
+        assertEq(0, h.takeList());
+        checkNotAvailable(sub () { h.takeList((t,)); });
+        checkNotAvailable(sub () { h.takeUnion(t); });
+        # a value that is not an object is refused as by the type of the class
+        try {
+            call_object_method(h, "take", 1);
+            assertTrue(False, "the value was accepted");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-OVERLOAD-ERROR", ex.err);
+            assertFalse(ex.desc =~ /not available/, ex.desc);
+        }
+    }
+
+    lifetimeTest() {
+        hash<auto> h = PendingProbe::unboundLifetime();
+        assertFalse(h.bound);
+        assertEq("softlist<*object<Never>>", h.softlist);
+        assertEq("union<int, string, *object<Never>>", h.union);
+        # and again: each pending class has types of its own
+        assertEq(h, PendingProbe::unboundLifetime());
+    }
+
+    #! the object is refused with the documented note: a RUNTIME-TYPE-ERROR when the variant was chosen at parse time,
+    #! or a RUNTIME-OVERLOAD-ERROR when it is matched at run time and no variant matches
+    private checkNotAvailable(code c) {
+        try {
+            c();
+            assertTrue(False, "the object was accepted");
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(ex.err == "RUNTIME-TYPE-ERROR" || ex.err == "RUNTIME-OVERLOAD-ERROR", ex.err + ": " + ex.desc);
+            assertRegex(NotAvailable, ex.desc);
+        }
+    }
+
+    validationTest() {
+        # checkBind() validates without binding
+        assertEq(0, PendingProbe::checkBind());
+        assertEq(0, PendingProbe::bindSamePath(True));
+        assertThrows("PENDING-CLASS-ERROR", "the path and the name of the class must be those of the pending class",
+            \PendingProbe::bindOther(), True);
+        assertThrows("PENDING-CLASS-ERROR", "no class given", \PendingProbe::bindNull());
+        assertFalse(PendingProbe::isBound());
+        assertNothing(PendingProbe::boundPath());
+    }
+}

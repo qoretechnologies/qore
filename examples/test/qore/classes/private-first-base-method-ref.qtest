@@ -97,7 +97,7 @@ class PrivateFirstBaseMethodRefTest inherits QUnit::Test {
     }
 
     testModule() {
-        string qcc_bin = getQcc();
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-private-first-base-method-ref-module-");
         int rc;
         string out = backquote(sprintf("%s -m -o %s/PrivateFirstBaseMod.qmod %s/PrivateFirstBaseMod.qm 2>&1", qcc_bin,
@@ -119,13 +119,8 @@ class PrivateFirstBaseMethodRefTest inherits QUnit::Test {
         checkCompiled(name, env + " ");
     }
 
-    private string getQcc() {
-        string qcc_bin = ENV.QCC ?? ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        return is_file(qcc_bin) ? qcc_bin : "qcc";
-    }
-
     private checkCompiled(string name, string env = "") {
-        string qcc_bin = getQcc();
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-private-first-base-method-ref-");
         foreach string opt in (("0", "3")) {
             string exe = sprintf("%s/%s-O%s", tmp.path, name, opt);

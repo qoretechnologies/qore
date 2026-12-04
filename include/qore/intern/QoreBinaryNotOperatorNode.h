@@ -35,7 +35,7 @@
 
 class QoreBinaryNotOperatorNode : public QoreSingleExpressionOperatorNode<QoreOperatorNode> {
 protected:
-    DLLLOCAL static QoreString BinaryNot_str;
+    DLLLOCAL static QoreString& BinaryNot_str;
 
     //! true if the operator resolved a plugin operation at parse time, whose result type is plugin_type_info
     bool plugin_operation = false;

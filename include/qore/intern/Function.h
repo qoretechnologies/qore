@@ -3534,13 +3534,31 @@ public:
             const arg_value_vec_t* args_with_value = nullptr,
             const std::vector<bool>* named_positions = nullptr, const QoreTypeInfo** union_rt = nullptr) const;
 
+    //! Returns true if a variant other than the given one could take all the arguments of a call at run time
+    /** The given variant has fewer parameters than the call has arguments and would leave an argument that can have
+        a value unused; it ranks below every variant that takes all the arguments when the argument has one at run
+        time, so it is not committed at parse time if such a variant could match the call (qore#8433)
+
+        @param union_rt if given, it gives the return type of the given variant, and is set to the return type that
+        covers it and every variant that could take all the arguments (qore_union_return_type()), or nullptr if there
+        is no such type
+    */
+    DLLLOCAL bool parseTakesAllVariantMayMatch(const AbstractQoreFunctionVariant* chosen,
+            const type_vec_t& argTypeInfo, const qore_class_private* class_ctx, QoreParseOptions po,
+            const QoreTypeInfo** union_rt) const;
+
+    //! Finds the variant of a call at parse time
+    /** @param drop_pass true for the search made again when no variant matches a call that gives more arguments than
+        some variants have parameters: only a variant that leaves an argument that always has a value unused is a
+        candidate then; such a variant ranks below every variant that takes all the arguments (qore#8433)
+    */
     DLLLOCAL const AbstractQoreFunctionVariant* parseFindVariant(const QoreProgramLocation* loc,
             const type_vec_t& argTypeInfo, const qore_class_private* class_ctx, int& err,
             const QoreTypeInfo* receiver_type_info = nullptr,
             QoreTypeParamInstantiation* type_param_inst = nullptr,
             const type_vec_t* explicit_type_args = nullptr,
             const arg_value_vec_t* args_with_value = nullptr,
-            const QoreTypeInfo** deferred_rt = nullptr) const;
+            const QoreTypeInfo** deferred_rt = nullptr, bool drop_pass = false) const;
 
     //! Finds a variant using parse-time type-vector semantics without emitting parse diagnostics.
     /** @param runtime_possible if not nullptr, set to true if no variant is returned because the variant is selected
@@ -3571,7 +3589,10 @@ public:
         call: they are substituted with the call's explicit type arguments, or else with their bounds if the bounds
         are basic types that convert no value, or else with auto, as the type arguments that the call binds at run
         time are not known; the type is the union of the return types of the variants that the call can be resolved
-        to, or nullptr if it is not known
+        to, or nullptr if it is not known; the variants that a method call can be resolved to include those of the
+        ancestor classes that no variant of a descendant overrides (the run-time search takes a variant of an ancestor
+        if none of the descendant's accepts the arguments), so that a method of a subclass is not typed from its own
+        variants only (qore#8489)
 
         @param class_ctx the class context of the call, which the variants that it can be resolved to are accessible
         in
@@ -3580,6 +3601,23 @@ public:
     */
     DLLLOCAL const QoreTypeInfo* parseRuntimeCallReturnType(const qore_class_private* class_ctx,
             const QoreTypeInfo* receiver_type_info, const type_vec_t* explicit_type_args, bool all_variants = false);
+
+    //! returns true if a method call resolved at run time can select a variant of an ancestor class that no variant of
+    //! a descendant overrides and that does not return the type "rt" (qore#8489)
+    /** The ancestor's abstract variants are not counted, as they are never selected.  A variant of an ancestor that
+        a descendant's variant with the same parameter types overrides is not counted either: the search finds the
+        descendant's first and takes it for the same arguments.
+
+        @param rt the return type of the function's own variants, if they have one in common
+    */
+    DLLLOCAL bool parseHasDifferentInheritedReturnType(const QoreTypeInfo* rt);
+
+    //! returns true if a variant of an ancestor class is overridden by a variant of a class that comes before it in
+    //! the inheritance list (qore#8489)
+    /** @param idx the index of the ancestor's function in the inheritance list, which is 1 or more
+        @param v the variant of the ancestor
+    */
+    DLLLOCAL bool parseInheritedVariantOverridden(size_t idx, const AbstractQoreFunctionVariant* v) const;
 
     //! Returns a variant that run-time resolution could select for a named call and that does not have the parameter
     //! names of the binding at the positions of the arguments, or nullptr if there is none
@@ -3677,8 +3715,9 @@ public:
 
     //! the variant search; LexicalInvocation: a legacy AST call; NAMED: a named call resolved by parameter name
     //! (see runtimeFindVariantNamed()); AnyAccess: a variant with QCF_CONDITIONAL_ACCESS is a candidate whether it
-    //! can be called now or not (see runtimeFindInaccessibleVariant())
-    template <bool LexicalInvocation, bool NAMED, bool AnyAccess = false>
+    //! can be called now or not (see runtimeFindInaccessibleVariant()); DropPass: only a variant that would leave an
+    //! argument with a value unused is a candidate, which is searched for when no other variant matches (qore#8433)
+    template <bool LexicalInvocation, bool NAMED, bool AnyAccess = false, bool DropPass = false>
     DLLLOCAL const AbstractQoreFunctionVariant* runtimeFindVariantImpl(ExceptionSink* xsink, const QoreListNode* args,
             unsigned variant_filter, const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
             QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
@@ -3715,6 +3754,20 @@ public:
             bool* content_dependent, LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
             const QoreProgram* user_dom_code_pgm, const name_vec_t* arg_names, QoreListNode** named_bound_args)
             const;
+
+    //! the variant search of a call with positional arguments that no variant taking all its arguments matched,
+    //! once the variants that would leave an argument with a value unused were skipped: the search again, with only
+    //! them as candidates (qore#8433)
+    /** The best of them is selected, as before qore#8433 when no other variant matched; if none matches the call, the
+        rest of the search is made as for any call that no variant matches (see runtimeFindVariantImpl())
+    */
+    template <bool LexicalInvocation, bool AnyAccess>
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD const AbstractQoreFunctionVariant* runtimeFindDropVariant(
+            ExceptionSink* xsink, const QoreListNode* args, unsigned variant_filter,
+            const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
+            QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
+            bool* content_dependent, LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
+            const QoreProgram* user_dom_code_pgm) const;
 
     // finds the best match with the given arg types
     DLLLOCAL const AbstractQoreFunctionVariant* runtimeFindVariant(ExceptionSink* xsink, const type_vec_t& args,

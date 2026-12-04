@@ -39,6 +39,7 @@
 
 #include <cassert>
 #include <cerrno>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,23 @@ struct qore_avl_private {
     qore_notify_list_t *notify_list;
     // A detached parent can disappear during a native callback. Only handoffs pin notification receivers.
     bool pinned = false;
+    //! the records of the writes of members of objects watched by data breakpoints that the lvalue made, for the other
+    //! Programs, made when the lock is released, after the values are stored (qore#5565); their objects are compared
+    //! by address only, never dereferenced
+    std::vector<DataWatchPendingNote>* data_watch_notes = nullptr;
+
+    DLLLOCAL void addDataWatchNote(const DataWatchPendingNote& note) {
+        if (!data_watch_notes) {
+            data_watch_notes = new std::vector<DataWatchPendingNote>;
+        } else {
+            for (const DataWatchPendingNote& n : *data_watch_notes) {
+                if (n.obj == note.obj && n.pgm == note.pgm) {
+                    return;
+                }
+            }
+        }
+        data_watch_notes->push_back(note);
+    }
 
     DLLLOCAL void pin() {
         if (pinned || !notify_list) {
@@ -72,6 +90,7 @@ struct qore_avl_private {
     DLLLOCAL ~qore_avl_private() {
         if (notify_list)
             delete notify_list;
+        delete data_watch_notes;
     }
 
     DLLLOCAL void add(QoreObject* obj, const char* mem) {
@@ -130,7 +149,18 @@ AutoVLock::AutoVLock(ExceptionSink* n_xsink) : o(0), xsink(n_xsink), priv(0) {
 AutoVLock::~AutoVLock() {
     //printd(5, "AutoVLock::~AutoVLock() this=%p size=%d\n", this, size());
     del();
-    if (priv && priv->notify_list) {
+    // a lock without member notifications or data breakpoint records ends with this one test (qore#5565)
+    if (!priv) [[likely]] {
+        return;
+    }
+    // the records of the writes of the members of watched objects for the other Programs are made after the lock is
+    // released, so after the values are stored (qore#5565); the writing thread noted them before the store
+    if (priv->data_watch_notes) {
+        for (const DataWatchPendingNote& n : *priv->data_watch_notes) {
+            qore_data_watch_publish_object_write(n);
+        }
+    }
+    if (priv->notify_list) {
         ExceptionSink xsink2;
 
         for (qore_notify_list_t::iterator i = priv->notify_list->begin(), e = priv->notify_list->end(); i != e; ++i) {
@@ -201,6 +231,20 @@ void qore_auto_vlock_ops::addMemberNotificationImpl(AutoVLock* b, QoreObject* ob
     }
 
     b->priv->add(obj, member);
+}
+
+void qore_auto_vlock_ops::addDataWatchNoteImpl(AutoVLock* b, const DataWatchPendingNote& note) {
+    // with no memory for the record, it is made now, before the value is stored: a comparison that it starts can then
+    // find the old value; the change is then reported with a later record of the object, which the writing thread
+    // makes at its next event if it has events of a Program with watches, and otherwise only a later write makes
+    try {
+        if (!b->priv) {
+            b->priv = new qore_avl_private;
+        }
+        b->priv->addDataWatchNote(note);
+    } catch (std::bad_alloc&) {
+        qore_data_watch_publish_object_write(note);
+    }
 }
 
 void qore_auto_vlock_ops::dropMemberNotificationsImpl(AutoVLock* b) {

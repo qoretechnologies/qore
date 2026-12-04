@@ -108,6 +108,7 @@ DLLLOCAL extern std::atomic<int64> qore_class_hierarchy_walk_steps;
 #ifdef HAVE_QORE_HASH_MAP
 #include <qore/hash_map_include.h>
 #include "qore/intern/xxhash.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 typedef HASH_MAP<std::string, QoreMethod*> hm_method_t;
 #else
@@ -3806,7 +3807,9 @@ public:
 #ifdef DEBUG
     // for debugging only; uses a static buffer
     DLLLOCAL const char* debugToString() const {
-        static QoreString str;
+        // never destroyed: code run at exit can still call it (qore#8450)
+        static QoreNeverDestroyed<QoreString> str_storage;
+        QoreString& str = str_storage.value;
         str.clear();
         for (unsigned i = 0; i < SH_SIZE; ++i) {
             str.sprintf("%02x", buf[i]);
@@ -4208,6 +4211,12 @@ public:
         //! warning (qore#95)
         deprecated : 1 = false
         ;
+    //! the placeholder class of a pending class, whose types are the types of the pending class until it is bound
+    //! (qore#7703; see qore/intern/QorePendingClassIntern.h)
+    /** Set when it is created, before it is shared, and never changed: not a bit-field, so that it is a memory location
+        of its own, which the type checks of other threads read while the bit-fields above are written
+    */
+    bool pending_placeholder = false;
     //! true for an original builtin declaration that a binary module added to a Program's namespace at run time
     //! (qore#7540)
     /** It is owned by that Program's namespace, not by a module or the static system namespace, so it is mortal: the
@@ -7036,6 +7045,25 @@ public:
             || (spgm_module_lifetime.load(std::memory_order_acquire) && qore_module_lifetime_active()));
     }
 
+    //! Returns true if the check of a call of a method of the class found by name can be cached
+    /** As for a stable lookup (runtimeMethodLookupIsStable()), or for a class whose source Program is another one, which
+        the lookup enters (qore#8451): the errors that the lifecycle of that Program gives the lookup arise once its
+        teardown refuses foreign threads at the end of the process or marks the Program, or once its last reference
+        has been released, which all change the method dispatch epoch
+        (qore_program_private::waitForTerminationAndClear(), qore_program_private::derefUnregister()), so that a check
+        cached while it was alive is not found any more; and the isolation of a trusted build, which can refuse the
+        Program, is not active on the thread (see runtimeMethodCheckCacheableSlow()).  A check that is found runs no
+        lookup and enters no Program: the call then enters it once, after its arguments, with a lookup of its own that
+        raises any error; a check found by a call that runs while the epoch changes raises the error only at the call,
+        after the arguments (the benign race of a concurrent teardown; QoreCallTargetCheckCache)
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool runtimeMethodCheckCacheable(const QoreProgram* current_pgm) const {
+        return runtimeMethodLookupIsStable(current_pgm) || runtimeMethodCheckCacheableSlow();
+    }
+
+    //! the part of runtimeMethodCheckCacheable() for a class whose lookup is not stable; out of line
+    DLLLOCAL bool runtimeMethodCheckCacheableSlow() const;
+
     //! calls the named method of the object, resolved at run time
     /** @param pgm_ctx the Program that the call runs in, if not the current Program: a call reference created in
         another Program runs as a direct call there does (see RunTimeObjectMethodReferenceNode::execValue()); a user
@@ -7050,6 +7078,12 @@ public:
             const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
             const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr,
             QoreProgram* pgm_ctx = nullptr) const;
+
+    //! calls method \a w that a lookup by name found for \a self, as evalMethod() calls it
+    template <bool Lexical>
+    DLLLOCAL QoreValue evalFoundMethod(LexicalSemanticPolicy policy, QoreObject* self, const QoreMethod& w,
+            const QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
+            const QoreTypeParamInstantiation* explicit_type_param_instantiation, QoreProgram* pgm_ctx) const;
 
     template <bool Lexical>
     DLLLOCAL QoreValue evalMethodImpl(LexicalSemanticPolicy policy, QoreObject* self, const char* nme, const QoreListNode* args,
@@ -7111,6 +7145,23 @@ public:
     //! (issue #5882)
     DLLLOCAL QoreValue evalMethodGivenArgs(QoreObject* self, const char* nme, QoreListNode* args,
             const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink, QoreProgram* pgm_ctx) const;
+
+    //! as evalMethod() by name, with method \a w that getMethodForEval() found with \a entry for the call (qore#8395)
+    /** The call adopts the Program entry of the lookup (see getMethodForEval()) instead of entering the method's
+        Program a second time; a deleted object, which the lookup does not check, is called by name after the entry is
+        released, so that the error is raised as by evalMethod().  The caller releases \a entry after the call, before
+        \a args, if the call did not adopt it.
+    */
+    DLLLOCAL QoreValue evalResolvedMethod(QoreObject* self, const char* nme, const QoreMethod& w,
+            struct QoreMethodDispatchEntry& entry, const QoreListNode* args, const qore_class_private* class_ctx,
+            RuntimeConfig& rc, ExceptionSink* xsink) const;
+
+    //! as evalMethodGivenArgs() by name, with method \a w that getMethodForEval() found with \a entry for the call
+    /** see evalResolvedMethod() (qore#8395)
+    */
+    DLLLOCAL QoreValue evalResolvedMethodGivenArgs(QoreObject* self, const char* nme, const QoreMethod& w,
+            struct QoreMethodDispatchEntry& entry, QoreListNode* args, const qore_class_private* class_ctx,
+            RuntimeConfig& rc, ExceptionSink* xsink) const;
 
     DLLLOCAL QoreValue evalMethodGate(QoreObject* self, const char* nme, const QoreListNode* args, ExceptionSink* xsink) const;
 

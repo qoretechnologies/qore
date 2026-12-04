@@ -35,7 +35,7 @@
 
 class QoreRegexNMatchOperatorNode : public QoreRegexMatchOperatorNode {
 protected:
-    DLLLOCAL static QoreString op_str;
+    DLLLOCAL static QoreString& op_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

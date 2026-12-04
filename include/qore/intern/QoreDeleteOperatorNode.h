@@ -35,7 +35,7 @@
 
 class QoreDeleteOperatorNode : public QoreSingleExpressionOperatorNode<LValueOperatorNode> {
 protected:
-    DLLLOCAL static QoreString delete_str;
+    DLLLOCAL static QoreString& delete_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

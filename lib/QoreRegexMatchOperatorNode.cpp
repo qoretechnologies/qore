@@ -30,9 +30,12 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 
-QoreString QoreRegexMatchOperatorNode::op_str("regex match (=~) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreRegexMatchOperatorNode_op_str_storage("regex match (=~) operator expression");
+QoreString& QoreRegexMatchOperatorNode::op_str = QoreRegexMatchOperatorNode_op_str_storage.value;
 
 QoreValue QoreRegexMatchOperatorNode::evalImpl(bool& needs_deref, ExceptionSink *xsink) const {
     QoreOperandEvalHolder lh(exp, xsink);

@@ -144,7 +144,7 @@ protected:
     const QoreTypeInfo* expTypeInfo = nullptr;
     FunctionalOperator* iterator_func;
 
-    DLLLOCAL static QoreString map_str;
+    DLLLOCAL static QoreString& map_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 

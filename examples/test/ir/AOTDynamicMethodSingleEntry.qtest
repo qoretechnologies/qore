@@ -160,9 +160,10 @@ printf(\"same sum=%d %s\\n\", sum, delta(pc, b));
     }
 
     testSingleEntry() {
-%ifndef QoreDebug
-        testSkip("the Program entry counts need a debug build");
-%endif
+        # dbg_get_program_entry_stats(), which the probe calls, is only in a debug build of the library
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the Program entry counts need a debug build");
+        }
         string src = tmp_dir + "/probe.q";
         string exe = tmp_dir + "/probe.aot";
         {
