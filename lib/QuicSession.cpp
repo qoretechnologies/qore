@@ -403,7 +403,8 @@ std::string QuicSession::getCipherVersion() const {
 #ifdef DEBUG
 //! Protects the state of qore_quic_test_hold_client_settings() and qore_quic_test_wait_settings_waiters()
 static std::mutex quic_test_settings_m;
-// a leaf lock: its holder takes only the settings_wait_lock_ of sessions; a test process can fork (see QoreForkHandlers.h)
+// a leaf lock: its holder takes no other lock, and the references to sessions that it collects are released after it;
+// a test process can fork (see QoreForkHandlers.h)
 static QoreForkStdMutex quic_test_settings_fork_handler(quic_test_settings_m, QFLR_LEAF, "quic_test_settings");
 //! Signaled when quic_test_settings_waiters changes
 static std::condition_variable quic_test_settings_cond;
@@ -438,6 +439,11 @@ void qore_quic_test_hold_client_settings(bool hold) {
     std::vector<std::pair<std::shared_ptr<QuicSession>, bool>> sessions;
     {
         std::lock_guard<std::mutex> g(quic_test_settings_m);
+        // reserved before anything changes: a failed allocation while a reference is held could release the last
+        // reference with quic_test_settings_m held, whose destructor takes it
+        if (!hold) {
+            sessions.reserve(quic_test_held_sessions.size());
+        }
         quic_test_hold_settings = hold;
         if (hold) {
             return;
@@ -466,6 +472,8 @@ int64_t qore_quic_test_idle_close_held_client_sessions() {
     std::vector<std::shared_ptr<QuicSession>> sessions;
     {
         std::lock_guard<std::mutex> g(quic_test_settings_m);
+        // reserved first, as in qore_quic_test_hold_client_settings()
+        sessions.reserve(quic_test_held_sessions.size());
         for (auto& i : quic_test_held_sessions) {
             std::shared_ptr<QuicSession> session = i.second.lock();
             if (session) {
