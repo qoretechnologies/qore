@@ -14,7 +14,9 @@
 
 #include <cassert>
 #include <cerrno>
+#include <charconv>
 #include <clocale>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -30,6 +32,39 @@
 #endif
 
 namespace QoreDataFrameNS {
+
+//! The size of the buffer for the text of a float cell; the longest is 24 characters ("-2.2250738585072014e-308")
+static constexpr size_t CsvFloatBufSize = 32;
+
+//! Writes the text of a float cell of a CSV file to the buffer and returns its length
+/** A finite value is written as the shortest text that reads back as the same double (std::to_chars() without a
+    precision), so that readCSV() gives the value that was written (qore#8491); ".0" is added to a value written
+    without a decimal point or an exponent, so that a float column of integral values is read back as a float column.
+    std::to_chars() does not depend on the locale (qore#8471).  NaN and the infinities are written as \c "nan",
+    \c "-nan", \c "inf" and \c "-inf", as q_concat_float_g() writes them, which strtod() reads back.
+*/
+static size_t formatCsvFloat(char (&buf)[CsvFloatBufSize], double f) {
+    const char* special = nullptr;
+    if (std::isnan(f)) {
+        special = std::signbit(f) ? "-nan" : "nan";
+    } else if (std::isinf(f)) {
+        special = f < 0 ? "-inf" : "inf";
+    }
+    if (special) {
+        size_t len = strlen(special);
+        memcpy(buf, special, len);
+        return len;
+    }
+    // room is left for ".0"
+    std::to_chars_result rv = std::to_chars(buf, buf + CsvFloatBufSize - 2, f);
+    assert(rv.ec == std::errc());
+    size_t len = rv.ptr - buf;
+    if (!memchr(buf, '.', len) && !memchr(buf, 'e', len)) {
+        buf[len++] = '.';
+        buf[len++] = '0';
+    }
+    return len;
+}
 
 //! Parse a single CSV line into fields, handling quoted fields
 static std::vector<std::string> parseCsvLine(const std::string& line, char sep,
@@ -134,6 +169,10 @@ private:
 /** The text is parsed as \c strtod() parses it in the C locale: the decimal point is always \c '.', whatever the
     numeric locale of the process (qore#8471); q_strtod() is not used, as it does not return the end of the number,
     and a field is a float only if all of it is one.
+
+    A value whose magnitude is below the smallest normal double is a float: \c strtod() sets \c ERANGE for it, but
+    returns the nearest double, which is a subnormal value (such as \c "5e-324", which writeCSV() writes for the
+    smallest one) or zero (qore#8491); a value that is too large for a double is not one.
 */
 static bool tryParseFloat(const std::string& s, double& out) {
     if (s.empty()) {
@@ -149,7 +188,7 @@ static bool tryParseFloat(const std::string& s, double& out) {
         // read before the locale is restored, which may set errno
         err = errno;
     }
-    if (err != 0 || end != s.c_str() + s.size() || end == s.c_str()) {
+    if ((err != 0 && (err != ERANGE || !std::isfinite(val))) || end != s.c_str() + s.size() || end == s.c_str()) {
         return false;
     }
     out = val;
@@ -370,7 +409,8 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
     std::vector<std::vector<std::string>> sample_rows;
     int64_t rows_read = 0;
 
-    while (std::getline(file, line) && (int64_t)sample_rows.size() < SAMPLE_SIZE) {
+    // the size is checked first, so that the line after the sample is not read here and lost (qore#8491)
+    while ((int64_t)sample_rows.size() < SAMPLE_SIZE && std::getline(file, line)) {
         if (max_rows >= 0 && rows_read >= max_rows) {
             break;
         }
@@ -566,16 +606,21 @@ void QoreDataFrame::writeCSV(const std::string& path,
             }
             const ColumnData& cd = *columns[c].data;
             if (cd.isNull(r)) {
-                // empty for null
+                // empty for null; the only field of a row is quoted, as readCSV() skips an empty line (qore#8491)
+                if (columns.size() == 1) {
+                    file << "\"\"";
+                }
                 continue;
             }
             switch (cd.type) {
                 case ColumnType::INT64:
                     file << cd.int_data[r];
                     break;
-                case ColumnType::FLOAT64:
-                    file << cd.float_data(r);
+                case ColumnType::FLOAT64: {
+                    char buf[CsvFloatBufSize];
+                    file.write(buf, formatCsvFloat(buf, cd.float_data(r)));
                     break;
+                }
                 case ColumnType::STRING: {
                     // a CSV file is in the default encoding, as are the column names in its header, and a string
                     // cell is in UTF-8
@@ -603,6 +648,9 @@ void QoreDataFrame::writeCSV(const std::string& path,
                             }
                         }
                         file << '"';
+                    } else if (s.empty() && columns.size() == 1) {
+                        // readCSV() skips an empty line
+                        file << "\"\"";
                     } else {
                         file << s;
                     }
@@ -615,6 +663,10 @@ void QoreDataFrame::writeCSV(const std::string& path,
                     file << cd.date_data[r];
                     break;
                 default:
+                    // a value of a column of another type is not written; readCSV() skips an empty line
+                    if (columns.size() == 1) {
+                        file << "\"\"";
+                    }
                     break;
             }
         }
