@@ -140,7 +140,9 @@ does nothing and leaves the call to the generic path:
   which it accepts as it is (`closureDirectArgsNeedNoBinding()`, as for a closure: an
   argument of exactly the parameter's type; an `auto` parameter takes the generic path);
 - the reference's Program, the explicit Program of its generic call, is the caller's
-  current Program, and its creator context is the current one
+  current Program or the function's own Program (a reference that another Program made
+  to its own function, or one taken with `Program::getCallReference()`, qore#8342), so
+  that the call needs no call Program, and its creator context is the current one
   (`ResolvedCallReferenceNodeIntern::creatorContextIsCurrent()`: the same effective parse
   options as the creator recorded, the same kind of Program, and no sandbox provenance or
   origin restrictions recorded for the reference), so that the generic path would apply
@@ -157,8 +159,23 @@ does nothing and leaves the call to the generic path:
   of which read the variant's signature, is made before any Program is entered and
   without a reference to it, as entering one runs its thread entry handlers and charges a
   sandbox's budgets, and only there can the signature not be freed meanwhile
-  (qore#5822); a function of another Program, which can be deleted, takes the generic
-  path;
+  (qore#5822); a module's Program is held for the call (`QoreFunctionReferenceCall::pin`,
+  `QoreNativeCallProgramPin`) before anything of the variant's code is read (qore#8241).
+  The function may also run in the reference's Program when that is not the caller's
+  and not a module's (qore#8342): the reference keeps the Program allocated
+  (`FunctionCallReferenceNode::pgm`), and the admission holds it the same way, which
+  counts the thread in it without switching to it (no entry handler, no budget), so that
+  the checks cannot see its data freed and its deletion waits for the call; a Program
+  whose deletion has started refuses the hold, a miss that leaves no trace, and the
+  generic path refuses the call. That call is made by `qore_rt_call_fast_held()`, which
+  enters the Program as the generic path does (its context, entry handler, sandbox
+  budgets and isolation refusals; a parse or commit in progress refuses it) without a
+  count of its own (`ProgramThreadCountContextHelper::setHeld()`, qore#8250), and makes
+  the reference's Program the call Program context of the call, as the generic path
+  does (`QoreFunction::evalFunction()`: `ProgramCallContextHelper`), so that the frame of
+  the call records it. A function of another Program that the caller's Program imported
+  takes the generic path, as nothing keeps that Program allocated, and so does a
+  module's reference to its own function;
 - the callee's Program is not being deleted (`UserVariantBase::pgm_deleted`) and has no
   debugger attached (`qore_rt_debugger_attached()`, as `qore_rt_call_fast()` tests it).
 
@@ -272,7 +289,8 @@ call slot): the Program with the thread's count taken before its deletion is che
 started is refused as the call path refuses it), the runtime parse options of its code (`QoreRtUserCallOverrideHelper`),
 its call Program context (`QoreFunctionCallProgramContextHelper`, qore#7394) and the caller's Program for the frame of
 the call (qore#7101), then pushes the frame and calls the entry.  A callee of another Program without module lifetime
-takes the generic path, as the variant's signature could not be read before the Program is entered.  The admission's
+takes the generic path, as the variant's signature could not be read before the Program is entered; for a function of
+the reference's Program, that is the runtime's fast call through the reference, which holds the Program (qore#8342).  The admission's
 creator-context check of a function reference applies unchanged.  `callref-closure-entry.qtest` compares the results
 with the AST interpreter.
 

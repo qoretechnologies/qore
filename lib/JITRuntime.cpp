@@ -11815,7 +11815,7 @@ static uint64_t execClosureDirect(const QoreClosureBase* cb, const UserVariantBa
     compile the callee for before its body runs (UserVariantBase::fastCallPromotesBeforeRun())
 */
 template <bool AUTO_PARAMS = false, bool CHECK_TIER = AUTO_PARAMS>
-static bool closureDirectArgsNeedNoBinding(const UserVariantBase* uvb,
+static QORE_INTERN_ALWAYS_INLINE bool closureDirectArgsNeedNoBindingInline(const UserVariantBase* uvb,
         const uint64_t* args, int nargs, ExceptionSink* xsink) {
 #ifdef DEBUG
     // a test learns whether the signature is read before the call holds the code's Program
@@ -11872,6 +11872,16 @@ static bool closureDirectArgsNeedNoBinding(const UserVariantBase* uvb,
         }
     }
     return true;
+}
+
+//! closureDirectArgsNeedNoBindingInline(), which the hot call site of the runtime's fast call through a function
+//! reference (qore_rt_try_call_function_reference_t()) inlines, so that the other call site of the instantiation (the
+//! call through a reference to a function of another Program, qore_rt_try_call_function_reference_held(), qore#8342)
+//! does not make the compiler give it a copy of its own there
+template <bool AUTO_PARAMS = false, bool CHECK_TIER = AUTO_PARAMS>
+static bool closureDirectArgsNeedNoBinding(const UserVariantBase* uvb,
+        const uint64_t* args, int nargs, ExceptionSink* xsink) {
+    return closureDirectArgsNeedNoBindingInline<AUTO_PARAMS, CHECK_TIER>(uvb, args, nargs, xsink);
 }
 
 //! Returns true if a debugger is attached to the Program of a user variant
@@ -16766,7 +16776,14 @@ static const QoreTypeInfo* qore_rt_get_effective_return_type(const UserSignature
     holds the last reference, which is released in the callee's frame (issue #5882): the frame of such a call is popped
     once the parameters have been released.  Instantiated for both entries (CONSUME for the call that gives them).
 */
-template <bool CONSUME>
+/** @tparam HELD true for the call through a reference that another Program made to its own function, whose Program,
+    the call's explicit Program \a pgm, the caller holds for the whole call with QoreNativeCallProgramPin (qore#8342):
+    the call enters it without a count of its own (ProgramThreadCountContextHelper::setHeld(), as the fast calls of a
+    closure do, qore#8250), and makes it the call Program context of the call, as the generic call path does
+    (QoreFunction::evalFunction(): ProgramCallContextHelper), so that the frame of the call records it, and the body
+    runs with it
+*/
+template <bool CONSUME, bool HELD = false>
 static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_fast_t(const QoreFunction* func,
         const AbstractQoreFunctionVariant* variant, QoreProgram* pgm,
         uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink) {
@@ -16817,7 +16834,20 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_fast_t(const QoreFunction
     // Set up program thread context (only if program differs from caller's program, or if the caller's program is
     // current but not entered and has thread entry handlers to run)
     std::optional<ProgramThreadCountContextHelper> ptcch;
-    if (exec_pgm != caller_pgm
+    // (HELD) the call Program context of the call: the reference's Program (see above); only declared in that
+    // instantiation, so that the others are unchanged
+    struct QoreNoCallContext {};
+    [[maybe_unused]] std::conditional_t<HELD, std::optional<ProgramCallContextHelper>, QoreNoCallContext> ref_call_ctx;
+    if constexpr (HELD) {
+        assert(pgm && exec_pgm == pgm && exec_pgm != caller_pgm);
+        ptcch.emplace(xsink, exec_pgm, true, true);
+        // the Program is entered unless an exception was raised
+        if (!ptcch->entered() && *xsink) {
+            clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
+            return toBits(QoreValue());
+        }
+        ref_call_ctx.emplace(pgm);
+    } else if (exec_pgm != caller_pgm
             || (qore_program_private::hasThreadEntryHandlers(*exec_pgm) && thread_entry_pending(exec_pgm))) {
         ptcch.emplace(xsink, exec_pgm, true);
         // the Program is entered unless an exception was raised
@@ -16934,8 +16964,10 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_fast_t(const QoreFunction
         qore_rt_assert_own_program_code(exec_pgm, uvb);
         QoreRtUserCallOverrideHelper po_override(exec_pgm, uvb, caller_pgm);
         // the body of a plain function that the call runs in another Program runs with that Program's call Program
-        // context (qore#7394; see execJITWithDeopt())
-        const bool body_call_ctx = exec_pgm && exec_pgm != caller_pgm;
+        // context (qore#7394; see execJITWithDeopt()); (HELD) the call has it already (ref_call_ctx), and its frame
+        // records it, as the generic call path's frame does
+        const bool body_call_ctx = !HELD && exec_pgm && exec_pgm != caller_pgm;
+        QoreProgram* frame_pgm = HELD ? pgm : caller_pgm;
         // the frame is the caller's (frame), so that it is kept through the check of the return value below
         if (use_direct_params) {
             // Direct params path: pass args straight to IR slot cache, no TLS
@@ -16951,7 +16983,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_fast_t(const QoreFunction
                     return 0;
                 }
                 return toBits(ir_return_value);
-            }, val, xsink, caller_pgm, nullptr, exec_pgm,
+            }, val, xsink, frame_pgm, nullptr, exec_pgm,
             CONSUME ? release_in_frame : nullptr, CONSUME ? &release_given : nullptr,
             body_call_ctx, function_context.getThreadData());
         } else if (uvb->hasCachedFunction()) {
@@ -16959,7 +16991,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_fast_t(const QoreFunction
             execJITWithDeopt<CONSUME, QoreRtReturnCheck::Function>(frame, uvb, call_name,
                     [uvb](ExceptionSink* xs, bool& inv) {
                 return uvb->execCachedFunction(xs, inv);
-            }, val, xsink, caller_pgm, nullptr, exec_pgm,
+            }, val, xsink, frame_pgm, nullptr, exec_pgm,
             CONSUME ? release_in_frame : nullptr, CONSUME ? &release_given : nullptr,
             body_call_ctx, function_context.getThreadData());
         } else {
@@ -16976,7 +17008,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_fast_t(const QoreFunction
                     return 0;
                 }
                 return toBits(ir_return_value);
-            }, val, xsink, caller_pgm, nullptr, exec_pgm,
+            }, val, xsink, frame_pgm, nullptr, exec_pgm,
             CONSUME ? release_in_frame : nullptr, CONSUME ? &release_given : nullptr,
             body_call_ctx, function_context.getThreadData());
         }
@@ -17015,17 +17047,38 @@ DLLLOCAL uint64_t qore_rt_call_fast_consume_impl(const QoreFunction* func,
         uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink) {
     return qore_rt_call_fast_t<true>(func, variant, pgm, args, arg_cleanups, nargs, xsink);
 }
+
+//! qore_rt_call_fast_consume_impl() for a call that holds the function's Program for its whole duration (qore#8342;
+//! see qore_rt_call_fast_t())
+DLLLOCAL uint64_t qore_rt_call_fast_consume_held_impl(const QoreFunction* func,
+        const AbstractQoreFunctionVariant* variant, QoreProgram* pgm,
+        uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink) {
+    return qore_rt_call_fast_t<true, true>(func, variant, pgm, args, arg_cleanups, nargs, xsink);
+}
 #else
 DLLLOCAL uint64_t qore_rt_call_fast_consume_impl(const QoreFunction* func,
         const AbstractQoreFunctionVariant* variant, QoreProgram* pgm,
         uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink);
+DLLLOCAL uint64_t qore_rt_call_fast_consume_held_impl(const QoreFunction* func,
+        const AbstractQoreFunctionVariant* variant, QoreProgram* pgm,
+        uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink);
 #endif
+
+//! qore_rt_call_fast() for a call that holds the function's Program for its whole duration (qore#8342; see
+//! qore_rt_call_fast_t()); defined in the single compilation unit
+DLLLOCAL uint64_t qore_rt_call_fast_held(const QoreFunction* func, const AbstractQoreFunctionVariant* variant,
+        QoreProgram* pgm, uint64_t* args, int nargs, ExceptionSink* xsink);
 
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 extern "C" DLLEXPORT uint64_t qore_rt_call_fast(const QoreFunction* func,
         const AbstractQoreFunctionVariant* variant, QoreProgram* pgm,
         uint64_t* args, int nargs, ExceptionSink* xsink) {
     return qore_rt_call_fast_t<false>(func, variant, pgm, args, nullptr, nargs, xsink);
+}
+
+DLLLOCAL uint64_t qore_rt_call_fast_held(const QoreFunction* func, const AbstractQoreFunctionVariant* variant,
+        QoreProgram* pgm, uint64_t* args, int nargs, ExceptionSink* xsink) {
+    return qore_rt_call_fast_t<false, true>(func, variant, pgm, args, nullptr, nargs, xsink);
 }
 
 //! qore_rt_call_fast() for a call that gives the references of its temporary arguments to the call
@@ -17200,6 +17253,10 @@ enum class QoreFunctionReferenceAdmission {
     Refused,
     //! the call can be made without the generic call path
     Admitted,
+    //! the function is of the reference's Program, another Program than the caller's that is not a module's: the call
+    //! can be made without the generic call path with that Program held; the admission is made again then, out of
+    //! line (qore_rt_try_call_function_reference_held(), qore#8342)
+    NeedsHold,
 };
 
 //! the call admitted by qore_rt_admit_function_reference()
@@ -17212,14 +17269,17 @@ struct DLLLOCAL QoreFunctionReferenceCall {
     const UserVariantBase* uvb = nullptr;
     //! the Program of the caller, the thread's current Program
     QoreProgram* caller_pgm = nullptr;
-    //! true if the function runs in another Program than the caller's (a module's Program)
+    //! true if the function runs in another Program than the caller's (a module's Program, or the reference's: the
+    //! reference's Program is not the caller's then, qore#8342)
     bool cross_pgm = false;
     //! the current thread's data
     ThreadData* td = nullptr;
-    //! the hold of the function's Program for the whole call if it is a module's Program (cross_pgm; qore#8241)
+    //! the hold of the function's Program for the whole call if it is another Program than the caller's (cross_pgm):
+    //! a module's (qore#8241), or the reference's (qore#8342)
     /** Taken before the variant's signature is read, as the generic call path enters the Program: the module cleanup
         at the end of the process, while module lifetime is still active, refuses it once it has closed the Programs of
-        the modules to other threads, or waits for the call before it deletes their data
+        the modules to other threads, or waits for the call before it deletes their data; the deletion of the
+        reference's Program refuses it once it has started, and waits for the call otherwise
     */
     QoreNativeCallProgramPin pin;
 };
@@ -17234,6 +17294,20 @@ static void qore_rt_dbg_note_code_read(const UserVariantBase* uvb) {
 }
 #endif
 
+//! returns true if a call through a reference of another Program than the caller's, \a ref_pgm, to a function of that
+//! Program that is not a module's can be made once the caller holds the Program (qore#8342)
+/** The admission without the hold (qore_rt_admit_function_reference()) tests it in the branch of its misses, out of
+    line, so that the calls that it admits or refuses otherwise run the code that they ran before; nothing of the
+    variant's code is read
+*/
+[[maybe_unused]] static QORE_INTERN_NOINLINE bool qore_rt_function_reference_needs_hold(
+        const LocalFunctionCallReferenceNode* ref, const QoreProgram* ref_pgm, const UserVariantBase* uvb,
+        ThreadData* td, QoreProgram* caller_pgm) {
+    return ref_pgm == uvb->pgm
+        && !(uvb->pgm_module_lifetime.load(std::memory_order_acquire) && qore_module_lifetime_active())
+        && ref->creatorContextIsCurrent(td, caller_pgm) && runtime_call_context_is_plain(td, caller_pgm);
+}
+
 //! the admission of a call through a reference to a user function without the generic call path (qore#5578)
 /** Makes the checks of the call, which every call path that skips the generic call path of a reference to a user
     function makes (qore_rt_try_call_function_reference_t(), the call-reference entries of AOT code:
@@ -17245,8 +17319,13 @@ static void qore_rt_dbg_note_code_read(const UserVariantBase* uvb) {
     @param args_accepted called as <tt>bool(const UserVariantBase*)</tt> once the variant's signature can be read: returns
     true if the call's arguments bind to the variant's parameters without the generic call path, false for a miss
     @param call set to the call that was admitted
+
+    @tparam REF_PGM true if a call through a reference that another Program than the caller's made to its own function
+    is admitted (qore_rt_try_call_function_reference_held(), which makes it with qore_rt_call_fast_held(), qore#8342);
+    without it, such a call is QoreFunctionReferenceAdmission::NeedsHold, found in the branch of the misses (out of
+    line, qore_rt_function_reference_needs_hold()), so that every other call runs the code that it ran before
 */
-template <typename ArgsAccepted>
+template <bool REF_PGM = false, typename ArgsAccepted>
 static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_function_reference(
         const AbstractQoreNode* node, int nargs, bool allow_cross_pgm, ArgsAccepted&& args_accepted,
         QoreFunctionReferenceCall& call, ExceptionSink* xsink) {
@@ -17283,8 +17362,16 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_fu
     // the thread's data is taken once for the checks that read it
     ThreadData* td = qore_get_thread_data();
     QoreProgram* caller_pgm = runtime_get_program(td);
-    if (!caller_pgm || (ref_pgm && ref_pgm != caller_pgm) || !ref->creatorContextIsCurrent(td, caller_pgm)
-            || !runtime_call_context_is_plain(td, caller_pgm)) {
+    // the reference's Program is the caller's, or (REF_PGM) the Program of the function itself: a reference that
+    // another Program made to its own function (qore#8342), so that the call needs no call Program
+    if (!caller_pgm || (ref_pgm && ref_pgm != caller_pgm && (!REF_PGM || ref_pgm != uvb->pgm))
+            || !ref->creatorContextIsCurrent(td, caller_pgm) || !runtime_call_context_is_plain(td, caller_pgm)) {
+        if constexpr (!REF_PGM) {
+            if (caller_pgm && ref_pgm && ref_pgm != caller_pgm
+                    && qore_rt_function_reference_needs_hold(ref, ref_pgm, uvb, td, caller_pgm)) {
+                return Admission::NeedsHold;
+            }
+        }
         return Admission::Miss;
     }
     assert(!qore_rt_call_needs_call_program(ref_pgm, uvb));
@@ -17303,12 +17390,16 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_fu
     // thread holds a count of (its ID tells it from a later Program at its address), or in a module's Program (module
     // lifetime, known once a call from another Program has taken a reference to it), which is held for the call below
     // before anything of its code is read, as module lifetime stays active while the module cleanup deletes the
-    // Programs of the modules (qore#8241); a function of another Program, which can be deleted, takes the generic call
-    // path
+    // Programs of the modules (qore#8241); or (REF_PGM) in the reference's Program, which is not the caller's and not a
+    // module's (a reference that another Program made to its own function, qore#8342): the reference keeps that
+    // Program allocated (FunctionCallReferenceNode::pgm), and it is held for the call below as well, so that its data
+    // stays while the call reads it and runs, and its deletion waits for the call; a Program whose deletion has started
+    // refuses the hold, a miss, and the generic call path refuses the call.  Any other function of another Program
+    // (one that the caller's Program imported, which nothing keeps allocated) takes the generic call path
     QoreProgram* exec_pgm = uvb->pgm;
     const bool cross_pgm = exec_pgm != caller_pgm;
-    if (cross_pgm ? (!allow_cross_pgm || !(uvb->pgm_module_lifetime.load(std::memory_order_acquire)
-                && qore_module_lifetime_active()))
+    if (cross_pgm ? (!allow_cross_pgm || (uvb->pgm_module_lifetime.load(std::memory_order_acquire)
+                && qore_module_lifetime_active()) == (REF_PGM && ref_pgm && ref_pgm != caller_pgm))
             : exec_pgm->getProgramId() != uvb->pgm_id) {
         return Admission::Miss;
     }
@@ -17379,8 +17470,10 @@ static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, ui
       accepts as it is (closureDirectArgsNeedNoBinding(); an untyped parameter takes any argument that is not NOTHING
       or a reference, qore#5725);
     - the reference's Program, the explicit Program of its call (FunctionCallReferenceNode::dispatchValue()), is the
-      thread's current Program, so the call needs no call Program (qore_rt_call_needs_call_program()); the reference's
-      creator context is the current one (ResolvedCallReferenceNodeIntern::creatorContextIsCurrent()), so that the
+      thread's current Program or the function's own Program (a reference that another Program made to its function,
+      or took with Program::getCallReference(), qore#8342), so the call needs no call Program
+      (qore_rt_call_needs_call_program()); the reference's creator context is the current one
+      (ResolvedCallReferenceNodeIntern::creatorContextIsCurrent()), so that the
       generic call path would apply nothing of it (no creator restrictions, no sandbox provenance); and the thread's
       call Program context is that Program or none, with no call on behalf of another Program pending
       (runtime_call_context_is_plain()), so that the generic path's ProgramCallContextHelper would change nothing;
@@ -17389,7 +17482,10 @@ static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, ui
       (QoreNativeCallProgramPin) before it reads anything of the variant's code or signature, as module lifetime
       stays active while the module cleanup deletes the Programs of the modules (qore#8241); the checks are all made
       before any Program is entered, so that a miss leaves no trace (entering a Program runs its thread entry handlers
-      and charges a sandbox's budgets): a function of another Program, which can be deleted, takes the generic call
+      and charges a sandbox's budgets); or in the reference's Program, another Program than the caller's that is not a
+      module's, which the reference keeps allocated and the call holds the same way (qore#8342; the deletion of the
+      Program refuses the hold once it has started, a miss, and waits for the call otherwise): any other function of
+      another Program (one that the caller's Program imported, which nothing keeps allocated) takes the generic call
       path;
     - the callee's Program is not being deleted, the variant does not run in another Program
       (UserVariantBase::fastCallBlocked()), and no debugger is attached to the Program (qore_rt_debugger_attached()).
@@ -17402,7 +17498,11 @@ static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, ui
     ones above, enters a module's Program with ProgramThreadCountContextHelper (the caller's Program only for thread
     entry handlers that must run), which refuses a Program whose teardown has started, and gives its body that
     Program's call Program context (QoreFunctionCallProgramContextHelper in execJITWithDeopt(), qore#7394); the frame,
-    exceptions and the promotion of the callee are those of a direct fast call of the function.
+    exceptions and the promotion of the callee are those of a direct fast call of the function.  A function of the
+    reference's Program is called by qore_rt_call_fast_held() (qore#8342), which enters it as the generic call path
+    does (its context, entry handler, sandbox budgets and isolation refusals; a parse or commit in progress refuses
+    it) without a count of its own, as the call holds the Program, and makes it the call Program context of the call,
+    as the generic call path does (QoreFunction::evalFunction()), so that the frame of the call records it.
 
     @param arg_cleanups (CONSUME) the caller's cleanup slots of the arguments whose references it gives to the call, as
     for qore_rt_call_fast_t(); nothing is done with them if the call is not made
@@ -17413,6 +17513,10 @@ static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, ui
     value in \a result; false if nothing was done, and the caller makes the call through the generic call path
 */
 template <bool CONSUME>
+static QORE_INTERN_NOINLINE bool qore_rt_try_call_function_reference_held(const AbstractQoreNode* node,
+        uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result);
+
+template <bool CONSUME>
 static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_function_reference_t(const AbstractQoreNode* node,
         uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result) {
     static constinit QoreEnvFlag disabled_env("QORE_DISABLE_FUNCTION_REFERENCE_FAST_CALLS");
@@ -17421,7 +17525,7 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_function_reference_t(cons
     }
     QoreFunctionReferenceCall call;
     switch (qore_rt_admit_function_reference(node, nargs, true, [args, nargs, xsink](const UserVariantBase* uvb) {
-                return closureDirectArgsNeedNoBinding<true>(uvb, args, nargs, xsink);
+                return closureDirectArgsNeedNoBindingInline<true>(uvb, args, nargs, xsink);
             }, call, xsink)) {
         case QoreFunctionReferenceAdmission::Miss:
             // a reference to a static method or bound to an object and its method (qore#5725)
@@ -17430,6 +17534,9 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_function_reference_t(cons
             clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
             result = toBits(QoreValue());
             return true;
+        case QoreFunctionReferenceAdmission::NeedsHold: [[unlikely]]
+            // a function of the reference's Program, another Program than the caller's, out of line (qore#8342)
+            return qore_rt_try_call_function_reference_held<CONSUME>(node, args, arg_cleanups, nargs, xsink, result);
         case QoreFunctionReferenceAdmission::Admitted:
             break;
     }
@@ -17447,6 +17554,55 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_function_reference_t(cons
             xsink);
     } else {
         result = qore_rt_call_fast(call.func, call.variant, call.ref_pgm, args, nargs, xsink);
+    }
+    return true;
+}
+
+//! qore_rt_try_call_function_reference_t() for a function of the reference's Program, another Program than the
+//! caller's that is not a module's (qore#8342)
+/** Makes the admission again with that Program allowed (REF_PGM): it holds the Program (QoreFunctionReferenceCall::pin,
+    as for a module's Program, qore#8241) before anything of the variant's code is read, so that the Program's data
+    stays while the call reads it and runs, and the deletion of the Program waits for the call; a Program whose
+    deletion has started refuses the hold, a miss, and the generic call path, which the caller makes then, refuses the
+    call.  The call (qore_rt_call_fast_held()) enters the Program as the generic call path does without a count of its
+    own, with the reference's Program as the call Program context of the call, and the hold is released when it
+    returns.  Out of line, so that the calls within one Program do not carry it.
+
+    @return as qore_rt_try_call_function_reference_t(); the Program is not held any more when this returns, so that
+    the generic call path runs without the hold
+*/
+template <bool CONSUME>
+static QORE_INTERN_NOINLINE bool qore_rt_try_call_function_reference_held(const AbstractQoreNode* node,
+        uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result) {
+    QoreFunctionReferenceCall call;
+    switch (qore_rt_admit_function_reference<true>(node, nargs, true, [args, nargs, xsink](const UserVariantBase* uvb) {
+                return closureDirectArgsNeedNoBinding<true>(uvb, args, nargs, xsink);
+            }, call, xsink)) {
+        case QoreFunctionReferenceAdmission::Miss:
+        case QoreFunctionReferenceAdmission::NeedsHold:
+            return false;
+        case QoreFunctionReferenceAdmission::Refused:
+            clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
+            result = toBits(QoreValue());
+            return true;
+        case QoreFunctionReferenceAdmission::Admitted:
+            break;
+    }
+    // the facts are read again after the hold: a function of the caller's Program or of a module's is called as by the
+    // call without the hold
+    if (!call.cross_pgm || call.ref_pgm == call.caller_pgm) {
+        return false;
+    }
+    assert(call.pin.held() && call.ref_pgm == call.uvb->pgm);
+#ifdef DEBUG
+    qore_dbg_function_reference_fast_calls.fetch_add(1, std::memory_order_relaxed);
+#endif
+    QoreSandboxProvenanceHelper provenance(call.ref);
+    if constexpr (CONSUME) {
+        result = qore_rt_call_fast_consume_held_impl(call.func, call.variant, call.ref_pgm, args, arg_cleanups, nargs,
+            xsink);
+    } else {
+        result = qore_rt_call_fast_held(call.func, call.variant, call.ref_pgm, args, nargs, xsink);
     }
     return true;
 }
@@ -17935,6 +18091,8 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_t(uint64_t 
     }
     const QoreAOTCallRefEntry* entry = nullptr;
     QoreFunctionReferenceCall admitted;
+    // a function of the reference's Program, another Program than the caller's that is not a module's, is called by the
+    // runtime's fast call through the reference, which the call site's generic call makes next (qore#8342)
     switch (qore_rt_admit_function_reference(node, nargs, true,
             [&entry, &kinds_ok, nargs](const UserVariantBase* uvb) {
 #ifdef DEBUG
@@ -17955,6 +18113,7 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_t(uint64_t 
                 return !qore_program_private::hasThreadEntryHandlers(*uvb->pgm) || !thread_entry_pending(uvb->pgm);
             }, admitted, xsink)) {
         case QoreFunctionReferenceAdmission::Miss:
+        case QoreFunctionReferenceAdmission::NeedsHold:
             return QoreCallRefOutcome::Miss;
         case QoreFunctionReferenceAdmission::Refused:
             if (arg_cleanups) {

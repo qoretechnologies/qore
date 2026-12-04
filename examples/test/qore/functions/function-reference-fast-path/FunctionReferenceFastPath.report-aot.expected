@@ -36,6 +36,15 @@ module function exception: fast
 module's reference: fast
 script reference called by the module: native
 deleted Program: generic
+another Program's reference: fast
+Program::getCallReference(): fast
+another Program's reference, other parse options: generic
+another Program's reference exception: fast
+another Program's context: fast
+another Program's name lookup: fast
+recursion across Programs: fast
+another Program's reference after its deletion: fast
+another Program's reference while code is parsed in it: fast
 thread entry handler: generic
 trusted self call: fast
 sandboxed reference called by trusted code: generic
@@ -47,3 +56,5 @@ lent Program's reference called by sandboxed code: generic
 lent Program called by trusted code: fast
 sandbox-bound reference: generic
 trusted sandbox-bound reference: generic
+sandboxed Program's function through Program::getCallReference(): generic
+sandboxed Program's function with a wall-time budget: generic

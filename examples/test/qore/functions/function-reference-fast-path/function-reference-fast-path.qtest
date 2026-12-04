@@ -28,9 +28,13 @@
     the generic call path (a default argument, overloads, synchronized, a soft parameter, implicit arguments, a
     reference parameter), a reference to a function to which a later parse tries to add an overload, a reference whose
     first calls are made by many threads at once, references made and called in the background, references to a
-    module's function made by the script and by the module, a reference to a function of a deleted Program, and the
-    sandbox matrix (references made by sandboxed code and called by trusted code and the reverse, references reached
-    through a Program lent to sandboxed code, references bound to the sandbox).  Its output must be the AST
+    module's function made by the script and by the module, a reference to a function of a deleted Program,
+    references that another Program made to its own functions or that Program::getCallReference() took (qore#8342:
+    their results, exceptions, the Programs of the callee's frames, the callee's name lookup, recursion across the
+    Programs, the refusal after the Program's deletion, and a Program with other parse options, whose references take
+    the generic call path), and the sandbox matrix (references made by sandboxed code and called by trusted code and the reverse, references reached
+    through a Program lent to sandboxed code, references bound to the sandbox, references that trusted code took to the
+    functions of a sandboxed Program, whose policy and wall-time budget apply).  Its output must be the AST
     interpreter's (FunctionReferenceFastPath.expected) in every execution mode, on the IR tier and in programs compiled
     with qcc -O0 and -O3.  In a debug build, the cases whose calls take the fast path must be the ones that
     FunctionReferenceFastPath.report.expected lists in the IR and JIT modes, and FunctionReferenceFastPath.report-aot.expected
