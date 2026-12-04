@@ -1242,7 +1242,9 @@ bool QoreIRToLLVM::lowerCleanupFrames(llvm::Module& module, std::string& error) 
         call->eraseFromParent();
         size_t untailed = clearCleanupFrameTailMarkers(fn, alloca);
         if (stats) {
-            fprintf(stderr, "%s: cleanup-frame-lowered function=%s slots=%llu untailed=%zu\n", llvmStatsPrefix(),
+            // static: it lowers the module that compiles, after the optimization; a module of the size reference
+            // mode (setSizeReferenceMode()) is discarded before, so its lines always have the prefix of that code
+            fprintf(stderr, "IR-OPT-LLVM: cleanup-frame-lowered function=%s slots=%llu untailed=%zu\n",
                 fn.getName().str().c_str(),
                 static_cast<unsigned long long>(llvm::cast<llvm::ConstantInt>(size)->getZExtValue()), untailed);
         }
