@@ -719,7 +719,7 @@ class YamlScalarResolutionTest inherits QUnit::Test {
     }
 
     testTaggedNullBoolStrictness() {
-        # qore#8443: !!null and !sqlnull accept only YAML 1.2 core-schema null forms
+        # qore#8443: !!null accepts only YAML 1.2 core-schema null forms; !sqlnull also accepts canonical "sqlnull"
         foreach string form in (("", "''", "\"\"", "~", "null", "Null", "NULL")) {
             assertEq(NOTHING, parse_yaml("v: !!null " + form + "\n").v,
                 sprintf("!!null %s -> NOTHING", form));
@@ -730,13 +730,39 @@ class YamlScalarResolutionTest inherits QUnit::Test {
             assertEq(Type::NullType, parse_yaml("v: !sqlnull " + form + "\n").v.type(),
                 sprintf("!sqlnull %s type", form));
         }
+        # SQL NULL round trip (both plain EmitSqlNull and Canonical '!sqlnull "sqlnull"') and literal 2.x documents
+        {
+            foreach int flags in ((YAML::EmitSqlNull, YAML::EmitSqlNull | YAML::Canonical)) {
+                string emitted = make_yaml(NULL, flags);
+                auto rt = parse_yaml(emitted);
+                assertEq(NULL, rt, sprintf("SQL NULL round trip flags=%d (%Y) value", flags, emitted));
+                assertEq(Type::NullType, rt.type(), sprintf("SQL NULL round trip flags=%d type", flags));
+
+                string emitted_hash = make_yaml({"v": NULL}, flags);
+                hash<auto> rt_hash = parse_yaml(emitted_hash);
+                assertEq(NULL, rt_hash.v, sprintf("SQL NULL hash round trip flags=%d value", flags));
+                assertEq(Type::NullType, rt_hash.v.type(), sprintf("SQL NULL hash round trip flags=%d type", flags));
+            }
+            string canonical = make_yaml(NULL, YAML::EmitSqlNull | YAML::Canonical);
+            assertTrue(canonical.find("!sqlnull") >= 0, sprintf("Canonical EmitSqlNull emits !sqlnull: %Y", canonical));
+
+            # literal 2.x documents with !sqlnull sqlnull
+            foreach string doc in (("v: !sqlnull sqlnull\n", "v: !sqlnull 'sqlnull'\n", "v: !sqlnull \"sqlnull\"\n")) {
+                auto v = parse_yaml(doc).v;
+                assertEq(NULL, v, sprintf("2.x doc %Y value", doc));
+                assertEq(Type::NullType, v.type(), sprintf("2.x doc %Y type", doc));
+            }
+        }
         # invalid !!null and !sqlnull payloads must raise bounded YAML-PARSER-ERROR
         foreach hash<auto> tc in ((
             {"yaml": "v: !!null \"junk\"\n", "label": "!!null junk", "want": "cannot parse null value 'junk'"},
+            {"yaml": "v: !!null \"sqlnull\"\n", "label": "!!null sqlnull", "want": "cannot parse null value 'sqlnull'"},
             {"yaml": "v: !!null \"nULL\"\n", "label": "!!null mixed case", "want": "cannot parse null value 'nULL'"},
             {"yaml": "v: !!null \"null\\0x\"\n", "label": "!!null NUL", "want": "cannot parse null value 'null\\x00x'"},
             {"yaml": "v: !!null \" \"\n", "label": "!!null space", "want": "cannot parse null value ' '"},
             {"yaml": "v: !sqlnull \"junk\"\n", "label": "!sqlnull junk", "want": "cannot parse null value 'junk'"},
+            {"yaml": "v: !sqlnull \"SQLNULL\"\n", "label": "!sqlnull uppercase", "want": "cannot parse null value 'SQLNULL'"},
+            {"yaml": "v: !sqlnull \"sqlnull\\0x\"\n", "label": "!sqlnull sqlnull NUL", "want": "cannot parse null value 'sqlnull\\x00x'"},
             {"yaml": "v: !sqlnull \"nULL\"\n", "label": "!sqlnull mixed case", "want": "cannot parse null value 'nULL'"},
             {"yaml": "v: !sqlnull \"null\\0x\"\n", "label": "!sqlnull NUL", "want": "cannot parse null value 'null\\x00x'"},
             {"yaml": "v: !sqlnull \"~x\"\n", "label": "!sqlnull ~x", "want": "cannot parse null value '~x'"},
