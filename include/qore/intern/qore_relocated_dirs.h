@@ -38,7 +38,6 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <fcntl.h>
-#include <string>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -46,6 +45,7 @@
 #include <mach-o/dyld.h>
 #elif defined(__linux__)
 #include <link.h>
+#include <sys/auxv.h>
 #endif
 
 /*
@@ -58,13 +58,18 @@
     3. D must hold the install marker, a file that only "cmake --install" writes beside the library (a build tree
        never has it), whose content is exactly "qore-install 1 <version> <relative libdir>" of this library (one
        trailing newline allowed); otherwise the configured directories are kept.
-    4. The prefix P is the first of: D without as many trailing components as the relative library directory has,
-       or the directory that the loader names the image in with the relative library directory removed from its end,
-       such that realpath(P/<relative libdir>) is D (the configured layout, also through a lib64 -> lib directory
-       link); otherwise the configured directories are kept.
-    5. The prefix-relative directories are published below realpath(P); directories configured outside the prefix
-       (absolute) are kept.  All strings are prepared before any pointer is published, and any failure (allocation,
-       I/O) keeps all the configured directories.
+    4. If realpath(C/<relative libdir>) is D for the configured prefix C, or C/<relative libdir> holds a link to this
+       very library (a symlink farm such as GNU Stow's), this is the configured installation (whatever path the loader
+       names): the configured directories are kept as they are spelled.  (An installation moved away that left such a
+       link behind looks the same, and keeps them too.)
+       Else the prefix P is the first of: D without as many trailing components as the relative library directory
+       has, or the directory that the loader names the image in with the relative library directory removed from its
+       end, such that realpath(P/<relative libdir>) is D (the configured layout, also through a lib64 -> lib
+       directory link), as realpath(P); with none, the configured directories are kept.  The first candidate, from the
+       real directory, is the same with every loader (dyld names only the real path).
+    5. The prefix-relative directories are published below the prefix; directories configured outside the prefix
+       (absolute) are kept.  Nothing is allocated (the strings are buffers of the object, which has no destructor),
+       all strings are prepared before any pointer is published, and any failure keeps all configured directories.
 
     No other evidence is used: no CMake cache, no ancestor directories, no module directories.
 */
@@ -94,12 +99,16 @@ inline bool find_loaded_libqore_path(const void* sym_addr, char* out_buf, size_t
         uintptr_t addr;
         char* buf;
         size_t cap;
+        const void* main_phdr;
+        size_t index;
         bool matched_image;
         bool is_shared_lib;
     };
-    LibqoreSearch search{reinterpret_cast<uintptr_t>(sym_addr), out_buf, out_cap, false, false};
+    LibqoreSearch search{reinterpret_cast<uintptr_t>(sym_addr), out_buf, out_cap,
+        reinterpret_cast<const void*>(getauxval(AT_PHDR)), 0, false, false};
     auto cb = [](struct dl_phdr_info* info, size_t, void* data) -> int {
         auto* s = static_cast<LibqoreSearch*>(data);
+        size_t index = s->index++;
         if (!info) {
             return 0;
         }
@@ -111,8 +120,12 @@ inline bool find_loaded_libqore_path(const void* sym_addr, char* out_buf, size_t
             uintptr_t end = start + info->dlpi_phdr[i].p_memsz;
             if (s->addr >= start && s->addr < end) {
                 s->matched_image = true;
-                // On Linux, the main executable has an empty dlpi_name; reject static embeds.
-                if (info->dlpi_name && info->dlpi_name[0] && is_libqore_basename(info->dlpi_name)) {
+                // the main program (a static embed of libqore) never relocates, whatever its name: it is the first
+                // image (glibc, also when started by ld.so, and musl), and the one whose program headers the kernel
+                // gave (AT_PHDR); glibc gives it an empty name, but musl names it by the path it was started with
+                bool main_program = !index || static_cast<const void*>(info->dlpi_phdr) == s->main_phdr;
+                if (!main_program && info->dlpi_name && info->dlpi_name[0]
+                        && is_libqore_basename(info->dlpi_name)) {
                     size_t n = strlen(info->dlpi_name);
                     if (n < s->cap) {
                         memcpy(s->buf, info->dlpi_name, n + 1);
@@ -283,10 +296,15 @@ inline bool has_install_marker(const char* dir, const char* name, const char* ex
     if (!join_path(path, sizeof(path), dir, strlen(dir), name, strlen(name))) {
         return false;
     }
+    // only a regular file (no link, device or FIFO) is opened; O_NOFOLLOW and O_NONBLOCK keep a file replaced in
+    // between from being followed or from blocking the open, and fstat() below checks it again
+    struct stat lst;
+    if (lstat(path, &lst) || !S_ISREG(lst.st_mode)) {
+        return false;
+    }
     int fd;
     do {
-        // O_NONBLOCK: never wait for the writer of a FIFO with the marker's name
-        fd = open(path, O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+        fd = open(path, O_RDONLY | O_NOCTTY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
     } while (fd < 0 && errno == EINTR);
     if (fd < 0) {
         return false;
@@ -322,20 +340,50 @@ inline bool has_install_marker(const char* dir, const char* name, const char* ex
     return ok;
 }
 
-//! Publishes the directories of a relocated installation (see the rule above) into the given pointers
-struct RelocatedInstallDirs {
-    std::string module_dir;
-    std::string module_ver_dir;
-    std::string user_module_dir;
-    std::string user_module_ver_dir;
-    std::string install_prefix;
+//! Writes prefix (of length prefix_len) + "/" + rel to out when rel is a relative directory (set = true); an absolute
+//! or empty rel is kept as configured (set = false); returns false if the result does not fit
+inline bool make_rel_dir(char* out, size_t cap, const char* prefix, size_t prefix_len, const char* rel, bool& set)
+        noexcept {
+    set = false;
+    if (!rel || !rel[0] || rel[0] == '/') {
+        return true;
+    }
+    if (!join_path(out, cap, prefix, prefix_len, rel, strlen(rel))) {
+        return false;
+    }
+    set = true;
+    return true;
+}
 
-    //! Applies the rule; any failure keeps the configured directories in the given pointers
+//! Publishes the directories of a relocated installation (see the rule above) into the given pointers
+/** It allocates nothing and has no destructor: the published strings are its own buffers, which stay valid until the
+    process ends; as a static object, it also keeps the large buffers of the rule off the stack of the thread that
+    loads libqore
+*/
+struct RelocatedInstallDirs {
+    // the published directories
+    char module_dir[PATH_MAX];
+    char module_ver_dir[PATH_MAX];
+    char user_module_dir[PATH_MAX];
+    char user_module_ver_dir[PATH_MAX];
+    char install_prefix[PATH_MAX];
+    // work buffers of the rule
+    char rel_libdir[PATH_MAX];
+    char raw[PATH_MAX];
+    char canon_file[PATH_MAX];
+    char canon_dir[PATH_MAX];
+    char expected[PATH_MAX + 64];
+    char cand[PATH_MAX];
+    char found[PATH_MAX];
+    char configured[PATH_MAX];
+
+    //! Applies the rule; any failure, or a prefix that is the configured one, keeps the configured directories
     /** @param marker_name the file name of the install marker in the library directory
         @param version the version that the marker must name
         @param cfg_rel_libdir the configured library directory, relative to the install prefix
         @param cfg_rel_module_dir the configured binary module directory, relative to the prefix, or absolute when
         configured outside it (then kept); the same for the other three module directories
+        @param out_install_prefix the configured install prefix on entry, the published one on exit
         @param sym_addr an address in the image of libqore
         @param override_lib_path for tests: the path of the image instead of the one found from sym_addr
     */
@@ -354,120 +402,128 @@ struct RelocatedInstallDirs {
             const char*& out_install_prefix,
             const void* sym_addr,
             const char* override_lib_path = nullptr) noexcept {
-        try {
-            if (!marker_name || !marker_name[0] || strchr(marker_name, '/') || !version || !version[0]
-                    || !cfg_rel_libdir) {
-                return;
-            }
-            char rel_libdir[PATH_MAX];
-            size_t rel_libdir_len = strlen(cfg_rel_libdir);
-            if (rel_libdir_len >= sizeof(rel_libdir)) {
-                return;
-            }
-            memcpy(rel_libdir, cfg_rel_libdir, rel_libdir_len + 1);
-            rel_libdir_len = strip_trailing_slashes(rel_libdir, rel_libdir_len);
-            size_t rel_libdir_components = rel_path_components(rel_libdir, rel_libdir_len);
-            if (!rel_libdir_components) {
-                return;
-            }
-
-            // 1. the image of libqore
-            char raw_buf[PATH_MAX];
-            const char* raw = override_lib_path;
-            if (!raw) {
-                if (!find_loaded_libqore_path(sym_addr, raw_buf, sizeof(raw_buf))) {
-                    return;
-                }
-                raw = raw_buf;
-            }
-            if (!raw[0]) {
-                return;
-            }
-
-            // 2. its real directory
-            char canon_file[PATH_MAX];
-            char canon_dir[PATH_MAX];
-            if (!realpath(raw, canon_file) || !extract_dirname(canon_file, canon_dir, sizeof(canon_dir))) {
-                return;
-            }
-
-            // 3. the install marker there
-            char expected[PATH_MAX + 64];
-            int expected_len = snprintf(expected, sizeof(expected), "qore-install 1 %s %s", version, rel_libdir);
-            if (expected_len < 0 || static_cast<size_t>(expected_len) >= sizeof(expected)
-                    || !has_install_marker(canon_dir, marker_name, expected, static_cast<size_t>(expected_len))) {
-                return;
-            }
-
-            // 4. the prefix whose configured library directory is that directory
-            char cand[PATH_MAX];
-            size_t cand_len = 0;
-            bool matched = strip_components(canon_dir, rel_libdir_components, cand, sizeof(cand), cand_len)
-                && libdir_resolves_to(cand, cand_len, rel_libdir, rel_libdir_len, canon_dir);
-            if (!matched && raw[0] == '/') {
-                char raw_dir[PATH_MAX];
-                matched = extract_dirname(raw, raw_dir, sizeof(raw_dir))
-                    && strip_suffix_candidate(raw_dir, rel_libdir, rel_libdir_len, cand, sizeof(cand), cand_len)
-                    && libdir_resolves_to(cand, cand_len, rel_libdir, rel_libdir_len, canon_dir);
-            }
-            if (!matched) {
-                return;
-            }
-            char prefix[PATH_MAX];
-            if (!realpath(cand_len ? cand : "/", prefix)) {
-                return;
-            }
-            size_t prefix_len = strlen(prefix);
-            if (prefix_len == 1) {
-                // the root directory: "" is joined as "/<dir>"
-                prefix_len = 0;
-            }
-
-            // 5. prepare all strings before publishing any pointer
-            std::string runtime_prefix(prefix, prefix_len);
-            auto make_rel = [&](const char* rel, std::string& dst) -> bool {
-                if (rel && rel[0] != '\0' && rel[0] != '/') {
-                    dst.reserve(runtime_prefix.size() + 1 + strlen(rel));
-                    dst = runtime_prefix;
-                    dst.push_back('/');
-                    dst.append(rel);
-                    return true;
-                }
-                return false;
-            };
-
-            std::string next_module_dir;
-            std::string next_module_ver_dir;
-            std::string next_user_module_dir;
-            std::string next_user_module_ver_dir;
-            bool set_mod = make_rel(cfg_rel_module_dir, next_module_dir);
-            bool set_mod_ver = make_rel(cfg_rel_module_ver_dir, next_module_ver_dir);
-            bool set_user_mod = make_rel(cfg_rel_user_module_dir, next_user_module_dir);
-            bool set_user_mod_ver = make_rel(cfg_rel_user_module_ver_dir, next_user_module_ver_dir);
-            std::string next_install_prefix = runtime_prefix.empty() ? std::string("/") : runtime_prefix;
-
-            // publish (all moves and pointer updates below are noexcept)
-            if (set_mod) {
-                module_dir = std::move(next_module_dir);
-                out_module_dir = module_dir.c_str();
-            }
-            if (set_mod_ver) {
-                module_ver_dir = std::move(next_module_ver_dir);
-                out_module_ver_dir = module_ver_dir.c_str();
-            }
-            if (set_user_mod) {
-                user_module_dir = std::move(next_user_module_dir);
-                out_user_module_dir = user_module_dir.c_str();
-            }
-            if (set_user_mod_ver) {
-                user_module_ver_dir = std::move(next_user_module_ver_dir);
-                out_user_module_ver_dir = user_module_ver_dir.c_str();
-            }
-            install_prefix = std::move(next_install_prefix);
-            out_install_prefix = install_prefix.c_str();
-        } catch (...) {
-            // keep the configured directories; never abort before main()
+        module_dir[0] = module_ver_dir[0] = user_module_dir[0] = user_module_ver_dir[0] = install_prefix[0] = '\0';
+        if (!marker_name || !marker_name[0] || strchr(marker_name, '/') || !version || !version[0]
+                || !cfg_rel_libdir) {
+            return;
         }
+        size_t rel_libdir_len = strlen(cfg_rel_libdir);
+        if (rel_libdir_len >= sizeof(rel_libdir)) {
+            return;
+        }
+        memcpy(rel_libdir, cfg_rel_libdir, rel_libdir_len + 1);
+        rel_libdir_len = strip_trailing_slashes(rel_libdir, rel_libdir_len);
+        size_t rel_libdir_components = rel_path_components(rel_libdir, rel_libdir_len);
+        if (!rel_libdir_components) {
+            return;
+        }
+
+        // 1. the image of libqore
+        if (override_lib_path) {
+            size_t len = strlen(override_lib_path);
+            if (len >= sizeof(raw)) {
+                return;
+            }
+            memcpy(raw, override_lib_path, len + 1);
+        } else if (!find_loaded_libqore_path(sym_addr, raw, sizeof(raw))) {
+            return;
+        }
+        if (!raw[0]) {
+            return;
+        }
+
+        // 2. its real path and real directory
+        if (!realpath(raw, canon_file) || !extract_dirname(canon_file, canon_dir, sizeof(canon_dir))) {
+            return;
+        }
+
+        // 3. the install marker there
+        int expected_len = snprintf(expected, sizeof(expected), "qore-install 1 %s %s", version, rel_libdir);
+        if (expected_len < 0 || static_cast<size_t>(expected_len) >= sizeof(expected)
+                || !has_install_marker(canon_dir, marker_name, expected, static_cast<size_t>(expected_len))) {
+            return;
+        }
+
+        // 4. the configured installation itself, whatever path the loader names (dyld names only the real one): its
+        // library directory is that directory, or it holds a link to this very library (a symlink farm such as GNU
+        // Stow's, whose packages are installed elsewhere and linked into the configured prefix); the configured
+        // directories stay as they are spelled
+        bool have_configured = out_install_prefix
+            && realpath(out_install_prefix[0] ? out_install_prefix : "/", configured);
+        if (have_configured) {
+            size_t configured_len = strlen(configured);
+            if (configured_len == 1) {
+                configured_len = 0;
+            }
+            if (libdir_resolves_to(configured, configured_len, rel_libdir, rel_libdir_len, canon_dir)) {
+                return;
+            }
+            // <configured>/<libdir>/<the image's file name>, in cand; its real path in found
+            const char* base = strrchr(raw, '/');
+            base = base ? base + 1 : raw;
+            if (join_path(cand, sizeof(cand), configured, configured_len, rel_libdir, rel_libdir_len)) {
+                size_t len = strlen(cand);
+                size_t blen = strlen(base);
+                if (len + 1 + blen < sizeof(cand)) {
+                    cand[len] = '/';
+                    memcpy(cand + len + 1, base, blen + 1);
+                    if (realpath(cand, found) && !strcmp(found, canon_file)) {
+                        return;
+                    }
+                }
+            }
+        }
+
+        // the first prefix whose configured library directory is that directory: from the real directory (the one
+        // prefix that every loader gives), else from the directory that the loader names the image in
+        size_t cand_len = 0;
+        bool matched = strip_components(canon_dir, rel_libdir_components, cand, sizeof(cand), cand_len)
+            && libdir_resolves_to(cand, cand_len, rel_libdir, rel_libdir_len, canon_dir);
+        // the loader's directory, in the buffer of the marker's content (no longer needed)
+        if (!matched && raw[0] == '/' && extract_dirname(raw, expected, sizeof(expected))
+                && strip_suffix_candidate(expected, rel_libdir, rel_libdir_len, cand, sizeof(cand), cand_len)) {
+            matched = libdir_resolves_to(cand, cand_len, rel_libdir, rel_libdir_len, canon_dir);
+        }
+        if (!matched || !realpath(cand_len ? cand : "/", found)) {
+            return;
+        }
+        const char* prefix = found;
+        if (have_configured && !strcmp(prefix, configured)) {
+            // not relocated: the configured directories stay as they are spelled
+            return;
+        }
+        size_t prefix_len = strlen(prefix);
+        if (prefix_len == 1) {
+            // the root directory: "" is joined as "/<dir>"
+            prefix_len = 0;
+        }
+
+        // 5. prepare all strings before publishing any pointer
+        bool set_mod, set_mod_ver, set_user_mod, set_user_mod_ver;
+        if (!make_rel_dir(module_dir, sizeof(module_dir), prefix, prefix_len, cfg_rel_module_dir, set_mod)
+                || !make_rel_dir(module_ver_dir, sizeof(module_ver_dir), prefix, prefix_len,
+                    cfg_rel_module_ver_dir, set_mod_ver)
+                || !make_rel_dir(user_module_dir, sizeof(user_module_dir), prefix, prefix_len,
+                    cfg_rel_user_module_dir, set_user_mod)
+                || !make_rel_dir(user_module_ver_dir, sizeof(user_module_ver_dir), prefix, prefix_len,
+                    cfg_rel_user_module_ver_dir, set_user_mod_ver)) {
+            return;
+        }
+        memcpy(install_prefix, prefix, strlen(prefix) + 1);
+
+        if (set_mod) {
+            out_module_dir = module_dir;
+        }
+        if (set_mod_ver) {
+            out_module_ver_dir = module_ver_dir;
+        }
+        if (set_user_mod) {
+            out_user_module_dir = user_module_dir;
+        }
+        if (set_user_mod_ver) {
+            out_user_module_ver_dir = user_module_ver_dir;
+        }
+        out_install_prefix = install_prefix;
     }
 };
 

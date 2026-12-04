@@ -3990,11 +3990,14 @@ install(TARGETS qore qcc qpp libqore
             COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP}
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
             COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
-# the install marker beside the library (see QORE_INSTALL_MARKER_NAME above; packages ship it with libqore)
-install(FILES ${CMAKE_BINARY_DIR}/cmake/install/qore-install-marker
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        RENAME ${QORE_INSTALL_MARKER_NAME}
-        COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
+# the install marker beside the library (see QORE_INSTALL_MARKER_NAME above; packages ship it with libqore); not on
+# Windows, where the library does not relocate
+if (NOT WIN32)
+    install(FILES ${CMAKE_BINARY_DIR}/cmake/install/qore-install-marker
+            DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            RENAME ${QORE_INSTALL_MARKER_NAME}
+            COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
+endif()
 install(FILES ${QCC_FORMAT_STAMP}
         DESTINATION ${CMAKE_INSTALL_BINDIR}
         COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})

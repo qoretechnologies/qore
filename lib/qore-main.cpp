@@ -118,6 +118,11 @@ OSSL_PROVIDER* ssl_prov_legacy = nullptr,
 #if !defined(_Q_WINDOWS) && defined(QORE_INSTALL_MARKER_NAME) && defined(QORE_INSTALL_LIBDIR) \
     && defined(QORE_INSTALL_MODULE_DIR) && defined(QORE_INSTALL_MODULE_VER_DIR) \
     && defined(QORE_INSTALL_USER_MODULE_DIR) && defined(QORE_INSTALL_USER_MODULE_VER_DIR)
+// an address in libqore's own image: a hidden function, as the address of an exported one (qore_init()) can be the
+// PLT entry of an executable that takes it
+static void qore_relocated_install_anchor() {
+}
+
 static const qore_reloc_detail::RelocatedInstallDirs qore_relocated_install_dirs(
     QORE_INSTALL_MARKER_NAME,
     VERSION,
@@ -131,7 +136,7 @@ static const qore_reloc_detail::RelocatedInstallDirs qore_relocated_install_dirs
     qore_user_module_dir,
     qore_user_module_ver_dir,
     qore_install_prefix,
-    reinterpret_cast<const void*>(&qore_init));
+    reinterpret_cast<const void*>(&qore_relocated_install_anchor));
 #endif
 
 #if defined(DARWIN) || defined(__linux__)

@@ -34,9 +34,16 @@
     - the library relocates only when the real directory of the loaded library (after resolving all links) holds a
       marker that names its own version and library directory, and that directory is the library directory below a
       prefix (also through a link such as <tt>lib64 -> lib</tt>); the module directories are then those of that
-      prefix, whether they exist or not
+      prefix, whether they exist or not.  The prefix is taken from the real directory of the library, so that a
+      link to the library directory from elsewhere (as <tt>/lib -> /usr/lib</tt>) does not make the link's parent the
+      prefix.
+    - an installation that was not moved, whose configured library directory is the real directory of the loaded
+      library (also through a link of its library directory into another tree), or whose library directory holds a
+      link to the loaded library (a symlink farm such as GNU Stow's), keeps its configured directories; so does an
+      installation moved away that left a link to its library in the configured library directory (link the whole
+      prefix to the new place instead, or set \c QORE_MODULE_DIR).
     - otherwise (no marker, a marker of another version, a library linked statically into a program, a build tree),
-      the configured directories are used
+      the configured directories are used.
 
     Directories configured outside the install prefix are always used as configured, and \c QORE_MODULE_DIR is
     searched before all of them.  To relocate an installation, move or copy its prefix (or at least its library

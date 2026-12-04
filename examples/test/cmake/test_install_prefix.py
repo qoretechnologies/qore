@@ -30,6 +30,7 @@ without one.
 """
 import json
 import os
+import platform
 from pathlib import Path
 import re
 import shutil
@@ -309,8 +310,19 @@ endforeach()
         qore_bin = BUILD_DIR / "qore"
         if not qore_bin.is_file():
             self.skipTest(f"no built qore binary in {BUILD_DIR}")
-        # Find the SONAME symlink in BUILD_DIR (e.g. libqore.so.20)
-        sonames = [p for p in BUILD_DIR.glob("libqore.so.*") if p.is_symlink()]
+        # glibc searches a DT_RPATH without a DT_RUNPATH (the default of some linkers) before LD_LIBRARY_PATH, and the
+        # probe would load the build tree's library; musl searches LD_LIBRARY_PATH first
+        if platform.libc_ver()[0] == "glibc":
+            readelf = shutil.which("readelf")
+            if not readelf:
+                self.skipTest("no readelf to check that LD_LIBRARY_PATH steers the build tree's qore")
+            dynamic = subprocess.run([readelf, "-d", str(qore_bin)], text=True, capture_output=True,
+                                     timeout=30).stdout
+            if "(RPATH)" in dynamic and "(RUNPATH)" not in dynamic:
+                self.skipTest(f"{qore_bin} has a DT_RPATH, which LD_LIBRARY_PATH cannot override with glibc")
+        # The SONAME symlink in BUILD_DIR (libqore.so.<major> of this version, not another one left there)
+        major = re.search(r"libqore-(\d+)\.install", (BUILD_DIR / "cmake_install.cmake").read_text())
+        sonames = [p for p in BUILD_DIR.glob(f"libqore.so.{major[1] if major else '*'}") if p.is_symlink()]
         if not sonames:
             self.skipTest(f"no libqore.so.<major> symlink in {BUILD_DIR}")
         soname = sonames[0].name
@@ -352,13 +364,15 @@ endforeach()
     def test_install_marker(self):
         """The installed library's marker alone decides whether it relocates (qore#8434).
 
-        The install writes the marker beside the library; the build tree has none.  A copy of the installed library
-        directory, with all its files or with only the library and the marker (a library-only installation),
-        relocates to the copy, also below an unrelated CMake project; a copy whose marker names another version or
-        has none keeps the configured directories, as the build tree does.
+        The install writes the marker beside the library; the build tree has none beside its library.  A copy of the
+        installed qore and library directory, with all its files or with only the library and the marker (a
+        library-only installation), relocates to the copy, also below an unrelated CMake project; a copy whose marker
+        names another version or has none keeps the configured directories, as the build tree does.  The copies run
+        the installed qore, which finds the library of its own copy by its install RPATH (or, without one, by
+        LD_LIBRARY_PATH).
         """
         if not sys.platform.startswith("linux"):
-            self.skipTest("the LD_LIBRARY_PATH probe is Linux-specific (the resolver fixtures cover macOS)")
+            self.skipTest("the installed-copy probe is Linux-specific (the resolver fixtures cover macOS)")
         qore_bin = BUILD_DIR / "qore"
         if not qore_bin.is_file():
             self.skipTest(f"no built qore binary in {BUILD_DIR}")
@@ -366,6 +380,15 @@ endforeach()
         markers = [Path(f) for f in installed if re.fullmatch(r"libqore-\d+\.install", Path(f).name)]
         self.assertEqual(1, len(markers), f"one install marker: {markers}")
         marker = markers[0]
+        # the packages ship the marker under the name that the install gives it
+        spec = (ROOT / "qore.spec-multi").read_text()
+        soname = re.search(r"^%global soname (\d+)$", spec, re.M)
+        self.assertIsNotNone(soname, "qore.spec-multi defines %{soname}")
+        self.assertEqual(f"libqore-{soname[1]}.install", marker.name, "the marker name of qore.spec-multi")
+        self.assertIn("%{_libdir}/libqore-%{soname}.install", spec.splitlines(), "qore.spec-multi ships the marker")
+        self.assertIn(f"usr/lib/*/{marker.name}",
+                      (ROOT / "debian" / f"libqore{soname[1]}.install").read_text().splitlines(),
+                      "the Debian library package ships the marker")
         lib = next(Path(f) for f in installed if re.fullmatch(r"libqore\.so\.\d+", Path(f).name))
         self.assertEqual(lib.parent, marker.parent, "the marker is beside the library")
         rel_libdir = marker.parent.relative_to(self.prefix)
@@ -374,38 +397,55 @@ endforeach()
         self.assertEqual(["qore-install", "1", str(rel_libdir)], [fields[0], fields[1], fields[3]],
                          "the marker names the library directory")
         version = fields[2]
-        self.assertEqual([], [str(p) for p in BUILD_DIR.rglob(marker.name)][:5], "the build tree has no marker")
+        build_libs = list(BUILD_DIR.glob("libqore.so.*"))
+        self.assertTrue(build_libs, f"no libqore in {BUILD_DIR}")
+        self.assertFalse((build_libs[0].resolve().parent / marker.name).exists(),
+                         "the build tree has a marker beside its library")
+        qore_inst = next(Path(f) for f in installed if Path(f).name == "qore" and Path(f).is_file())
+        rel_bin = qore_inst.parent.relative_to(self.prefix)
 
-        def module_dir(libdir):
-            env = os.environ.copy()
-            env["LD_LIBRARY_PATH"] = str(libdir)
-            return subprocess.check_output([str(qore_bin), "--module-dir"], env=env, text=True, timeout=30).strip()
+        env = os.environ.copy()
+        env.pop("QORE_MODULE_DIR", None)
+        env.pop("QORE_MODULE_DIR_ONLY", None)
 
-        configured = module_dir(BUILD_DIR)
+        def module_dir(prefix):
+            run_env = env.copy()
+            run_env["LD_LIBRARY_PATH"] = str(prefix / rel_libdir)
+            return subprocess.check_output([str(prefix / rel_bin / "qore"), "--module-dir"], env=run_env, text=True,
+                                           timeout=30).strip()
+
+        def copy_qore(prefix):
+            (prefix / rel_bin).mkdir(parents=True)
+            shutil.copy2(qore_inst, prefix / rel_bin / "qore")
+
+        configured = subprocess.check_output([str(qore_bin), "--module-dir"], env=env, text=True, timeout=30).strip()
+        self.assertFalse(Path(configured).is_relative_to(self.tmp), f"the build tree relocated: {configured}")
 
         # an unrelated CMakeCache.txt above the installation (the test's temporary directory holds the prefix)
         (self.tmp / "CMakeCache.txt").write_text("# unrelated project cache\n")
-        self.assertTrue(Path(module_dir(marker.parent)).is_relative_to(self.prefix),
+        self.assertTrue(Path(module_dir(self.prefix)).is_relative_to(self.prefix),
                         "the installation below an unrelated CMake project did not relocate")
 
-        # a plain copy of the installed library directory
+        # a plain copy of the installed library directory (and qore)
         full = self.tmp / "copy-full"
+        copy_qore(full)
         shutil.copytree(marker.parent, full / rel_libdir, symlinks=True)
-        self.assertTrue(Path(module_dir(full / rel_libdir)).is_relative_to(full), "the copied libdir")
+        self.assertTrue(Path(module_dir(full)).is_relative_to(full), "the copied libdir")
 
         # a library-only installation: the library files and the marker, no module directory
         only = self.tmp / "copy-library-only"
+        copy_qore(only)
         (only / rel_libdir).mkdir(parents=True)
         for path in marker.parent.iterdir():
             if path.name.startswith("libqore.so") or path.name == marker.name:
                 shutil.copy2(path, only / rel_libdir / path.name, follow_symlinks=False)
-        self.assertTrue(Path(module_dir(only / rel_libdir)).is_relative_to(only), "the library-only installation")
+        self.assertTrue(Path(module_dir(only)).is_relative_to(only), "the library-only installation")
 
         # a marker of another version, and none
         (only / rel_libdir / marker.name).write_text(f"qore-install 1 0.{version} {rel_libdir}\n")
-        self.assertEqual(configured, module_dir(only / rel_libdir), "a marker of another version relocated")
+        self.assertEqual(configured, module_dir(only), "a marker of another version relocated")
         (only / rel_libdir / marker.name).unlink()
-        self.assertEqual(configured, module_dir(only / rel_libdir), "a library without a marker relocated")
+        self.assertEqual(configured, module_dir(only), "a library without a marker relocated")
 
     def test_static_embed_keeps_configured_dirs(self):
         """A static embed of libqore in a PIE under <fixture>/lib/ must keep configured defaults (qore#8434)."""
@@ -479,7 +519,13 @@ int main() {
             ], out, f"static embed PIE {exe_name} unexpectedly relocated: {out}")
 
     def test_startup_alloc_failure_fails_closed(self):
-        """An allocation failure in RelocatedInstallDirs must not abort and must leave all defaults intact (qore#8434)."""
+        """RelocatedInstallDirs allocates nothing, and a directory that does not fit keeps all defaults (qore#8434).
+
+        The resolver runs while libqore is loaded, before main(): it must neither abort nor publish some directories
+        and not others.  It uses only its own buffers, so an allocation that would fail cannot happen there (every
+        allocation of the probe throws std::bad_alloc), and a result too long for a buffer keeps every configured
+        directory.
+        """
         if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
             self.skipTest("Unix allocation-failure probe is Linux/macOS-specific")
         cxx = shutil.which("c++")
@@ -502,19 +548,17 @@ int main() {
 #include <cstdio>
 #include <cstdlib>
 #include <new>
+#include <string>
 
 static std::atomic<long> g_allocs{0};
-static long g_fail_at = 0;
+static bool g_fail = false;
 
 void* operator new(std::size_t sz) {
-    long n = ++g_allocs;
-    if (g_fail_at > 0 && n == g_fail_at) {
+    ++g_allocs;
+    if (g_fail) {
         throw std::bad_alloc();
     }
-    if (sz == 0) {
-        sz = 1;
-    }
-    void* p = malloc(sz);
+    void* p = malloc(sz ? sz : 1);
     if (!p) {
         throw std::bad_alloc();
     }
@@ -534,8 +578,9 @@ int main(int argc, char** argv) {
         return 2;
     }
     const char* fake_lib = argv[1];
-    g_fail_at = strtol(argv[2], nullptr, 10);
-    g_allocs.store(0);
+    // "long": the user module version directory does not fit in its buffer
+    std::string long_rel = std::string("share/") + std::string(PATH_MAX, 'x');
+    const char* rel_uv = argc > 3 ? long_rel.c_str() : "share/qore-modules/3.0.0";
 
     const char* m = "/configured/lib/qore-modules";
     const char* mv = "/configured/lib/qore-modules/3.0.0";
@@ -543,19 +588,26 @@ int main(int argc, char** argv) {
     const char* uv = "/configured/share/qore-modules/3.0.0";
     const char* p = "/configured";
 
-    qore_reloc_detail::RelocatedInstallDirs reloc(
+    // the resolver's object is static in libqore; here it is too large for a test's stack
+    auto* reloc = static_cast<qore_reloc_detail::RelocatedInstallDirs*>(
+        malloc(sizeof(qore_reloc_detail::RelocatedInstallDirs)));
+    g_allocs.store(0);
+    g_fail = argv[2][0] == '1';
+    new (reloc) qore_reloc_detail::RelocatedInstallDirs(
         "libqore-20.install",
         "3.0.0",
         "lib",
         "lib/qore-modules",
         "lib/qore-modules/3.0.0",
         "/abs/override/user-modules",
-        "share/qore-modules/3.0.0",
+        rel_uv,
         m, mv, u, uv, p,
         nullptr,
         fake_lib);
+    g_fail = false;
 
     printf("%ld\n%s\n%s\n%s\n%s\n%s\n", g_allocs.load(), m, mv, u, uv, p);
+    free(reloc);
     return 0;
 }
 ''')
@@ -565,12 +617,6 @@ int main(int argc, char** argv) {
         res = subprocess.run(cmd, text=True, capture_output=True, timeout=30)
         self.assertEqual(0, res.returncode, res.stdout + res.stderr)
 
-        # Normal run (no injected failure): prefix-relative entries relocate, absolute override stays intact
-        r0 = subprocess.run([str(exe), str(fake_lib), "0"], text=True, capture_output=True, timeout=30)
-        self.assertEqual(0, r0.returncode, r0.stdout + r0.stderr)
-        lines0 = r0.stdout.splitlines()
-        total_allocs = int(lines0[0])
-        self.assertGreater(total_allocs, 0, "expected RelocatedInstallDirs to perform heap allocations")
         reloc_expected = [
             f"{reloc_root}/lib/qore-modules",
             f"{reloc_root}/lib/qore-modules/3.0.0",
@@ -578,25 +624,24 @@ int main(int argc, char** argv) {
             f"{reloc_root}/share/qore-modules/3.0.0",
             str(reloc_root),
         ]
-        self.assertEqual(reloc_expected, lines0[1:])
+        # relocates without allocating, also when every allocation would fail
+        for fail in ("0", "1"):
+            r = subprocess.run([str(exe), str(fake_lib), fail], text=True, capture_output=True, timeout=30)
+            self.assertEqual(0, r.returncode, f"fail={fail}: rc={r.returncode}: {r.stdout}{r.stderr}")
+            lines = r.stdout.splitlines()
+            self.assertEqual("0", lines[0], f"fail={fail}: the resolver allocated")
+            self.assertEqual(reloc_expected, lines[1:], f"fail={fail}")
 
-        configured_expected = [
+        # a directory that does not fit: no pointer is published
+        r = subprocess.run([str(exe), str(fake_lib), "0", "long"], text=True, capture_output=True, timeout=30)
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+        self.assertEqual([
             "/configured/lib/qore-modules",
             "/configured/lib/qore-modules/3.0.0",
             "/abs/override/user-modules",
             "/configured/share/qore-modules/3.0.0",
             "/configured",
-        ]
-
-        # Inject std::bad_alloc at EVERY allocation point 1..total_allocs:
-        # must never abort (exit 0) and must leave ALL 5 pointers at configured defaults (no partial publish).
-        for fail_at in range(1, total_allocs + 1):
-            r = subprocess.run([str(exe), str(fake_lib), str(fail_at)], text=True, capture_output=True, timeout=30)
-            self.assertEqual(0, r.returncode,
-                             f"injected std::bad_alloc at alloc #{fail_at} aborted/failed (rc={r.returncode}): {r.stderr}")
-            got = r.stdout.splitlines()[1:]
-            self.assertEqual(configured_expected, got,
-                             f"injected std::bad_alloc at alloc #{fail_at} partially published pointers: {got}")
+        ], r.stdout.splitlines()[1:], "a directory that does not fit partially published the directories")
 
     def test_libdir_directory_symlink_alias(self):
         """A relocated install whose libdir is a directory symlink (e.g. lib64 -> lib) must resolve even when the loader reports the canonical path (qore#8434)."""
@@ -635,12 +680,12 @@ int main(int argc, char** argv) {
 #include "qore/intern/qore_relocated_dirs.h"
 #include <cstdio>
 
-extern "C" void qore_probe_reloc(const char* override_path) {
+extern "C" void qore_probe_reloc(const char* override_path, const char* configured) {
     const char* m = "/configured/lib64/qore-modules";
     const char* mv = "/configured/lib64/qore-modules/3.0.0";
     const char* u = "/configured/share/qore-modules/";
     const char* uv = "/configured/share/qore-modules/3.0.0";
-    const char* p = "/configured";
+    const char* p = configured ? configured : "/configured";
     qore_reloc_detail::RelocatedInstallDirs reloc(
         "libqore-20.install",
         "3.0.0",
@@ -669,12 +714,13 @@ int main(int argc, char** argv) {
         fprintf(stderr, "dlopen failed: %s\n", dlerror());
         return 3;
     }
-    auto fn = reinterpret_cast<void (*)(const char*)>(dlsym(h, "qore_probe_reloc"));
+    auto fn = reinterpret_cast<void (*)(const char*, const char*)>(dlsym(h, "qore_probe_reloc"));
     if (!fn) {
         fprintf(stderr, "dlsym failed: %s\n", dlerror());
         return 4;
     }
-    fn(argc >= 3 ? argv[2] : nullptr);
+    // argv[2]: the image path to use ("" for the loaded one); argv[3]: the configured prefix
+    fn(argc >= 3 && argv[2][0] ? argv[2] : nullptr, argc >= 4 ? argv[3] : nullptr);
     dlclose(h);
     return 0;
 }
@@ -803,15 +849,63 @@ int main(int argc, char** argv) {
         self.assertEqual("/configured", probe_prefix(build_links / lib_name),
                          "a link to a build-tree library beside a marker relocated")
 
-        # 12. A directory link to the library directory from outside the prefix (as /lib -> /usr/lib) resolves to
-        # the real prefix, not to the link's parent
+        # 12. A directory link to the library directory from outside the prefix (as /lib -> /usr/lib on a merged-/usr
+        # system) never makes the link's parent the prefix
         merged = self.tmp / "merged"
         (merged / "usr" / "lib64").mkdir(parents=True)
         (merged / "usr" / "lib64" / MARKER_NAME).write_text(marker_content("lib64"))
         build_dso(merged / "usr" / "lib64" / lib_name)
         (merged / "lib64").symlink_to("usr/lib64")
+        def probe_configured(path, configured):
+            return subprocess.check_output([str(runner), str(path), "", str(configured)], text=True,
+                                           timeout=30).splitlines()
+
+        configured_dirs = ["/configured/lib64/qore-modules", "/configured/lib64/qore-modules/3.0.0",
+                           "/configured/share/qore-modules/", "/configured/share/qore-modules/3.0.0"]
+
+        # the real directory gives the prefix "merged/usr" (never the link's parent "merged"), with every loader; the
+        # configured prefix (a distribution's /usr) keeps its directories as they are spelled
         self.assertEqual(str(merged / "usr"), probe_prefix(merged / "lib64" / lib_name),
                          "a directory link to the library directory")
+        self.assertEqual(configured_dirs + [str(merged / "usr")],
+                         probe_configured(merged / "lib64" / lib_name, merged / "usr"),
+                         "a directory link to the library directory of the configured prefix")
+
+        # 13. A library directory linked into another tree (P/lib64 -> Q/lib64, the marker in Q/lib64), loaded through
+        # the link: when the configured prefix is P (an installation that was not moved, with its libraries on another
+        # disk) or Q, the configured directories stay as they are spelled, whatever path the loader names; else the
+        # real directory gives Q, with every loader
+        linked = self.tmp / "linked"
+        (linked / "Q" / "lib64").mkdir(parents=True)
+        (linked / "Q" / "lib64" / MARKER_NAME).write_text(marker_content("lib64"))
+        build_dso(linked / "Q" / "lib64" / lib_name)
+        (linked / "P").mkdir()
+        (linked / "P" / "lib64").symlink_to(linked / "Q" / "lib64")
+        via_p = linked / "P" / "lib64" / lib_name
+        self.assertEqual(str(linked / "Q"), probe_prefix(via_p), "a linked library directory, neither configured")
+        for configured in (linked / "P", linked / "Q"):
+            self.assertEqual(configured_dirs + [str(configured)], probe_configured(via_p, configured),
+                             f"a linked library directory, configured prefix {configured}")
+        # the same image named by its real path (as dyld names it), configured prefix P
+        self.assertEqual(configured_dirs + [str(linked / "P")],
+                         probe_configured(linked / "Q" / "lib64" / lib_name, linked / "P"),
+                         "a linked library directory named by its real path, configured prefix P")
+
+        # 14. An installation that was not moved keeps its configured directories as they are spelled, also when its
+        # prefix is spelled through a link (configured prefix link-to-ordinary -> ordinary)
+        (self.tmp / "link-to-ordinary").symlink_to(ordinary)
+        self.assertEqual(configured_dirs + [str(self.tmp / "link-to-ordinary")],
+                         probe_configured(ordinary / "lib64" / lib_name, self.tmp / "link-to-ordinary"),
+                         "an installation that was not moved")
+
+        # 15. A symlink farm (GNU Stow): the package installed in ordinary/, its library linked into the configured
+        # prefix's library directory: the configured installation, whatever path the loader names
+        farm = self.tmp / "farm"
+        (farm / "lib64").mkdir(parents=True)
+        (farm / "lib64" / lib_name).symlink_to(ordinary / "lib64" / lib_name)
+        for path in (farm / "lib64" / lib_name, ordinary / "lib64" / lib_name):
+            self.assertEqual(configured_dirs + [str(farm)], probe_configured(path, farm),
+                             f"a symlink farm's library ({path}) relocated")
 
 if __name__ == "__main__":
     unittest.main()
