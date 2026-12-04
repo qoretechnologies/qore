@@ -1727,6 +1727,11 @@
     classes (\c qore/QoreCallContext.h; additive in module API 2.4; see @ref interruptible_io_call_context;
     <a href="https://github.com/qoretechnologies/qore/issues/8158">issue 8158</a>).
 
+    @par Locale-Independent Float Text in the C++ API
+    Binary modules that write a data format append a float as \c "%.*g" writes it in the C locale, whatever numeric
+    locale is set, with \c q_concat_float_g() (\c QORE_HAS_CONCAT_FLOAT_G;
+    <a href="https://github.com/qoretechnologies/qore/issues/8421">issue 8421</a>).
+
     @par Waiting in an Asynchronous I/O Callback
     @ref Qore::AsyncIoController::inCallback() "AsyncIoController::inCallback()" reports whether the caller is in a callback that a flush waits for, and
     @ref Qore::AsyncIoController::waitOutsideCallback() "waitOutsideCallback(flusher_tid, wait, ...)" requires the \c THREAD_CONTROL

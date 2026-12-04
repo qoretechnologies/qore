@@ -195,7 +195,7 @@ struct qore_number_private : public qore_number_private_intern {
         // as "%.17g" in the C locale: the decimal point does not depend on the locale (qore#8421)
         QoreString str;
         q_concat_float_g(str, f, 17);
-        QoreClassicLocaleHelper classic;
+        // MPFR accepts '.' in every locale, so no locale needs to be installed here
         mpfr_set_str(num, str.c_str(), 10, QORE_MPFR_RND);
     }
 
