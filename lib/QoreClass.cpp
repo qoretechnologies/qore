@@ -8444,17 +8444,32 @@ struct AncestryRegistry {
     //! without it by QoreClass::rescanParents() (see qore_class_private::rescanNeedsAncestryLock())
     std::atomic<size_t> link_count{0};
 
-    //! registers \a child as a subclass of \a parent; the lock is held
+    //! registers \a child as a subclass of \a parent; the lock is held; strong exception guarantee
     void link(qore_class_private* parent, qore_class_private* child, bool is_virtual) {
         assert(parent != child);
         std::vector<qore_class_private*>& pl = parents[child];
         if (std::find(pl.begin(), pl.end(), parent) != pl.end()) {
             return;
         }
-        std::vector<AncestryLink>& cl = children[parent];
-        cl.reserve(cl.size() + 1);
-        pl.push_back(parent);
-        cl.push_back({child, is_virtual});
+        // the room is made first, so that the links are added on both sides or not at all; an entry left empty is
+        // removed, so that a class has an entry only if it has links (qore#8487: a class that is dropped has no
+        // registered subclass)
+        try {
+            pl.reserve(pl.size() + 1);
+            std::vector<AncestryLink>& cl = children[parent];
+            cl.reserve(cl.size() + 1);
+            pl.push_back(parent);
+            cl.push_back({child, is_virtual});
+        } catch (...) {
+            if (pl.empty()) {
+                parents.erase(child);
+            }
+            auto ci = children.find(parent);
+            if (ci != children.end() && ci->second.empty()) {
+                children.erase(ci);
+            }
+            throw;
+        }
         link_count.fetch_add(1, std::memory_order_release);
         parent->ancestry_parent.store(true, std::memory_order_release);
         child->ancestry_linked.store(true, std::memory_order_release);
