@@ -30,8 +30,11 @@
     - the optimization against its parent: a preloaded library (aot-object-param-mark-weak/counter.cpp) counts the
       calls that the executable makes to the two functions: with the matching runtime every call marks with
       qore_rt_object_param_mark() and none replaces a slot;
-    - an absent export: the executable is run with eager binding against a copy of libqore whose export has another
-      name; it loads, and every mark is made by qore_rt_object_slot_replace();
+    - an absent export: a copy of the executable whose reference to the export has another name, which no library
+      defines, as it is for a libqore that lacks the export, is run with eager binding; it loads, and every mark is made
+      by qore_rt_object_slot_replace().  The copy is of the executable, not of libqore: renaming an export in a library
+      leaves the name in the hash table of its symbols, which a loader that binds at load time, as musl does, cannot
+      find, and a reference of the library itself to it fails there;
     - the real references of an object parameter that the fixture of FastEntryObjectParamRealReference.qtest counts are
       those of the AST interpreter, in both cases.
 */
@@ -57,8 +60,6 @@ class AOTObjectParamMarkWeakTest inherits QUnit::Test {
         *string exe;
         #! the preloaded libraries by name
         hash<string, string> preloads;
-        #! the directory with the copy of libqore whose export has another name
-        *string patched_dir;
     }
 
     constructor() : QUnit::Test("AOTObjectParamMarkWeakTest", "1.0", \ARGV) {
@@ -132,15 +133,14 @@ class AOTObjectParamMarkWeakTest inherits QUnit::Test {
         return preloads{key} = so;
     }
 
-    #! runs the executable with eager binding, \a libdir first in the library path and the counter library preloaded;
-    #! returns the output and the counts
-    private hash<auto> runCounted(string libdir, bool with_mark, string label) {
-        string exe_path = getExe();
+    #! runs the executable \a exe_path with eager binding and the counter library preloaded; returns the output and the
+    #! counts
+    private hash<auto> runCounted(string exe_path, bool with_mark, string label) {
         string counts_file = tmp.path + "/counts-" + label;
         unlink(counts_file);
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
-            "LD_BIND_NOW=1 LD_PRELOAD=%s QORE_TEST_COUNTER_OUT=%s LD_LIBRARY_PATH=%s:%s QORE_LIBDIR=%s %s -b",
-            shellQuote(getPreload(with_mark)), shellQuote(counts_file), shellQuote(libdir), shellQuote(libqore_dir),
+            "LD_BIND_NOW=1 LD_PRELOAD=%s QORE_TEST_COUNTER_OUT=%s LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -b",
+            shellQuote(getPreload(with_mark)), shellQuote(counts_file), shellQuote(libqore_dir),
             shellQuote(libqore_dir), shellQuote(exe_path)), NOTHING, "QORE_JIT_TIMING=1");
         assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", label, r.out));
         assertEq("", r.stderr, label + ": stderr");
@@ -169,7 +169,7 @@ class AOTObjectParamMarkWeakTest inherits QUnit::Test {
 
     private matchingRuntimeTest() {
         skipUnlessLinux();
-        hash<auto> r = runCounted(libqore_dir, True, "matching");
+        hash<auto> r = runCounted(getExe(), True, "matching");
         assertEq(Output, r.out, "output");
         assertEq(Calls, r.marks, "every call marks with qore_rt_object_param_mark()");
         assertEq(0, r.replaces, "no call marks with qore_rt_object_slot_replace()");
@@ -177,42 +177,29 @@ class AOTObjectParamMarkWeakTest inherits QUnit::Test {
 
     private absentExportTest() {
         skipUnlessLinux();
-        # the executable's reference to qore_rt_object_param_mark() has nothing to bind to in the copy of libqore
-        hash<auto> r = runCounted(getPatchedDir(), False, "absent");
+        # the executable's reference to qore_rt_object_param_mark() has nothing to bind to
+        hash<auto> r = runCounted(getAbsentExe(getExe(), "fixture"), False, "absent");
         assertEq(Output, r.out, "the output is that of the matching runtime");
         assertEq(0, r.marks, "the export is not called");
         assertEq(Calls, r.replaces, "every call marks with qore_rt_object_slot_replace()");
     }
 
-    #! returns the directory with a copy of libqore whose export has another name (see absentExportTest())
-    private string getPatchedDir() {
-        if (patched_dir) {
-            return patched_dir;
-        }
-        string lib = realpath(libqore_dir + "/libqore.so");
-        if (!is_file(lib)) {
-            testSkip("no libqore.so in " + libqore_dir);
-        }
+    #! returns a copy of the executable \a path whose weak reference to qore_rt_object_param_mark() has another name,
+    #! as the reference is for a libqore without the export: it binds to nothing under eager binding
+    private string getAbsentExe(string path, string name) {
         if (!tmp) {
             tmp = new TmpDir("qore-aot-object-param-mark-weak-");
         }
-        string dir = tmp.path + "/patched";
-        mkdir(dir);
-        # the copy writes the library to a file, so its standard output is empty: what it reports on standard error goes
-        # to a file of its own, which the assertion shows
-        string err_path = dir + "/sed.err";
+        string copy = tmp.path + "/" + name + "-absent";
+        # the copy writes the executable to a file, so its standard output is empty: what it reports on standard error
+        # goes to a file of its own, which the assertion shows
+        string err_path = copy + ".sed.err";
         backquote(sprintf("LC_ALL=C sed 's/qore_rt_object_param_mark/qore_rt_object_param_marX/g' %s > %s 2> %s",
-            shellQuote(lib), shellQuote(dir + "/" + basename(lib)), shellQuote(err_path)));
-        assertTrue(is_file(dir + "/" + basename(lib)), "copied the library: " + (is_file(err_path)
+            shellQuote(path), shellQuote(copy), shellQuote(err_path)));
+        assertTrue(is_file(copy), "copied the executable: " + (is_file(err_path)
             ? ReadOnlyFile::readTextFile(err_path) : ""));
-        # the executable names the library by its SONAME, which the file also has
-        string soname = trim(backquote(sprintf("readelf -d %s 2>/dev/null | sed -n 's/.*SONAME.*\\[\\(.*\\)\\]/\\1/p'",
-            shellQuote(lib))));
-        if (soname.val() && soname != basename(lib)) {
-            symlink(basename(lib), dir + "/" + soname);
-        }
-        chmod(dir + "/" + basename(lib), 0755);
-        return patched_dir = dir;
+        chmod(copy, 0755);
+        return copy;
     }
 
     private realReferenceTest() {
@@ -228,12 +215,12 @@ class AOTObjectParamMarkWeakTest inherits QUnit::Test {
         string out = backquote(sprintf("%s %s -O0 -o %s %s 2>&1", env, shellQuote(qcc_bin), shellQuote(path),
             shellQuote(script)));
         assertTrue(is_file(path), "compiled: " + out);
-        foreach string libdir in (libqore_dir, getPatchedDir()) {
+        foreach string run_path in (path, getAbsentExe(path, "realref")) {
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
-                "LD_BIND_NOW=1 LD_LIBRARY_PATH=%s:%s QORE_LIBDIR=%s %s -b", shellQuote(libdir),
-                shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(path)), NOTHING, "QORE_JIT_TIMING=1");
-            assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", libdir, r.out));
-            assertEq(ast, r.stdout, libdir);
+                "LD_BIND_NOW=1 LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -b", shellQuote(libqore_dir),
+                shellQuote(libqore_dir), shellQuote(run_path)), NOTHING, "QORE_JIT_TIMING=1");
+            assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", run_path, r.out));
+            assertEq(ast, r.stdout, run_path);
         }
     }
 }
