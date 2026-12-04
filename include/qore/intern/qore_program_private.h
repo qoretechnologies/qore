@@ -1396,7 +1396,7 @@ public:
     };
     //! the number of stripes; a power of two
     static constexpr unsigned OpaqueTargetShardBits = 6;
-    DLLLOCAL static OpaqueTargetShard opaque_shards[1u << OpaqueTargetShardBits];
+    DLLLOCAL static OpaqueTargetShard (&opaque_shards)[1u << OpaqueTargetShardBits];
 
     //! returns the stripe holding the entry of \a n
     DLLLOCAL static OpaqueTargetShard& getOpaqueTargetShard(const AbstractQoreNode* n) {
@@ -2895,8 +2895,18 @@ struct QoreParseCreatorSandbox {
     QoreParseCreatorSandbox& operator=(const QoreParseCreatorSandbox&) = delete;
 };
 
+class qore_pending_class_private;
+
 class qore_program_private : public qore_program_private_base {
 public:
+    //! the pending classes scoped to the Program, which it references (qore#7703); guarded by the lock of the registry
+    //! of the pending classes (lib/QorePendingClass.cpp), and released when the Program has released its declarations
+    //! and code (qore_program_release_pending_classes())
+    std::vector<qore_pending_class_private*> pending_classes;
+    //! true once the pending classes are released: no more can be created for the Program, nor bound; guarded as
+    //! pending_classes
+    bool pending_classes_closed = false;
+
     //! the del closures of the local modules that a compiled script embeds, in the order that the compiler gave them
     /** A module comes before the modules that it requires, as the closure of a module can use those (see qore#6015)
     */
@@ -9374,11 +9384,11 @@ private:
     /** No reference is taken from this set: a Program without references stays in it until it is destroyed
     */
     typedef std::set<QoreProgram*> qore_program_set_t;
-    static qore_program_set_t qore_program_set;
+    static qore_program_set_t& qore_program_set;
     //! the registered Programs: those with references, by ID; see derefUnregister()
     typedef std::unordered_map<qore_program_id_t, QoreProgram*> programid_to_program_map_t;
-    static programid_to_program_map_t programid_to_program_map;
-    static QoreRWLock lck_programMap; // to protect program list manipulation
+    static programid_to_program_map_t& programid_to_program_map;
+    static QoreRWLock& lck_programMap; // to protect program list manipulation
 
 public:
     //! registers a debug program, so that it is made consistent in a child process created with fork()

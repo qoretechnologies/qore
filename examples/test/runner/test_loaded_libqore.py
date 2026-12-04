@@ -7,7 +7,7 @@ loaded.  DYLD_LIBRARY_PATH would not help, as macOS removes it from the environm
 /bin/sh, whose children then do not get it.  So run_tests.sh refuses a run with a build whose qore, or the qcc that the
 tests use, loads a libqore other than the build's (the loader reports it with DYLD_PRINT_LIBRARIES), or cannot be
 checked (not a Mach-O program, or no libqore reported): a build directory copied from another tree, QCC naming the qcc
-of another build or installation, or the qcc in the PATH that the tests take when the build has none.  On every
+of another build or installation. A configured build without qcc ignores an implicit PATH candidate.  On every
 platform it refuses a QORE_LIBDIR that is not the directory of the build's libqore: qcc links the programs that it
 compiles with the libqore there and records that directory in them.
 
@@ -214,23 +214,30 @@ class LoadedLibqoreTest(unittest.TestCase):
         self.assert_refused(self.run_tree(setup), "the qcc that the tests use")
 
     @unittest.skipUnless(HAVE_QCC and HAVE_TOOLS, f"no qcc in {BUILD_DIR}, or no install_name_tool and codesign")
-    def test_a_build_without_qcc_and_another_qcc_in_the_path_is_refused(self):
-        """The tests of a build without qcc that look for qcc themselves take the one in the PATH (a decoy)"""
-        setup = self.build_without_qcc
-        result = self.run_tree(setup)
-        self.assert_refused(result, "the qcc that the tests use")
-        # how to fix it
-        self.assertIn("Build the build's qcc (cmake --build <build> --target qcc)", result.output)
+    def test_partial_build_ignores_an_unselected_path_qcc(self):
+        for use_build_override in (False, True):
+            with self.subTest(use_build_override=use_build_override):
+                def setup(tree):
+                    variables = self.build_without_qcc(tree)
+                    if use_build_override:
+                        variables["QCC"] = str(BUILD_DIR / "qcc")
+                        variables["QORE_QCC"] = "qcc"  # ignored lower-priority PATH decoy
+                    return variables
+
+                result = self.run_tree(setup)
+                self.assertEqual(0, result.returncode, result.output)
+                self.assertTrue(result.ran, result.output)
 
     @unittest.skipUnless(HAVE_QCC and HAVE_TOOLS, f"no qcc in {BUILD_DIR}, or no install_name_tool and codesign")
-    def test_a_build_without_qcc_and_another_qcc_in_the_path_is_refused_with_qcc_set(self):
-        """A test that reads only QORE_QCC_EXECUTABLE (not QCC) takes the qcc in the PATH (a decoy) when the build has
-        none, whatever QCC names"""
+    def test_partial_build_refuses_a_foreign_path_qcc_selected_by_name(self):
         def setup(tree):
             variables = self.build_without_qcc(tree)
-            variables["QCC"] = str(BUILD_DIR / "qcc")
+            variables["QCC"] = "qcc"
             return variables
-        self.assert_refused(self.run_tree(setup), "the qcc that the tests use")
+
+        result = self.run_tree(setup)
+        self.assert_refused(result, "the qcc that the tests use")
+        self.assertIn("Build the build's qcc (cmake --build <build> --target qcc)", result.output)
 
     @unittest.skipUnless(HAVE_QCC, f"no qcc in {BUILD_DIR}")
     def test_a_qcc_script_is_refused(self):

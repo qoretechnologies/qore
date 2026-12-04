@@ -21,9 +21,11 @@ objects in any scope, and the other sources of the library (LOCAL_FILES: any of 
 function-local statics (qore#8450), and fail for each one that is not trivially destructible: a static object that
 code can use at exit is bound to an object that is never destroyed (QoreNeverDestroyed<T>, whose object is not
 destroyed and is accessed with no load, or static T& x = *new T(...); or a pointer), a thread-local one is a pointer
-to an object that a scope owns (an intrusive stack of RAII helpers), and constant data has a type without a
-destructor (constexpr, scalars, arrays of them, std::atomic).  An object whose type the scan cannot judge, but that
-has no destructor, is listed in
+to an object that a scope owns (an intrusive stack of RAII helpers) or is held by QoreTeardownSafeTls
+(include/qore/intern/QoreTeardownSafeTls.h, qore#8448), and constant data has a type without a destructor
+(constexpr, scalars, arrays of them, std::atomic).  An object of a type that the scan cannot judge, but that has no
+destructor, is accepted when its file asserts it (static_assert(std::is_trivially_destructible_v<T>), which the
+compiler checks), or is listed in
 teardown-statics-allowlist.txt next to this file with the reason, as is a known case with the issue that tracks it.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
@@ -80,6 +82,12 @@ TRIVIAL_TYPE = re.compile(
 
 #! a declaration whose name is a pointer or a reference: what it points to is not destroyed by its end
 POINTER_OR_REFERENCE = re.compile(r"[*&]\s*(?:const\s+)?[A-Za-z_]\w*\s*(?:=|\(|\{|$)")
+
+#! an assertion that a type has no destructor: static_assert(std::is_trivially_destructible_v<T>, ...) or
+#! static_assert(std::is_trivially_destructible<T>::value, ...)
+TRIVIALLY_DESTRUCTIBLE_ASSERT = re.compile(
+    r"\bstatic_assert\s*\(\s*std::is_trivially_destructible"
+    r"(?:_v\s*<\s*([A-Za-z_][\w:]*)\s*>|\s*<\s*([A-Za-z_][\w:]*)\s*>\s*::\s*value)")
 
 #! scopes that are not function bodies
 NON_FUNCTION_SCOPE = re.compile(r"\b(?:class|struct|union|namespace|enum)\b")
@@ -322,8 +330,17 @@ def thread_locals(text):
     return found
 
 
-def needs_review(decl):
-    """Returns True if the static declaration may have a destructor"""
+def trivially_destructible_types(text):
+    """Returns the names of the types that the source asserts to have no destructor (outside comments)
+
+    A name is taken for the whole file: two types of the same name in one file (local classes of two functions) where
+    only one is asserted would both pass; give such types names of their own"""
+    return frozenset(a or b for a, b in TRIVIALLY_DESTRUCTIBLE_ASSERT.findall(strip_comments_and_strings(text)))
+
+
+def needs_review(decl, trivial_types=frozenset()):
+    """Returns True if the static declaration may have a destructor; trivial_types: the names of the types that the
+    source asserts to have none (trivially_destructible_types())"""
     rest = re.sub(r"^(?:(?:static|inline|constinit|thread_local)\s+)*", "", decl)
     if re.match(r"constexpr\b", rest) or re.search(r"\bconstexpr\b", decl.split("=")[0]):
         # constant data: the compiler checks that it has no destructor
@@ -338,6 +355,10 @@ def needs_review(decl):
     if POINTER_OR_REFERENCE.search(declarator):
         return False
     if TRIVIAL_TYPE.match(rest):
+        return False
+    # an object (or an array of objects) of a type that the source asserts to have no destructor
+    m = re.match(r"(?:const\s+)?(?:volatile\s+)?([A-Za-z_][\w:]*)\s+[A-Za-z_]", rest)
+    if m and m.group(1) in trivial_types:
         return False
     if re.match(r"auto\s+\w+\s*=\s*\[", rest):
         # a lambda without captures
@@ -355,8 +376,10 @@ def scan_local_files():
             rel = path.relative_to(ROOT).as_posix()
             if path in scanned or rel in NOT_LIBRARY:
                 continue
-            for line, decl in function_local_statics(path.read_text(errors="replace")):
-                if needs_review(decl):
+            text = path.read_text(errors="replace")
+            trivial_types = trivially_destructible_types(text)
+            for line, decl in function_local_statics(text):
+                if needs_review(decl, trivial_types):
                     found.append((rel, line, decl))
     return found
 
@@ -368,8 +391,10 @@ def scan_namespace_scope():
     for pattern in FILES:
         for path in sorted(ROOT.glob(pattern)):
             rel = path.relative_to(ROOT).as_posix()
-            for line, decl in namespace_scope_objects(path.read_text(errors="replace")):
-                if needs_review(decl):
+            text = path.read_text(errors="replace")
+            trivial_types = trivially_destructible_types(text)
+            for line, decl in namespace_scope_objects(text):
+                if needs_review(decl, trivial_types):
                     found.append((rel, line, decl))
     return found
 
@@ -393,8 +418,9 @@ def scan():
         for path in sorted(ROOT.glob(pattern)):
             rel = path.relative_to(ROOT).as_posix()
             text = path.read_text(errors="replace")
+            trivial_types = trivially_destructible_types(text)
             for line, decl in function_local_statics(text) + thread_locals(text):
-                if needs_review(decl):
+                if needs_review(decl, trivial_types):
                     found.append((rel, line, decl))
     return found
 
@@ -408,9 +434,10 @@ class TeardownStaticsTest(unittest.TestCase):
         allowlist = load_allowlist()
         bad = [f"{path}:{line}: {decl[:120]}" for path, line, decl in scan()
             if not any(path == p and decl.startswith(prefix) for (p, prefix) in allowlist)]
-        self.assertEqual([], bad, "function-local statics that code run at exit can use after their destruction; "
-            "bind them to an object that is never destroyed (static T& x = *new T(...);) or make them constant data "
-            "without a destructor (qore#8424)")
+        self.assertEqual([], bad, "function-local statics and thread-local objects that code run at exit can use "
+            "after their destruction; bind a static to an object that is never destroyed (static T& x = *new T(...);) "
+            "or make it constant data without a destructor (qore#8424); hold a thread-local object with "
+            "QoreTeardownSafeTls or make it a pointer to an object that a scope owns (qore#8448)")
 
     def test_no_destructible_function_local_static_in_library(self):
         allowlist = load_allowlist()
@@ -518,6 +545,24 @@ class ScannerTest(unittest.TestCase):
         self.assertFalse(needs_review("static auto fn = [] () -> uint64_t { return 0; }"))
         self.assertFalse(needs_review("constinit thread_local ParseStatementBlockScopeHelper* top = nullptr"))
         self.assertFalse(needs_review("static thread_local int64 count = 0"))
+
+    def test_asserted_trivially_destructible(self):
+        code = ("struct Entry { const char* p; int n; };\n"
+            "static_assert(std::is_trivially_destructible_v<Entry>, \"no destructor\");\n"
+            "static_assert(std::is_trivially_destructible<ns::Kind>::value);\n"
+            "// static_assert(std::is_trivially_destructible_v<Commented>);\n"
+            "const char* s = \"static_assert(std::is_trivially_destructible_v<Quoted>)\";\n")
+        types = trivially_destructible_types(code)
+        self.assertEqual(frozenset({"Entry", "ns::Kind"}), types)
+        self.assertFalse(needs_review("static thread_local Entry cache", types))
+        self.assertFalse(needs_review("thread_local Entry cache[4][2]", types))
+        self.assertFalse(needs_review("static const ns::Kind k = ns::Kind::A", types))
+        # only the type asserted, not a template of it or another type
+        self.assertTrue(needs_review("static thread_local Entry cache"))
+        self.assertTrue(needs_review("static thread_local std::vector<Entry> v", types))
+        self.assertTrue(needs_review("static thread_local Commented c", types))
+        self.assertTrue(needs_review("static thread_local Quoted q", types))
+        self.assertTrue(needs_review("static thread_local EntryList l", types))
 
     def test_standard_integer_typedefs(self):
         # no destructor (qore#8424: a thread_local ptrdiff_t was flagged)

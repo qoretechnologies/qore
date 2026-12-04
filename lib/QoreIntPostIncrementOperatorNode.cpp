@@ -29,8 +29,12 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreIntPostIncrementOperatorNode::op_str("++ (post-increment) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreIntPostIncrementOperatorNode_op_str_storage(
+    "++ (post-increment) operator expression");
+QoreString& QoreIntPostIncrementOperatorNode::op_str = QoreIntPostIncrementOperatorNode_op_str_storage.value;
 
 QoreValue QoreIntPostIncrementOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
     LValueHelper n(exp, xsink);

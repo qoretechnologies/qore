@@ -180,6 +180,11 @@
     that compiled it, as the method does, so the names that its code looks up at run time resolve there (see
     @ref closure_program; <a href="https://github.com/qoretechnologies/qore/issues/7202">issue 7202</a>).
 
+    @par A Variant That Would Ignore an Argument Is Selected Only When No Other Variant Takes All the Arguments
+    Without \c %%strict-args, a variant with fewer parameters than a call has arguments ranks below every variant that
+    takes them all, also one of a parent class: <tt>s.m(1, "x")</tt> calls a parent's <tt>m(int, string)</tt>, not the
+    child's <tt>m(auto)</tt> (see @ref overloading_extra_args; <a href="https://github.com/qoretechnologies/qore/issues/8433">issue 8433</a>).
+
     @par Restricted Code Gets No Private State of Library Objects That Trusted Code Created
     Code restricted from the file system, the network or external information gets no non-public members of an object
     of a library module's class that unrestricted code created in \c %%y and \c %%N output, and its serialization of
@@ -2431,6 +2436,12 @@
     \c qore_cancel_scope_enter() (\c QoreCancelScopeHelper) bounds module code with a cancellation scope; see
     @ref cancel_scopes and @ref interruptible_io_module_guide "Interruptible I/O in Binary Modules".
 
+    @par C++ API: Pending Class Types
+    A binary module that creates classes at run time can use the type of a class that is still being created in its
+    signatures and member declarations with the new \c QorePendingClass (\c qore/QorePendingClass.h), global or
+    scoped to a %Program, whose types are the class's types once the module binds them to it
+    (<a href="https://github.com/qoretechnologies/qore/issues/7703">issue 7703</a>).
+
     @par C++ API: Declarations Report Their Program
     \c TypedHashDecl::getProgram() and \c QoreEnumDecl::getProgram() return the %Program that owns a declaration, and
     \c qore_register_program_cleanup_callback() lets a module release data it caches for a %Program's declarations
@@ -3508,6 +3519,11 @@
       @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an
       embedding application or a module sets with \c setlocale()
       (<a href="https://github.com/qoretechnologies/qore/issues/8421">issue 8421</a>)
+
+    - the return type of a method call that is resolved at run time (an argument has no type at parse time) includes
+      the variants of the parent classes that the class does not override, so assigning the result of a variant that
+      the parent class declares no longer fails with a false \c PARSE-TYPE-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8489">issue 8489</a>)
 
     - @ref integer_overflow "integer arithmetic wraps at 64 bits and shift counts are taken modulo 64". A
       @ref range_operator "range", @ref Qore::range() "range()", @ref Qore::xrange() "xrange()" or a list slice can end at the smallest or

@@ -31,6 +31,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/Restrictions.h>
 #include <qore/QoreCounter.h>
 #include <qore/QoreSandboxManager.h>
@@ -76,11 +77,13 @@
 #include "qore/intern/QoreSandboxProvenance.h"
 
 #include <string>
+#include <system_error>
 #include <set>
 #include "qore/intern/WeakHashReferenceNode.h"
 #include "qore/intern/WeakListReferenceNode.h"
 #include "qore/intern/WeakReferenceNode.h"
 #include "qore/intern/QoreQueueIntern.h"
+#include "qore/intern/QorePendingClassIntern.h"
 #include <typeinfo>
 #include <utility>
 #include <vector>
@@ -93,13 +96,15 @@ extern bool threads_initialized;
 #include <new>
 #include <map>
 
-ParseOptionMaps pomaps;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<ParseOptionMaps> pomaps_storage;
+ParseOptionMaps& pomaps = pomaps_storage.value;
 
 // the insertions into the value sets of the parse options are not under way when fork() copies the process
 // (issue #6177; see SyncParseOptions)
 std::mutex qore_parse_options_values_mutex;
-static QoreForkStdMutex parse_options_values_fork_handler(qore_parse_options_values_mutex, QFLR_LEAF,
-    "parse_options_values");
+static QoreNeverDestroyed<QoreForkStdMutex> parse_options_values_fork_handler(qore_parse_options_values_mutex,
+    QFLR_LEAF, "parse_options_values");
 
 std::atomic<bool> qore_no_external_info_used{false};
 
@@ -124,7 +129,8 @@ static QoreThreadLock& program_cleanup_lock() {
 }
 
 // the cleanup callback list can be used in a child process created with fork() (see QoreForkHandlers.h)
-static QoreForkThreadLock program_cleanup_fork_handler(program_cleanup_lock(), QFLR_LEAF, "program_cleanup");
+static QoreNeverDestroyed<QoreForkThreadLock> program_cleanup_fork_handler(program_cleanup_lock(), QFLR_LEAF,
+    "program_cleanup");
 
 typedef std::vector<qore_program_cleanup_callback_t> program_cleanup_callback_list_t;
 
@@ -577,14 +583,25 @@ QoreListNode* domain_bitfield_to_string_list(int64 i, ExceptionSink* xsink) {
 //public symbols
 const char** qore_warnings = qore_warnings_l;
 unsigned qore_num_warnings = NUM_WARNINGS;
-qore_program_private::qore_program_set_t qore_program_private::qore_program_set;
-qore_program_private::programid_to_program_map_t qore_program_private::programid_to_program_map;
-QoreRWLock qore_program_private::lck_programMap;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::set<QoreProgram*>> qore_program_private_qore_program_set_storage;
+qore_program_private::qore_program_set_t& qore_program_private::qore_program_set
+    = qore_program_private_qore_program_set_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::unordered_map<qore_program_id_t, QoreProgram*>>
+    qore_program_private_programid_to_program_map_storage;
+qore_program_private::programid_to_program_map_t& qore_program_private::programid_to_program_map
+    = qore_program_private_programid_to_program_map_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreRWLock> qore_program_private_lck_programMap_storage;
+QoreRWLock& qore_program_private::lck_programMap = qore_program_private_lck_programMap_storage.value;
 qore_program_id_t qore_program_private::programIdCounter = 1;
 
 namespace {
 //! the lock of the graph of parse lock waits (qore#5693); taken after a Program's plock, never before one
-QoreThreadLock parse_wait_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> parse_wait_lock_storage;
+QoreThreadLock& parse_wait_lock = parse_wait_lock_storage.value;
 //! the graph of parse lock waits: the Program whose parse lock each thread waits for, by TID; under parse_wait_lock
 /** An entry is set and cleared by its own thread in qore_program_private::waitForParseLock(), which the Program's
     caller keeps alive while it runs
@@ -1054,7 +1071,8 @@ public:
     }
 };
 
-QoreProgramRegistryForkHandler program_registry_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<QoreProgramRegistryForkHandler> program_registry_fork_handler;
 
 //! the fork handler of the stripe locks of the Programs' thread containers, which are leaf locks never held together
 //! (see qore_program_private_base::thread_container_shards and QoreForkHandlers.h)
@@ -1099,7 +1117,8 @@ public:
     }
 };
 
-ProgramThreadContainersForkHandler program_thread_containers_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<ProgramThreadContainersForkHandler> program_thread_containers_fork_handler;
 }
 
 qore_program_private_base::ThreadContainerShard
@@ -1513,6 +1532,8 @@ qore_program_private::~qore_program_private() {
     qore_counter_ops(debug_program_counter).waitForZero();
     // a Program destroyed without being cleared still holds its sandbox managers
     releaseSandboxManagers(nullptr);
+    // and the pending classes scoped to it (qore#7703)
+    qore_program_release_pending_classes(this);
     deleteAllBreakpoints();
     // a hook that was not run (the Program was destroyed without being cleared) is never run
     qore_drop_exit_hooks(pgm);
@@ -3117,7 +3138,7 @@ void qore_program_private::internParseRollback(ExceptionSink* xsink) {
 static std::set<QoreProgram*>* left_programs = nullptr;
 static std::mutex* left_programs_lock = new std::mutex;
 // a leaf lock: its holders only change or read the set
-static QoreForkStdMutex left_programs_fork_handler(*left_programs_lock, QFLR_LEAF, "left_programs");
+static QoreNeverDestroyed<QoreForkStdMutex> left_programs_fork_handler(*left_programs_lock, QFLR_LEAF, "left_programs");
 
 void qore_program_private::leaveAllocated() {
     std::lock_guard<std::mutex> al(*left_programs_lock);
@@ -4441,7 +4462,11 @@ void qore_program_private::exportGlobalVariable(ExceptionSink* xsink, const char
         readonly, import_as);
 }
 
-qore_program_private_base::OpaqueTargetShard qore_program_private_base::opaque_shards[1u << OpaqueTargetShardBits];
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<qore_program_private_base::OpaqueTargetShard
+    [1u << qore_program_private_base::OpaqueTargetShardBits]> opaque_shards_storage;
+qore_program_private_base::OpaqueTargetShard (&qore_program_private_base::opaque_shards)
+    [1u << OpaqueTargetShardBits] = opaque_shards_storage.value;
 
 namespace {
 //! the fork handler of the opaque target registry's shard locks, which are leaf locks never held together (see
@@ -4475,20 +4500,9 @@ public:
     }
 };
 
-OpaqueTargetShardsForkHandler opaque_target_shards_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<OpaqueTargetShardsForkHandler> opaque_target_shards_fork_handler;
 
-#ifdef DEBUG
-//! false once the registry's shards are about to be destroyed at process exit; constant-initialized
-std::atomic<bool> opaque_registry_live{true};
-
-//! clears opaque_registry_live: defined after opaque_shards, it is destroyed before them
-struct OpaqueRegistryLiveSentinel {
-    ~OpaqueRegistryLiveSentinel() {
-        opaque_registry_live.store(false, std::memory_order_relaxed);
-    }
-};
-OpaqueRegistryLiveSentinel opaque_registry_live_sentinel;
-#endif
 }
 
 #ifdef DEBUG
@@ -4506,9 +4520,7 @@ bool qore_program_private_base::isOpaqueTarget(const AbstractQoreNode* n) {
 }
 
 void qore_debug_check_freed_node_not_opaque_target(const AbstractQoreNode* n) {
-    if (!opaque_registry_live.load(std::memory_order_relaxed)) {
-        return;
-    }
+    // the registry is never destroyed (qore#8458), so the check also runs at exit
     if (qore_program_private_base::isOpaqueTarget(n)) {
         fprintf(stderr, "OPAQUE TARGET FREED WHILE REGISTERED: node %p (type %d): an opaque value's reference was "
             "released without its registration\n", n, n->getType());
@@ -4765,6 +4777,10 @@ void qore_program_private::del(ExceptionSink* xsink) {
     // no code of this Program runs any more and its background compiles are drained: the native code that only it
     // owns is removed from the JIT (qore#5772)
     QoreJIT::instance().releaseCodeOwner(pgm);
+
+    // the pending classes scoped to the Program, whose types its declarations and code named: a declaration that
+    // survived the namespace references the placeholder classes that it names (qore#7703)
+    qore_program_release_pending_classes(this);
 
     //printd(5, "QoreProgram::~QoreProgram() this: %p deleting root ns %p\n", this, RootNS);
 
@@ -8321,6 +8337,17 @@ bool QoreProgram::checkAllowDebugging(ExceptionSink* xsink) {
 }
 
 void QoreProgram::setSandboxManager(QoreSandboxManager* sm) {
+    // a standard descriptor that the process has closed is reopened on the null device before the Program's code can
+    // be sandboxed, so that no descriptor that sandboxed code creates takes its number; if it cannot be, the Program
+    // gets no manager (qore#8347)
+    if (sm) {
+        int fd = -1;
+        if (qore_refill_standard_descriptors(fd)) {
+            int err = errno;
+            throw std::system_error(err, std::generic_category(), "cannot set the sandbox manager of the Program: "
+                "standard descriptor " + std::to_string(fd) + " is closed and cannot be reopened on the null device");
+        }
+    }
     // the C++ API sets a manager that governs the Program's code alone (see qore_program_private::own_manager_additive)
     priv->setOwnSandboxManager(sm, false, false);
 }
@@ -8915,7 +8942,10 @@ bool exit_hooks_closed = false;
 */
 int system_threads_starting = 0;
 //! signalled when the last system thread being started has been started
-std::condition_variable exit_hook_cond;
+/** never destroyed, like the lock and the fork handler that recreates it in a child process (qore#8458)
+*/
+static QoreNeverDestroyed<std::condition_variable> exit_hook_cond_storage;
+static std::condition_variable& exit_hook_cond = exit_hook_cond_storage.value;
 
 //! The fork handler of the exit hook registry, a leaf lock: its holders take no other registered lock
 /** In the child, the threads that were starting system threads are gone with their reservations
@@ -8942,7 +8972,8 @@ public:
     }
 };
 
-QoreExitHookForkHandler exit_hook_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<QoreExitHookForkHandler> exit_hook_fork_handler;
 
 //! Closes the registry for the process, or for a Program, and waits for the system threads being started
 void qore_close_exit_hooks(QoreProgram* pgm) {

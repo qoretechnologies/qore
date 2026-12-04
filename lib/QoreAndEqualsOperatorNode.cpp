@@ -29,9 +29,12 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 
-QoreString QoreAndEqualsOperatorNode::op_str("&= operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreAndEqualsOperatorNode_op_str_storage("&= operator expression");
+QoreString& QoreAndEqualsOperatorNode::op_str = QoreAndEqualsOperatorNode_op_str_storage.value;
 
 int QoreAndEqualsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     return parseInitIntLValue("&=", parse_context);

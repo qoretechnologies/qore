@@ -1689,6 +1689,83 @@ int qore_qf_private::moveFromStandardDescriptor(int fd) {
 #endif
 }
 
+#ifdef DEBUG
+//! set by a debug hook: the open of the null device for a closed standard descriptor fails in this thread (qore#8347)
+static thread_local bool qore_dbg_standard_refill_fail = false;
+
+bool qore_dbg_set_standard_refill_fails(bool fail) {
+    bool old = qore_dbg_standard_refill_fail;
+    qore_dbg_standard_refill_fail = fail;
+    return old;
+}
+#endif
+
+int qore_refill_standard_descriptors(int& failed_fd) {
+#ifdef _Q_WINDOWS
+    // descriptors are not numbered from the lowest free one in a way the guard relies on (see
+    // qore_qf_private::moveFromStandardDescriptor())
+    return 0;
+#else
+    for (int fd = 0; fd < 3; ++fd) {
+        int flags;
+        do {
+            flags = fcntl(fd, F_GETFD);
+        } while (flags < 0 && errno == EINTR);
+        if (flags >= 0) {
+            continue;
+        }
+        if (errno != EBADF) {
+            failed_fd = fd;
+            return -1;
+        }
+#ifdef DEBUG
+        if (qore_dbg_standard_refill_fail) {
+            failed_fd = fd;
+            errno = ENFILE;
+            return -1;
+        }
+#endif
+        // an open takes the lowest free descriptor: fd, as the lower standard descriptors are open (checked or
+        // reopened above); it is close-on-exec until it is known to be a standard descriptor
+        int nfd;
+        do {
+#ifdef O_CLOEXEC
+            nfd = ::open("/dev/null", O_RDWR | O_CLOEXEC);
+#else
+            nfd = ::open("/dev/null", O_RDWR);
+            if (nfd > 2) {
+                fcntl(nfd, F_SETFD, FD_CLOEXEC);
+            }
+#endif
+        } while (nfd < 0 && errno == EINTR);
+        if (nfd < 0) {
+            failed_fd = fd;
+            return -1;
+        }
+        if (nfd > 2) {
+            // another thread created a descriptor between the check and the open, which took fd: fd is no longer
+            // closed, and the descriptor opened here is not needed
+            ::close(nfd);
+            continue;
+        }
+        // the null device is on a standard descriptor that was closed; standard descriptors are inherited by the
+        // programs that the process starts (as at startup, qore_ensure_standard_fds())
+#ifdef O_CLOEXEC
+        if (fcntl(nfd, F_SETFD, 0) < 0) {
+            failed_fd = nfd;
+            return -1;
+        }
+#endif
+        if (nfd != fd) {
+            // another thread changed the descriptor table meanwhile, and the open took another standard descriptor
+            // that was closed: the descriptors are checked again from the first one
+            fd = -1;
+        }
+    }
+    return 0;
+#endif
+}
+
 int qore_qf_private::openFd(const char* fn, int flags, int mode, ExceptionSink* xsink) {
     // a descriptor opened for code that the standard-stream rule restricts never takes the number of a standard
     // descriptor that the process has closed (qore#8347)

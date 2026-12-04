@@ -46,7 +46,7 @@ protected:
     template <bool StrictBoolean>
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreValue evalCommon(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const;
 
-    static QoreString question_mark_str;
+    static QoreString& question_mark_str;
 
     const QoreTypeInfo* typeInfo = nullptr;
 

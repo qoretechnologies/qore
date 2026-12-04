@@ -1861,11 +1861,11 @@ DLLLOCAL extern qore_license_t qore_license;
 #endif
 
 #ifndef HAVE_LOCALTIME_R
-DLLLOCAL extern QoreThreadLock lck_localtime;
+DLLLOCAL extern QoreThreadLock& lck_localtime;
 #endif
 
 #ifndef HAVE_GMTIME_R
-DLLLOCAL extern QoreThreadLock lck_gmtime;
+DLLLOCAL extern QoreThreadLock& lck_gmtime;
 #endif
 
 DLLLOCAL extern char table64[64];
@@ -1919,6 +1919,31 @@ DLLLOCAL int qore_check_caller_terminal_io(const char* what, ExceptionSink* xsin
     the message of the exception
 */
 DLLLOCAL int qore_check_system_object_change(const char* what, ExceptionSink* xsink, bool shared_descriptor = false);
+
+//! Reopens each of the standard descriptors 0, 1 and 2 that the process has closed on the null device (qore#8347)
+/** Called when a sandbox manager is given to a Program (Program::setSandboxManager(),
+    QoreProgram::setSandboxManager()): a process with a standard descriptor closed gives its number to the next
+    descriptor that it creates, by any API (a socket, a pipe, a file, a descriptor that a module creates), which would
+    then be a standard stream of the process for every Program and for the programs that the process starts.  The
+    descriptors are checked in ascending order, so that the open of the null device takes the number of the descriptor
+    checked, also when several are closed; a reopened descriptor is not close-on-exec, as a standard descriptor is
+    not.  A descriptor that another thread creates meanwhile can take the number instead, which leaves it open as well.
+    Does nothing on Windows.
+
+    @param failed_fd set to the standard descriptor that could not be checked or reopened if -1 is returned
+
+    @return 0 if the standard descriptors are open, -1 if one could not be checked or reopened (errno is set); the
+    descriptors reopened before the failure stay open on the null device
+*/
+DLLLOCAL int qore_refill_standard_descriptors(int& failed_fd);
+
+#ifdef DEBUG
+//! Makes the open of the null device in qore_refill_standard_descriptors() fail with ENFILE in this thread (debug
+//! builds, tests; qore#8347)
+/** @return the previous setting
+*/
+DLLLOCAL bool qore_dbg_set_standard_refill_fails(bool fail);
+#endif
 
 //! The most bytes read or written with one read(2) or write(2) call of a File, a file stream, or the standard streams
 /** macOS refuses a read or write of more than \c INT_MAX bytes with \c EINVAL, and Linux reads or writes at most
@@ -3086,7 +3111,7 @@ public:
     DLLLOCAL QoreHashNode* getStringToDomainMap() const;
 };
 
-DLLLOCAL extern ParseOptionMaps pomaps;
+DLLLOCAL extern ParseOptionMaps& pomaps;
 
 //! Returns the QDOM_* bit for a functional domain name as given in a \c [dom=...] attribute list or a module's
 //! \c domains key (the names of the \c DOM_* constants, or the qpp names PROCESS and MODULES; case-insensitive,

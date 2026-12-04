@@ -46,6 +46,7 @@
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/xxhash.h"
 
+#include <type_traits>
 #include <qore/QorePluginLLVM.h>
 
 // Compile-time guard: forces review of LLVM lowering when opcodes change.
@@ -3486,6 +3487,8 @@ llvm::Value* QoreIRToLLVM::emitWithValueLayout(llvm::Module& module, llvm::Funct
         const std::function<llvm::Value*(const QoreValueLayout&)>& inline_test,
         const std::function<llvm::Value*()>& helper) {
     // JIT code: the layout of the running libqore, or the helper
+    static_assert(std::is_trivially_destructible_v<QoreValueLayout>,
+        "code run at exit can use the object: it must have no destructor (qore#8448)");
     static const QoreValueLayout unknown = {};
     const QoreValueLayout* jit_layout = aot_mode ? nullptr : qore_jit_value_layout();
     if (!aot_mode) {
@@ -19753,6 +19756,15 @@ llvm::Value* QoreIRToLLVM::emitJitMethodFastEntryOrFallback(llvm::Module& module
             ? boxed_args[i] : boxValue(raw_args[i], raw_arg_ids[i]);
         llvm::Value* fits = emitFastEntryNativeTypeGuard(callee_info, i, boxed);
         args_fit = args_fit ? builder->CreateAnd(args_fit, fits) : fits;
+    }
+    // a deleted object, or a list or hash freed under a weak reference, is no value for a parameter that refuses it
+    // (qore#7760): the call takes the runtime path, which raises the parameter's error, as every other fast entry does
+    {
+        llvm::Value* no_guard = llvm::ConstantInt::getTrue(ctx);
+        llvm::Value* live = emitFastEntryLiveGuards(module, no_guard, callee_info, raw_args, raw_arg_ids, boxed_args);
+        if (live != no_guard) {
+            args_fit = args_fit ? builder->CreateAnd(args_fit, live) : live;
+        }
     }
     if (args_fit) {
         llvm::BasicBlock* enter_bb = llvm::BasicBlock::Create(ctx, "jit_method_args_fit", llvm_func);

@@ -71,7 +71,7 @@ public:
 protected:
     QoreHashNode* h;
 
-    static QoreString nstr;
+    static QoreString& nstr;
 
     DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink) {
         // before the weak reference is released, which can delete the hash

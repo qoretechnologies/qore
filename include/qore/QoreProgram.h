@@ -1174,12 +1174,17 @@ public:
     DLLEXPORT bool checkAllowDebugging(ExceptionSink* xsink);
 
     //! sets the sandbox manager for this program
-    /** @param sm the sandbox manager to set; the program takes a strong reference
+    /** Each of the standard descriptors 0, 1 and 2 that the process has closed is reopened on the null device before
+        \a sm is set, so that no descriptor that sandboxed code creates takes the number of a standard stream
+
+        @param sm the sandbox manager to set; the program takes a strong reference
         (calls ref()), and releases it when the program is destroyed or a new
         sandbox manager is set
 
         @throw std::bad_alloc the manager that the library uses for code whose policy cannot be resolved could not be
         created when the first Program in the process is sandboxed; nothing is changed
+        @throw std::system_error a standard descriptor (0, 1 or 2) that the process has closed cannot be reopened on
+        the null device (the error code is the \c errno of the failure); the Program gets no manager
 
         @since %Qore 3.0
     */

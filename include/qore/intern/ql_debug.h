@@ -639,6 +639,12 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! is about to wait for the client's acknowledgements (the I/O thread; armed with a release Counter of 0, the point
     //! only reports it; qore#8432)
     QuicStreamingResponseFull,
+    //! an advance of the QUIC test clock waited for the worker threads and the I/O threads of the asynchronous I/O
+    //! controller and is about to park the I/O threads (the advancing thread; qore#8472)
+    QuicClockBeforePark,
+    //! an advance of the QUIC test clock parked the I/O threads and is about to check that they are quiet (the
+    //! advancing thread; qore#8472)
+    QuicClockParked,
     //! the number of hold points
     Count,
 };

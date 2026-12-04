@@ -31,6 +31,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 // inherit_module_sandbox_manager() derefs a QoreSandboxManager; QoreProgram.h only forward-declares
 // it, so this translation unit needs the definition to compile outside a single-compilation-unit
 // build
@@ -159,7 +160,9 @@ const pthread_mutexattr_t* qore_module_manager_mutex_attr() {
 #endif
 }
 
-QoreModuleManager QMM;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreModuleManager> QMM_storage;
+QoreModuleManager& QMM = QMM_storage.value;
 
 void QoreModuleManager::forkChild(int tid) {
     // the threads that waited for or loaded modules do not exist in the child
@@ -207,7 +210,8 @@ public:
     }
 };
 
-QoreModuleManagerForkHandler qmm_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<QoreModuleManagerForkHandler> qmm_fork_handler;
 }
 ModuleManager MM;
 
@@ -733,7 +737,7 @@ static bool qore_module_file_newer(const std::string& path, int64 mtime_ns) {
 //! time, so that a source that many modules depend on is hashed once
 static std::mutex qore_aot_source_hash_mutex;
 static std::map<std::tuple<std::string, uint64_t, uint64_t>, uint64_t> qore_aot_source_hashes;
-static QoreForkStdMutex qore_aot_source_hash_fork_handler(qore_aot_source_hash_mutex, QFLR_LEAF,
+static QoreNeverDestroyed<QoreForkStdMutex> qore_aot_source_hash_fork_handler(qore_aot_source_hash_mutex, QFLR_LEAF,
     "aot_module_source_hashes");
 
 //! Returns the content hash of a file whose size and modification time are given, from the cache or computed
@@ -5308,7 +5312,9 @@ static void inherit_module_sandbox_manager(QoreProgram& module_pgm, QoreProgram*
     if (!sm && sandboxed_caller) {
         sm = qore_caller_sandbox_ref();
     }
-    module_pgm.setSandboxManager(sm);
+    // the manager of a module's Program is that of code that is sandboxed already, whose activation reopened the
+    // closed standard descriptors (QoreProgram::setSandboxManager(); qore#8347)
+    qore_program_private::get(module_pgm)->setOwnSandboxManager(sm, false, false);
     // a module that a sandboxed Program without a manager of its own (one that sandboxed code created), or a
     // sandboxed caller, chose is sandboxed as well; its code is governed by the sandbox of its callers
     if (sandboxed_caller || qore_program_is_sandboxed(parent_pgm)) {

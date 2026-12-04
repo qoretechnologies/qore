@@ -81,15 +81,19 @@ class RecordingController inherits HttpAsyncSocketIoController {
         Mutex record_m();
         list<hash<ExceptionInfo>> escaped_exceptions();
         list<string> reported_results();
+        #! the tasks submitted whose code has not returned
+        Counter unfinished();
     }
 
-    constructor(AsyncSocketIoController io_ctrl) : HttpAsyncSocketIoController(io_ctrl, NOTHING,
-            # one handler thread: the tasks run one after the other, in the order in which they are submitted
-            {"max_handler_threads": 1}) {
+    #! one handler thread by default: the tasks run one after the other, in the order in which they are submitted
+    constructor(AsyncSocketIoController io_ctrl, int handler_threads = 1) : HttpAsyncSocketIoController(io_ctrl,
+            NOTHING, {"max_handler_threads": handler_threads}) {
     }
 
     submitToHandlerPool(HttpAsyncTarget target, code<nothing()> body) {
+        unfinished.inc();
         HttpAsyncSocketIoController::submitToHandlerPool(target, sub () {
+            on_exit unfinished.dec();
             try {
                 body();
             } catch (hash<ExceptionInfo> ex) {
@@ -97,6 +101,11 @@ class RecordingController inherits HttpAsyncSocketIoController {
                 push escaped_exceptions, ex;
             }
         });
+    }
+
+    #! Waits until the code of every task submitted has returned (each task of these cases runs its code)
+    waitIdle() {
+        unfinished.waitForZero();
     }
 
     handleConnectionResult(hash<SocketPollResultInfo> result, string uh, string orig_state) {
@@ -187,6 +196,11 @@ class TestPollOperation inherits HttpWebSocketPollOperation {
 
 #! The WebSocket connection that the operation dispatches frames to
 class TestConnection {
+    public {
+        #! called after each notification is recorded, if set
+        *code on_notify;
+    }
+
     private {
         EventLog log;
         *TestGate message_gate;
@@ -221,11 +235,19 @@ class TestConnection {
 
     notifyIo() {
         log.add("notified");
+        if (on_notify) {
+            on_notify();
+        }
     }
 }
 
 #! The handler of the connection
 class TestHandler {
+    public {
+        #! called with each error logged, after it is recorded, if set
+        *code error_callback;
+    }
+
     private {
         EventLog log;
     }
@@ -235,7 +257,11 @@ class TestHandler {
     }
 
     logError(string fmt, ...) {
-        log.add("error " + vsprintf(fmt, argv));
+        string msg = vsprintf(fmt, argv);
+        log.add("error " + msg);
+        if (error_callback) {
+            error_callback(msg);
+        }
     }
 
     int getMaxMessageSize() {
@@ -279,6 +305,8 @@ class HttpWebSocketDrainerLifetimeTest inherits QUnit::Test {
             False);
         addTestCase("a queued drainer whose dispatch context cannot be saved while the operation has not ended answers "
             "the peer's close frame that it drops", \testDrainerSaveFailureLive(), True);
+        addTestCase("a peer's close frame that arrives once a failed drainer released its claim is answered with the "
+            "close code of the failure", \testDrainerFailurePeerCloseRace());
         set_return_value(main());
     }
 
@@ -580,6 +608,82 @@ class HttpWebSocketDrainerLifetimeTest inherits QUnit::Test {
         op = NOTHING;
         assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
             "notified", "notified", "operation destroyed"), log.get(), "no message is processed");
+    }
+
+    #! A drainer whose dispatch context cannot be saved fails the live operation; the peer's close frame arrives once
+    #! the drainer has released its claim and before it has finished, and a drainer of its own, on the other handler
+    #! thread, processes it: the close frame that the peer receives is that of the failure (1011), which the failed
+    #! drainer queued with the release of its claim, not the answer to the peer's close (1000) (qore#7011)
+    testDrainerFailurePeerCloseRace() {
+        # two handler threads: the drainer of the peer's close frame runs while the failed drainer waits
+        RecordingController ctrl2(io_ctrl, 2);
+        on_exit delete ctrl2;
+        EventLog log();
+        Socket client;
+        TestConnection conn(log);
+        Socket server = connect(\client);
+        TestPollOperation op(server, log);
+        op.setCompletionContext(ctrl2, Uh, State, target);
+        TestHandler handler(log);
+        op.setConnection(conn, handler);
+        Counter done(1);
+        op.setDone(done);
+
+        # the I/O thread's part: the operation decodes a text frame that the client sends (masked with a zero key)
+        client.send(<81850000000068656c6c6f>);
+        receiveFrames(op, bool sub () { return op.hasReceivedFrames(); });
+
+        # the hold point: the failed drainer logs the failure once it has released its claim, before it returns
+        Queue in_hold();
+        handler.error_callback = sub (string msg) {
+            if (msg !~ /connection failed/) {
+                return;
+            }
+            handler.error_callback = NOTHING;
+            # the client's close frame (code 1000, masked with a zero key) arrives, and a drainer of its own, which
+            # the released claim lets the notification submit, processes it on the other handler thread
+            client.send(<88820000000003e8>);
+            receiveFrames(op, bool sub () { return op.getCloseCode() == 1000; });
+            # the second drainer notifies the connection when it has processed the close frame
+            Counter second_done(1);
+            conn.on_notify = sub () {
+                conn.on_notify = NOTHING;
+                second_done.dec();
+            };
+            op.onPollComplete();
+            in_hold.push(second_done.waitForZero(HangTimeout) ? "timeout" : "held");
+        };
+        while (target.saves.size()) {
+            target.saves.get();
+        }
+        target.fail_next_save = True;
+        op.onPollComplete();
+        ctrl2.waitIdle();
+        assertEq("failed", target.saves.get(), "the save of the first drainer's dispatch context fails");
+        assertEq("saved", target.saves.get(), "the second drainer runs");
+        assertEq("held", in_hold.get(HangTimeout), "the hold point is reached");
+        assertEq((), ctrl2.getEscaped(), "nothing escapes the drainers");
+        assertEq(1, done.getCount(), "the operation has not ended");
+
+        # the I/O thread's part: the operation sends the close frame that is queued, and the handshake ends
+        *hash<SocketPollInfo> info;
+        while (True) {
+            info = op.continuePoll();
+            if (!info || !(info.events & SOCK_POLLOUT)) {
+                break;
+            }
+            assertTrue(boolean(Socket::poll((info,), 60000)), "the frame can be sent");
+        }
+        binary header = client.recvBinary(2, HangTimeout);
+        assertEq(0x88, get_byte(header, 0), "the client receives a close frame");
+        binary payload = client.recvBinary(get_byte(header, 1), HangTimeout);
+        assertEq(1011, (get_byte(payload, 0) << 8) | get_byte(payload, 1),
+            "the close code is that of the failure, not the answer to the client's close");
+        assertEq(NOTHING, info, "the operation ends once it has sent its close frame");
+        op.onComplete(<SocketPollResultInfo>{"sock": server, "spop": op});
+        ctrl2.waitIdle();
+        assertEq(0, done.getCount(), "the operation ends");
+        assertEq((), (select log.get(), $1 =~ /^message/), "no message is processed");
     }
 
     #! Lets the operation read from the client until \a cond returns True

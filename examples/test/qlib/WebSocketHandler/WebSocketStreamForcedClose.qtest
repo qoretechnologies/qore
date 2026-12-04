@@ -116,6 +116,11 @@ class HeldConnection inherits WebSocketConnection {
             holdUntilClosed();
             return;
         }
+        # the answer reaches the client only once direct sends are enabled (see syncDirectSends()) (qore#8511)
+        if (msg == "sync") {
+            send("synced");
+            return;
+        }
         if (msg != "send") {
             return;
         }
@@ -137,7 +142,10 @@ class HeldConnection inherits WebSocketConnection {
         for its idle timeout) overtakes it, as when the client closes the connection before its answer to a reset was
         sent.  Its data record stays until the session is deleted, as the connection's close closes no stream; the
         stream is gone all the same (qore#8066).  The test waits for it, as the handler's thread must not wait: the
-        QUIC test clock is advanced when the controller's worker threads are idle
+        QUIC test clock is advanced when the controller's worker threads are idle.  The send is staged in this thread
+        only when direct sends are enabled: the test makes sure of it before it asks for this (syncDirectSends()), as
+        a message can reach the handler before, and its send is then staged later by the thread that enables them
+        (qore#8511)
     */
     private holdUntilClosed() {
         call_function("dbg_quic_hold_stream_data", session_id, stream_id);
@@ -321,10 +329,15 @@ class WebSocketStreamForcedCloseTest inherits QUnit::Test {
     }
 
     #! a client of the given HTTP version whose closed connections are pushed to the given Queue
-    private WebSocketClient makeClient(string ver, Queue closed) {
+    /** @param msgs if given, gets the messages that the client receives (only the answer of syncDirectSends() is
+        read)
+    */
+    private WebSocketClient makeClient(string ver, Queue closed, *Queue msgs) {
         return new WebSocketClient(sub (*data msg) {
             if (!exists msg) {
                 closed.push(True);
+            } else if (msgs) {
+                msgs.push(msg);
             }
         }, {
             "url": sprintf("wss://127.0.0.1:%d", port),
@@ -334,9 +347,23 @@ class WebSocketStreamForcedCloseTest inherits QUnit::Test {
         });
     }
 
+    #! returns once the handler's sends on the client's stream are staged in the thread that makes them
+    /** An HTTP/2 or HTTP/3 connection's messages reach the handler from when its stream listener is registered, and
+        its sends are buffered until the thread that sets it up enables direct sends, which stages them then: a send
+        staged later than the test expects lets a check of the stream's send buffer see it empty (qore#8511).  The
+        handler's answer to "sync" reaches the client only once direct sends are enabled (they are enabled before
+        the buffered sends are staged), so after it every send is staged by the handler's thread (unless a close of
+        the stream flushes the buffered sends first, which these cases do not do)
+    */
+    private syncDirectSends(WebSocketClient wsc, Queue msgs) {
+        wsc.send("sync");
+        assertEq("synced", msgs.get(HangGuard), "the handler answers the sync");
+    }
+
     testForcedClose(string ver) {
         Queue closed();
-        WebSocketClient wsc = makeClient(ver, closed);
+        Queue msgs();
+        WebSocketClient wsc = makeClient(ver, closed, msgs);
         on_exit {
             try {
                 wsc.disconnect();
@@ -351,6 +378,8 @@ class WebSocketStreamForcedCloseTest inherits QUnit::Test {
         }
         wsc.connect();
         assertEq(ver == "3.0", wsc.isHttp3(), "the connection uses the HTTP version");
+        # the sends are made by the handler's thread, not by the thread that enables direct sends (qore#8511)
+        syncDirectSends(wsc, msgs);
         wsc.send("send");
 
         # the server drops the connection after the send timeout
@@ -378,12 +407,15 @@ class WebSocketStreamForcedCloseTest inherits QUnit::Test {
     */
     testPeerClosedConnection() {
         Queue closed();
-        WebSocketClient wsc = makeClient("3.0", closed);
+        Queue msgs();
+        WebSocketClient wsc = makeClient("3.0", closed, msgs);
         on_exit {
             call_function("dbg_quic_release_stream_data");
         }
         wsc.connect();
         assertTrue(wsc.isHttp3(), "the connection uses HTTP/3");
+        # the held data is staged before the handler signals it (qore#8511)
+        syncDirectSends(wsc, msgs);
         wsc.send("hold-until-closed");
         hash<auto> st = handler.staged.get(HangGuard);
         Socket sock = st.sock;
@@ -420,7 +452,8 @@ class WebSocketStreamForcedCloseTest inherits QUnit::Test {
         handler.setMaxQueueSize(limited ? 100 : 0);
         on_exit handler.setMaxQueueSize(0);
         Queue dead_closed();
-        WebSocketClient dead = makeClient("3.0", dead_closed);
+        Queue dead_msgs();
+        WebSocketClient dead = makeClient("3.0", dead_closed, dead_msgs);
         # the end of the first client's stream is released, also when the test fails
         Queue release_end();
         on_exit {
@@ -435,6 +468,8 @@ class WebSocketStreamForcedCloseTest inherits QUnit::Test {
         dead.connect();
         assertTrue(dead.isHttp3(), "the first client uses HTTP/3");
 
+        # the held data is staged before the handler signals it (qore#8511)
+        syncDirectSends(dead, dead_msgs);
         dead.send("hold-until-closed");
         hash<auto> st = handler.staged.get(HangGuard);
         Socket sock = st.sock;

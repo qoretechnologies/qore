@@ -1,0 +1,21 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs in child processes that set their own --exec-mode
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%include SandboxedExceptionReport.qc
+
+%exec-class SandboxedExceptionReportPart1
+
+#! runs part 1 of 4 of the cases of SandboxedExceptionReportBase
+class SandboxedExceptionReportPart1 inherits SandboxedExceptionReportBase {
+    constructor() : SandboxedExceptionReportBase("SandboxedExceptionReportPart1", 1) {
+    }
+}

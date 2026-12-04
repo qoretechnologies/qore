@@ -29,11 +29,14 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/intern/QorePluginRegistry.h>
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 
-QoreString QoreBinaryAndOperatorNode::op_str("& (binary and) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreBinaryAndOperatorNode_op_str_storage("& (binary and) operator expression");
+QoreString& QoreBinaryAndOperatorNode::op_str = QoreBinaryAndOperatorNode_op_str_storage.value;
 
 static void set_binary_and_analysis_bitwise(QoreParseContext& parse_context,
         const QoreParseAnalysis& left_analysis, const QoreParseAnalysis& right_analysis,

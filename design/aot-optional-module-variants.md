@@ -79,5 +79,10 @@ requested modules (`<name>-qmod-variants`, after `<name>-qmod`), linked into the
 module's link (`QORE_AOT_LINK_SOURCE_MODULES`), and installed beside the module's `.qmod`.  `QORE_QMOD_OPTIONAL_VARIANTS`
 (on by default) turns them off.
 
+The variants are installed by the qmod install component (`qore-qlib-aot`) with the module's `.qmod`, so the
+`qore-qlib-aot` target, which `install-qore-qlib-aot` builds first, builds them too: it depends on every target
+registered in the global property `QORE_QMOD_INSTALL_COMPONENT_TARGETS`, where `QORE_USER_MODULE_AOT_RULES()` puts
+`<name>-qmod` and `<name>-qmod-variants` when it creates them (qore#8499; `examples/test/cmake/test_qlib_aot_component.py`).
+
 The cost is one more qcc compile per variant (12 qlib modules have variants, one each) and the disk of the variants,
 about the size of their modules.

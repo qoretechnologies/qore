@@ -1,0 +1,101 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class RuntimeCallParseTypeTest
+
+#! The parse-time type of a method call resolved at run time covers the variants of the ancestor classes (qore#8489)
+/** A call of a method whose variant is resolved at run time (an argument has no type at parse time) was typed from
+    the variants of the object's class only, so that code assigning the result to the type that a variant of a parent
+    class returns was refused with a false PARSE-TYPE-ERROR, though the run-time search takes the parent class's
+    variant when none of the subclass's accepts the arguments.  The type is the union of the return types of the
+    variants that can be selected, which are those of the ancestor classes that no variant of a descendant overrides
+    (with the same parameter types).
+
+    The probe file (in runtime-call-parse-type/) runs in each execution mode in a child process, with tiered execution
+    at the IR tier and promoted to native code, and as qcc-compiled executables (-O0, -O3):
+    - inherited.q: calls through a subclass of a method of a parent class that takes other arguments, through three
+      levels, with an overridden variant of the parent class, with an overriding variant of a narrower return type, and
+      the checks that the type still has a type that the parser checks where every variant that can be selected has it
+*/
+class RuntimeCallParseTypeTest inherits QUnit::Test {
+    public {
+        const ExecModes = ("ast", "ir", "jit", "tiered");
+
+        #! the expected output line of each probe file
+        const Probes = {
+            "inherited": "1|\"S.m\"|RUNTIME-TYPE-ERROR|RUNTIME-TYPE-ERROR|1|\"S.o\"|3|"
+                "PARSE-TYPE-ERROR: type 'int'|OK|PARSE-TYPE-ERROR: type 'int'|PARSE-TYPE-ERROR: type 'int'|"
+                "PARSE-TYPE-ERROR: type 'int'",
+        };
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string qcc_bin;
+    }
+
+    constructor() : QUnit::Test("RuntimeCallParseType", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
+
+        foreach hash<auto> i in (Probes.pairIterator()) {
+            addTestCase(i.key, \testModes(), (i.key, i.value));
+        }
+        set_return_value(main());
+    }
+
+    testModes(string name, string line) {
+        string expected;
+        for (int i = 0; i < 4; ++i) {
+            expected += sprintf("%d: %s\n", i, line);
+        }
+
+        TmpDir tmp("qore-runtime-call-parse-type-");
+        string file = tmp.path + DirSep + name + ".q";
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(ReadOnlyFile::readTextFile(get_script_dir() + DirSep + "runtime-call-parse-type" + DirSep + name
+            + ".q")
+            + "\nfor (int i = 0; i < 4; ++i) {\n    printf(\"%d: %s\\n\", i, probes());\n}\n");
+        f.close();
+
+        string env = sprintf("QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=2 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s",
+            libqore_dir, libqore_dir);
+        foreach string mode in (ExecModes) {
+            assertEq(expected, backquote(sprintf("%s %s --exec-mode=%s %s 2>&1", env, qore_bin, mode, file)), mode);
+        }
+        assertEq(expected, backquote(sprintf("%s %s --exec-mode=tiered --jit-ir-threshold=1 "
+            "--jit-jit-threshold=1000000 %s 2>&1", env, qore_bin, file)), "tiered, IR tier");
+        assertEq(expected, backquote(sprintf("%s %s --exec-mode=tiered --jit-ir-threshold=1 --jit-jit-threshold=1 "
+            "%s 2>&1", env, qore_bin, file)), "tiered, promoted");
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = file + opt;
+            string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
+                file));
+            assertTrue(is_file(exe), sprintf("qcc %s compiled the executable: %s", opt, out));
+            # the executable runs with the default environment and with the JIT environment of its own: the
+            # environment of the harness only traces native compilation (the trace and the module loader's warnings
+            # are not output of the program)
+            foreach string jit in (("", "QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=1 ")) {
+                string lbl = "qcc " + opt + (jit ? ", JIT" : "");
+                hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("%sLD_LIBRARY_PATH=%s "
+                    "DYLD_LIBRARY_PATH=%s %s", jit, libqore_dir, libqore_dir, exe), NOTHING, "QORE_JIT_TIMING=1");
+                assertEq(0, res.rc, sprintf("%s: exit status (output: %y)", lbl, res.out));
+                assertEq(expected, res.stdout, lbl);
+                assertEq("", res.stderr, lbl + ": stderr");
+            }
+        }
+    }
+}
