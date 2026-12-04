@@ -77,8 +77,10 @@ class NumericLocaleSerializationTest inherits QUnit::Test {
     #! returns the results of the code in the C locale and in the locale with a decimal comma
     private list<auto> both(code c) {
         auto in_c = c();
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
         hash<auto> h = call_function("dbg_set_numeric_locale", locale);
         assertEq(",", h.decimal_point, "the locale " + locale + " is set");
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
         on_exit call_function("dbg_set_numeric_locale", "C");
         return (in_c, c());
     }
@@ -110,10 +112,12 @@ class NumericLocaleSerializationTest inherits QUnit::Test {
             same(number sub () { return number(str); }, "number(\"" + str + "\")");
         }
         # a string held in the value itself (an inline short string) converts as a string node does
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
         assertEq(1.25, same(float sub () { return float(call_function("dbg_make_short_string", "1.25")); },
             "float() of a short string"));
         assertEq(2.25, same(float sub () {
             float f = 1.0;
+            # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
             f += call_function("dbg_make_short_string", "1.25");
             return f;
         }, "+= of a short string"));
