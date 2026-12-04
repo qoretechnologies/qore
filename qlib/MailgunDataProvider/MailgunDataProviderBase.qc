@@ -37,13 +37,13 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
         #! Base constructor options for Mailgun data providers
         const BaseConstructorOptions = {
             "mailgunrestclient": <DataProviderOptionInfo>{
-                "display_name": "Mailgun REST Client",
+                "display_name": "Mailgun REST client",
                 "short_desc": "The MailgunRestClientIo object",
                 "type": AbstractDataProviderType::get(new Type("MailgunRestClient::MailgunRestClientIo")),
                 "desc": "The `MailgunRestClientIo` object to use for API calls",
             },
             "mailgunrestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Mailgun REST Client Options",
+                "display_name": "Mailgun REST client options",
                 "short_desc": "Options for creating a MailgunRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `MailgunRestClientIo` object if one is not provided directly",
@@ -77,7 +77,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
                 ),
             },
             "api_domain": <DataProviderOptionInfo>{
-                "display_name": "Sending Domain",
+                "display_name": "Sending domain",
                 "short_desc": "Mailgun sending domain",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "The Mailgun sending domain to use for email operations (e.g., mg.example.com)",

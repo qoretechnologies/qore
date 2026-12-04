@@ -364,7 +364,7 @@
           "message": "Názov indexu na vyhľadávanie"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.YWxsb3dfbm9faW5kaWNlcw.display_name": {
-          "source": "Allow No Indices?",
+          "source": "Allow no indices?",
           "message": "Povoliť žiadne indexy?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.YWxsb3dfbm9faW5kaWNlcw.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Ak je nastavené na `false` (predvolené `true`), požiadavka vráti chybu, ak akýkoľvek výraz so zástupnými znakmi, alias indexu alebo hodnota `_all` cieli iba na chýbajúce alebo zatvorené indexy. Toto správanie platí aj vtedy, ak požiadavka cieli na iné otvorené indexy. Napríklad požiadavka cieliaca na `foo*,bar*` vráti chybu, ak index začína na `foo`, ale žiadny index nezačína na `bar`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.YWxsb3dfcGFydGlhbF9zZWFyY2hfcmVzdWx0cw.display_name": {
-          "source": "Allow Partial Results?",
+          "source": "Allow partial results?",
           "message": "Povoliť čiastočné výsledky?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.YWxsb3dfcGFydGlhbF9zZWFyY2hfcmVzdWx0cw.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Analyzátor, ktorý sa má použiť pre dopytový reťazec.\n\nTento parameter možno použiť iba vtedy, keď je zadaný parameter dopytového reťazca `q`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.YW5hbHl6ZV93aWxkY2FyZA.display_name": {
-          "source": "Analyze Wildcard?",
+          "source": "Analyze wildcard?",
           "message": "Analyzovať zástupné znaky?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.YW5hbHl6ZV93aWxkY2FyZA.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Ak je nastavené na `true` (predvolené `false`), dopyty so zástupnými znakmi a prefixové dopyty sa analyzujú.\n\nTento parameter možno použiť iba vtedy, keď je zadaný parameter dopytového reťazca `q`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.YmF0Y2hlZF9yZWR1Y2Vfc2l6ZQ.display_name": {
-          "source": "Batched Reduce Size",
+          "source": "Batched reduce size",
           "message": "Veľkosť dávkovej redukcie"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.YmF0Y2hlZF9yZWR1Y2Vfc2l6ZQ.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Počet výsledkov shardov (predvolené `512`), ktoré by sa mali zredukovať naraz na koordinujúcom uzle. Táto hodnota by sa mala použiť ako ochranný mechanizmus na zníženie pamäťovej réžie na požiadavku vyhľadávania, ak potenciálny počet shardov v požiadavke môže byť veľký"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.Y2NzX21pbmltaXplX3JvdW5kdHJpcHM.display_name": {
-          "source": "CCS Minimize Roundtrips?",
+          "source": "CCS minimize roundtrips?",
           "message": "Minimalizovať CCS prenosy?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.Y2NzX21pbmltaXplX3JvdW5kdHJpcHM.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Ak je nastavené na `true` (predvolené), sieťové prenosy (round-trips) medzi koordinujúcim uzlom a vzdialenými klastrami sa pri vykonávaní požiadaviek krížového vyhľadávania v klastroch (CCS) minimalizujú"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZGVmYXVsdF9vcGVyYXRvcg.display_name": {
-          "source": "Default Operator",
+          "source": "Default operator",
           "message": "Predvolený operátor"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZGVmYXVsdF9vcGVyYXRvcg.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Predvolený operátor pre dopyt s dopytovým reťazcom: `AND` alebo `OR`\n\nTento parameter možno použiť iba vtedy, keď je zadaný parameter dopytového reťazca `q`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZGY.display_name": {
-          "source": "Default Field",
+          "source": "Default field",
           "message": "Predvolené pole"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZGY.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Pole, ktoré sa má použiť ako predvolené, ak v dopytovom reťazci nie je zadaný prefix poľa.\n\nTento parameter možno použiť iba vtedy, keď je zadaný parameter dopytového reťazca `q`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZG9jdmFsdWVfZmllbGRzX3F1ZXJ5.display_name": {
-          "source": "Doc Value Fields Query",
+          "source": "Doc value fields query",
           "message": "Dopyt na polia Doc Value"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZG9jdmFsdWVfZmllbGRzX3F1ZXJ5.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Čiarkami oddelený zoznam polí, ktoré sa majú vrátiť ako reprezentácia docvalue poľa pre každý zásah"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZXhwYW5kX3dpbGRjYXJkcw.display_name": {
-          "source": "Expand Wildcards",
+          "source": "Expand wildcards",
           "message": "Rozbaliť zástupné znaky"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZXhwYW5kX3dpbGRjYXJkcw.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Typ indexu, ktorému môžu vzory so zástupnými znakmi zodpovedať. Ak požiadavka môže cieliť na dátové streamy, tento argument určuje, či výrazy so zástupnými znakmi zodpovedajú skrytým dátovým streamom. Podporuje čiarkami oddelené hodnoty, ako napríklad open,hidden. Platné hodnoty sú:\n- `all`: Zodpovedá akémukoľvek dátovému streamu alebo indexu vrátane skrytých\n- `open`: (predvolené) Zodpovedá otvoreným, neskrytým indexom. Zodpovedá aj akémukoľvek neskrytému dátovému streamu\n- `closed`: Zodpovedá zatvoreným, neskrytým indexom. Zodpovedá aj akémukoľvek neskrytému dátovému streamu. Dátové streamy nemožno zatvoriť\n- `hidden`: Zodpovedá skrytým dátovým streamom a skrytým indexom. Musí sa skombinovať s `open`, `closed` alebo oboma\n- `none`: Vzory so zástupnými znakmi nie sú akceptované"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZXhwbGFpbl9xdWVyeQ.display_name": {
-          "source": "Explain Query?",
+          "source": "Explain query?",
           "message": "Vysvetliť dopyt?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZXhwbGFpbl9xdWVyeQ.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Počiatočný posun dokumentu. Musí byť nezáporný a predvolená hodnota je 0.\n\nV predvolenom nastavení nemôžete stránkovať cez viac ako 10 000 zásahov pomocou parametrov from a size. Ak chcete stránkovať cez viac zásahov, použite parameter `search_after`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aWdub3JlX3Rocm90dGxlZA.display_name": {
-          "source": "Ignore Throttled?",
+          "source": "Ignore throttled?",
           "message": "Ignorovať obmedzené (throttled)?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aWdub3JlX3Rocm90dGxlZA.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Ak je nastavené na `true` (predvolené), konkrétne, rozbalené alebo aliasované indexy sa v zmrazenom stave budú ignorovať"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aWdub3JlX3VuYXZhaWxhYmxl.display_name": {
-          "source": "Ignore Unavailable?",
+          "source": "Ignore unavailable?",
           "message": "Ignorovať nedostupné?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aWdub3JlX3VuYXZhaWxhYmxl.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Ak je nastavené na `true` (predvolené `false`), chyby dopytu založené na formáte (napríklad zadanie textu do číselného poľa) v dopytovom reťazci sa budú ignorovať.\n\nTento parameter možno použiť iba vtedy, keď je zadaný parameter dopytového reťazca `q`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.bWF4X2NvbmN1cnJlbnRfc2hhcmRfcmVxdWVzdHM.display_name": {
-          "source": "Max Concurrent Shards",
+          "source": "Max concurrent shards",
           "message": "Maximálny počet súbežných shardov"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.bWF4X2NvbmN1cnJlbnRfc2hhcmRfcmVxdWVzdHM.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Definuje počet súbežných požiadaviek na shard na uzol, ktoré toto vyhľadávanie vykonáva súbežne (predvolené `5`). Táto hodnota by sa mala použiť na obmedzenie vplyvu vyhľadávania na klaster s cieľom obmedziť počet súbežných požiadaviek na shard"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cHJlX2ZpbHRlcl9zaGFyZF9zaXpl.display_name": {
-          "source": "Pre-filter Shard Size",
+          "source": "Pre-filter shard size",
           "message": "Veľkosť shardu predbežného filtrovania"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cHJlX2ZpbHRlcl9zaGFyZF9zaXpl.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Uzly a shardy použité na vyhľadávanie. V predvolenom nastavení OpenSearch vyberá zo spôsobilých uzlov a shardov pomocou adaptívneho výberu replík s prihliadnutím na povedomie o alokácii (allocation awareness).\n\nPlatné hodnoty pre preference:\n- `_only_local`: Spustiť vyhľadávanie iba na shardoch na lokálnom uzle\n- `_local`: Ak je to možné, spustiť vyhľadávanie na shardoch na lokálnom uzle. Ak nie, vybrať shardy predvolenou metódou\n- `_only_nodes:<node-id>,<node-id>`: Spustiť vyhľadávanie iba na zadaných ID uzlov. Ak vhodné shardy existujú na viac ako jednom vybratom uzle, použiť shardy na týchto uzloch predvolenou metódou. Ak nie je k dispozícii žiadny zo zadaných uzlov, vybrať shardy z ľubovoľného dostupného uzla predvolenou metódou\n- `_prefer_nodes:<node-id>,<node-id>`: Ak je to možné, spustiť vyhľadávanie na zadaných ID uzlov. Ak nie, vybrať shardy predvolenou metódou.\n- `_shards:<shard>,<shard>`: Spustiť vyhľadávanie iba na zadaných shardoch. Túto hodnotu môžete kombinovať s inými hodnotami preferencie. Hodnota `_shards` však musí byť ako prvá. Napríklad: `_shards:2,3|_local`\n- `<custom-string>`: Akýkoľvek reťazec, ktorý nezačína s `_`. Ak sa stav klastra a vybraté shardy nezmenia, vyhľadávania s rovnakou hodnotou `<custom-string>` sa smerujú na rovnaké shardy v rovnakom poradí"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cQ.display_name": {
-          "source": "Query String",
+          "source": "Query string",
           "message": "Reťazec dopytu"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cQ.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Dopyt v syntaxi reťazca dopytu Lucene.\n\nParameter `q` môžete použiť na spustenie vyhľadávania pomocou parametrov dopytu. Vyhľadávania pomocou parametrov dopytu nepodporujú plné OpenSearch Query DSL, ale sú praktické na testovanie.\n\nParameter `q` prepíše parameter query v tele požiadavky"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cmVxdWVzdF9jYWNoZQ.display_name": {
-          "source": "Request Cache?",
+          "source": "Request cache?",
           "message": "Vyrovnávacia pamäť požiadavky?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cmVxdWVzdF9jYWNoZQ.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Ak je nastavené na `true`, ukladanie výsledkov vyhľadávania do vyrovnávacej pamäte je povolené pre požiadavky, kde je veľkosť `0`. Predvolene sa použijú nastavenia na úrovni indexu"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cmVzdF90b3RhbF9oaXRzX2FzX2ludA.display_name": {
-          "source": "Total Hits as Int?",
+          "source": "Total hits as int?",
           "message": "Celkový počet výsledkov ako Int?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cmVzdF90b3RhbF9oaXRzX2FzX2ludA.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Spôsob výpočtu distribuovaných frekvencií termov pre skórovanie relevancie.\n\nPlatné hodnoty pre search_type:\n- `query_then_fetch`: (Predvolené) Distribuované frekvencie termov sa počítajú lokálne pre každý shard, na ktorom beží vyhľadávanie. Túto možnosť odporúčame pre rýchlejšie vyhľadávanie s potenciálne menej presným skórovaním\n- `dfs_query_then_fetch`: Distribuované frekvencie termov sa počítajú globálne s využitím informácií zhromaždených zo všetkých shardov vykonávajúcich vyhľadávanie. Hoci táto možnosť zvyšuje presnosť skórovania, pridáva dodatočnú komunikáciu s každým shardom (round-trip), čo môže viesť k pomalšiemu vyhľadávaniu"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2VxX25vX3ByaW1hcnlfdGVybV9xdWVyeQ.display_name": {
-          "source": "Seq No Primary Term?",
+          "source": "Seq no primary term?",
           "message": "Seq No Primary Term?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2VxX25vX3ByaW1hcnlfdGVybV9xdWVyeQ.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Určuje, ktoré zdrojové polia sa vrátia pre zodpovedajúce dokumenty. Tieto polia sa vracajú vo vlastnosti `hits._source` odpovede vyhľadávania. Predvolená hodnota je `true`.\n\nPlatné hodnoty pre `_source`:\n- `true`: Vráti sa celý zdroj dokumentu\n- `false`: Zdroj dokumentu sa nevráti\n- `<string>`: Čiarkami oddelený zoznam zdrojových polí na vrátenie. Podporované sú vzory so zástupnými znakmi (*)"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.X3NvdXJjZV9leGNsdWRlcw.display_name": {
-          "source": "Source Excludes",
+          "source": "Source excludes",
           "message": "Vylúčenia zdroja"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.X3NvdXJjZV9leGNsdWRlcw.short_desc": {
@@ -712,7 +712,7 @@
           "message": "Čiarkami oddelený zoznam zdrojových polí, ktoré sa majú vylúčiť z odpovede.\n\nTento parameter môžete použiť aj na vylúčenie polí z podmnožiny zadanej v parametri dopytu `_source_includes`.\n\nAk má parameter `_source` hodnotu `false`, tento parameter sa ignoruje"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.X3NvdXJjZV9pbmNsdWRlcw.display_name": {
-          "source": "Source Includes",
+          "source": "Source includes",
           "message": "Zahrnutia zdroja"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.X3NvdXJjZV9pbmNsdWRlcw.short_desc": {
@@ -724,7 +724,7 @@
           "message": "Čiarkami oddelený zoznam zdrojových polí, ktoré sa majú zahrnúť do odpovede.\n\nAk je tento parameter zadaný, vrátia sa iba tieto zdrojové polia. Polia z tejto podmnožiny môžete vylúčiť pomocou parametra dopytu `_source_excludes`.\n\nAk je parameter `_source` nastavený na `false`, tento parameter sa ignoruje"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3RhdHNfcXVlcnk.display_name": {
-          "source": "Stats Query",
+          "source": "Stats query",
           "message": "Dopyt na štatistiky"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3RhdHNfcXVlcnk.short_desc": {
@@ -736,7 +736,7 @@
           "message": "Špecifická značka požiadavky na účely protokolovania a štatistík"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3RvcmVkX2ZpZWxkc19xdWVyeQ.display_name": {
-          "source": "Stored Fields Query",
+          "source": "Stored fields query",
           "message": "Dopyt na uložené polia"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3RvcmVkX2ZpZWxkc19xdWVyeQ.short_desc": {
@@ -748,7 +748,7 @@
           "message": "Čiarkami oddelený zoznam uložených polí, ktoré sa majú vrátiť ako súčasť výsledku. Ak nie sú zadané žiadne polia, do odpovede sa nezahrnú žiadne uložené polia.\n\nAk je toto pole zadané, parameter `_source` má predvolenú hodnotu `false`. Môžete zadať `_source=true` na vrátenie zdrojových aj uložených polí v odpovedi vyhľadávania"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3VnZ2VzdF9maWVsZA.display_name": {
-          "source": "Suggest Field",
+          "source": "Suggest field",
           "message": "Pole návrhu"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3VnZ2VzdF9maWVsZA.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Určuje, ktoré pole sa má použiť pre návrhy"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3VnZ2VzdF9tb2Rl.display_name": {
-          "source": "Suggest Mode",
+          "source": "Suggest mode",
           "message": "Režim návrhov"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3VnZ2VzdF9tb2Rl.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Určuje režim návrhov. Dostupné možnosti:\n- `always`\n- `missing`\n- `popular`\n\nTento parameter je možné použiť len vtedy, ak sú zadané parametre reťazca dopytu `suggest_field` a `suggest_text`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3VnZ2VzdF9zaXpl.display_name": {
-          "source": "Suggest Size",
+          "source": "Suggest size",
           "message": "Počet návrhov"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3VnZ2VzdF9zaXpl.short_desc": {
@@ -784,7 +784,7 @@
           "message": "Počet návrhov, ktoré sa majú vrátiť.\n\nTento parameter je možné použiť len vtedy, ak sú zadané parametre reťazca dopytu `suggest_field` a `suggest_text`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3VnZ2VzdF90ZXh0.display_name": {
-          "source": "Suggest Text",
+          "source": "Suggest text",
           "message": "Text návrhu"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3VnZ2VzdF90ZXh0.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Zdrojový text, pre ktorý sa majú vrátiť návrhy.\n\nTento parameter je možné použiť len vtedy, ak je zadaný parameter reťazca dopytu `suggest_field`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dGVybWluYXRlX2FmdGVyX3F1ZXJ5.display_name": {
-          "source": "Terminate After Query",
+          "source": "Terminate after query",
           "message": "Ukončiť po dopyte"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dGVybWluYXRlX2FmdGVyX3F1ZXJ5.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Maximálny počet dokumentov, ktoré sa majú zozbierať pre každý shard. Ak dopyt dosiahne tento limit, OpenSearch predčasne ukončí dopyt. OpenSearch zbiera dokumenty pred triedením.\n\nPoužívajte opatrne. OpenSearch aplikuje tento parameter na každý shard spracúvajúci požiadavku. Ak je to možné, nechajte OpenSearch vykonať predčasné ukončenie automaticky. Vyhnite sa zadávaniu tohto parametra pre požiadavky, ktoré cielia na dátové toky s podkladovými indexmi vo viacerých dátových vrstvách.\n\nPredvolená hodnota je `0`, čo neukončuje vykonávanie dopytu predčasne"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dGltZW91dF9xdWVyeQ.display_name": {
-          "source": "Timeout Query",
+          "source": "Timeout query",
           "message": "Časový limit dopytu"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dGltZW91dF9xdWVyeQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Určuje časový interval čakania na odpoveď z každého shardu. Ak pred vypršaním časového limitu nie je prijatá žiadna odpoveď, požiadavka zlyhá a vráti chybu. Predvolene bez časového limitu"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dHJhY2tfc2NvcmVz.display_name": {
-          "source": "Track Scores?",
+          "source": "Track scores?",
           "message": "Sledovať skóre?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dHJhY2tfc2NvcmVz.short_desc": {
@@ -832,7 +832,7 @@
           "message": "Ak je `true` (predvolene `false`), vypočíta a vráti skóre dokumentov, aj keď sa skóre nepoužívajú na triedenie"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dHJhY2tfdG90YWxfaGl0cw.display_name": {
-          "source": "Track Total Hits",
+          "source": "Track total hits",
           "message": "Sledovať celkový počet výsledkov"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dHJhY2tfdG90YWxfaGl0cw.short_desc": {
@@ -844,7 +844,7 @@
           "message": "Počet výsledkov zodpovedajúcich dopytu, ktoré sa majú presne spočítať (predvolene `\"10000\"`).\n\nAk je `true`, vráti sa presný počet výsledkov na úkor určitého výkonu. Ak je `false`, odpoveď nezahŕňa celkový počet výsledkov zodpovedajúcich dopytu"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dHlwZWRfa2V5cw.display_name": {
-          "source": "Typed Keys?",
+          "source": "Typed keys?",
           "message": "Typované kľúče?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dHlwZWRfa2V5cw.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Ak je `true` (predvolené), názvy agregácií a návrhov budú v odpovedi obsahovať predponu svojich príslušných typov"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dmVyc2lvbl9xdWVyeQ.display_name": {
-          "source": "Version Query?",
+          "source": "Version query?",
           "message": "Dopyt na verziu?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dmVyc2lvbl9xdWVyeQ.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Ak je `true`, vráti verziu dokumentu ako súčasť výsledku"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZG9jdmFsdWVfZmllbGRz.display_name": {
-          "source": "Doc Value Fields",
+          "source": "Doc value fields",
           "message": "Polia Doc Value"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.ZG9jdmFsdWVfZmllbGRz.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Pole vzorov polí. Požiadavka vráti hodnoty pre názvy polí zodpovedajúce týmto vzorom vo vlastnosti `hits.fields` odpovede.\n\nPoložky v poli môžete zadať ako reťazec alebo objekt.\n\nVlastnosti objektov fields:\n- `field`: (Povinné, reťazec) Pole na vrátenie. Podporuje zástupné znaky (*)\n- `format`: (Voliteľné, reťazec) Formát pre dátumové a geopriestorové polia. Iné dátové typy polí tento parameter nepodporujú.\n\n  Polia `date` a `date_nanos` prijímajú formát dátumu.\n\n  Polia `geo_point` a `geo_shape` prijímajú:\n  - `geojson (default)`: GeoJSON\n  - `wkt`: Well Known Text\n  - `mvt(<spec>)`: Binárnu vektorovú dlaždicu Mapbox (Mapbox vector tile). Rozhranie API vracia dlaždicu ako reťazec kódovaný v base64. `<spec>` má formát `<zoom>/<x>/<y>` s dvoma voliteľnými príponami: `@<extent>` a/alebo `:<buffer>`. Napríklad `2/0/1` alebo `2/0/1@4096:5`.\n\n    Parametre mvt:\n    - `<zoom>`: (Povinné, celé číslo) Úroveň priblíženia (zoom) pre dlaždicu. Prijíma `0-29`\n    - `<x>`: (Povinné, celé číslo) Súradnica X pre dlaždicu\n    - `<y>`: (Povinné, celé číslo) Súradnica Y pre dlaždicu\n    - `<extent>`: (Voliteľné, celé číslo) Veľkosť strany dlaždice v pixeloch. Vektorové dlaždice sú štvorcové s rovnakými stranami. Predvolená hodnota je `4096`\n    - `<buffer>`: (Voliteľné, celé číslo) Veľkosť orezávacieho buffera mimo dlaždice v pixeloch. To umožňuje vykresľovačom vyhnúť sa artefaktom obrysov z geometrií, ktoré presahujú rozsah dlaždice. Predvolená hodnota je `5`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3RvcmVkX2ZpZWxkcw.display_name": {
-          "source": "Stored Fields",
+          "source": "Stored fields",
           "message": "Uložené polia"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c3RvcmVkX2ZpZWxkcw.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Počiatočný posun dokumentu (predvolené `0`). Musí byť nezáporný a predvolená hodnota je `0`.\n\nV predvolenom nastavení nemôžete stránkovať cez viac ako 10 000 zásahov pomocou parametrov from a size. Ak chcete stránkovať cez viac zásahov, použite parameter `search_after`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aW5kaWNlc19ib29zdA.display_name": {
-          "source": "Indices Boost",
+          "source": "Indices boost",
           "message": "Zvýšenie skóre indexov"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.aW5kaWNlc19ib29zdA.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Zvyšuje `_score` dokumentov zo zadaných indexov.\n\nVlastnosti objektov `indices_boost`:\n- `<index>: <boost-value>`: (Povinné, float)\n  - `<index>` je názov indexu alebo aliasu indexu. Podporované sú výrazy so zástupnými znakmi (*)\n  - `<boost-value>` je faktor, ktorým sa násobia skóre. Hodnota boost väčšia ako `1.0` zvyšuje skóre. Hodnota boost medzi `0` a `1.0` znižuje skóre"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.a25u.display_name": {
-          "source": "kNN Query",
+          "source": "kNN query",
           "message": "Dopyt kNN"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.a25u.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Definuje dopyt kNN, ktorý sa má vykonať.\n\nVlastnosti objektu `knn`:\n- `field`: (Povinné, reťazec) Názov vektorového poľa, v ktorom sa má hľadať. Musí to byť pole typu `dense_vector` s povoleným indexovaním\n- `filter`: (Voliteľné, objekt Query DSL) Dopyt na filtrovanie dokumentov, ktoré sa môžu zhodovať. Vyhľadávanie kNN vráti najlepších k dokumentov, ktoré tiež zodpovedajú tomuto filtru. Hodnotou môže byť jeden dopyt alebo zoznam dopytov. Ak filter nie je zadaný, môžu sa zhodovať všetky dokumenty.\n- `k`: (Povinné, celé číslo) Počet najbližších susedov, ktorí sa majú vrátiť ako najlepšie zásahy. Táto hodnota musí byť menšia ako `num_candidates`\n- `num_candidates`: (Povinné, celé číslo) Počet kandidátov na najbližších susedov, ktorí sa majú zvážiť na shard. Nesmie prekročiť 10 000. OpenSearch zhromaždí `num_candidates` výsledkov z každého shardu a potom ich zlúči, aby našiel najlepších k výsledkov. Zvýšenie `num_candidates` zvyčajne zlepšuje presnosť konečných k výsledkov\n- `query_vector`: (Voliteľné, pole desatinných čísel float) Vektor dopytu. Musí mať rovnaký počet dimenzií ako vektorové pole, v ktorom vyhľadávate\n- `query_vector_builder`: (Voliteľné, objekt) Konfiguračný objekt určujúci, ako zostaviť `query_vector` pred vykonaním požiadavky. Musíte zadať `query_vector_builder` alebo `query_vector`, ale nie oboje\n- `similarity`: (Voliteľné, float) Minimálna podobnosť potrebná na to, aby sa dokument považoval za zhodu. Vypočítaná hodnota podobnosti sa vzťahuje na použitú hrubú podobnosť. Nie na skóre dokumentu. Zodpovedajúce dokumenty sa potom ohodnotia podľa podobnosti a použije sa zadané zvýšenie (boost)\n\n  Parameter similarity predstavuje priamy výpočet vektorovej podobnosti.\n\n  - `l2_norm`: tiež známy ako euklidovský (Euclidean), zahrnie dokumenty, kde je vektor v rámci dims-rozmernej nadgule s polomerom similarity s počiatkom v query_vector\n  - `cosine` a `dot_product`: Vrátia iba vektory, kde kosínusová podobnosť alebo skalárny súčin dosahujú aspoň zadanú podobnosť"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.bWluX3Njb3Jl.display_name": {
-          "source": "Min Score",
+          "source": "Min score",
           "message": "Minimálne skóre"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.bWluX3Njb3Jl.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Minimálne `_score` pre zodpovedajúce dokumenty. Dokumenty s nižším `_score` nie sú zahrnuté vo výsledkoch vyhľadávania"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cGl0.display_name": {
-          "source": "Point in Time",
+          "source": "Point in time",
           "message": "Bod v čase"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cGl0.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "Definuje metódu na kombinovanie a radenie (ranking) množín výsledkov z:\n- 1 dopytu a 1 alebo viacerých vyhľadávaní kNN\n- 2 alebo viacerých vyhľadávaní kNN\n\nMetódy radenia:\n- `rrf`: (Voliteľné, objekt) Nastaví metódu radenia na Reciprocal Rank Fusion (RRF)"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cnVudGltZV9tYXBwaW5ncw.display_name": {
-          "source": "Runtime Mappings",
+          "source": "Runtime mappings",
           "message": "Runtime mapovania"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.cnVudGltZV9tYXBwaW5ncw.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Definuje jedno alebo viac runtime polí v požiadavke na vyhľadávanie. Tieto polia majú prednosť pred mapovanými poľami s rovnakým názvom.\n\nVlastnosti objektov `runtime_mappings`:\n- `<field-name>`: (Povinné, objekt) Konfigurácia pre runtime pole. Kľúčom je názov poľa.\n\n  Vlastnosti <field-name>:\n  - `type`: (Povinné, reťazec) Typ poľa, ktorý môže byť ľubovoľný z nasledujúcich:\n    - `boolean`\n    - `composite`\n    - `date`\n    - `double`\n    - `geo_point`\n    - `ip`\n    - `keyword`\n    - `long`\n    - `lookup`\n  - `script`: (Voliteľné, reťazec) Painless skript vykonaný v čase dopytu. Skript má prístup k celému kontextu dokumentu vrátane pôvodného `_source` a všetkých mapovaných polí plus ich hodnôt.\n\n    Tento skript musí obsahovať emit na vrátenie vypočítaných hodnôt. Napríklad:\n    `\"script\": \"emit(doc['@timestamp'].value.dayOfWeekEnum.toString())\"`"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2VxX25vX3ByaW1hcnlfdGVybQ.display_name": {
-          "source": "Seq No Primary Term?",
+          "source": "Seq no primary term?",
           "message": "Seq No Primary Term?"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.c2VxX25vX3ByaW1hcnlfdGVybQ.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "Skupiny štatistík, ktoré sa majú priradiť k vyhľadávaniu. Každá skupina udržiava agregáciu štatistík pre priradené vyhľadávania"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dGVybWluYXRlX2FmdGVy.display_name": {
-          "source": "Terminate After",
+          "source": "Terminate after",
           "message": "Ukončiť po"
         },
         "app.T3BlblNlYXJjaA.action.c2VhcmNoLWluZGV4.option.dGVybWluYXRlX2FmdGVy.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "Index OpenSearch na vyhľadávanie"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.ZmllbGQ.display_name": {
-          "source": "Vector Field",
+          "source": "Vector field",
           "message": "Vektorové pole"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.ZmllbGQ.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "Pole `knn_vector`, v ktorom sa má vyhľadávať"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.dmVjdG9y.display_name": {
-          "source": "Query Vector",
+          "source": "Query vector",
           "message": "Dopytový vektor"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.dmVjdG9y.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Počiatočný posun (offset) dokumentov pre výsledky vyhľadávania"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.c2l6ZQ.display_name": {
-          "source": "Result Size",
+          "source": "Result size",
           "message": "Veľkosť výsledku"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.c2l6ZQ.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Počet výsledkov vyhľadávania, ktoré sa majú vrátiť"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.X3NvdXJjZQ.display_name": {
-          "source": "Source Fields",
+          "source": "Source fields",
           "message": "Zdrojové polia"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.X3NvdXJjZQ.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Voliteľný výber `_source` pre vrátené dokumenty; akceptuje hodnoty typu boolean, string, list alebo hash kompatibilné s OpenSearch"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.dHJhY2tfdG90YWxfaGl0cw.display_name": {
-          "source": "Track Total Hits",
+          "source": "Track total hits",
           "message": "Sledovať celkový počet výsledkov"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.dHJhY2tfdG90YWxfaGl0cw.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "Voliteľné riadenie sledovania celkového počtu výsledkov; akceptuje hodnoty boolean alebo integer kompatibilné s OpenSearch"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.c2VhcmNoX3BpcGVsaW5l.display_name": {
-          "source": "Search Pipeline",
+          "source": "Search pipeline",
           "message": "Search pipeline"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.c2VhcmNoX3BpcGVsaW5l.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "Vlastná hodnota smerovania (routing) na obmedzenie vyhľadávania na konkrétne shardy"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.aw.display_name": {
-          "source": "Nearest Neighbors",
+          "source": "Nearest neighbors",
           "message": "Najbližší susedia"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.aw.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "Voliteľný filter OpenSearch Query DSL aplikovaný na kandidátske dokumenty"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.bWV0aG9kX3BhcmFtZXRlcnM.display_name": {
-          "source": "Method Parameters",
+          "source": "Method parameters",
           "message": "Parametre metódy"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.bWV0aG9kX3BhcmFtZXRlcnM.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Voliteľné parametre metódy, ako napríklad `ef_search` pre približné vyhľadávanie najbližších susedov"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.bWF4X2Rpc3RhbmNl.display_name": {
-          "source": "Max Distance",
+          "source": "Max distance",
           "message": "Maximálna vzdialenosť"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.bWF4X2Rpc3RhbmNl.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Voliteľná prahová hodnota maximálnej vektorovej vzdialenosti"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.bWluX3Njb3Jl.display_name": {
-          "source": "Min Score",
+          "source": "Min score",
           "message": "Minimálne skóre"
         },
         "app.T3BlblNlYXJjaA.action.a25uLXNlYXJjaA.option.bWluX3Njb3Jl.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "Index OpenSearch na vyhľadávanie"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.ZmllbGQ.display_name": {
-          "source": "Vector Field",
+          "source": "Vector field",
           "message": "Vektorové pole"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.ZmllbGQ.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "Vektorové alebo sémantické pole na vyhľadávanie"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.cXVlcnlfdGV4dA.display_name": {
-          "source": "Query Text",
+          "source": "Query text",
           "message": "Dopytový text"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.cXVlcnlfdGV4dA.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "Počiatočný posun (offset) dokumentov pre výsledky vyhľadávania"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.c2l6ZQ.display_name": {
-          "source": "Result Size",
+          "source": "Result size",
           "message": "Veľkosť výsledku"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.c2l6ZQ.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "Počet výsledkov vyhľadávania, ktoré sa majú vrátiť"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.X3NvdXJjZQ.display_name": {
-          "source": "Source Fields",
+          "source": "Source fields",
           "message": "Zdrojové polia"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.X3NvdXJjZQ.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "Voliteľný výber `_source` pre vrátené dokumenty; akceptuje hodnoty typu boolean, string, list alebo hash kompatibilné s OpenSearch"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.dHJhY2tfdG90YWxfaGl0cw.display_name": {
-          "source": "Track Total Hits",
+          "source": "Track total hits",
           "message": "Sledovať celkový počet výsledkov"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.dHJhY2tfdG90YWxfaGl0cw.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "Voliteľné riadenie sledovania celkového počtu výsledkov; akceptuje hodnoty boolean alebo integer kompatibilné s OpenSearch"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.c2VhcmNoX3BpcGVsaW5l.display_name": {
-          "source": "Search Pipeline",
+          "source": "Search pipeline",
           "message": "Search pipeline"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.c2VhcmNoX3BpcGVsaW5l.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "Vlastná hodnota smerovania (routing) na obmedzenie vyhľadávania na konkrétne shardy"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.cXVlcnlfaW1hZ2U.display_name": {
-          "source": "Query Image",
+          "source": "Query image",
           "message": "Dopytový obrázok"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.cXVlcnlfaW1hZ2U.short_desc": {
@@ -1432,7 +1432,7 @@
           "message": "Obrázkové dáta kódované v Base64 používané OpenSearch na generovanie embeddingov dopytu"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.cXVlcnlfdG9rZW5z.display_name": {
-          "source": "Query Tokens",
+          "source": "Query tokens",
           "message": "Dopytové tokeny"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.cXVlcnlfdG9rZW5z.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "ID modelu OpenSearch použité na generovanie embeddingov dopytu; voliteľné pre sémantické polia"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.aw.display_name": {
-          "source": "Nearest Neighbors",
+          "source": "Nearest neighbors",
           "message": "Najbližší susedia"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.aw.short_desc": {
@@ -1480,7 +1480,7 @@
           "message": "Voliteľný filter OpenSearch Query DSL aplikovaný na kandidátske dokumenty"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.bWV0aG9kX3BhcmFtZXRlcnM.display_name": {
-          "source": "Method Parameters",
+          "source": "Method parameters",
           "message": "Parametre metódy"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.bWV0aG9kX3BhcmFtZXRlcnM.short_desc": {
@@ -1504,7 +1504,7 @@
           "message": "Voliteľné nastavenie rescore kompatibilné s OpenSearch pre neurálne vyhľadávanie"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.ZXhwYW5kX25lc3RlZF9kb2Nz.display_name": {
-          "source": "Expand Nested Docs?",
+          "source": "Expand nested docs?",
           "message": "Rozbaliť vnorené dokumenty?"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.ZXhwYW5kX25lc3RlZF9kb2Nz.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "Ak má hodnotu true, načíta skóre pre vnorené dokumenty polí v rámci každého nadradeného dokumentu"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.c2VtYW50aWNfZmllbGRfc2VhcmNoX2FuYWx5emVy.display_name": {
-          "source": "Semantic Field Analyzer",
+          "source": "Semantic field analyzer",
           "message": "Analyzátor sémantického poľa"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.c2VtYW50aWNfZmllbGRfc2VhcmNoX2FuYWx5emVy.short_desc": {
@@ -1528,7 +1528,7 @@
           "message": "Analyzátor na tokenizáciu `query_text` pri použití modelu riedkeho kódovania"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.bWF4X2Rpc3RhbmNl.display_name": {
-          "source": "Max Distance",
+          "source": "Max distance",
           "message": "Maximálna vzdialenosť"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.bWF4X2Rpc3RhbmNl.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "Voliteľná prahová hodnota maximálnej vektorovej vzdialenosti"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.bWluX3Njb3Jl.display_name": {
-          "source": "Min Score",
+          "source": "Min score",
           "message": "Minimálne skóre"
         },
         "app.T3BlblNlYXJjaA.action.bmV1cmFsLXNlYXJjaA.option.bWluX3Njb3Jl.short_desc": {
@@ -1600,7 +1600,7 @@
           "message": "Počiatočný posun (offset) dokumentov pre výsledky vyhľadávania"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.c2l6ZQ.display_name": {
-          "source": "Result Size",
+          "source": "Result size",
           "message": "Veľkosť výsledku"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.c2l6ZQ.short_desc": {
@@ -1612,7 +1612,7 @@
           "message": "Počet výsledkov vyhľadávania, ktoré sa majú vrátiť"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.X3NvdXJjZQ.display_name": {
-          "source": "Source Fields",
+          "source": "Source fields",
           "message": "Zdrojové polia"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.X3NvdXJjZQ.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "Voliteľný výber `_source` pre vrátené dokumenty; akceptuje hodnoty typu boolean, string, list alebo hash kompatibilné s OpenSearch"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.dHJhY2tfdG90YWxfaGl0cw.display_name": {
-          "source": "Track Total Hits",
+          "source": "Track total hits",
           "message": "Sledovať celkový počet výsledkov"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.dHJhY2tfdG90YWxfaGl0cw.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "Voliteľné riadenie sledovania celkového počtu výsledkov; akceptuje hodnoty boolean alebo integer kompatibilné s OpenSearch"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.c2VhcmNoX3BpcGVsaW5l.display_name": {
-          "source": "Search Pipeline",
+          "source": "Search pipeline",
           "message": "Search pipeline"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.c2VhcmNoX3BpcGVsaW5l.short_desc": {
@@ -1684,7 +1684,7 @@
           "message": "Voliteľný filter OpenSearch query DSL aplikovaný na všetky hybridné subdopyty"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.cGFnaW5hdGlvbl9kZXB0aA.display_name": {
-          "source": "Pagination Depth",
+          "source": "Pagination depth",
           "message": "Hĺbka stránkovania"
         },
         "app.T3BlblNlYXJjaA.action.aHlicmlkLXNlYXJjaA.option.cGFnaW5hdGlvbl9kZXB0aA.short_desc": {
@@ -1720,7 +1720,7 @@
           "message": "Názov vektorového indexu, ktorý sa má vytvoriť"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.dmVjdG9yX2ZpZWxk.display_name": {
-          "source": "Vector Field",
+          "source": "Vector field",
           "message": "Vektorové pole"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.dmVjdG9yX2ZpZWxk.short_desc": {
@@ -1744,7 +1744,7 @@
           "message": "Počet dimenzií vo vektorovom poli"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.c3BhY2VfdHlwZQ.display_name": {
-          "source": "Space Type",
+          "source": "Space type",
           "message": "Typ priestoru"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.c3BhY2VfdHlwZQ.short_desc": {
@@ -1760,11 +1760,11 @@
           "message": "L2"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.c3BhY2VfdHlwZQ.allowed-value.c3RyaW5nOmNvc2luZXNpbWls.display_name": {
-          "source": "Cosine Similarity",
+          "source": "Cosine similarity",
           "message": "Kosinusová podobnosť"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.c3BhY2VfdHlwZQ.allowed-value.c3RyaW5nOmlubmVycHJvZHVjdA.display_name": {
-          "source": "Inner Product",
+          "source": "Inner product",
           "message": "Skalárny súčin"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.c3BhY2VfdHlwZQ.allowed-value.c3RyaW5nOmwx.display_name": {
@@ -1772,7 +1772,7 @@
           "message": "L1"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.c3BhY2VfdHlwZQ.allowed-value.c3RyaW5nOmxpbmY.display_name": {
-          "source": "L-Infinity",
+          "source": "L-infinity",
           "message": "L-Infinity"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWV0aG9kX25hbWU.display_name": {
@@ -1836,7 +1836,7 @@
           "message": "Voliteľný parameter metódy riadiaci stupeň grafu HNSW"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.ZWZfY29uc3RydWN0aW9u.display_name": {
-          "source": "EF Construction",
+          "source": "EF construction",
           "message": "EF Construction"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.ZWZfY29uc3RydWN0aW9u.short_desc": {
@@ -1848,7 +1848,7 @@
           "message": "Voliteľný parameter metódy riadiaci hĺbku vyhľadávania pri konštrukcii HNSW"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.ZWZfc2VhcmNo.display_name": {
-          "source": "EF Search",
+          "source": "EF search",
           "message": "EF Search"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.ZWZfc2VhcmNo.short_desc": {
@@ -1860,7 +1860,7 @@
           "message": "Voliteľné predvolené nastavenie indexu `knn.algo_param.ef_search`"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.dGV4dF9maWVsZHM.display_name": {
-          "source": "Text Fields",
+          "source": "Text fields",
           "message": "Textové polia"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.dGV4dF9maWVsZHM.short_desc": {
@@ -1872,7 +1872,7 @@
           "message": "Voliteľný zoznam textových polí, ktoré sa majú pridať do mapovania indexu"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWV0YWRhdGFfZmllbGRz.display_name": {
-          "source": "Metadata Fields",
+          "source": "Metadata fields",
           "message": "Polia metadát"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWV0YWRhdGFfZmllbGRz.short_desc": {
@@ -1908,7 +1908,7 @@
           "message": "Voliteľné dodatočné mapovania; mapovanie vektorového poľa sa pridáva automaticky"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.d2FpdF9mb3JfYWN0aXZlX3NoYXJkcw.display_name": {
-          "source": "Wait For Active Shards",
+          "source": "Wait for active shards",
           "message": "Čakať na aktívne shardy"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.d2FpdF9mb3JfYWN0aXZlX3NoYXJkcw.short_desc": {
@@ -1920,7 +1920,7 @@
           "message": "Počet kópií shardov, ktoré musia byť aktívne pred pokračovaním v operácii"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWFzdGVyX3RpbWVvdXQ.display_name": {
-          "source": "Master Timeout",
+          "source": "Master timeout",
           "message": "Časový limit hlavného uzla"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLXZlY3Rvci1pbmRleA.option.bWFzdGVyX3RpbWVvdXQ.short_desc": {
@@ -1968,7 +1968,7 @@
           "message": "Názov indexu, ktorý sa má použiť"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.aWZfc2VxX25v.display_name": {
-          "source": "If Seq No",
+          "source": "If seq no",
           "message": "Ak je sekvenčné číslo"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.aWZfc2VxX25v.short_desc": {
@@ -1980,7 +1980,7 @@
           "message": "Vykonať operáciu, iba ak má dokument toto sekvenčné číslo"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.aWZfcHJpbWFyeV90ZXJt.display_name": {
-          "source": "If Primary Term",
+          "source": "If primary term",
           "message": "Ak je primárny výraz"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.aWZfcHJpbWFyeV90ZXJt.short_desc": {
@@ -1992,7 +1992,7 @@
           "message": "Vykonať operáciu, iba ak má dokument tento primárny výraz"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.b3BfdHlwZQ.display_name": {
-          "source": "Operation Type",
+          "source": "Operation type",
           "message": "Typ operácie"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.b3BfdHlwZQ.short_desc": {
@@ -2076,7 +2076,7 @@
           "message": "Špecifický typ verzie: `external`, `external_gte`"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.d2FpdF9mb3JfYWN0aXZlX3NoYXJkcw.display_name": {
-          "source": "Wait For Active Shards",
+          "source": "Wait for active shards",
           "message": "Čakať na aktívne shardy"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.d2FpdF9mb3JfYWN0aXZlX3NoYXJkcw.short_desc": {
@@ -2088,7 +2088,7 @@
           "message": "Počet kópií shardov, ktoré musia byť aktívne pred pokračovaním v operácii (predvolené `1`). Nastavte na `all` alebo ľubovoľné kladné celé číslo až do celkového počtu shardov v indexe (number_of_replicas+1)"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.cmVxdWlyZV9hbGlhcw.display_name": {
-          "source": "Require Alias?",
+          "source": "Require alias?",
           "message": "Vyžadovať alias?"
         },
         "app.T3BlblNlYXJjaA.action.Y3JlYXRlLWRvY3VtZW50.option.cmVxdWlyZV9hbGlhcw.short_desc": {
@@ -2172,7 +2172,7 @@
           "message": "Telo dokumentu pre operácie index/create, alebo čiastkový dokument pre operácie update"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.b3BlcmF0aW9ucw.field.ZG9jX2FzX3Vwc2VydA.display_name": {
-          "source": "Doc As Upsert?",
+          "source": "Doc as upsert?",
           "message": "Dokument ako upsert?"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.b3BlcmF0aW9ucw.field.ZG9jX2FzX3Vwc2VydA.short_desc": {
@@ -2184,7 +2184,7 @@
           "message": "Pre aktualizáciu: ak je pravda, použiť dokument ako vložený dokument, ak dokument neexistuje"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.b3BlcmF0aW9ucw.field.aWZfcHJpbWFyeV90ZXJt.display_name": {
-          "source": "If Primary Term",
+          "source": "If primary term",
           "message": "Ak je primárny výraz"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.b3BlcmF0aW9ucw.field.aWZfcHJpbWFyeV90ZXJt.short_desc": {
@@ -2196,7 +2196,7 @@
           "message": "Vykonať operáciu, iba ak má dokument tento primárny výraz"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.b3BlcmF0aW9ucw.field.aWZfc2VxX25v.display_name": {
-          "source": "If Seq No",
+          "source": "If seq no",
           "message": "Ak je sekvenčné číslo"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.b3BlcmF0aW9ucw.field.aWZfc2VxX25v.short_desc": {
@@ -2304,7 +2304,7 @@
           "message": "Doba čakania na odpoveď (predvolené: 1m)"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.d2FpdF9mb3JfYWN0aXZlX3NoYXJkcw.display_name": {
-          "source": "Wait For Active Shards",
+          "source": "Wait for active shards",
           "message": "Čakať na aktívne shardy"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.d2FpdF9mb3JfYWN0aXZlX3NoYXJkcw.short_desc": {
@@ -2316,7 +2316,7 @@
           "message": "Počet kópií shardu, ktoré musia byť aktívne pred pokračovaním"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.cmVxdWlyZV9hbGlhcw.display_name": {
-          "source": "Require Alias?",
+          "source": "Require alias?",
           "message": "Vyžadovať alias?"
         },
         "app.T3BlblNlYXJjaA.action.YnVsay1vcGVyYXRpb25z.option.cmVxdWlyZV9hbGlhcw.short_desc": {
@@ -2352,7 +2352,7 @@
           "message": "Názov indexu na vyhľadávanie (vyžaduje sa pre počiatočný scroll, nie je potrebný pre pokračovanie/vymazanie)"
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.c2Nyb2xs.display_name": {
-          "source": "Scroll Timeout",
+          "source": "Scroll timeout",
           "message": "Časový limit Scroll"
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.c2Nyb2xs.short_desc": {
@@ -2388,7 +2388,7 @@
           "message": "Počet zásahov, ktoré sa majú vrátiť na stránku scrollu. Predvolené: 1000"
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.Y2xlYXI.display_name": {
-          "source": "Clear Scroll?",
+          "source": "Clear scroll?",
           "message": "Vymazať Scroll?"
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.Y2xlYXI.short_desc": {
@@ -2436,7 +2436,7 @@
           "message": "Určuje, na ktorých replikách shardov sa má vykonať požiadavka na vyhľadávanie (len pre počiatočný scroll)"
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.cmVxdWVzdF9jYWNoZQ.display_name": {
-          "source": "Request Cache?",
+          "source": "Request cache?",
           "message": "Vyrovnávacia pamäť požiadavky?"
         },
         "app.T3BlblNlYXJjaA.action.c2Nyb2xsLXNlYXJjaA.option.cmVxdWVzdF9jYWNoZQ.short_desc": {
@@ -2460,7 +2460,7 @@
           "message": "Vypočítať analytiku a agregácie nad výsledkami vyhľadávania OpenSearch vrátane agregácií výrazov, histogramov a metrických agregácií. Túto akciu použite, keď sú výstupom zoskupené alebo sumarizované dáta namiesto jednotlivých výsledkov."
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.aW5kZXg.display_name": {
-          "source": "Index Name",
+          "source": "Index name",
           "message": "Názov indexu"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.aW5kZXg.short_desc": {
@@ -2472,7 +2472,7 @@
           "message": "Názov indexu na vyhľadávanie (môže obsahovať zástupné znaky alebo zoznam oddelený čiarkami)"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.cXVlcnk.display_name": {
-          "source": "Query Filter",
+          "source": "Query filter",
           "message": "Filter dopytu"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.cXVlcnk.short_desc": {
@@ -2496,7 +2496,7 @@
           "message": "Agregácie, ktoré sa majú vypočítať. Každý kľúč je názov agregácie, hodnota je definícia agregácie. Príklad:\n```\n{\n  \"avg_price\": {\"avg\": {\"field\": \"price\"}},\n  \"by_category\": {\n    \"terms\": {\"field\": \"category\"},\n    \"aggs\": {\n      \"category_avg\": {\"avg\": {\"field\": \"price\"}}\n    }\n  }\n}\n```"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.YWdncmVnYXRpb25z.display_name": {
-          "source": "Aggregations (Alias)",
+          "source": "Aggregations (alias)",
           "message": "Agregácie (Alias)"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.YWdncmVnYXRpb25z.short_desc": {
@@ -2508,7 +2508,7 @@
           "message": "Alias pre 'aggs' – agregácie, ktoré sa majú vypočítať"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.c2l6ZQ.display_name": {
-          "source": "Result Size",
+          "source": "Result size",
           "message": "Veľkosť výsledku"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.c2l6ZQ.short_desc": {
@@ -2556,7 +2556,7 @@
           "message": "Časový limit vyhľadávania (napr. „10s“ pre 10 sekúnd)"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.cmVxdWVzdF9jYWNoZQ.display_name": {
-          "source": "Request Cache?",
+          "source": "Request cache?",
           "message": "Vyrovnávacia pamäť požiadavky?"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.cmVxdWVzdF9jYWNoZQ.short_desc": {
@@ -2568,7 +2568,7 @@
           "message": "Určuje, či sa má požiadavka uložiť do vyrovnávacej pamäte"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.aWdub3JlX3VuYXZhaWxhYmxl.display_name": {
-          "source": "Ignore Unavailable?",
+          "source": "Ignore unavailable?",
           "message": "Ignorovať nedostupné?"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.aWdub3JlX3VuYXZhaWxhYmxl.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "Určuje, či sa majú ignorovať nedostupné indexy"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.YWxsb3dfbm9faW5kaWNlcw.display_name": {
-          "source": "Allow No Indices?",
+          "source": "Allow no indices?",
           "message": "Povoliť žiadne indexy?"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.YWxsb3dfbm9faW5kaWNlcw.short_desc": {
@@ -2592,7 +2592,7 @@
           "message": "Určuje, či povoliť zástupné znaky, ktoré nezodpovedajú žiadnym indexom"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.ZXhwYW5kX3dpbGRjYXJkcw.display_name": {
-          "source": "Expand Wildcards",
+          "source": "Expand wildcards",
           "message": "Rozbaliť zástupné znaky"
         },
         "app.T3BlblNlYXJjaA.action.YWdncmVnYXRl.option.ZXhwYW5kX3dpbGRjYXJkcw.short_desc": {

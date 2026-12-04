@@ -351,7 +351,7 @@ public class VoyageDataProviderTest inherits QUnit::Test {
         *list<auto> model_av = fields.model.getAllowedValues();
         assertTrue(model_av.lsize() > 0, "model has allowed_values");
         # verify first allowed value has display_name
-        assertEq("Voyage 4 Large - Best Quality (general-purpose, multilingual)", model_av[0].display_name);
+        assertEq("Voyage 4 Large - best quality (general-purpose, multilingual)", model_av[0].display_name);
         assertEq("voyage-4-large", model_av[0].value);
 
         # verify output_dimension allowed values

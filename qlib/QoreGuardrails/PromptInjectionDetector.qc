@@ -114,7 +114,7 @@ public class PromptInjectionDetector inherits AbstractGuardrailRule {
         return {
             "pattern_threshold": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(FloatType),),
-                "display_name": "Pattern Match Threshold",
+                "display_name": "Pattern match threshold",
                 "short_desc": "Minimum accumulated pattern-match weight that triggers a violation (0.0-1.0)",
                 "desc": "The detector scans user input for prompt-injection "
                     "patterns (jailbreak language, instruction-override "

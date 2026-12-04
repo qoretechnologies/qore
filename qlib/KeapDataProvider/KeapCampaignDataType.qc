@@ -82,7 +82,7 @@ public class KeapCampaignDataType inherits HashDataType {
             },
             "error_message": {
                 "type": StringOrNothingType,
-                "display_name": "Error Message",
+                "display_name": "Error message",
                 "short_desc": "The campaign error message",
                 "desc": "An error message if the campaign encountered an issue",
             },

@@ -592,7 +592,7 @@
           "message": "기본 식별자 값"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3R5cGU.display_name": {
-          "source": "Secondary Type",
+          "source": "Secondary type",
           "message": "보조 유형"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3R5cGU.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Customer.io ID"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3ZhbHVl.display_name": {
-          "source": "Secondary Value",
+          "source": "Secondary value",
           "message": "보조 값"
         },
         "app.Q3VzdG9tZXJJbw.action.bWVyZ2UtY3VzdG9tZXJz.option.c2Vjb25kYXJ5X3ZhbHVl.short_desc": {
@@ -952,7 +952,7 @@
           "message": "브로드캐스트 수신자 필터"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
+          "source": "Email addresses",
           "message": "이메일 주소"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.ZW1haWxz.short_desc": {
@@ -976,7 +976,7 @@
           "message": "방송을 보낼 고객 ID 목록입니다."
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.cGVyX3VzZXJfZGF0YQ.display_name": {
-          "source": "Per-User Data",
+          "source": "Per-user data",
           "message": "사용자별 데이터"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cmVjaXBpZW50cw.field.cGVyX3VzZXJfZGF0YQ.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "브로드캐스트를 보낼 고객 ID 목록"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cGVyX3VzZXJfZGF0YQ.display_name": {
-          "source": "Per-User Data",
+          "source": "Per-user data",
           "message": "사용자별 데이터"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.cGVyX3VzZXJfZGF0YQ.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "브로드캐스트용 사용자별 데이터 배열"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.aWRfaWdub3JlX21pc3Npbmc.display_name": {
-          "source": "Ignore Missing IDs",
+          "source": "Ignore missing IDs",
           "message": "누락된 ID 무시"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJpZ2dlci1icm9hZGNhc3Q.option.aWRfaWdub3JlX21pc3Npbmc.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "미리 정의된 트랜잭션 메시지 템플릿을 사용하여 Customer.io를 통해 트랜잭션 이메일을 전송합니다."
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.display_name": {
-          "source": "Transactional Message ID",
+          "source": "Transactional message ID",
           "message": "트랜잭션 메시지 ID"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "귀하의 시스템 내 고객의 고유 식별자"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.bWVzc2FnZV9kYXRh.display_name": {
-          "source": "Message Data",
+          "source": "Message data",
           "message": "메시지 데이터"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.bWVzc2FnZV9kYXRh.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "발신자 이메일 주소 재정의"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.cmVwbHlfdG8.display_name": {
-          "source": "Reply To",
+          "source": "Reply to",
           "message": "회신 주소"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLWVtYWls.option.cmVwbHlfdG8.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "미리 정의된 트랜잭션 메시지 템플릿을 사용하여 Customer.io를 통해 트랜잭션 푸시 알림을 보냅니다."
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.display_name": {
-          "source": "Transactional Message ID",
+          "source": "Transactional message ID",
           "message": "트랜잭션 메시지 ID"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.dHJhbnNhY3Rpb25hbF9tZXNzYWdlX2lk.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "귀하의 시스템 내 고객의 고유 식별자"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.bWVzc2FnZV9kYXRh.display_name": {
-          "source": "Message Data",
+          "source": "Message data",
           "message": "메시지 데이터"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.bWVzc2FnZV9kYXRh.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "푸시 알림 제목 재정의"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.Ym9keV90ZXh0.display_name": {
-          "source": "Body Text",
+          "source": "Body text",
           "message": "본문 텍스트"
         },
         "app.Q3VzdG9tZXJJbw.action.c2VuZC10cmFuc2FjdGlvbmFsLXB1c2g.option.Ym9keV90ZXh0.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "스니펫 이름으로 Customer.io에서 스니펫 세부 정보를 조회합니다."
         },
         "app.Q3VzdG9tZXJJbw.action.Z2V0LXNuaXBwZXQ.option.c25pcHBldF9uYW1l.display_name": {
-          "source": "Snippet Name",
+          "source": "Snippet name",
           "message": "스니펫 이름"
         },
         "app.Q3VzdG9tZXJJbw.action.Z2V0LXNuaXBwZXQ.option.c25pcHBldF9uYW1l.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Customer.io의 기존 스니펫을 업데이트합니다."
         },
         "app.Q3VzdG9tZXJJbw.action.dXBkYXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.display_name": {
-          "source": "Snippet Name",
+          "source": "Snippet name",
           "message": "스니펫 이름"
         },
         "app.Q3VzdG9tZXJJbw.action.dXBkYXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.short_desc": {
@@ -1612,7 +1612,7 @@
           "message": "Customer.io에서 스니펫을 삭제합니다. 이 작업은 취소할 수 없습니다."
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.display_name": {
-          "source": "Snippet Name",
+          "source": "Snippet name",
           "message": "스니펫 이름"
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLXNuaXBwZXQ.option.c25pcHBldF9uYW1l.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "고객 또는 발송 내역을 위해 Customer.io에서 새 데이터 내보내기를 생성합니다."
         },
         "app.Q3VzdG9tZXJJbw.action.Y3JlYXRlLWV4cG9ydA.option.ZXhwb3J0X3R5cGU.display_name": {
-          "source": "Export Type",
+          "source": "Export type",
           "message": "내보내기 유형"
         },
         "app.Q3VzdG9tZXJJbw.action.Y3JlYXRlLWV4cG9ydA.option.ZXhwb3J0X3R5cGU.short_desc": {
@@ -1800,7 +1800,7 @@
           "message": "푸시 실패함"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.c3RhcnQ.display_name": {
-          "source": "Start Timestamp",
+          "source": "Start timestamp",
           "message": "시작 타임스탬프"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.c3RhcnQ.short_desc": {
@@ -1812,7 +1812,7 @@
           "message": "이 Unix 타임스탬프 이후에 전송된 메시지 필터링"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.ZW5k.display_name": {
-          "source": "End Timestamp",
+          "source": "End timestamp",
           "message": "종료 타임스탬프"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1kZWxpdmVyaWVz.option.ZW5k.short_desc": {
@@ -1860,7 +1860,7 @@
           "message": "유형, 고객 ID 및 날짜 범위에 따른 선택적 필터링을 사용하여 Customer.io에서 활동 목록을 조회합니다."
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.dHlwZQ.display_name": {
-          "source": "Activity Type",
+          "source": "Activity type",
           "message": "활동 유형"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.dHlwZQ.short_desc": {
@@ -1884,7 +1884,7 @@
           "message": "고객 ID별로 활동 필터링"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.c3RhcnQ.display_name": {
-          "source": "Start Timestamp",
+          "source": "Start timestamp",
           "message": "시작 타임스탬프"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.c3RhcnQ.short_desc": {
@@ -1896,7 +1896,7 @@
           "message": "이 Unix 타임스탬프 이후의 활동 필터링"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.ZW5k.display_name": {
-          "source": "End Timestamp",
+          "source": "End timestamp",
           "message": "종료 타임스탬프"
         },
         "app.Q3VzdG9tZXJJbw.action.bGlzdC1hY3Rpdml0aWVz.option.ZW5k.short_desc": {
@@ -1992,7 +1992,7 @@
           "message": "고유한 고객 식별자"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.bmFtZQ.display_name": {
-          "source": "Event Name",
+          "source": "Event name",
           "message": "이벤트 이름"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.bmFtZQ.short_desc": {
@@ -2004,7 +2004,7 @@
           "message": "이벤트 이름"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.ZGF0YQ.display_name": {
-          "source": "Event Data",
+          "source": "Event data",
           "message": "이벤트 데이터"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stZXZlbnQ.option.ZGF0YQ.short_desc": {
@@ -2040,7 +2040,7 @@
           "message": "특정 고객에 연결되지 않은 익명 이벤트를 Customer.io에서 추적합니다."
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.bmFtZQ.display_name": {
-          "source": "Event Name",
+          "source": "Event name",
           "message": "이벤트 이름"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.bmFtZQ.short_desc": {
@@ -2052,7 +2052,7 @@
           "message": "이벤트 이름"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.ZGF0YQ.display_name": {
-          "source": "Event Data",
+          "source": "Event data",
           "message": "이벤트 데이터"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stYW5vbnltb3VzLWV2ZW50.option.ZGF0YQ.short_desc": {
@@ -2124,7 +2124,7 @@
           "message": "조회된 페이지의 URL"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stcGFnZS12aWV3.option.ZGF0YQ.display_name": {
-          "source": "Page View Data",
+          "source": "Page view data",
           "message": "페이지 뷰 데이터"
         },
         "app.Q3VzdG9tZXJJbw.action.dHJhY2stcGFnZS12aWV3.option.ZGF0YQ.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "Android 기기"
         },
         "app.Q3VzdG9tZXJJbw.action.YWRkLWRldmljZQ.option.bGFzdF91c2Vk.display_name": {
-          "source": "Last Used",
+          "source": "Last used",
           "message": "마지막 사용 일시"
         },
         "app.Q3VzdG9tZXJJbw.action.YWRkLWRldmljZQ.option.bGFzdF91c2Vk.short_desc": {
@@ -2252,7 +2252,7 @@
           "message": "고유한 고객 식별자"
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLWRldmljZQ.option.ZGV2aWNlX3Rva2Vu.display_name": {
-          "source": "Device Token",
+          "source": "Device token",
           "message": "기기 토큰"
         },
         "app.Q3VzdG9tZXJJbw.action.ZGVsZXRlLWRldmljZQ.option.ZGV2aWNlX3Rva2Vu.short_desc": {

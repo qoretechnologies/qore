@@ -38,7 +38,7 @@ public class PdfCoJobCheckRequestDataType inherits HashDataType {
             },
             "force": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Force Check",
+                "display_name": "Force check",
                 "short_desc": "Forcibly check job status for long-running jobs",
                 "desc": "Set to `True` to forcibly check job status for long-running jobs",
             },

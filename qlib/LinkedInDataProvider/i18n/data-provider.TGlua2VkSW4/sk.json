@@ -400,7 +400,7 @@
           "message": "Viditeľné pre kohokoľvek v sieti LinkedIn aj mimo nej"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "Iba spojenia"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Viditeľné iba pre spojenia overeného člena"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "Distribúcia v kanáli príspevkov"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Kde sa príspevok distribuuje. `NONE` vytvorí príspevok, ktorý je dostupný iba prostredníctvom svojho URN a nezobrazuje sa v žiadnom kanáli príspevkov"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "Hlavný kanál príspevkov"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Príspevok sa nedistribuuje do žiadneho kanála príspevkov; je dostupný iba prostredníctvom svojho URN"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "Zakázať opätovné zdieľanie"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -496,7 +496,7 @@
           "message": "URL adresa, na ktorú článok odkazuje"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aXRsZQ.display_name": {
-          "source": "Article Title",
+          "source": "Article title",
           "message": "Názov článku"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aXRsZQ.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Názov zobrazený na karte článku.\n\nLinkedIn **nesťahuje** automaticky názov z URL adresy, takže článok zverejnený bez neho zobrazí kartu bez nadpisu."
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV9kZXNjcmlwdGlvbg.display_name": {
-          "source": "Article Description",
+          "source": "Article description",
           "message": "Popis článku"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV9kZXNjcmlwdGlvbg.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Viditeľné pre kohokoľvek v sieti LinkedIn aj mimo nej"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "Iba spojenia"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Viditeľné iba pre spojenia overeného člena"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aHVtYm5haWw.display_name": {
-          "source": "Thumbnail Image URN",
+          "source": "Thumbnail image URN",
           "message": "URN miniatúry obrázka"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aHVtYm5haWw.short_desc": {
@@ -568,7 +568,7 @@
           "message": "URN nahraného obrázka (`urn:li:image:...`), ktorý sa zobrazí ako miniatúra článku; najprv nahrajte obrázok pomocou akcie **Upload Image**. LinkedIn automaticky nesťahuje obrázok z URL adresy"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "Distribúcia v kanáli príspevkov"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Kde sa príspevok distribuuje. `NONE` vytvorí príspevok, ktorý je dostupný iba prostredníctvom svojho URN a nezobrazuje sa v žiadnom kanáli príspevkov"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "Hlavný kanál príspevkov"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Príspevok sa nedistribuuje do žiadneho kanála príspevkov; je dostupný iba prostredníctvom svojho URN"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "Zakázať opätovné zdieľanie"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Obrázok na zverejnenie; LinkedIn podporuje formáty JPG, PNG a GIF s menej ako 36 152 320 pixelmi"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.aW1hZ2U.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.aW1hZ2U.field.Y29udGVudA.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Viditeľné pre kohokoľvek v sieti LinkedIn aj mimo nej"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "Iba spojenia"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -820,7 +820,7 @@
           "message": "Viditeľné iba pre spojenia overeného člena"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dGl0bGU.display_name": {
-          "source": "Image Title",
+          "source": "Image title",
           "message": "Názov obrázka"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dGl0bGU.short_desc": {
@@ -832,7 +832,7 @@
           "message": "Názov zobrazený s obrázkom"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "Distribúcia v kanáli príspevkov"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -844,7 +844,7 @@
           "message": "Kde sa príspevok distribuuje. `NONE` vytvorí príspevok, ktorý je dostupný iba prostredníctvom svojho URN a nezobrazuje sa v žiadnom kanáli príspevkov"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "Hlavný kanál príspevkov"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Príspevok sa nedistribuuje do žiadneho kanála príspevkov; je dostupný iba prostredníctvom svojho URN"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "Zakázať opätovné zdieľanie"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Video na uverejnenie; LinkedIn akceptuje formát MP4 s veľkosťou od 75 KB do 500 MB a dĺžkou od 3 sekúnd do 30 minút"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlkZW8.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlkZW8.field.Y29udGVudA.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "Názov súboru"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dGl0bGU.display_name": {
-          "source": "Video Title",
+          "source": "Video title",
           "message": "Názov videa"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dGl0bGU.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "Viditeľné pre kohokoľvek v sieti LinkedIn aj mimo nej"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "Iba spojenia"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -1084,7 +1084,7 @@
           "message": "Viditeľné iba pre spojenia overeného člena"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "Distribúcia v kanáli príspevkov"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "Kde sa príspevok distribuuje. `NONE` vytvorí príspevok, ktorý je dostupný iba prostredníctvom svojho URN a nezobrazuje sa v žiadnom kanáli príspevkov"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "Hlavný kanál príspevkov"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "Príspevok sa nedistribuuje do žiadneho kanála príspevkov; je dostupný iba prostredníctvom svojho URN"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "Zakázať opätovné zdieľanie"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Obrázky na zverejnenie v poradí, v akom sa majú zobraziť; LinkedIn vyžaduje 2 až 20 obrázkov"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.aW1hZ2Vz.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.aW1hZ2Vz.field.Y29udGVudA.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Názov súboru"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.YWx0X3RleHRz.display_name": {
-          "source": "Alt Texts",
+          "source": "Alt texts",
           "message": "Alternatívne texty"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.YWx0X3RleHRz.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "Viditeľné pre kohokoľvek v sieti LinkedIn aj mimo nej"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "Iba spojenia"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -1336,7 +1336,7 @@
           "message": "Viditeľné iba pre spojenia overeného člena"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "Distribúcia v kanáli príspevkov"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "Kde sa príspevok distribuuje. `NONE` vytvorí príspevok, ktorý je dostupný iba prostredníctvom svojho URN a nezobrazuje sa v žiadnom kanáli príspevkov"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "Hlavný kanál príspevkov"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "Príspevok sa nedistribuuje do žiadneho kanála príspevkov; je dostupný iba prostredníctvom svojho URN"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "Zakázať opätovné zdieľanie"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "Viditeľné pre kohokoľvek v sieti LinkedIn aj mimo nej"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
+          "source": "Connections only",
           "message": "Iba spojenia"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "Viditeľné iba pre spojenia overeného člena"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
+          "source": "Feed distribution",
           "message": "Distribúcia v kanáli príspevkov"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "Kde sa príspevok distribuuje. `NONE` vytvorí príspevok, ktorý je dostupný iba prostredníctvom svojho URN a nezobrazuje sa v žiadnom kanáli príspevkov"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
+          "source": "Main feed",
           "message": "Hlavný kanál príspevkov"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "Príspevok sa nedistribuuje do žiadneho kanála príspevkov; je dostupný iba prostredníctvom svojho URN"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
+          "source": "Disable resharing",
           "message": "Zakázať opätovné zdieľanie"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "URN príspevku na získanie"
         },
         "app.TGlua2VkSW4.action.Z2V0LXBvc3Q.option.dmlld19jb250ZXh0.display_name": {
-          "source": "View Context",
+          "source": "View context",
           "message": "Kontext zobrazenia"
         },
         "app.TGlua2VkSW4.action.Z2V0LXBvc3Q.option.dmlld19jb250ZXh0.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "Obrázok na nahranie; LinkedIn akceptuje formáty JPG, PNG a GIF s menej ako 36 152 320 pixelmi"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLWltYWdl.option.aW1hZ2U.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLWltYWdl.option.aW1hZ2U.field.Y29udGVudA.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Video na nahranie; LinkedIn akceptuje formát MP4 s veľkosťou od 75 KB do 500 MB a dĺžkou od 3 sekúnd do 30 minút"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLXZpZGVv.option.dmlkZW8.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dáta súboru"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLXZpZGVv.option.dmlkZW8.field.Y29udGVudA.short_desc": {

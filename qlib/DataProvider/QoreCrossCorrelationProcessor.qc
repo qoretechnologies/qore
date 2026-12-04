@@ -43,7 +43,7 @@ public class QoreCrossCorrelationProcessor inherits AbstractDataProvider {
         #! Constructor options
         const hash<string, hash<DataProviderOptionInfo>> ConstructorOptions = {
             "field_x": <DataProviderOptionInfo>{
-                "display_name": "First Field",
+                "display_name": "First field",
                 "short_desc": "First numeric field name",
                 "desc": "The first numeric field for cross-correlation analysis; "
                     "supports dot-notation for nested fields (e.g. `sensor.temperature`)",
@@ -52,7 +52,7 @@ public class QoreCrossCorrelationProcessor inherits AbstractDataProvider {
                 "input_field_names": True,
             },
             "field_y": <DataProviderOptionInfo>{
-                "display_name": "Second Field",
+                "display_name": "Second field",
                 "short_desc": "Second numeric field name",
                 "desc": "The second numeric field; positive lag means this field is "
                     "delayed relative to `field_x`; "
@@ -74,7 +74,7 @@ public class QoreCrossCorrelationProcessor inherits AbstractDataProvider {
                 "example_value": 200,
             },
             "max_lag": <DataProviderOptionInfo>{
-                "display_name": "Maximum Lag",
+                "display_name": "Maximum lag",
                 "short_desc": "Maximum lag to compute (0 = auto)",
                 "desc": "The maximum number of time steps to shift one field relative to "
                     "the other; set to `0` to use `window_size / 4` automatically; "

@@ -392,7 +392,7 @@
           "message": "Prognostiziert monatliche Einnahmen, tägliche Serverauslastung oder wöchentlichen Lagerbedarf durch das Erlernen von Trends und saisonalen Mustern aus historischen Daten. Bei beispielsweise `period=12` (Monatsdaten) lernt es, dass die Einnahmen jeden Dezember ihren Höchststand erreichen und jährlich um 5%% wachsen, und prognostiziert dann den Wert des nächsten Monats. Nach einer anfänglichen Lernphase von 2 x `period` Datensätzen erzeugt jeder neue Datensatz eine Prognose.\n\nJeder Datensatz erhält:\n- `forecast` — vorhergesagter nächster Wert\n- `trend` — langfristige Richtung\n- `seasonal` — zyklische Komponente"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Feldnamen"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZmllbGRz.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "Beantwortet die Frage 'Handelt es sich bei diesem Anstieg um echtes Wachstum oder nur um eine saisonale Spitze?', indem eine Zeitreihe in ihre Bestandteile zerlegt wird. Beispielsweise können monatliche Umsätze von 120.000 $ zerlegt werden in 100.000 $ Trend + 25.000 $ saisonaler Feiertagsanstieg - 5.000 $ zufälliger Rückgang.\n\nDatensätze sammeln sich pro Feld in einem Fenster an; wenn es voll ist, werden alle Werte zerlegt. Jeder Datensatz erhält:\n- `trend` — langfristige Richtung\n- `seasonal` — zyklisches Muster (z. B. Feiertagseinkaufszyklen)\n- `residual` — verbleibendes Zufallsrauschen nach Entfernen von Trend und Saisonalität"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Feldnamen"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.ZmllbGRz.short_desc": {

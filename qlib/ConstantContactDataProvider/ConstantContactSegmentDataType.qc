@@ -42,7 +42,7 @@ public class ConstantContactSegmentDataType inherits HashDataType {
             },
             "segment_criteria": {
                 "type": StringOrNothingType,
-                "display_name": "Segment Criteria",
+                "display_name": "Segment criteria",
                 "short_desc": "The segment filter criteria",
                 "desc": "The criteria used to define the segment in a single-string JSON format",
             },
@@ -66,7 +66,7 @@ public class ConstantContactSegmentDataType inherits HashDataType {
             },
             "edited_at": {
                 "type": StringOrNothingType,
-                "display_name": "Edited At",
+                "display_name": "Edited at",
                 "short_desc": "When criteria were last edited",
                 "desc": "The timestamp when the segment criteria was last edited (ISO-8601 format)",
             },
@@ -91,7 +91,7 @@ public class ConstantContactCreateSegmentRequestDataType inherits HashDataType {
             },
             "segment_criteria": {
                 "type": StringType,
-                "display_name": "Segment Criteria",
+                "display_name": "Segment criteria",
                 "short_desc": "The segment filter criteria",
                 "desc": "The criteria used to define the segment in a single-string JSON format",
             },
@@ -121,7 +121,7 @@ public class ConstantContactUpdateSegmentRequestDataType inherits HashDataType {
             },
             "segment_criteria": {
                 "type": StringType,
-                "display_name": "Segment Criteria",
+                "display_name": "Segment criteria",
                 "short_desc": "The segment filter criteria",
                 "desc": "The criteria used to define the segment in a single-string JSON format",
             },

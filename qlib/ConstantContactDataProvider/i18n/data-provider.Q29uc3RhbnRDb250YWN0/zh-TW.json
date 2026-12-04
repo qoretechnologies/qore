@@ -352,7 +352,7 @@
           "message": "在 Constant Contact 中建立新的聯絡人"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "電子郵件地址"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -388,7 +388,7 @@
           "message": "電子郵件位址新增時間戳記（ISO-8601 格式）"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX2RhdGU.display_name": {
-          "source": "Opt-In Date",
+          "source": "Opt-in date",
           "message": "同意日期"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX2RhdGU.short_desc": {
@@ -400,7 +400,7 @@
           "message": "聯絡人同意的日期（ISO-8601 格式）"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX3NvdXJjZQ.display_name": {
-          "source": "Opt-In Source",
+          "source": "Opt-in source",
           "message": "同意來源"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX3NvdXJjZQ.short_desc": {
@@ -412,7 +412,7 @@
           "message": "產生此電子郵件地址同意的來源"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.display_name": {
-          "source": "Permission to Send",
+          "source": "Permission to send",
           "message": "發送權限"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.short_desc": {
@@ -440,7 +440,7 @@
           "message": "明確授予的權限"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOm5vdF9zZXQ.display_name": {
-          "source": "Not Set",
+          "source": "Not set",
           "message": "未設定"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOm5vdF9zZXQ.desc": {
@@ -448,7 +448,7 @@
           "message": "權限尚未設定"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.display_name": {
-          "source": "Pending Confirmation",
+          "source": "Pending confirmation",
           "message": "等待確認"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.desc": {
@@ -456,7 +456,7 @@
           "message": "等待確認"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.display_name": {
-          "source": "Temporary Hold",
+          "source": "Temporary hold",
           "message": "暫時保留"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.desc": {
@@ -532,7 +532,7 @@
           "message": "聯絡人的公司名稱"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3JlYXRlX3NvdXJjZQ.display_name": {
-          "source": "Create Source",
+          "source": "Create source",
           "message": "建立來源"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3JlYXRlX3NvdXJjZQ.short_desc": {
@@ -560,7 +560,7 @@
           "message": "由聯絡人本人建立"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.bGlzdF9tZW1iZXJzaGlwcw.display_name": {
-          "source": "List Memberships",
+          "source": "List memberships",
           "message": "名單成員資格"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.bGlzdF9tZW1iZXJzaGlwcw.short_desc": {
@@ -584,7 +584,7 @@
           "message": "要套用至聯絡人的標籤 ID 清單"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.display_name": {
-          "source": "Birthday Month",
+          "source": "Birthday month",
           "message": "生日月份"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.short_desc": {
@@ -596,7 +596,7 @@
           "message": "聯絡人的生日月份 (`1`-`12`)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.display_name": {
-          "source": "Birthday Day",
+          "source": "Birthday day",
           "message": "生日日期"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.short_desc": {
@@ -688,7 +688,7 @@
           "message": "電話號碼字串"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.c3RyZWV0X2FkZHJlc3Nlcw.display_name": {
-          "source": "Street Addresses",
+          "source": "Street addresses",
           "message": "街道地址"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.c3RyZWV0X2FkZHJlc3Nlcw.short_desc": {
@@ -796,7 +796,7 @@
           "message": "街道地址行"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -852,7 +852,7 @@
           "message": "要更新的聯絡人"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "電子郵件地址"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -888,7 +888,7 @@
           "message": "電子郵件位址新增時間戳記（ISO-8601 格式）"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX2RhdGU.display_name": {
-          "source": "Opt-In Date",
+          "source": "Opt-in date",
           "message": "同意日期"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX2RhdGU.short_desc": {
@@ -900,7 +900,7 @@
           "message": "聯絡人同意的日期（ISO-8601 格式）"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX3NvdXJjZQ.display_name": {
-          "source": "Opt-In Source",
+          "source": "Opt-in source",
           "message": "同意來源"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.b3B0X2luX3NvdXJjZQ.short_desc": {
@@ -912,7 +912,7 @@
           "message": "產生此電子郵件地址同意的來源"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.display_name": {
-          "source": "Permission to Send",
+          "source": "Permission to send",
           "message": "發送權限"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.short_desc": {
@@ -940,7 +940,7 @@
           "message": "明確授予的權限"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOm5vdF9zZXQ.display_name": {
-          "source": "Not Set",
+          "source": "Not set",
           "message": "未設定"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOm5vdF9zZXQ.desc": {
@@ -948,7 +948,7 @@
           "message": "權限尚未設定"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.display_name": {
-          "source": "Pending Confirmation",
+          "source": "Pending confirmation",
           "message": "等待確認"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.desc": {
@@ -956,7 +956,7 @@
           "message": "等待確認"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.display_name": {
-          "source": "Temporary Hold",
+          "source": "Temporary hold",
           "message": "暫時保留"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWxfYWRkcmVzcw.field.cGVybWlzc2lvbl90b19zZW5k.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.desc": {
@@ -1016,7 +1016,7 @@
           "message": "聯絡人公司名稱"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.dXBkYXRlX3NvdXJjZQ.display_name": {
-          "source": "Update Source",
+          "source": "Update source",
           "message": "更新來源"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.dXBkYXRlX3NvdXJjZQ.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "由聯絡人本人更新"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.bGlzdF9tZW1iZXJzaGlwcw.display_name": {
-          "source": "List Memberships",
+          "source": "List memberships",
           "message": "名單成員資格"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.bGlzdF9tZW1iZXJzaGlwcw.short_desc": {
@@ -1068,7 +1068,7 @@
           "message": "標籤 ID 清單"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.display_name": {
-          "source": "Birthday Month",
+          "source": "Birthday month",
           "message": "生日月份"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.short_desc": {
@@ -1080,7 +1080,7 @@
           "message": "聯絡人的生日月份 (`1`-`12`)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.display_name": {
-          "source": "Birthday Day",
+          "source": "Birthday day",
           "message": "生日日期"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "電話號碼字串"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.c3RyZWV0X2FkZHJlc3Nlcw.display_name": {
-          "source": "Street Addresses",
+          "source": "Street addresses",
           "message": "街道地址"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.c3RyZWV0X2FkZHJlc3Nlcw.short_desc": {
@@ -1280,7 +1280,7 @@
           "message": "街道地址行"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "自訂欄位"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
@@ -1404,7 +1404,7 @@
           "message": "已刪除的聯絡人"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOm5vdF9zZXQ.display_name": {
-          "source": "Not Set",
+          "source": "Not set",
           "message": "未設定"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOm5vdF9zZXQ.desc": {
@@ -1412,7 +1412,7 @@
           "message": "未設定狀態的聯絡人"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.display_name": {
-          "source": "Pending Confirmation",
+          "source": "Pending confirmation",
           "message": "等待確認"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOnBlbmRpbmdfY29uZmlybWF0aW9u.desc": {
@@ -1420,7 +1420,7 @@
           "message": "等待確認的聯絡人"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.display_name": {
-          "source": "Temporary Hold",
+          "source": "Temporary hold",
           "message": "暫時保留"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.c3RhdHVz.allowed-value.c3RyaW5nOnRlbXBfaG9sZA.desc": {
@@ -1448,7 +1448,7 @@
           "message": "依聯絡人清單成員資格篩選聯絡人"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcg.display_name": {
-          "source": "Updated After",
+          "source": "Updated after",
           "message": "更新時間晚於"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcg.short_desc": {
@@ -1692,7 +1692,7 @@
           "message": "標籤名稱"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLXRhZw.option.dGFnX3NvdXJjZQ.display_name": {
-          "source": "Tag Source",
+          "source": "Tag source",
           "message": "標籤來源"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLXRhZw.option.dGFnX3NvdXJjZQ.short_desc": {
@@ -1888,7 +1888,7 @@
           "message": "在 Constant Contact 中更新現有的自訂欄位"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "自訂欄位 ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
@@ -1920,7 +1920,7 @@
           "message": "從 Constant Contact 刪除自訂欄位"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.ZGVsZXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "自訂欄位 ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.ZGVsZXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
@@ -1940,7 +1940,7 @@
           "message": "列出 Constant Contact 中的自訂欄位"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jdXN0b20tZmllbGRz.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "自訂欄位 ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1jdXN0b20tZmllbGRz.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "從 Constant Contact 依 ID 擷取單一自訂欄位"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Z2V0LWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "自訂欄位 ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Z2V0LWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
@@ -2004,7 +2004,7 @@
           "message": "受眾區隔的名稱"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLXNlZ21lbnQ.option.c2VnbWVudF9jcml0ZXJpYQ.display_name": {
-          "source": "Segment Criteria",
+          "source": "Segment criteria",
           "message": "受眾區隔條件"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLXNlZ21lbnQ.option.c2VnbWVudF9jcml0ZXJpYQ.short_desc": {
@@ -2048,7 +2048,7 @@
           "message": "受眾細分的新名稱"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLXNlZ21lbnQ.option.c2VnbWVudF9jcml0ZXJpYQ.display_name": {
-          "source": "Segment Criteria",
+          "source": "Segment criteria",
           "message": "受眾區隔條件"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLXNlZ21lbnQ.option.c2VnbWVudF9jcml0ZXJpYQ.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "依日期排序"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1zZWdtZW50cw.option.c29ydF9ieQ.allowed-value.c3RyaW5nOm1vZGlmaWVkX2RhdGU.display_name": {
-          "source": "Modified Date",
+          "source": "Modified date",
           "message": "修改日期"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1zZWdtZW50cw.option.c29ydF9ieQ.allowed-value.c3RyaW5nOm1vZGlmaWVkX2RhdGU.desc": {
@@ -2136,7 +2136,7 @@
           "message": "依修改日期排序"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1zZWdtZW50cw.option.c29ydF9ieQ.allowed-value.c3RyaW5nOmNyZWF0ZWRfZGF0ZQ.display_name": {
-          "source": "Created Date",
+          "source": "Created date",
           "message": "建立日期"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bGlzdC1zZWdtZW50cw.option.c29ydF9ieQ.allowed-value.c3RyaW5nOmNyZWF0ZWRfZGF0ZQ.desc": {
@@ -2200,7 +2200,7 @@
           "message": "電子郵件行銷活動的名稱"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.display_name": {
-          "source": "Campaign Activities",
+          "source": "Campaign activities",
           "message": "行銷活動"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "活動設定清單，包含寄件者、主旨、HTML 內容與目標名單"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Y29udGFjdF9saXN0X2lkcw.display_name": {
-          "source": "Contact List IDs",
+          "source": "Contact list IDs",
           "message": "聯絡人清單 ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Y29udGFjdF9saXN0X2lkcw.short_desc": {
@@ -2240,7 +2240,7 @@
           "message": "電子報"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Zm9ybWF0X3R5cGU.allowed-value.aW50OjI.display_name": {
-          "source": "Product Update",
+          "source": "Product update",
           "message": "產品更新"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Zm9ybWF0X3R5cGU.allowed-value.aW50OjM.display_name": {
@@ -2248,11 +2248,11 @@
           "message": "公告"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Zm9ybWF0X3R5cGU.allowed-value.aW50OjQ.display_name": {
-          "source": "Birthday/Anniversary",
+          "source": "Birthday/anniversary",
           "message": "生日/紀念日"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.Zm9ybWF0X3R5cGU.allowed-value.aW50OjU.display_name": {
-          "source": "Custom Code Email",
+          "source": "Custom code email",
           "message": "自訂程式碼電子郵件"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.ZnJvbV9lbWFpbA.display_name": {
@@ -2280,7 +2280,7 @@
           "message": "寄件人的顯示名稱"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.aHRtbF9jb250ZW50.display_name": {
-          "source": "HTML Content",
+          "source": "HTML content",
           "message": "HTML 內容"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.aHRtbF9jb250ZW50.short_desc": {
@@ -2292,7 +2292,7 @@
           "message": "電子郵件正文中之 HTML 內容（僅適用於 `1` 與 `5` 格式）"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.cGh5c2ljYWxfYWRkcmVzc19pbl9mb290ZXI.display_name": {
-          "source": "Physical Address in Footer",
+          "source": "Physical address in footer",
           "message": "頁尾的實體地址"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.cGh5c2ljYWxfYWRkcmVzc19pbl9mb290ZXI.short_desc": {
@@ -2328,7 +2328,7 @@
           "message": "次要地址欄位"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOlkzSmxZWFJsTFdWdFlXbHNMV05oYlhCaGFXZHU6Q29uc3RhbnRDb250YWN0Rm9vdGVyQWRkcmVzc0RhdGFUeXBlOkNvbnN0YW50Q29udGFjdEZvb3RlckFkZHJlc3NEYXRhVHlwZSM3NjM5NzFmN2ViNjI5ODI3NjY1NDMxMTZmYjA1ZDE4N2YzMzAwYWZjYzBiZDg5NGM5ZTA3YmExYmViZmVmYTZi.field.YWRkcmVzc19saW5lMw.display_name": {
-          "source": "Address Line 3",
+          "source": "Address line 3",
           "message": "地址第3行"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOlkzSmxZWFJsTFdWdFlXbHNMV05oYlhCaGFXZHU6Q29uc3RhbnRDb250YWN0Rm9vdGVyQWRkcmVzc0RhdGFUeXBlOkNvbnN0YW50Q29udGFjdEZvb3RlckFkZHJlc3NEYXRhVHlwZSM3NjM5NzFmN2ViNjI5ODI3NjY1NDMxMTZmYjA1ZDE4N2YzMzAwYWZjYzBiZDg5NGM5ZTA3YmExYmViZmVmYTZi.field.YWRkcmVzc19saW5lMw.short_desc": {
@@ -2340,7 +2340,7 @@
           "message": "第三行地址"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOlkzSmxZWFJsTFdWdFlXbHNMV05oYlhCaGFXZHU6Q29uc3RhbnRDb250YWN0Rm9vdGVyQWRkcmVzc0RhdGFUeXBlOkNvbnN0YW50Q29udGFjdEZvb3RlckFkZHJlc3NEYXRhVHlwZSM3NjM5NzFmN2ViNjI5ODI3NjY1NDMxMTZmYjA1ZDE4N2YzMzAwYWZjYzBiZDg5NGM5ZTA3YmExYmViZmVmYTZi.field.YWRkcmVzc19vcHRpb25hbA.display_name": {
-          "source": "Address Optional",
+          "source": "Address optional",
           "message": "地址（可選）"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOlkzSmxZWFJsTFdWdFlXbHNMV05oYlhCaGFXZHU6Q29uc3RhbnRDb250YWN0Rm9vdGVyQWRkcmVzc0RhdGFUeXBlOkNvbnN0YW50Q29udGFjdEZvb3RlckFkZHJlc3NEYXRhVHlwZSM3NjM5NzFmN2ViNjI5ODI3NjY1NDMxMTZmYjA1ZDE4N2YzMzAwYWZjYzBiZDg5NGM5ZTA3YmExYmViZmVmYTZi.field.YWRkcmVzc19vcHRpb25hbA.short_desc": {
@@ -2448,7 +2448,7 @@
           "message": "電子郵件客戶端中主題行後顯示的預覽文字（僅適用於格式類型 `3`、`4` 和 `5`）"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.cmVwbHlfdG9fZW1haWw.display_name": {
-          "source": "Reply-To Email",
+          "source": "Reply-To email",
           "message": "回覆郵件地址"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.Y3JlYXRlLWVtYWlsLWNhbXBhaWdu.option.ZW1haWxfY2FtcGFpZ25fYWN0aXZpdGllcw.field.cmVwbHlfdG9fZW1haWw.short_desc": {
@@ -2536,7 +2536,7 @@
           "message": "在 Constant Contact 中排程傳送電子郵件行銷活動"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.c2NoZWR1bGUtZW1haWwtY2FtcGFpZ24.option.Y2FtcGFpZ25fYWN0aXZpdHlfaWQ.display_name": {
-          "source": "Campaign Activity ID",
+          "source": "Campaign activity ID",
           "message": "行銷活動活動 ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.c2NoZWR1bGUtZW1haWwtY2FtcGFpZ24.option.Y2FtcGFpZ25fYWN0aXZpdHlfaWQ.short_desc": {
@@ -2544,7 +2544,7 @@
           "message": "要排程的行銷活動活動"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.c2NoZWR1bGUtZW1haWwtY2FtcGFpZ24.option.c2NoZWR1bGVkX2RhdGU.display_name": {
-          "source": "Scheduled Date",
+          "source": "Scheduled date",
           "message": "預定日期"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.c2NoZWR1bGUtZW1haWwtY2FtcGFpZ24.option.c2NoZWR1bGVkX2RhdGU.short_desc": {
@@ -2680,7 +2680,7 @@
           "message": "批次匯入聯絡人至 Constant Contact"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.aW1wb3J0LWNvbnRhY3Rz.option.aW1wb3J0X2RhdGE.display_name": {
-          "source": "Import Data",
+          "source": "Import data",
           "message": "匯入資料"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.aW1wb3J0LWNvbnRhY3Rz.option.aW1wb3J0X2RhdGE.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "要新增至清單的聯絡人來源。請使用以下互斥欄位之一：`contact_ids`、`list_ids`、`tag_ids`、`segment_id`、`all_active_contacts`、`new_subscriber` 或 `engagement_level`"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.YWxsX2FjdGl2ZV9jb250YWN0cw.display_name": {
-          "source": "All Active Contacts",
+          "source": "All active contacts",
           "message": "所有活躍聯絡人"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.YWxsX2FjdGl2ZV9jb250YWN0cw.short_desc": {
@@ -2800,7 +2800,7 @@
           "message": "要包含在活動中的聯絡人 ID 清單（最多 500 個）。與其他來源欄位互斥"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.ZW5nYWdlbWVudF9sZXZlbA.display_name": {
-          "source": "Engagement Level",
+          "source": "Engagement level",
           "message": "參與程度"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.ZW5nYWdlbWVudF9sZXZlbA.short_desc": {
@@ -2856,7 +2856,7 @@
           "message": "可選的排除物件，用於在使用 `all_active_contacts` 或 `list_ids` 時過濾特定聯絡人"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOllXUmtMV3hwYzNRdGJXVnRZbVZ5Y3c6Q29uc3RhbnRDb250YWN0QnVsa0FjdGl2aXR5RXhjbHVkZURhdGFUeXBlOkNvbnN0YW50Q29udGFjdEJ1bGtBY3Rpdml0eUV4Y2x1ZGVEYXRhVHlwZSMyYTU1YzkwYjJmY2RkYmY0NmYxM2IzYWE1NzE4NDE5ZDNkNzcxYjllZWY4YjE1OTk5MjJiOTAzYjIyOGMxMzk3.field.Y29udGFjdF9pZHM.display_name": {
-          "source": "Exclude Contact IDs",
+          "source": "Exclude contact IDs",
           "message": "排除聯絡人 ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOllXUmtMV3hwYzNRdGJXVnRZbVZ5Y3c6Q29uc3RhbnRDb250YWN0QnVsa0FjdGl2aXR5RXhjbHVkZURhdGFUeXBlOkNvbnN0YW50Q29udGFjdEJ1bGtBY3Rpdml0eUV4Y2x1ZGVEYXRhVHlwZSMyYTU1YzkwYjJmY2RkYmY0NmYxM2IzYWE1NzE4NDE5ZDNkNzcxYjllZWY4YjE1OTk5MjJiOTAzYjIyOGMxMzk3.field.Y29udGFjdF9pZHM.short_desc": {
@@ -2868,7 +2868,7 @@
           "message": "要從活動中排除的聯絡人 ID 清單"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bGlzdF9pZHM.display_name": {
-          "source": "Source List IDs",
+          "source": "Source list IDs",
           "message": "來源清單 ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bGlzdF9pZHM.short_desc": {
@@ -2880,7 +2880,7 @@
           "message": "要包含其成員於活動中的聯絡人清單 ID 清單。與其他來源欄位互斥"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bmV3X3N1YnNjcmliZXI.display_name": {
-          "source": "New Subscribers",
+          "source": "New subscribers",
           "message": "新訂閱者"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.YWRkLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bmV3X3N1YnNjcmliZXI.short_desc": {
@@ -2952,7 +2952,7 @@
           "message": "要從名單中移除的聯絡人來源。請使用以下互斥欄位之一：`contact_ids`、`list_ids`、`tag_ids`、`all_active_contacts` 或 `engagement_level`"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.YWxsX2FjdGl2ZV9jb250YWN0cw.display_name": {
-          "source": "All Active Contacts",
+          "source": "All active contacts",
           "message": "所有活躍聯絡人"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.YWxsX2FjdGl2ZV9jb250YWN0cw.short_desc": {
@@ -2976,7 +2976,7 @@
           "message": "要包含在活動中的聯絡人 ID 清單（最多 500 個）。與其他來源欄位互斥"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.ZW5nYWdlbWVudF9sZXZlbA.display_name": {
-          "source": "Engagement Level",
+          "source": "Engagement level",
           "message": "參與程度"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.ZW5nYWdlbWVudF9sZXZlbA.short_desc": {
@@ -3032,7 +3032,7 @@
           "message": "可選的排除物件，用於在使用 `all_active_contacts` 或 `list_ids` 時過濾特定聯絡人"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOmNtVnRiM1psTFd4cGMzUXRiV1Z0WW1WeWN3OkNvbnN0YW50Q29udGFjdEJ1bGtBY3Rpdml0eUV4Y2x1ZGVEYXRhVHlwZTpDb25zdGFudENvbnRhY3RCdWxrQWN0aXZpdHlFeGNsdWRlRGF0YVR5cGUjMmE1NWM5MGIyZmNkZGJmNDZmMTNiM2FhNTcxODQxOWQzZDc3MWI5ZWVmOGIxNTk5OTIyYjkwM2IyMjhjMTM5Nw.field.Y29udGFjdF9pZHM.display_name": {
-          "source": "Exclude Contact IDs",
+          "source": "Exclude contact IDs",
           "message": "排除聯絡人 ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.type.YWN0aW9uOmNtVnRiM1psTFd4cGMzUXRiV1Z0WW1WeWN3OkNvbnN0YW50Q29udGFjdEJ1bGtBY3Rpdml0eUV4Y2x1ZGVEYXRhVHlwZTpDb25zdGFudENvbnRhY3RCdWxrQWN0aXZpdHlFeGNsdWRlRGF0YVR5cGUjMmE1NWM5MGIyZmNkZGJmNDZmMTNiM2FhNTcxODQxOWQzZDc3MWI5ZWVmOGIxNTk5OTIyYjkwM2IyMjhjMTM5Nw.field.Y29udGFjdF9pZHM.short_desc": {
@@ -3044,7 +3044,7 @@
           "message": "要從活動中排除的聯絡人 ID 清單"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bGlzdF9pZHM.display_name": {
-          "source": "Source List IDs",
+          "source": "Source list IDs",
           "message": "來源清單 ID"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bGlzdF9pZHM.short_desc": {
@@ -3056,7 +3056,7 @@
           "message": "要包含其成員於活動中的聯絡人清單 ID 清單。與其他來源欄位互斥"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bmV3X3N1YnNjcmliZXI.display_name": {
-          "source": "New Subscribers",
+          "source": "New subscribers",
           "message": "新訂閱者"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.cmVtb3ZlLWxpc3QtbWVtYmVycw.option.c291cmNl.field.bmV3X3N1YnNjcmliZXI.short_desc": {
@@ -3152,7 +3152,7 @@
           "message": "更新 Constant Contact 帳戶資訊。\n\n**重要提示**：此操作使用 PUT 語意（完全取代）。請求中未包含的任何欄位都將被清除為其預設值。請包含所有您希望保留的欄位"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWFjY291bnQ.option.b3JnYW5pemF0aW9uX25hbWU.display_name": {
-          "source": "Organization Name",
+          "source": "Organization name",
           "message": "組織名稱"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWFjY291bnQ.option.b3JnYW5pemF0aW9uX25hbWU.short_desc": {

@@ -400,7 +400,7 @@
           "message": "Seul le propriétaire du compartiment y a accès ; valeur par défaut et recommandée"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOnB1YmxpYy1yZWFk.display_name": {
-          "source": "Public Read",
+          "source": "Public read",
           "message": "Lecture publique"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOnB1YmxpYy1yZWFk.short_desc": {
@@ -412,7 +412,7 @@
           "message": "N'importe qui sur Internet peut lire le contenu du compartiment ; **à utiliser avec précaution**, car cela expose chaque objet du compartiment"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOnB1YmxpYy1yZWFkLXdyaXRl.display_name": {
-          "source": "Public Read/Write",
+          "source": "Public read/write",
           "message": "Lecture/écriture publique"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOnB1YmxpYy1yZWFkLXdyaXRl.short_desc": {
@@ -424,7 +424,7 @@
           "message": "N'importe qui sur Internet peut lire et écrire le contenu du compartiment ; **fortement déconseillé**, car cela permet à quiconque de stocker des objets aux frais du propriétaire du compte"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOmF1dGhlbnRpY2F0ZWQtcmVhZA.display_name": {
-          "source": "Authenticated Read",
+          "source": "Authenticated read",
           "message": "Lecture authentifiée"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOmF1dGhlbnRpY2F0ZWQtcmVhZA.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Tout utilisateur AWS authentifié peut lire le contenu du compartiment, et pas seulement les utilisateurs de ce compte"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.b2JqZWN0X2xvY2tfZW5hYmxlZA.display_name": {
-          "source": "Object Lock Enabled",
+          "source": "Object lock enabled",
           "message": "Verrouillage d'objets activé"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.b2JqZWN0X2xvY2tfZW5hYmxlZA.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Regroupe les clés partageant un préfixe jusqu'à la première occurrence de ce caractère ; définissez sur `/` conjointement avec `prefix` pour lister un seul niveau d'une hiérarchie de clés plutôt que chaque clé en dessous"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.bWF4X2tleXM.display_name": {
-          "source": "Maximum Keys",
+          "source": "Maximum keys",
           "message": "Nombre maximal de clés"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.bWF4X2tleXM.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Commencer le listage après cette clé ; les clés sont renvoyées par ordre croissant"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.Y29udGludWF0aW9uX3Rva2Vu.display_name": {
-          "source": "Continuation Token",
+          "source": "Continuation token",
           "message": "Jeton de continuation"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.Y29udGludWF0aW9uX3Rva2Vu.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Le nom du compartiment S3 contenant l'objet"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdA.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Clé d'objet"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdA.option.b2JqZWN0X2tleQ.short_desc": {
@@ -568,7 +568,7 @@
           "message": "La clé complète de l'objet dans le compartiment, y compris tout préfixe ; les clés S3 sont des chaînes plates, donc les caractères `/` font partie de la clé plutôt que d'être des séparateurs de dossiers"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdA.option.aW5jbHVkZV9jb250ZW50.display_name": {
-          "source": "Include Content",
+          "source": "Include content",
           "message": "Inclure le contenu"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdA.option.aW5jbHVkZV9jb250ZW50.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Le nom du compartiment S3 contenant l'objet"
         },
         "app.QW1hem9uUzM.action.ZG93bmxvYWQtZmlsZQ.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Clé d'objet"
         },
         "app.QW1hem9uUzM.action.ZG93bmxvYWQtZmlsZQ.option.b2JqZWN0X2tleQ.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Le fichier à téléverser, incluant son nom, son contenu et son type MIME"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Le nom du fichier"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Clé d'objet"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.b2JqZWN0X2tleQ.short_desc": {
@@ -808,7 +808,7 @@
           "message": "La clé sous laquelle stocker l'objet ; si elle n'est pas définie, le nom du fichier est utilisé"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "Classe de stockage"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Métadonnées définies par l'utilisateur à stocker avec l'objet ; chaque clé est envoyée en tant qu'en-tête `x-amz-meta-<key>` et est retournée lors de la récupération de l'objet"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.display_name": {
-          "source": "Server-Side Encryption",
+          "source": "Server-side encryption",
           "message": "Chiffrement côté serveur"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Chiffrer l'objet au repos avec le schéma sélectionné.\n\nS'il n'est pas défini, la configuration de chiffrement par défaut du compartiment s'applique ; le définir ici la remplace pour cet objet"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOkFFUzI1Ng.display_name": {
-          "source": "S3-Managed Keys (SSE-S3)",
+          "source": "S3-managed keys (SSE-S3)",
           "message": "Clés gérées par S3 (SSE-S3)"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOkFFUzI1Ng.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Chiffrer l'objet avec des clés qu'Amazon S3 gère entièrement ; rien d'autre n'est requis"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM.display_name": {
-          "source": "KMS Keys (SSE-KMS)",
+          "source": "KMS keys (SSE-KMS)",
           "message": "Clés KMS (SSE-KMS)"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Chiffrer l'objet avec une clé AWS KMS.\n\nNommez la clé dans `kms_key_id` ; si elle n'est pas définie, la clé KMS par défaut du compartiment est utilisée. Les identifiants doivent être autorisés à utiliser la clé, sinon le téléversement échoue même s'ils peuvent écrire dans le compartiment"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM6ZHNzZQ.display_name": {
-          "source": "Dual-Layer KMS (DSSE-KMS)",
+          "source": "Dual-layer KMS (DSSE-KMS)",
           "message": "KMS à double couche (DSSE-KMS)"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM6ZHNzZQ.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Appliquer deux couches de chiffrement indépendantes avec une clé AWS KMS, pour les données soumises à cette exigence"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.a21zX2tleV9pZA.display_name": {
-          "source": "KMS Key ID",
+          "source": "KMS key ID",
           "message": "ID de clé KMS"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.a21zX2tleV9pZA.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "Le nom du compartiment S3 contenant l'objet"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Clé d'objet"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "Le type MIME à stocker avec l'objet"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "Classe de stockage"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "Métadonnées définies par l'utilisateur à stocker avec l'objet"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.display_name": {
-          "source": "Server-Side Encryption",
+          "source": "Server-side encryption",
           "message": "Chiffrement côté serveur"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Chiffrer l'objet au repos avec le schéma sélectionné.\n\nS'il n'est pas défini, la configuration de chiffrement par défaut du compartiment s'applique ; le définir ici la remplace pour cet objet"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOkFFUzI1Ng.display_name": {
-          "source": "S3-Managed Keys (SSE-S3)",
+          "source": "S3-managed keys (SSE-S3)",
           "message": "Clés gérées par S3 (SSE-S3)"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOkFFUzI1Ng.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Chiffrer l'objet avec des clés qu'Amazon S3 gère entièrement ; rien d'autre n'est requis"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM.display_name": {
-          "source": "KMS Keys (SSE-KMS)",
+          "source": "KMS keys (SSE-KMS)",
           "message": "Clés KMS (SSE-KMS)"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Chiffrer l'objet avec une clé AWS KMS.\n\nNommez la clé dans `kms_key_id` ; si elle n'est pas définie, la clé KMS par défaut du compartiment est utilisée. Les identifiants doivent être autorisés à utiliser la clé, sinon le téléversement échoue même s'ils peuvent écrire dans le compartiment"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM6ZHNzZQ.display_name": {
-          "source": "Dual-Layer KMS (DSSE-KMS)",
+          "source": "Dual-layer KMS (DSSE-KMS)",
           "message": "KMS à double couche (DSSE-KMS)"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM6ZHNzZQ.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "Appliquer deux couches de chiffrement indépendantes avec une clé AWS KMS, pour les données soumises à cette exigence"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.a21zX2tleV9pZA.display_name": {
-          "source": "KMS Key ID",
+          "source": "KMS key ID",
           "message": "ID de clé KMS"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.a21zX2tleV9pZA.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "Le nom du compartiment S3 contenant l'objet"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdA.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Clé d'objet"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdA.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Copie un objet au sein d'un bucket ou entre des buckets, sans transférer le contenu via le client.\n\nLes deux buckets doivent être accessibles avec les identifiants de la connexion."
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.display_name": {
-          "source": "Source Bucket",
+          "source": "Source bucket",
           "message": "Compartiment source"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Le compartiment contenant l'objet à copier"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c291cmNlX2tleQ.display_name": {
-          "source": "Source Key",
+          "source": "Source key",
           "message": "Clé source"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c291cmNlX2tleQ.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "La clé de l'objet à copier"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.YnVja2V0.display_name": {
-          "source": "Target Bucket",
+          "source": "Target bucket",
           "message": "Compartiment cible"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.YnVja2V0.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Le bucket dans lequel copier l'objet"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Target Key",
+          "source": "Target key",
           "message": "Clé cible"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "La clé vers laquelle copier l'objet"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "Classe de stockage"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -1432,7 +1432,7 @@
           "message": "Le nom du compartiment S3 contenant l'objet"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Clé d'objet"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1480,7 +1480,7 @@
           "message": "Le détenteur peut téléverser du contenu vers la clé, **en remplaçant ce qui s'y trouve**"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.bWV0aG9k.allowed-value.c3RyaW5nOkhFQUQ.display_name": {
-          "source": "Metadata Only (HEAD)",
+          "source": "Metadata only (HEAD)",
           "message": "Métadonnées uniquement (HEAD)"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.bWV0aG9k.allowed-value.c3RyaW5nOkhFQUQ.short_desc": {
@@ -1504,7 +1504,7 @@
           "message": "Le détenteur peut supprimer l'objet ; **cette action est irréversible sur un compartiment sans gestion des versions**"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.ZXhwaXJhdGlvbl9zZWNvbmRz.display_name": {
-          "source": "Valid For (seconds)",
+          "source": "Valid for (seconds)",
           "message": "Valide pendant (secondes)"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.ZXhwaXJhdGlvbl9zZWNvbmRz.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "Le `Content-Type` avec lequel Amazon S3 doit servir le téléchargement, en ignorant le type stocké avec l'objet"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.cmVzcG9uc2VfY29udGVudF9kaXNwb3NpdGlvbg.display_name": {
-          "source": "Response Content Disposition",
+          "source": "Response content disposition",
           "message": "Content-Disposition de réponse"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.cmVzcG9uc2VfY29udGVudF9kaXNwb3NpdGlvbg.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Le nom du compartiment S3 contenant l'objet"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdHM.option.b2JqZWN0X2tleXM.display_name": {
-          "source": "Object Keys",
+          "source": "Object keys",
           "message": "Clés d'objet"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdHM.option.b2JqZWN0X2tleXM.short_desc": {
@@ -1600,7 +1600,7 @@
           "message": "Signaler uniquement les clés ayant échoué plutôt que chaque clé traitée ; utile lors de la suppression d'un grand lot"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdHM.option.YnlwYXNzX2dvdmVybmFuY2VfcmV0ZW50aW9u.display_name": {
-          "source": "Bypass Governance Retention",
+          "source": "Bypass governance retention",
           "message": "Contourner la rétention de gouvernance"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdHM.option.YnlwYXNzX2dvdmVybmFuY2VfcmV0ZW50aW9u.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "Déplace un objet vers une autre clé, un autre compartiment, ou les deux.\n\nAmazon S3 ne disposant d'aucune opération de déplacement, cette action copie l'objet puis supprime l'original. La copie est effectuée directement par Amazon S3, le contenu n'est donc jamais transféré à travers ce système, et **l'original n'est supprimé qu'une fois la copie confirmée** — un échec en cours de route le laisse en place plutôt que de le perdre."
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.display_name": {
-          "source": "Source Bucket",
+          "source": "Source bucket",
           "message": "Compartiment source"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "Le compartiment contenant l'objet à déplacer"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c291cmNlX2tleQ.display_name": {
-          "source": "Source Key",
+          "source": "Source key",
           "message": "Clé source"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c291cmNlX2tleQ.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "La clé de l'objet à déplacer"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.YnVja2V0.display_name": {
-          "source": "Target Bucket",
+          "source": "Target bucket",
           "message": "Compartiment cible"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.YnVja2V0.short_desc": {
@@ -1660,7 +1660,7 @@
           "message": "Le compartiment vers lequel déplacer l'objet ; il peut s'agir du même que le compartiment source"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Target Key",
+          "source": "Target key",
           "message": "Clé cible"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "La clé vers laquelle déplacer l'objet"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "Classe de stockage"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "Le nom du compartiment S3 contenant l'objet"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdC10YWdnaW5n.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Clé d'objet"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdC10YWdnaW5n.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "Le nom du compartiment S3 contenant l'objet"
         },
         "app.QW1hem9uUzM.action.cHV0LW9iamVjdC10YWdnaW5n.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Clé d'objet"
         },
         "app.QW1hem9uUzM.action.cHV0LW9iamVjdC10YWdnaW5n.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1912,7 +1912,7 @@
           "message": "Lister uniquement les clés commençant par cette chaîne"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.bWF4X2tleXM.display_name": {
-          "source": "Maximum Versions",
+          "source": "Maximum versions",
           "message": "Nombre maximal de versions"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.bWF4X2tleXM.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "Le nombre maximal de versions à renvoyer par page ; Amazon S3 limite cette valeur à `1000`"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.a2V5X21hcmtlcg.display_name": {
-          "source": "Key Marker",
+          "source": "Key marker",
           "message": "Marqueur de clé"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.a2V5X21hcmtlcg.short_desc": {
@@ -1936,7 +1936,7 @@
           "message": "La valeur `next_key_marker` renvoyée par un listage tronqué précédent"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.dmVyc2lvbl9pZF9tYXJrZXI.display_name": {
-          "source": "Version ID Marker",
+          "source": "Version ID marker",
           "message": "Marqueur d'ID de version"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.dmVyc2lvbl9pZF9tYXJrZXI.short_desc": {
@@ -2140,7 +2140,7 @@
           "message": "Surveiller uniquement les clés commençant par cette chaîne.\n\nLe préfixe est appliqué par Amazon S3 plutôt qu'après réception du listage, donc restreindre un grand compartiment grâce à lui réduit ce que chaque interrogation transfère et coûte, et pas seulement ce qu'elle examine"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.bWF4X3NjYW5fa2V5cw.display_name": {
-          "source": "Maximum Keys Scanned",
+          "source": "Maximum keys scanned",
           "message": "Nombre maximal de clés analysées"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.bWF4X3NjYW5fa2V5cw.short_desc": {

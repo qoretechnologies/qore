@@ -38,7 +38,7 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
         #! Constructor options
         const hash<string, hash<DataProviderOptionInfo>> ConstructorOptions = {
             "path": <DataProviderOptionInfo>{
-                "display_name": "Output Path",
+                "display_name": "Output path",
                 "short_desc": "Where to write the output file",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The path to the fixed-length data; mutually exclusive with \"stream\"; the output location "
@@ -47,13 +47,13 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
                     "class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9",
             },
             "stream": <DataProviderOptionInfo>{
-                "display_name": "Output Stream",
+                "display_name": "Output stream",
                 "short_desc": "An output stream object for the fixed-length data",
                 "type": AbstractDataProviderType::get(new Type("OutputStream")),
                 "desc": "an output stream for fixed-length data; mutually exclusive with \"path\"",
             },
             "spec": <DataProviderOptionInfo>{
-                "display_name": "Record Descriptions",
+                "display_name": "Record descriptions",
                 "short_desc": "The fixed-length record specification hash",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "The fixed-length record specification hash",
@@ -69,21 +69,21 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
                 "example_value": "YYYY-MM-DD HH:mm:SS.xx",
             },
             "encoding": <DataProviderOptionInfo>{
-                "display_name": "Character Encoding",
+                "display_name": "Character encoding",
                 "short_desc": "The output character encoding",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The output character encoding for the data",
                 "default_value": "UTF-8",
             },
             "eol": <DataProviderOptionInfo>{
-                "display_name": "End Of Line Chars",
+                "display_name": "End of line chars",
                 "short_desc": "The end of line / record character(s)",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The end of line / record character(s); if not present, the current platform standard will be "
                     "used",
             },
             "file_flags": <DataProviderOptionInfo>{
-                "display_name": "File Flags",
+                "display_name": "File flags",
                 "short_desc": "Additional writer file open flags",
                 "type": AbstractDataProviderType::get(SoftIntType),
                 "desc": "Additional writer file open flags; `O_WRONLY | O_CREAT` is used by default; use `O_EXCL` to "
@@ -91,7 +91,7 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
                     "append to an existing file",
             },
             "number_format": <DataProviderOptionInfo>{
-                "display_name": "Output Number Format",
+                "display_name": "Output number format",
                 "short_desc": "The default output format for 'int', 'float', and 'number' fields",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The default output format for `int`, `float`, and `number` fields; it is a number format "
@@ -101,7 +101,7 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
                 "example_value": ".,3",
             },
             "truncate": <DataProviderOptionInfo>{
-                "display_name": "Truncate Long Fields",
+                "display_name": "Truncate long fields",
                 "short_desc": "Truncate field values automatically",
                 "type": AbstractDataProviderType::get(SoftBoolType),
                 "desc": "Controls whether to truncate an output field value if it's bigger than its specified "
@@ -109,7 +109,7 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
                 "default_value": False,
             },
             "tab2space": <DataProviderOptionInfo>{
-                "display_name": "Convert Tabs to Spaces",
+                "display_name": "Convert tabs to spaces",
                 "short_desc": "Convert tabs to spaces automatically",
                 "type": AbstractDataProviderType::get(SoftIntType),
                 "desc": "Controls whether to replace tabs with spaces, and its value determines how many spaces to "

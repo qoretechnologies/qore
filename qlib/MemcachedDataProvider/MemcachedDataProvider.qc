@@ -55,7 +55,7 @@ public class MemcachedDataProvider inherits MemcachedDataProviderBase {
         #! Constructor options
         const ConstructorOptions = {
             "memcached": <DataProviderOptionInfo>{
-                "display_name": "Memcached Client",
+                "display_name": "Memcached client",
                 "short_desc": "The memcached client for accessing the server",
                 "type": AbstractDataProviderType::get(new Type("MemcachedClient")),
                 "desc": "The memcached client object for accessing the memcached server",
@@ -68,14 +68,14 @@ public class MemcachedDataProvider inherits MemcachedDataProviderBase {
                 "example_value": "memcached://localhost:11211",
             },
             "connect_timeout": <DataProviderOptionInfo>{
-                "display_name": "Connect Timeout",
+                "display_name": "Connect timeout",
                 "short_desc": "Connection timeout in milliseconds",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "Connection timeout in milliseconds (default: 30000)",
                 "default_value": 30000,
             },
             "io_timeout": <DataProviderOptionInfo>{
-                "display_name": "I/O Timeout",
+                "display_name": "I/O timeout",
                 "short_desc": "Read/write timeout in milliseconds",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "I/O timeout in milliseconds for read/write operations (default: 15000)",

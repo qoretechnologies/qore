@@ -145,13 +145,13 @@ public class OpenAiFileDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "bytes": {
-                "display_name": "Byte Size",
+                "display_name": "Byte size",
                 "short_desc": "The number of bytes the file has",
                 "desc": "The number of bytes the file has",
                 "type": AbstractDataProviderTypeMap."int",
             },
             "created_at": {
-                "display_name": "Creation Timestamp",
+                "display_name": "Creation timestamp",
                 "short_desc": "The date and time the file was created",
                 "desc": "The date and time the file was created",
                 "type": AbstractDataProviderTypeMap."date",

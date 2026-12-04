@@ -345,7 +345,7 @@ public class IntercomManifest {
 
         #! Overlay for the cursor of a cursor-paged listing
         const StartingAfterOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Starting After",
+            "display_name": "Starting after",
             "short_desc": "The cursor for the next page",
             "desc": "The pagination cursor: take `pages.next.starting_after` out of the previous response "
                 "and pass it here.\n\n"
@@ -745,7 +745,7 @@ public class IntercomManifest {
                     # that by quietly filling in the current time; declaring it required says so at
                     # configuration time instead of failing at the vendor with a 400.
                     "created_at": TimestampOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Occurred At",
+                        "display_name": "Occurred at",
                         "short_desc": "When the event happened",
                         "desc": "When the event happened.\n\n"
                             "Intercom requires this. Set it to the current time for an event happening "

@@ -352,7 +352,7 @@
           "message": "変換元と変換先の形式で指定した任意のConvertAPIコンバーターでファイルを変換します。\n\n**形式**: まず `from` 形式を選択します。すると `to` の一覧に、その変換元形式のコンバーターの変換先形式が表示されます。\n\n**入力**: `file` または変換元の `url` で指定します。複数のファイルを受け取るコンバーター（`pdf` から `merge` など）では `files` または `urls` を使用します。一部のコンバーターは入力を代わりに `parameters` で受け取ります。たとえば `data` から `qrcode` への変換では `{\"Data\": \"https://www.convertapi.com\"}` を指定します。\n\n**パラメータ**: 両方の形式を選択すると、コンバーターのパラメータがConvertAPIの説明どおりに型付きのオプションとして追加されます。パラメータは、ConvertAPIでの名前を使って `parameters` に指定することもできます。パラメータ名は `get-converter-info` アクションで一覧表示できます。\n\n**出力**: 出力ファイルは `FileData` として返されます。`store_file` が `True` の場合はダウンロードURLが返されます。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZnJvbQ.display_name": {
-          "source": "Source Format",
+          "source": "Source format",
           "message": "変換元の形式"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZnJvbQ.short_desc": {
@@ -364,7 +364,7 @@
           "message": "コンバーターの変換元の形式。例: `docx`、`html`、`pdf`、`jpg`、`eml`。\n\nコンバーターの一覧は[ConvertAPIドキュメント](https://www.convertapi.com/doc)にあります。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.dG8.display_name": {
-          "source": "Destination Format",
+          "source": "Destination format",
           "message": "変換先の形式"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.dG8.short_desc": {
@@ -388,7 +388,7 @@
           "message": "変換するファイル。これまたは変換元のURLのいずれかを指定してください。\n\nファイルはリクエストでConvertAPIに送信されます。ファイル名の拡張子は、コンバーターの変換元の形式と一致している必要があります。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "複数の入力ファイルを受け取るコンバーター（`pdf` から `merge`、`images` から `pdf`、`any` から `zip` など）で変換するファイル。\n\nこれらは、`urls` に指定されたファイルとともに `Files` パラメータとして送信されます。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZXM.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZXM.field.Y29udGVudA.short_desc": {
@@ -664,7 +664,7 @@
           "message": "複数の入力ファイルを受け取るコンバーター（`pdf` から `merge` など）で変換するファイルのURL。\n\nこれらは、`files` に指定されたファイルとともに `Files` パラメータとして送信されます。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "コンバーターのパラメータ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.cGFyYW1ldGVycw.short_desc": {
@@ -676,7 +676,7 @@
           "message": "コンバーターのその他のパラメータ。ConvertAPIのパラメータ名から値へのハッシュで指定します。\n\n各コンバーターのパラメータは[ConvertAPIドキュメント](https://docs.convertapi.com)に記載されており、`get-converter-info` アクションでも取得できます。\n\n- スカラー値はそのまま送信されます\n- ファイルハッシュ（`name` と `content`）はファイルとして送信されます\n- ファイルハッシュのリストはファイルのリストとして送信されます\n\n**例**: `{\"PageRange\": \"1-3\", \"Pdfa\": true}`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "ファイルを保存"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -688,7 +688,7 @@
           "message": "ConvertAPIに出力ファイルを保存させ、それぞれのダウンロード `Url` を返すには `True` に設定します。ファイルは暗号化された一時ストレージに最大 **3時間** 保管されます。\n\n`False`（デフォルト）の場合、出力ファイルは `FileData` としてレスポンスに含まれて返され、何も保存されません。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "出力ファイル名"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZV9uYW1l.short_desc": {
@@ -724,7 +724,7 @@
           "message": "変換元と変換先の形式で指定したConvertAPIコンバーターの説明とパラメータを返します。\n\n`convert-file` アクションの `parameters` フィールドに指定するパラメータ名と使用可能な値を調べるために使用します。"
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.ZnJvbQ.display_name": {
-          "source": "Source Format",
+          "source": "Source format",
           "message": "変換元の形式"
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.ZnJvbQ.short_desc": {
@@ -736,7 +736,7 @@
           "message": "コンバーターの変換元の形式。例: `docx`、`html`、`pdf`、`jpg`、`eml`。\n\nコンバーターの一覧は[ConvertAPIドキュメント](https://www.convertapi.com/doc)にあります。"
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.dG8.display_name": {
-          "source": "Destination Format",
+          "source": "Destination format",
           "message": "変換先の形式"
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.dG8.short_desc": {
@@ -772,7 +772,7 @@
           "message": "変換するファイル。これまたは変換元のURLのいずれかを指定してください。\n\nファイルはリクエストでConvertAPIに送信されます。ファイル名の拡張子は、コンバーターの変換元の形式と一致している必要があります。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -904,7 +904,7 @@
           "message": "変換するファイルのURL。ConvertAPIはこのURLからファイルをダウンロードします。\n\n**例**: `https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
+          "source": "Page range",
           "message": "ページ範囲"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFnZVJhbmdl.short_desc": {
@@ -916,7 +916,7 @@
           "message": "変換するページ。範囲またはカンマ区切りのリストで指定します。\n\n**例**: `1-10` または `1,2,5`。デフォルトではすべてのページが変換されます"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "開くためのパスワード"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFzc3dvcmQ.short_desc": {
@@ -928,7 +928,7 @@
           "message": "保護されたドキュメントを開くためのパスワード"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1hcmt1cA.display_name": {
-          "source": "Include Markup",
+          "source": "Include markup",
           "message": "マークアップを含める"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1hcmt1cA.short_desc": {
@@ -940,7 +940,7 @@
           "message": "変更履歴やコメントなどのドキュメントのマークアップをPDFに含めるには `True` に設定します"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZVN0cnVjdHVyZVRhZ3M.display_name": {
-          "source": "Include Structure Tags",
+          "source": "Include structure tags",
           "message": "構造タグを含める"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZVN0cnVjdHVyZVRhZ3M.short_desc": {
@@ -952,7 +952,7 @@
           "message": "ドキュメントの構造タグを含めて、アクセシビリティ対応のタグ付きPDFを作成するには `True` に設定します"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
+          "source": "Include metadata",
           "message": "メタデータを含める"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.short_desc": {
@@ -964,7 +964,7 @@
           "message": "タイトル、作成者、キーワードなどのドキュメントのメタデータを含めない場合は `False` に設定します。デフォルトでは含まれます"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.Qm9va21hcmtNb2Rl.display_name": {
-          "source": "Bookmark Mode",
+          "source": "Bookmark mode",
           "message": "しおりモード"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.Qm9va21hcmtNb2Rl.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "ドキュメントのしおりを使用します"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.VXBkYXRlVGFibGVPZkNvbnRlbnRz.display_name": {
-          "source": "Update Table of Contents",
+          "source": "Update table of contents",
           "message": "目次を更新"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.VXBkYXRlVGFibGVPZkNvbnRlbnRz.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "変換前にドキュメント内のすべての目次を更新するには `True` に設定します"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.U3Vic2V0Rm9udHM.display_name": {
-          "source": "Subset Fonts",
+          "source": "Subset fonts",
           "message": "フォントをサブセット化"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.U3Vic2V0Rm9udHM.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "長期保存用にPDF/A-3a準拠のドキュメントを作成するには `True` に設定します"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "ファイルを保存"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "ConvertAPIに出力ファイルを保存させ、それぞれのダウンロード `Url` を返すには `True` に設定します。ファイルは暗号化された一時ストレージに最大 **3時間** 保管されます。\n\n`False`（デフォルト）の場合、出力ファイルは `FileData` としてレスポンスに含まれて返され、何も保存されません。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "出力ファイル名"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZV9uYW1l.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "変換のタイムアウト（秒）。`10` から `1200` の範囲で指定します。未設定の場合はコンバーターのデフォルトが適用されます。たとえばOfficeドキュメントでは `900`、Webページでは `120` です。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "コンバーターのパラメータ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.cGFyYW1ldGVycw.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "変換するファイル。これまたは変換元のURLのいずれかを指定してください。\n\nファイルはリクエストでConvertAPIに送信されます。ファイル名の拡張子は、コンバーターの変換元の形式と一致している必要があります。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "変換するファイルのURL。ConvertAPIはこのURLからファイルをダウンロードします。\n\n**例**: `https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "開くためのパスワード"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFzc3dvcmQ.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "保護されたブックを開くためのパスワード"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QWN0aXZlV29ya3NoZWV0T25seQ.display_name": {
-          "source": "Active Worksheet Only",
+          "source": "Active worksheet only",
           "message": "アクティブなワークシートのみ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QWN0aXZlV29ya3NoZWV0T25seQ.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "アクティブなワークシートのみを変換するには `True` に設定します"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0SW5kZXg.display_name": {
-          "source": "Worksheet Number",
+          "source": "Worksheet number",
           "message": "ワークシート番号"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0SW5kZXg.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "変換するワークシートの番号。`1` から `2000` の範囲で指定します。デフォルトではすべてのワークシートが変換されます"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0TmFtZQ.display_name": {
-          "source": "Worksheet Name",
+          "source": "Worksheet name",
           "message": "ワークシート名"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0TmFtZQ.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "変換するワークシートの名前。デフォルトではすべてのワークシートが変換されます"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
+          "source": "Include metadata",
           "message": "メタデータを含める"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SW5jbHVkZU1ldGFkYXRh.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "タイトル、作成者、キーワードなどのドキュメントのメタデータを含めない場合は `False` に設定します。デフォルトでは含まれます"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZU9yaWVudGF0aW9u.display_name": {
-          "source": "Page Orientation",
+          "source": "Page orientation",
           "message": "ページの向き"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZU9yaWVudGF0aW9u.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "レター"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOmxldHRlcnNtYWxs.display_name": {
-          "source": "Letter Small",
+          "source": "Letter small",
           "message": "レター スモール"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOnRhYmxvaWQ.display_name": {
@@ -1384,7 +1384,7 @@
           "message": "A4"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOmE0c21hbGw.display_name": {
-          "source": "A4 Small",
+          "source": "A4 small",
           "message": "A4 スモール"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOmE1.display_name": {
@@ -1400,7 +1400,7 @@
           "message": "B5"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Rml0VG9QYWdl.display_name": {
-          "source": "Fit to Page",
+          "source": "Fit to page",
           "message": "ページに合わせる"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Rml0VG9QYWdl.short_desc": {
@@ -1412,7 +1412,7 @@
           "message": "ページサイズを拡大し、必要に応じて横向きに切り替え、余白を詰めて、各シートを1ページの幅に収めるには `True` に設定します"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QXV0b0ZpdENvbHVtbnM.display_name": {
-          "source": "Auto Fit Columns",
+          "source": "Auto fit columns",
           "message": "列幅の自動調整"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QXV0b0ZpdENvbHVtbnM.short_desc": {
@@ -1424,7 +1424,7 @@
           "message": "列幅を内容に合わせて調整し、不要な空白を取り除くには `True` に設定します"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Q2xlYXJQcmludEFyZWE.display_name": {
-          "source": "Clear Print Area",
+          "source": "Clear print area",
           "message": "印刷範囲をクリア"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Q2xlYXJQcmludEFyZWE.short_desc": {
@@ -1448,7 +1448,7 @@
           "message": "コンテンツのスケール（%）。`10` から `300` の範囲で指定します"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SGVhZGVyT25FYWNoUGFnZQ.display_name": {
-          "source": "Header on Each Page",
+          "source": "Header on each page",
           "message": "各ページにヘッダー行を表示"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SGVhZGVyT25FYWNoUGFnZQ.short_desc": {
@@ -1460,7 +1460,7 @@
           "message": "複数ページにわたるワークシートで、各ページにヘッダー行を繰り返し表示するには `True` に設定します。ヘッダー行にはワークシート内のテーブルのヘッダー行が使われ、テーブルがない場合はデータのある最初の行が使われます"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.VGhvdXNhbmRzU2VwYXJhdG9y.display_name": {
-          "source": "Thousands Separator",
+          "source": "Thousands separator",
           "message": "桁区切り記号"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.VGhvdXNhbmRzU2VwYXJhdG9y.short_desc": {
@@ -1472,7 +1472,7 @@
           "message": "PDF内の数値の桁区切り記号。デフォルトは `,` です"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.RGVjaW1hbFNlcGFyYXRvcg.display_name": {
-          "source": "Decimal Separator",
+          "source": "Decimal separator",
           "message": "小数点記号"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.RGVjaW1hbFNlcGFyYXRvcg.short_desc": {
@@ -1532,7 +1532,7 @@
           "message": "長期保存用にPDF/A-1b準拠のドキュメントを作成するには `True` に設定します"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "ファイルを保存"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -1544,7 +1544,7 @@
           "message": "ConvertAPIに出力ファイルを保存させ、それぞれのダウンロード `Url` を返すには `True` に設定します。ファイルは暗号化された一時ストレージに最大 **3時間** 保管されます。\n\n`False`（デフォルト）の場合、出力ファイルは `FileData` としてレスポンスに含まれて返され、何も保存されません。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "出力ファイル名"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZV9uYW1l.short_desc": {
@@ -1568,7 +1568,7 @@
           "message": "変換のタイムアウト（秒）。`10` から `1200` の範囲で指定します。未設定の場合はコンバーターのデフォルトが適用されます。たとえばOfficeドキュメントでは `900`、Webページでは `120` です。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "コンバーターのパラメータ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.cGFyYW1ldGVycw.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "変換するファイル。これまたは変換元のURLのいずれかを指定してください。\n\nファイルはリクエストでConvertAPIに送信されます。ファイル名の拡張子は、コンバーターの変換元の形式と一致している必要があります。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1736,7 +1736,7 @@
           "message": "変換するファイルのURL。ConvertAPIはこのURLからファイルをダウンロードします。\n\n**例**: `https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
+          "source": "Page range",
           "message": "ページ範囲"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFnZVJhbmdl.short_desc": {
@@ -1748,7 +1748,7 @@
           "message": "変換するページ。範囲またはカンマ区切りのリストで指定します。\n\n**例**: `1-10` または `1,2,5`。デフォルトではすべてのページが変換されます"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "開くためのパスワード"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFzc3dvcmQ.short_desc": {
@@ -1760,7 +1760,7 @@
           "message": "保護されたプレゼンテーションを開くためのパスワード"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydEhpZGRlblNsaWRlcw.display_name": {
-          "source": "Convert Hidden Slides",
+          "source": "Convert hidden slides",
           "message": "非表示スライドを変換"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydEhpZGRlblNsaWRlcw.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "PDFに非表示スライドを含めるには `True` に設定します"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
+          "source": "Include metadata",
           "message": "メタデータを含める"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.short_desc": {
@@ -1784,7 +1784,7 @@
           "message": "タイトル、作成者、キーワードなどのドキュメントのメタデータを含めない場合は `False` に設定します。デフォルトでは含まれます"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.display_name": {
-          "source": "Convert Speaker Notes",
+          "source": "Convert speaker notes",
           "message": "スピーカーノートを変換"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "スピーカーノートを変換しません（デフォルト）"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlNlcGFyYXRlUGFnZQ.display_name": {
-          "source": "Convert to Separate Page",
+          "source": "Convert to separate page",
           "message": "別のページに変換"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlNlcGFyYXRlUGFnZQ.desc": {
@@ -1812,7 +1812,7 @@
           "message": "各スライドのノートを別のページに出力します"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlBhZ2VDb21tZW50cw.display_name": {
-          "source": "Convert to Page Comments",
+          "source": "Convert to page comments",
           "message": "ページコメントに変換"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlBhZ2VDb21tZW50cw.desc": {
@@ -1820,7 +1820,7 @@
           "message": "ノートをページコメントとして出力します"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.RW1iZWRGb250cw.display_name": {
-          "source": "Embed Fonts",
+          "source": "Embed fonts",
           "message": "フォントを埋め込む"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.RW1iZWRGb250cw.short_desc": {
@@ -1844,7 +1844,7 @@
           "message": "長期保存用にPDF/A-3a準拠のドキュメントを作成するには `True` に設定します"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "ファイルを保存"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -1856,7 +1856,7 @@
           "message": "ConvertAPIに出力ファイルを保存させ、それぞれのダウンロード `Url` を返すには `True` に設定します。ファイルは暗号化された一時ストレージに最大 **3時間** 保管されます。\n\n`False`（デフォルト）の場合、出力ファイルは `FileData` としてレスポンスに含まれて返され、何も保存されません。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "出力ファイル名"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZV9uYW1l.short_desc": {
@@ -1880,7 +1880,7 @@
           "message": "変換のタイムアウト（秒）。`10` から `1200` の範囲で指定します。未設定の場合はコンバーターのデフォルトが適用されます。たとえばOfficeドキュメントでは `900`、Webページでは `120` です。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "コンバーターのパラメータ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.cGFyYW1ldGVycw.short_desc": {
@@ -1928,7 +1928,7 @@
           "message": "変換するファイル。これまたは変換元のURLのいずれかを指定してください。\n\nファイルはリクエストでConvertAPIに送信されます。ファイル名の拡張子は、コンバーターの変換元の形式と一致している必要があります。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2048,7 +2048,7 @@
           "message": "ファイル名"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
+          "source": "Page range",
           "message": "ページ範囲"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVJhbmdl.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "変換するページ。範囲またはカンマ区切りのリストで指定します。\n\n**例**: `1-10` または `1,2,5`。デフォルトではすべてのページが変換されます"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFVzZXJuYW1l.display_name": {
-          "source": "Authentication User Name",
+          "source": "Authentication user name",
           "message": "認証ユーザー名"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFVzZXJuYW1l.short_desc": {
@@ -2072,7 +2072,7 @@
           "message": "HTTP認証で保護されたWebページのユーザー名"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFBhc3N3b3Jk.display_name": {
-          "source": "Authentication Password",
+          "source": "Authentication password",
           "message": "認証パスワード"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFBhc3N3b3Jk.short_desc": {
@@ -2096,7 +2096,7 @@
           "message": "Webページのリクエストとともに送信するCookie。セミコロンで区切って指定します。\n\n**例**: `name1=value1; name2=value2`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGVhZGVycw.display_name": {
-          "source": "HTTP Headers",
+          "source": "HTTP headers",
           "message": "HTTP ヘッダー"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGVhZGVycw.short_desc": {
@@ -2108,7 +2108,7 @@
           "message": "Webページのリクエストとともに送信するカスタムHTTPヘッダー。`|` で区切った `name:value` のペアで指定します。\n\n**例**: `Accept-Language:de|Cache-Control:no-cache`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QWRCbG9jaw.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "広告をブロック"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QWRCbG9jaw.short_desc": {
@@ -2120,7 +2120,7 @@
           "message": "Webページの広告をブロックするには `True` に設定します"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29va2llQ29uc2VudEJsb2Nr.display_name": {
-          "source": "Remove Cookie Warnings",
+          "source": "Remove cookie warnings",
           "message": "Cookieの警告を削除"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29va2llQ29uc2VudEJsb2Nr.short_desc": {
@@ -2132,7 +2132,7 @@
           "message": "WebページのCookie同意の警告を削除するよう試みるには `True` に設定します"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.V2FpdEVsZW1lbnQ.display_name": {
-          "source": "Wait for Element",
+          "source": "Wait for element",
           "message": "要素を待機"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.V2FpdEVsZW1lbnQ.short_desc": {
@@ -2168,7 +2168,7 @@
           "message": "変換の開始前にWebページに適用するCSS"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGlkZUVsZW1lbnRz.display_name": {
-          "source": "Hide Elements",
+          "source": "Hide elements",
           "message": "要素を非表示"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGlkZUVsZW1lbnRz.short_desc": {
@@ -2180,7 +2180,7 @@
           "message": "変換時に非表示にする要素のCSSセレクター。\n\n**例**: `.banner, #chat`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.U2hvd0VsZW1lbnRz.display_name": {
-          "source": "Show Only Elements",
+          "source": "Show only elements",
           "message": "指定要素のみ表示"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.U2hvd0VsZW1lbnRz.short_desc": {
@@ -2192,7 +2192,7 @@
           "message": "変換時に表示する要素のCSSセレクター。その他の要素はすべて非表示になります"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRXaWR0aA.display_name": {
-          "source": "Viewport Width",
+          "source": "Viewport width",
           "message": "ビューポートの幅"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRXaWR0aA.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "ブラウザーのビューポートの幅（ピクセル）。`200` から `4000` の範囲で指定します。デフォルトは `1366` です"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRIZWlnaHQ.display_name": {
-          "source": "Viewport Height",
+          "source": "Viewport height",
           "message": "ビューポートの高さ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRIZWlnaHQ.short_desc": {
@@ -2216,7 +2216,7 @@
           "message": "ブラウザーのビューポートの高さ（ピクセル）。`200` から `4000` の範囲で指定します。デフォルトは `1024` です"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.display_name": {
-          "source": "Fixed Elements",
+          "source": "Fixed elements",
           "message": "固定要素"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.short_desc": {
@@ -2228,7 +2228,7 @@
           "message": "ページをPDF用に調整するための、CSSで固定位置が指定された要素の変更方法"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.allowed-value.c3RyaW5nOmZpeGVk.display_name": {
-          "source": "Leave Unchanged",
+          "source": "Leave unchanged",
           "message": "変更しない"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.allowed-value.c3RyaW5nOmZpeGVk.desc": {
@@ -2260,7 +2260,7 @@
           "message": "要素を非表示にします"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXZvaWRCcmVha0VsZW1lbnRz.display_name": {
-          "source": "Avoid Page Breaks in Elements",
+          "source": "Avoid page breaks in elements",
           "message": "要素内での改ページを避ける"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXZvaWRCcmVha0VsZW1lbnRz.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "改ページで分割してはならない要素のCSSセレクター"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtCZWZvcmVFbGVtZW50cw.display_name": {
-          "source": "Page Break Before Elements",
+          "source": "Page break before elements",
           "message": "要素の前で改ページ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtCZWZvcmVFbGVtZW50cw.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "直前に改ページを挿入する要素のCSSセレクター"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtBZnRlckVsZW1lbnRz.display_name": {
-          "source": "Page Break After Elements",
+          "source": "Page break after elements",
           "message": "要素の後で改ページ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtBZnRlckVsZW1lbnRz.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "直後に改ページを挿入する要素のCSSセレクター"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UmVzcGVjdFZpZXdwb3J0.display_name": {
-          "source": "Respect Viewport",
+          "source": "Respect viewport",
           "message": "ビューポートに従う"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UmVzcGVjdFZpZXdwb3J0.short_desc": {
@@ -2412,7 +2412,7 @@
           "message": "レジャー"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZU9yaWVudGF0aW9u.display_name": {
-          "source": "Page Orientation",
+          "source": "Page orientation",
           "message": "ページの向き"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZU9yaWVudGF0aW9u.short_desc": {
@@ -2460,7 +2460,7 @@
           "message": "カスタムのページの高さ（ミリメートル）。`10` から `30000` の範囲で指定します。`PageSize` より優先されます"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luVG9w.display_name": {
-          "source": "Top Margin",
+          "source": "Top margin",
           "message": "上余白"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luVG9w.short_desc": {
@@ -2472,7 +2472,7 @@
           "message": "上のページ余白（ミリメートル）。デフォルトは `10` です"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luUmlnaHQ.display_name": {
-          "source": "Right Margin",
+          "source": "Right margin",
           "message": "右余白"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luUmlnaHQ.short_desc": {
@@ -2484,7 +2484,7 @@
           "message": "右のページ余白（ミリメートル）。デフォルトは `10` です"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luQm90dG9t.display_name": {
-          "source": "Bottom Margin",
+          "source": "Bottom margin",
           "message": "下余白"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luQm90dG9t.short_desc": {
@@ -2496,7 +2496,7 @@
           "message": "下のページ余白（ミリメートル）。デフォルトは `10` です"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luTGVmdA.display_name": {
-          "source": "Left Margin",
+          "source": "Left margin",
           "message": "左余白"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luTGVmdA.short_desc": {
@@ -2556,7 +2556,7 @@
           "message": "ページのJavaScriptを無効にするには `False` に設定します。デフォルトは `True` です"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVyc2lvbkRlbGF5.display_name": {
-          "source": "Conversion Delay",
+          "source": "Conversion delay",
           "message": "変換の遅延"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVyc2lvbkRlbGF5.short_desc": {
@@ -2568,7 +2568,7 @@
           "message": "ページの読み込み後、PDFを作成するまでの遅延時間（秒）。ページの読み込みが完了するのを待つために使用します。デフォルトは `0` です"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q3NzTWVkaWFUeXBl.display_name": {
-          "source": "CSS Media Type",
+          "source": "CSS media type",
           "message": "CSSメディアタイプ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q3NzTWVkaWFUeXBl.short_desc": {
@@ -2596,7 +2596,7 @@
           "message": "印刷用スタイルが適用されたページ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TG9hZExhenlDb250ZW50.display_name": {
-          "source": "Load Lazy Content",
+          "source": "Load lazy content",
           "message": "遅延読み込みコンテンツを読み込む"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TG9hZExhenlDb250ZW50.short_desc": {
@@ -2608,7 +2608,7 @@
           "message": "表示されたときにだけ読み込まれるページ内の画像を読み込むには `True` に設定します"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "ファイルを保存"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -2620,7 +2620,7 @@
           "message": "ConvertAPIに出力ファイルを保存させ、それぞれのダウンロード `Url` を返すには `True` に設定します。ファイルは暗号化された一時ストレージに最大 **3時間** 保管されます。\n\n`False`（デフォルト）の場合、出力ファイルは `FileData` としてレスポンスに含まれて返され、何も保存されません。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "出力ファイル名"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZV9uYW1l.short_desc": {
@@ -2644,7 +2644,7 @@
           "message": "変換のタイムアウト（秒）。`10` から `1200` の範囲で指定します。未設定の場合はコンバーターのデフォルトが適用されます。たとえばOfficeドキュメントでは `900`、Webページでは `120` です。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "コンバーターのパラメータ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cGFyYW1ldGVycw.short_desc": {
@@ -2680,7 +2680,7 @@
           "message": "変換するファイル。これまたは変換元のURLのいずれかを指定してください。\n\nファイルはリクエストでConvertAPIに送信されます。ファイル名の拡張子は、コンバーターの変換元の形式と一致している必要があります。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2812,7 +2812,7 @@
           "message": "変換するファイルのURL。ConvertAPIはこのURLからファイルをダウンロードします。\n\n**例**: `https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Zm9ybWF0.display_name": {
-          "source": "Image Format",
+          "source": "Image format",
           "message": "画像形式"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Zm9ybWF0.short_desc": {
@@ -2844,7 +2844,7 @@
           "message": "WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
+          "source": "Page range",
           "message": "ページ範囲"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFnZVJhbmdl.short_desc": {
@@ -2856,7 +2856,7 @@
           "message": "変換するページ。範囲またはカンマ区切りのリストで指定します。\n\n**例**: `1-10` または `1,2,5`。デフォルトではすべてのページが変換されます"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "開くためのパスワード"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFzc3dvcmQ.short_desc": {
@@ -2868,7 +2868,7 @@
           "message": "保護されたPDFを開くためのパスワード"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VSZXNvbHV0aW9u.display_name": {
-          "source": "Image Resolution",
+          "source": "Image resolution",
           "message": "画像の解像度"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VSZXNvbHV0aW9u.short_desc": {
@@ -2916,7 +2916,7 @@
           "message": "画像の解像度でのページサイズに対する、画像サイズの比率（%）。`10` から `300` の範囲で指定します。`ImageWidth` と `ImageHeight` より優先されます。\n\n**対応形式**: JPG、PNG、TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Rml0VG9TaXpl.display_name": {
-          "source": "Fit to Size",
+          "source": "Fit to size",
           "message": "サイズに合わせる"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Rml0VG9TaXpl.short_desc": {
@@ -2928,7 +2928,7 @@
           "message": "縦横比を維持したまま、`ImageWidth` と `ImageHeight` の両方に収まるように画像を拡大縮小するには `True` に設定します。この2つは両方とも指定する必要があります。\n\n**対応形式**: JPG、PNG、TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.U2NhbGVQcm9wb3J0aW9ucw.display_name": {
-          "source": "Scale Proportions",
+          "source": "Scale proportions",
           "message": "比例して拡大縮小"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.U2NhbGVQcm9wb3J0aW9ucw.short_desc": {
@@ -2940,7 +2940,7 @@
           "message": "ページの縦横比を維持せずに、画像を `ImageWidth` と `ImageHeight` に合わせて拡大縮小するには `False` に設定します。デフォルトでは縦横比が維持されます。\n\n**対応形式**: WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Um90YXRl.display_name": {
-          "source": "Rotate Pages",
+          "source": "Rotate pages",
           "message": "ページを回転"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Um90YXRl.short_desc": {
@@ -2980,7 +2980,7 @@
           "message": "270°回転"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.display_name": {
-          "source": "Crop to Box",
+          "source": "Crop to box",
           "message": "ボックスで切り抜き"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.short_desc": {
@@ -2992,7 +2992,7 @@
           "message": "画像の切り抜きに使用するページボックス。\n\n**対応形式**: JPG、PNG、TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkJvdW5kaW5nQm94.display_name": {
-          "source": "Bounding Box",
+          "source": "Bounding box",
           "message": "境界ボックス"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkJvdW5kaW5nQm94.desc": {
@@ -3000,23 +3000,23 @@
           "message": "ページのコンテンツ（デフォルト）"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOlRyaW1Cb3g.display_name": {
-          "source": "Trim Box",
+          "source": "Trim box",
           "message": "トリムボックス"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOk1lZGlhQm94.display_name": {
-          "source": "Media Box",
+          "source": "Media box",
           "message": "メディアボックス"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkFydEJveA.display_name": {
-          "source": "Art Box",
+          "source": "Art box",
           "message": "アートボックス"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkJsZWVkQm94.display_name": {
-          "source": "Bleed Box",
+          "source": "Bleed box",
           "message": "ブリードボックス"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.QmFja2dyb3VuZENvbG9y.display_name": {
-          "source": "Background Color",
+          "source": "Background color",
           "message": "背景色"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.QmFja2dyb3VuZENvbG9y.short_desc": {
@@ -3028,7 +3028,7 @@
           "message": "ページが透明な部分の画像の背景色。色名、RGB値、16進数のカラーコードのいずれかを指定します。透明度を維持するには `transparent` を指定します。デフォルトは `white` です。\n\n**例**: `black`、`255,0,0`、`#FF0000`\n\n**対応形式**: JPG、PNG、TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.VHJhbnNwYXJlbnRDb2xvcg.display_name": {
-          "source": "Transparent Color",
+          "source": "Transparent color",
           "message": "透明色"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.VHJhbnNwYXJlbnRDb2xvcg.short_desc": {
@@ -3040,7 +3040,7 @@
           "message": "画像内で透明にする色。色名、RGB値（アルファ値は省略可能）、16進数のカラーコードのいずれかで指定します。\n\n**例**: `white`、`255,255,255`、`255,255,255,150`\n\n**対応形式**: WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VRdWFsaXR5.display_name": {
-          "source": "Image Quality",
+          "source": "Image quality",
           "message": "画質"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VRdWFsaXR5.short_desc": {
@@ -3052,7 +3052,7 @@
           "message": "画質（%）。`10` から `100` の範囲で指定します。デフォルトは `75` です。\n\n**対応形式**: JPG、WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JTcGFjZQ.display_name": {
-          "source": "Color Space",
+          "source": "Color space",
           "message": "色空間"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JTcGFjZQ.short_desc": {
@@ -3084,7 +3084,7 @@
           "message": "モノクロ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JNb2Rl.display_name": {
-          "source": "Color Mode",
+          "source": "Color mode",
           "message": "カラーモード"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JNb2Rl.short_desc": {
@@ -3116,7 +3116,7 @@
           "message": "白黒2値"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.display_name": {
-          "source": "Bit Depth",
+          "source": "Bit depth",
           "message": "ビット深度"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.short_desc": {
@@ -3136,27 +3136,27 @@
           "message": "デフォルト"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjE.display_name": {
-          "source": "1 Bit",
+          "source": "1 bit",
           "message": "1ビット"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjI.display_name": {
-          "source": "2 Bits",
+          "source": "2 bits",
           "message": "2ビット"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjQ.display_name": {
-          "source": "4 Bits",
+          "source": "4 bits",
           "message": "4ビット"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjg.display_name": {
-          "source": "8 Bits",
+          "source": "8 bits",
           "message": "8ビット"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjE2.display_name": {
-          "source": "16 Bits",
+          "source": "16 bits",
           "message": "16ビット"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29tcHJlc3Npb25MZXZlbA.display_name": {
-          "source": "Compression Level",
+          "source": "Compression level",
           "message": "圧縮レベル"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29tcHJlc3Npb25MZXZlbA.short_desc": {
@@ -3180,7 +3180,7 @@
           "message": "テキストとグラフィックのアンチエイリアスに使用するサブサンプリングボックスのサイズ。`0` から `8` の範囲で指定します。デフォルトの `8` ではテキストが最もきれいに表示され、値を小さくするとレンダリングが速くなります。\n\n**対応形式**: WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.TXVsdGlQYWdl.display_name": {
-          "source": "Multi-Page File",
+          "source": "Multi-page file",
           "message": "マルチページファイル"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.TXVsdGlQYWdl.short_desc": {
@@ -3192,7 +3192,7 @@
           "message": "ページごとにTIFFファイルを作成するには `False` に設定します。デフォルトでは、すべてのページが1つのマルチページTIFFファイルにまとめられます。\n\n**対応形式**: TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "ファイルを保存"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -3204,7 +3204,7 @@
           "message": "ConvertAPIに出力ファイルを保存させ、それぞれのダウンロード `Url` を返すには `True` に設定します。ファイルは暗号化された一時ストレージに最大 **3時間** 保管されます。\n\n`False`（デフォルト）の場合、出力ファイルは `FileData` としてレスポンスに含まれて返され、何も保存されません。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "出力ファイル名"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZV9uYW1l.short_desc": {
@@ -3228,7 +3228,7 @@
           "message": "変換のタイムアウト（秒）。`10` から `1200` の範囲で指定します。未設定の場合はコンバーターのデフォルトが適用されます。たとえばOfficeドキュメントでは `900`、Webページでは `120` です。"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "コンバーターのパラメータ"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.cGFyYW1ldGVycw.short_desc": {
@@ -3264,7 +3264,7 @@
           "message": "複数の入力ファイルを受け取るコンバーター（`pdf` から `merge`、`images` から `pdf`、`any` から `zip` など）で変換するファイル。\n\nこれらは、`urls` に指定されたファイルとともに `Files` パラメータとして送信されます。"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZXM.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZXM.field.Y29udGVudA.short_desc": {
@@ -3396,7 +3396,7 @@
           "message": "複数の入力ファイルを受け取るコンバーター（`pdf` から `merge` など）で変換するファイルのURL。\n\nこれらは、`files` に指定されたファイルとともに `Files` パラメータとして送信されます。"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "開くためのパスワード"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFzc3dvcmQ.short_desc": {
@@ -3408,7 +3408,7 @@
           "message": "保護されたPDFファイルを開くためのパスワード"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.Qm9va21hcmtzVGFibGVPZkNvbnRlbnRz.display_name": {
-          "source": "Bookmarks Table of Contents",
+          "source": "Bookmarks table of contents",
           "message": "しおりの目次"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.Qm9va21hcmtzVGFibGVPZkNvbnRlbnRz.short_desc": {
@@ -3444,7 +3444,7 @@
           "message": "メタデータのPDFタイトルを使ったしおり"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UmVtb3ZlRHVwbGljYXRlRm9udHM.display_name": {
-          "source": "Remove Duplicate Fonts",
+          "source": "Remove duplicate fonts",
           "message": "重複するフォントを削除"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UmVtb3ZlRHVwbGljYXRlRm9udHM.short_desc": {
@@ -3504,7 +3504,7 @@
           "message": "リーガル"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFnZU9yaWVudGF0aW9u.display_name": {
-          "source": "Page Orientation",
+          "source": "Page orientation",
           "message": "ページの向き"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFnZU9yaWVudGF0aW9u.short_desc": {
@@ -3532,7 +3532,7 @@
           "message": "横向き"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.T3BlblBhZ2U.display_name": {
-          "source": "Open to Page",
+          "source": "Open to page",
           "message": "最初に表示するページ"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.T3BlblBhZ2U.short_desc": {
@@ -3544,7 +3544,7 @@
           "message": "結合したPDFを開いたときに表示されるページの番号。`1` から `3000` の範囲で指定します。デフォルトは `1` です"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "ファイルを保存"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -3556,7 +3556,7 @@
           "message": "ConvertAPIに出力ファイルを保存させ、それぞれのダウンロード `Url` を返すには `True` に設定します。ファイルは暗号化された一時ストレージに最大 **3時間** 保管されます。\n\n`False`（デフォルト）の場合、出力ファイルは `FileData` としてレスポンスに含まれて返され、何も保存されません。"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "出力ファイル名"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZV9uYW1l.short_desc": {
@@ -3580,7 +3580,7 @@
           "message": "変換のタイムアウト（秒）。`10` から `1200` の範囲で指定します。未設定の場合はコンバーターのデフォルトが適用されます。たとえばOfficeドキュメントでは `900`、Webページでは `120` です。"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "コンバーターのパラメータ"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.cGFyYW1ldGVycw.short_desc": {
@@ -3616,7 +3616,7 @@
           "message": "変換するファイル。これまたは変換元のURLのいずれかを指定してください。\n\nファイルはリクエストでConvertAPIに送信されます。ファイル名の拡張子は、コンバーターの変換元の形式と一致している必要があります。"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -3760,7 +3760,7 @@
           "message": "圧縮プリセット。`none`以外のプリセットを指定すると、その他の圧縮パラメータは無視されます"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOm5vbmU.display_name": {
-          "source": "Not Set (Advanced Parameters)",
+          "source": "Not set (advanced parameters)",
           "message": "未設定（詳細パラメータ）"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOmxvc3NsZXNz.display_name": {
@@ -3768,27 +3768,27 @@
           "message": "ロスレス"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Text (20 DPI Images)",
+          "source": "Text (20 DPI images)",
           "message": "テキスト（画像20 DPI）"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOmFyY2hpdmU.display_name": {
-          "source": "Archive (40 DPI Images)",
+          "source": "Archive (40 DPI images)",
           "message": "アーカイブ（画像40 DPI）"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOndlYg.display_name": {
-          "source": "Web (96 DPI Images)",
+          "source": "Web (96 DPI images)",
           "message": "Web（画像96 DPI）"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOmVib29r.display_name": {
-          "source": "Ebook (150 DPI Images)",
+          "source": "Ebook (150 DPI images)",
           "message": "電子書籍（画像150 DPI）"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOnByaW50ZXI.display_name": {
-          "source": "Printer (300 DPI Images)",
+          "source": "Printer (300 DPI images)",
           "message": "プリンター（画像300 DPI）"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
+          "source": "Open password",
           "message": "開くためのパスワード"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UGFzc3dvcmQ.short_desc": {
@@ -3800,7 +3800,7 @@
           "message": "保護されたPDFを開くためのパスワード"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VSZXNvbHV0aW9u.display_name": {
-          "source": "Image Resolution",
+          "source": "Image resolution",
           "message": "画像の解像度"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VSZXNvbHV0aW9u.short_desc": {
@@ -3812,7 +3812,7 @@
           "message": "画像の最大解像度（DPI）。`10` から `800` の範囲で指定します。デフォルトは `150` です"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VRdWFsaXR5.display_name": {
-          "source": "Image Quality",
+          "source": "Image quality",
           "message": "画質"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VRdWFsaXR5.short_desc": {
@@ -3824,7 +3824,7 @@
           "message": "画質（%）。`10` から `100` の範囲で指定します。デフォルトは `80` です"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRm9ybXM.display_name": {
-          "source": "Remove Forms",
+          "source": "Remove forms",
           "message": "フォームを削除"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRm9ybXM.short_desc": {
@@ -3836,7 +3836,7 @@
           "message": "PDFのフォームを削除するには `True` に設定します"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRHVwbGljYXRlcw.display_name": {
-          "source": "Remove Duplicates",
+          "source": "Remove duplicates",
           "message": "重複を削除"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRHVwbGljYXRlcw.short_desc": {
@@ -3848,7 +3848,7 @@
           "message": "重複するフォントとカラープロファイルを残すには `False` に設定します。デフォルトでは削除されます"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlUGllY2VJbmZvcm1hdGlvbg.display_name": {
-          "source": "Remove Piece Information",
+          "source": "Remove piece information",
           "message": "ピース情報を削除"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlUGllY2VJbmZvcm1hdGlvbg.short_desc": {
@@ -3860,7 +3860,7 @@
           "message": "Adobe IllustratorやPhotoshopなどのアプリケーションのプライベートデータであるピース情報辞書を残すには `False` に設定します。デフォルトでは削除されます"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRW1iZWRkZWRGaWxlcw.display_name": {
-          "source": "Remove Embedded Files",
+          "source": "Remove embedded files",
           "message": "埋め込みファイルを削除"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRW1iZWRkZWRGaWxlcw.short_desc": {
@@ -3872,7 +3872,7 @@
           "message": "埋め込みファイルと添付ファイルを残すには `False` に設定します。デフォルトでは削除されます"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlU3RydWN0dXJlSW5mb3JtYXRpb24.display_name": {
-          "source": "Remove Structure Information",
+          "source": "Remove structure information",
           "message": "構造情報を削除"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlU3RydWN0dXJlSW5mb3JtYXRpb24.short_desc": {
@@ -3884,7 +3884,7 @@
           "message": "ドキュメントの構造情報を残すには `False` に設定します。デフォルトでは削除されます"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlTWV0YWRhdGE.display_name": {
-          "source": "Remove Metadata",
+          "source": "Remove metadata",
           "message": "メタデータを削除"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlTWV0YWRhdGE.short_desc": {
@@ -3896,7 +3896,7 @@
           "message": "ドキュメントのXMPメタデータを残すには `False` に設定します。デフォルトでは削除されます"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlVW51c2VkUmVzb3VyY2Vz.display_name": {
-          "source": "Remove Unused Resources",
+          "source": "Remove unused resources",
           "message": "未使用のリソースを削除"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlVW51c2VkUmVzb3VyY2Vz.short_desc": {
@@ -3908,7 +3908,7 @@
           "message": "フォント、画像、パターンなどの未使用のリソースを残すには `False` に設定します。デフォルトでは削除されます"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.VW5lbWJlZEJhc2VGb250cw.display_name": {
-          "source": "Unembed Base Fonts",
+          "source": "Unembed base fonts",
           "message": "基本フォントの埋め込みを解除"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.VW5lbWJlZEJhc2VGb250cw.short_desc": {
@@ -3920,7 +3920,7 @@
           "message": "埋め込まれた基本フォントをPDFから削除するには `True` に設定します"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.U3Vic2V0RW1iZWRkZWRGb250cw.display_name": {
-          "source": "Subset Embedded Fonts",
+          "source": "Subset embedded fonts",
           "message": "埋め込みフォントをサブセット化"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.U3Vic2V0RW1iZWRkZWRGb250cw.short_desc": {
@@ -3932,7 +3932,7 @@
           "message": "埋め込みフォントのうち、ドキュメントで使用されている文字だけを残すには `True` に設定します"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.T3B0aW1pemU.display_name": {
-          "source": "Optimize Content",
+          "source": "Optimize content",
           "message": "コンテンツを最適化"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.T3B0aW1pemU.short_desc": {
@@ -3968,7 +3968,7 @@
           "message": "PDFのPDF/A準拠を維持するには `True` に設定します"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
+          "source": "Store file",
           "message": "ファイルを保存"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.c3RvcmVfZmlsZQ.short_desc": {
@@ -3980,7 +3980,7 @@
           "message": "ConvertAPIに出力ファイルを保存させ、それぞれのダウンロード `Url` を返すには `True` に設定します。ファイルは暗号化された一時ストレージに最大 **3時間** 保管されます。\n\n`False`（デフォルト）の場合、出力ファイルは `FileData` としてレスポンスに含まれて返され、何も保存されません。"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
+          "source": "Output file name",
           "message": "出力ファイル名"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZV9uYW1l.short_desc": {
@@ -4004,7 +4004,7 @@
           "message": "変換のタイムアウト（秒）。`10` から `1200` の範囲で指定します。未設定の場合はコンバーターのデフォルトが適用されます。たとえばOfficeドキュメントでは `900`、Webページでは `120` です。"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
+          "source": "Converter parameters",
           "message": "コンバーターのパラメータ"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.cGFyYW1ldGVycw.short_desc": {

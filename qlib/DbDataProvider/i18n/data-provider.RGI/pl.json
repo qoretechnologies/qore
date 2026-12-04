@@ -244,7 +244,7 @@
           "message": "Znajduje rekordy widoku zmaterializowanego pasujące do kryteriów wyszukiwania.\n\nZapisane dane widoku zmaterializowanego są odczytywane bez zmian, **bez jego odświeżania**; aby go odświeżyć, użyj akcji `refresh-materialized-view`. Jego rekordów nie można tworzyć, aktualizować ani usuwać."
         },
         "app.RGI.action.ZmluZC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "Widok zmaterializowany"
         },
         "app.RGI.action.ZmluZC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Znajduje pojedynczy rekord widoku zmaterializowanego pasujący do kryteriów wyszukiwania; więcej niż jeden pasujący rekord jest błędem.\n\nZapisane dane widoku zmaterializowanego są odczytywane bez zmian, **bez jego odświeżania**; aby go odświeżyć, użyj akcji `refresh-materialized-view`. Jego rekordów nie można tworzyć, aktualizować ani usuwać."
         },
         "app.RGI.action.ZmluZC1zaW5nbGUtbWF0ZXJpYWxpemVkLXZpZXc.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "Widok zmaterializowany"
         },
         "app.RGI.action.ZmluZC1zaW5nbGUtbWF0ZXJpYWxpemVkLXZpZXc.option.dmlldw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Odświeża zapisane dane widoku zmaterializowanego na podstawie jego zapytania definiującego.\n\nOpcje zależą od bazy danych:\n- **PostgreSQL**: `concurrent` odświeża bez blokowania czytelników; wymaga indeksu unikalnego na widoku zmaterializowanym\n- **Oracle**: `method` i `atomic_refresh`; odświeżanie niejawnie zatwierdza transakcję, więc nie można go wykonać w transakcji\n\nW PostgreSQL odświeżenie jest zatwierdzane, chyba że transakcja jest już w toku."
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "Widok zmaterializowany"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Nazwa widoku zmaterializowanego w postaci podawanej przez bazę danych"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.Y29uY3VycmVudA.display_name": {
-          "source": "Concurrent Refresh",
+          "source": "Concurrent refresh",
           "message": "Odświeżenie współbieżne"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.Y29uY3VycmVudA.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Tylko PostgreSQL: jeśli `True`, widok zmaterializowany jest odświeżany za pomocą `REFRESH MATERIALIZED VIEW CONCURRENTLY`, co nie blokuje czytelników.\n\n**Wymagania:** widok zmaterializowany musi mieć indeks unikalny, który używa tylko nazw kolumn i nie ma klauzuli `WHERE`, oraz musi być już wypełniony.\n\nJeśli `False` (domyślnie), odświeżanie blokuje odczyt widoku zmaterializowanego do swojego zakończenia."
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.bWV0aG9k.display_name": {
-          "source": "Refresh Method",
+          "source": "Refresh method",
           "message": "Metoda odświeżania"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.bWV0aG9k.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Stosowane są zmiany zarejestrowane w dziennikach widoku zmaterializowanego od ostatniego odświeżenia; widok zmaterializowany musi obsługiwać szybkie odświeżanie"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.YXRvbWljX3JlZnJlc2g.display_name": {
-          "source": "Atomic Refresh",
+          "source": "Atomic refresh",
           "message": "Odświeżenie atomowe"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.YXRvbWljX3JlZnJlc2g.short_desc": {

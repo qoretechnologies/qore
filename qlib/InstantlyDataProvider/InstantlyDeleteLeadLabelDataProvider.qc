@@ -38,7 +38,7 @@ public class InstantlyDeleteLeadLabelRequestDataType inherits HashDataType {
             },
             "reassigned_status": {
                 "type": IntOrNothingType,
-                "display_name": "Reassigned Status",
+                "display_name": "Reassigned status",
                 "short_desc": "Interest status to reassign leads to",
                 "desc": "The interest status to reassign leads and emails to when the label "
                     "is deleted",

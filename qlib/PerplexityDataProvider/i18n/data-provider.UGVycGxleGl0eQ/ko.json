@@ -484,7 +484,7 @@
           "message": "메시지 작성자가 어시스턴트임"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX21vZGU.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "검색 모드"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX21vZGU.short_desc": {
@@ -532,7 +532,7 @@
           "message": "미국 SEC 규제 공시 검색"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
+          "source": "Search recency filter",
           "message": "검색 최신성 필터"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
@@ -544,7 +544,7 @@
           "message": "특정 기간의 출처만 포함하도록 검색 결과를 필터링합니다"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
+          "source": "Last hour",
           "message": "지난 1시간"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
@@ -556,7 +556,7 @@
           "message": "지난 1시간 이내의 출처만 포함"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
+          "source": "Last day",
           "message": "지난 1일"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
@@ -568,7 +568,7 @@
           "message": "지난 하루 이내의 출처만 포함"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
+          "source": "Last week",
           "message": "지난 1주일"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
@@ -580,7 +580,7 @@
           "message": "지난 1주일 이내의 출처만 포함"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
+          "source": "Last month",
           "message": "지난달"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
@@ -592,7 +592,7 @@
           "message": "지난 한 달 이내의 출처만 포함"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
+          "source": "Last year",
           "message": "지난 1년"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {
@@ -616,7 +616,7 @@
           "message": "채팅 완성에서 생성할 수 있는 최대 토큰 수입니다. 최대 128,000개의 토큰이 지원됩니다"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "샘플링 온도"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -652,7 +652,7 @@
           "message": "`True`(으)로 설정하면 부분 메시지 델타가 준비되는 즉시 데이터 전용 서버 전송 이벤트로 전송되며, 스트림은 `data: [DONE]` 메시지로 종료됩니다"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZGlzYWJsZV9zZWFyY2g.display_name": {
-          "source": "Disable Search?",
+          "source": "Disable search?",
           "message": "검색을 비활성화하시겠습니까?"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZGlzYWJsZV9zZWFyY2g.short_desc": {
@@ -664,7 +664,7 @@
           "message": "`True`(으)로 설정하면 모델이 웹을 검색하지 않고 학습 데이터만 사용하여 응답을 생성합니다"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX2ltYWdlcw.display_name": {
-          "source": "Return Images?",
+          "source": "Return images?",
           "message": "이미지 반환 여부"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX2ltYWdlcw.short_desc": {
@@ -676,7 +676,7 @@
           "message": "`True`(으)로 설정하면 웹 검색의 이미지 결과가 응답에 포함됩니다"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.display_name": {
-          "source": "Return Related Questions?",
+          "source": "Return related questions?",
           "message": "관련 질문 반환 여부"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.short_desc": {
@@ -688,7 +688,7 @@
           "message": "`True`(으)로 설정하면 응답에 제안된 후속 질문이 포함됩니다"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
+          "source": "Search domain filter",
           "message": "검색 도메인 필터"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
@@ -700,7 +700,7 @@
           "message": "검색 결과에 포함하거나 제외할 도메인 목록입니다. 제외하려면 접두사로 `-`을 붙이세요. 최대 20개 도메인"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
+          "source": "Search language filter",
           "message": "검색 언어 필터"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
@@ -736,7 +736,7 @@
           "message": "`type`가 `json_schema`로 설정된 경우의 JSON 스키마 정의. 모델 출력이 따라야 할 구조를 정의합니다"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmJYVnNkR2t0WTJoaGRBOlBlcnBsZXhpdHlKc29uU2NoZW1hRGF0YVR5cGU6KlBlcnBsZXhpdHlKc29uU2NoZW1hI2Y0ZjM2ZWM1ZTViNzIzZGJjNmQwNDBmYWVkY2VmOWNmMDJmYjEyZGM2Zjc2ODAxN2ZmZjBmNDQwZjJjZjAzMmM.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "스키마 이름"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmJYVnNkR2t0WTJoaGRBOlBlcnBsZXhpdHlKc29uU2NoZW1hRGF0YVR5cGU6KlBlcnBsZXhpdHlKc29uU2NoZW1hI2Y0ZjM2ZWM1ZTViNzIzZGJjNmQwNDBmYWVkY2VmOWNmMDJmYjEyZGM2Zjc2ODAxN2ZmZjBmNDQwZjJjZjAzMmM.field.bmFtZQ.short_desc": {
@@ -760,7 +760,7 @@
           "message": "출력 구조를 정의하는 JSON 스키마 객체. 이는 표준 JSON 스키마 사양을 따릅니다"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.display_name": {
-          "source": "Format Type",
+          "source": "Format type",
           "message": "형식 유형"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.short_desc": {
@@ -796,7 +796,7 @@
           "message": "일반 텍스트 출력(기본 동작)"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.display_name": {
-          "source": "Web Search Options",
+          "source": "Web search options",
           "message": "웹 검색 옵션"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.short_desc": {
@@ -808,7 +808,7 @@
           "message": "검색 컨텍스트 크기와 같은 고급 웹 검색 구성 옵션"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.display_name": {
-          "source": "Search Context Size",
+          "source": "Search context size",
           "message": "검색 컨텍스트 크기"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.short_desc": {
@@ -856,7 +856,7 @@
           "message": "포괄적인 응답을 위한 최대 웹 컨텍스트"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "중지 시퀀스"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RvcA.short_desc": {
@@ -868,7 +868,7 @@
           "message": "API가 추가 토큰 생성을 중단할 최대 4개의 시퀀스"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "추론 노력"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -928,7 +928,7 @@
           "message": "철저한 분석을 위한 최대 추론 노력"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RyZWFtX21vZGU.display_name": {
-          "source": "Stream Mode",
+          "source": "Stream mode",
           "message": "스트림 모드"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c3RyZWFtX21vZGU.short_desc": {
@@ -964,7 +964,7 @@
           "message": "스트리밍 중에 별도의 추론 이벤트를 제공합니다"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.display_name": {
-          "source": "Search After Date",
+          "source": "Search after date",
           "message": "이 날짜 이후 검색"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.short_desc": {
@@ -976,7 +976,7 @@
           "message": "이 날짜 이후에 게시된 출처만 포함합니다. 형식: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.display_name": {
-          "source": "Search Before Date",
+          "source": "Search before date",
           "message": "이 날짜 이전 검색"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.short_desc": {
@@ -988,7 +988,7 @@
           "message": "이 날짜 이전에 게시된 출처만 포함합니다. 형식: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.display_name": {
-          "source": "Last Updated After",
+          "source": "Last updated after",
           "message": "이후 업데이트됨"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "이 날짜 이후에 마지막으로 업데이트된 소스만 포함합니다. 형식: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.display_name": {
-          "source": "Last Updated Before",
+          "source": "Last updated before",
           "message": "최종 업데이트 이전"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "이 날짜 이전에 마지막으로 업데이트된 소스만 포함합니다. 형식: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.display_name": {
-          "source": "Enable Search Classifier?",
+          "source": "Enable search classifier?",
           "message": "검색 분류기를 활성화하시겠습니까?"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "`True`(으)로 설정하면 쿼리에 웹 검색이 필요한지 여부를 분류기를 사용하여 판단한 후 검색을 수행합니다"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.display_name": {
-          "source": "Image Format Filter",
+          "source": "Image format filter",
           "message": "이미지 형식 필터"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "이미지 결과에 포함할 이미지 형식 목록(예: `png`, `jpg`)입니다. `return_images`이(가) `True`(으)로 설정된 경우에만 적용됩니다"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.display_name": {
-          "source": "Image Domain Filter",
+          "source": "Image domain filter",
           "message": "이미지 도메인 필터"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "이미지 검색 결과를 제한할 도메인 목록입니다. `return_images`이(가) `True`(으)로 설정된 경우에만 적용됩니다"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.display_name": {
-          "source": "Language Preference",
+          "source": "Language preference",
           "message": "기본 언어 설정"
         },
         "app.UGVycGxleGl0eQ.action.bXVsdGktY2hhdA.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "메시지 내용"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX21vZGU.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "검색 모드"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX21vZGU.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "미국 SEC 규제 공시 검색"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
+          "source": "Search recency filter",
           "message": "검색 최신성 필터"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "특정 기간의 출처만 포함하도록 검색 결과를 필터링합니다"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
+          "source": "Last hour",
           "message": "지난 1시간"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "지난 1시간 이내의 출처만 포함"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
+          "source": "Last day",
           "message": "지난 1일"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "지난 하루 이내의 출처만 포함"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
+          "source": "Last week",
           "message": "지난 1주일"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "지난 1주일 이내의 출처만 포함"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
+          "source": "Last month",
           "message": "지난달"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "지난 한 달 이내의 출처만 포함"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
+          "source": "Last year",
           "message": "지난 1년"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "채팅 완성에서 생성할 수 있는 최대 토큰 수입니다. 최대 128,000개의 토큰이 지원됩니다"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "샘플링 온도"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "`True`(으)로 설정하면 부분 메시지 델타가 준비되는 즉시 데이터 전용 서버 전송 이벤트로 전송되며, 스트림은 `data: [DONE]` 메시지로 종료됩니다"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.display_name": {
-          "source": "Disable Search?",
+          "source": "Disable search?",
           "message": "검색을 비활성화하시겠습니까?"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "`True`(으)로 설정하면 모델이 웹을 검색하지 않고 학습 데이터만 사용하여 응답을 생성합니다"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.display_name": {
-          "source": "Return Images?",
+          "source": "Return images?",
           "message": "이미지 반환 여부"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "`True`(으)로 설정하면 웹 검색의 이미지 결과가 응답에 포함됩니다"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.display_name": {
-          "source": "Return Related Questions?",
+          "source": "Return related questions?",
           "message": "관련 질문 반환 여부"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.short_desc": {
@@ -1396,7 +1396,7 @@
           "message": "`True`(으)로 설정하면 응답에 제안된 후속 질문이 포함됩니다"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
+          "source": "Search domain filter",
           "message": "검색 도메인 필터"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
@@ -1408,7 +1408,7 @@
           "message": "검색 결과에 포함하거나 제외할 도메인 목록입니다. 제외하려면 접두사로 `-`을 붙이세요. 최대 20개 도메인"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
+          "source": "Search language filter",
           "message": "검색 언어 필터"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "`type`가 `json_schema`로 설정된 경우의 JSON 스키마 정의. 모델 출력이 따라야 할 구조를 정의합니다"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMybHRjR3hsTFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "스키마 이름"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMybHRjR3hsTFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "출력 구조를 정의하는 JSON 스키마 객체. 이는 표준 JSON 스키마 사양을 따릅니다"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.display_name": {
-          "source": "Format Type",
+          "source": "Format type",
           "message": "형식 유형"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.short_desc": {
@@ -1504,7 +1504,7 @@
           "message": "일반 텍스트 출력(기본 동작)"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.display_name": {
-          "source": "Web Search Options",
+          "source": "Web search options",
           "message": "웹 검색 옵션"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "검색 컨텍스트 크기와 같은 고급 웹 검색 구성 옵션"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.display_name": {
-          "source": "Search Context Size",
+          "source": "Search context size",
           "message": "검색 컨텍스트 크기"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "포괄적인 응답을 위한 최대 웹 컨텍스트"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "중지 시퀀스"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RvcA.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "API가 추가 토큰 생성을 중단할 최대 4개의 시퀀스"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "추론 노력"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "철저한 분석을 위한 최대 추론 노력"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX21vZGU.display_name": {
-          "source": "Stream Mode",
+          "source": "Stream mode",
           "message": "스트림 모드"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c3RyZWFtX21vZGU.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "스트리밍 중에 별도의 추론 이벤트를 제공합니다"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.display_name": {
-          "source": "Search After Date",
+          "source": "Search after date",
           "message": "이 날짜 이후 검색"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.short_desc": {
@@ -1684,7 +1684,7 @@
           "message": "이 날짜 이후에 게시된 출처만 포함합니다. 형식: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.display_name": {
-          "source": "Search Before Date",
+          "source": "Search before date",
           "message": "이 날짜 이전 검색"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.short_desc": {
@@ -1696,7 +1696,7 @@
           "message": "이 날짜 이전에 게시된 출처만 포함합니다. 형식: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.display_name": {
-          "source": "Last Updated After",
+          "source": "Last updated after",
           "message": "이후 업데이트됨"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.short_desc": {
@@ -1708,7 +1708,7 @@
           "message": "이 날짜 이후에 마지막으로 업데이트된 소스만 포함합니다. 형식: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.display_name": {
-          "source": "Last Updated Before",
+          "source": "Last updated before",
           "message": "최종 업데이트 이전"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.short_desc": {
@@ -1720,7 +1720,7 @@
           "message": "이 날짜 이전에 마지막으로 업데이트된 소스만 포함합니다. 형식: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.display_name": {
-          "source": "Enable Search Classifier?",
+          "source": "Enable search classifier?",
           "message": "검색 분류기를 활성화하시겠습니까?"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.short_desc": {
@@ -1732,7 +1732,7 @@
           "message": "`True`(으)로 설정하면 쿼리에 웹 검색이 필요한지 여부를 분류기를 사용하여 판단한 후 검색을 수행합니다"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.display_name": {
-          "source": "Image Format Filter",
+          "source": "Image format filter",
           "message": "이미지 형식 필터"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.short_desc": {
@@ -1744,7 +1744,7 @@
           "message": "이미지 결과에 포함할 이미지 형식 목록(예: `png`, `jpg`)입니다. `return_images`이(가) `True`(으)로 설정된 경우에만 적용됩니다"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.display_name": {
-          "source": "Image Domain Filter",
+          "source": "Image domain filter",
           "message": "이미지 도메인 필터"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.short_desc": {
@@ -1756,7 +1756,7 @@
           "message": "이미지 검색 결과를 제한할 도메인 목록입니다. `return_images`이(가) `True`(으)로 설정된 경우에만 적용됩니다"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.display_name": {
-          "source": "Language Preference",
+          "source": "Language preference",
           "message": "기본 언어 설정"
         },
         "app.UGVycGxleGl0eQ.action.c2ltcGxlLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.short_desc": {
@@ -1912,7 +1912,7 @@
           "message": "메시지 작성자가 어시스턴트임"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX21vZGU.display_name": {
-          "source": "Search Mode",
+          "source": "Search mode",
           "message": "검색 모드"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX21vZGU.short_desc": {
@@ -1960,7 +1960,7 @@
           "message": "미국 SEC 규제 공시 검색"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
+          "source": "Search recency filter",
           "message": "검색 최신성 필터"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "특정 기간의 출처만 포함하도록 검색 결과를 필터링합니다"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
+          "source": "Last hour",
           "message": "지난 1시간"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
@@ -1984,7 +1984,7 @@
           "message": "지난 1시간 이내의 출처만 포함"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
+          "source": "Last day",
           "message": "지난 1일"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
@@ -1996,7 +1996,7 @@
           "message": "지난 하루 이내의 출처만 포함"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
+          "source": "Last week",
           "message": "지난 1주일"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
@@ -2008,7 +2008,7 @@
           "message": "지난 1주일 이내의 출처만 포함"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
+          "source": "Last month",
           "message": "지난달"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
@@ -2020,7 +2020,7 @@
           "message": "지난 한 달 이내의 출처만 포함"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
+          "source": "Last year",
           "message": "지난 1년"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "채팅 완성에서 생성할 수 있는 최대 토큰 수입니다. 최대 128,000개의 토큰이 지원됩니다"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.dGVtcGVyYXR1cmU.display_name": {
-          "source": "Sampling Temperature",
+          "source": "Sampling temperature",
           "message": "샘플링 온도"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.dGVtcGVyYXR1cmU.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "온도(temperature) 샘플링의 대안인 핵 샘플링(nucleus sampling)으로, 모델이 `top_p` 확률 질량을 갖는 토큰의 결과를 고려합니다. 따라서 `0.1`은(는) 상위 10% 확률 질량을 구성하는 토큰만 고려됨을 의미합니다."
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.display_name": {
-          "source": "Disable Search?",
+          "source": "Disable search?",
           "message": "검색을 비활성화하시겠습니까?"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZGlzYWJsZV9zZWFyY2g.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "`True`(으)로 설정하면 모델이 웹을 검색하지 않고 학습 데이터만 사용하여 응답을 생성합니다"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.display_name": {
-          "source": "Return Images?",
+          "source": "Return images?",
           "message": "이미지 반환 여부"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX2ltYWdlcw.short_desc": {
@@ -2092,7 +2092,7 @@
           "message": "`True`(으)로 설정하면 웹 검색의 이미지 결과가 응답에 포함됩니다"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.display_name": {
-          "source": "Return Related Questions?",
+          "source": "Return related questions?",
           "message": "관련 질문 반환 여부"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmV0dXJuX3JlbGF0ZWRfcXVlc3Rpb25z.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "`True`(으)로 설정하면 응답에 제안된 후속 질문이 포함됩니다"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
+          "source": "Search domain filter",
           "message": "검색 도메인 필터"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "검색 결과에 포함하거나 제외할 도메인 목록입니다. 제외하려면 접두사로 `-`을 붙이세요. 최대 20개 도메인"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
+          "source": "Search language filter",
           "message": "검색 언어 필터"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
@@ -2152,7 +2152,7 @@
           "message": "`type`가 `json_schema`로 설정된 경우의 JSON 스키마 정의. 모델 출력이 따라야 할 구조를 정의합니다"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMzUnlaV0Z0TFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "스키마 이름"
         },
         "app.UGVycGxleGl0eQ.type.YWN0aW9uOmMzUnlaV0Z0TFdOb1lYUTpQZXJwbGV4aXR5SnNvblNjaGVtYURhdGFUeXBlOipQZXJwbGV4aXR5SnNvblNjaGVtYSNmNGYzNmVjNWU1YjcyM2RiYzZkMDQwZmFlZGNlZjljZjAyZmIxMmRjNmY3NjgwMTdmZmYwZjQ0MGYyY2YwMzJj.field.bmFtZQ.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "출력 구조를 정의하는 JSON 스키마 객체. 이는 표준 JSON 스키마 사양을 따릅니다"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.display_name": {
-          "source": "Format Type",
+          "source": "Format type",
           "message": "형식 유형"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "일반 텍스트 출력(기본 동작)"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.display_name": {
-          "source": "Web Search Options",
+          "source": "Web search options",
           "message": "웹 검색 옵션"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.short_desc": {
@@ -2224,7 +2224,7 @@
           "message": "검색 컨텍스트 크기와 같은 고급 웹 검색 구성 옵션"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.display_name": {
-          "source": "Search Context Size",
+          "source": "Search context size",
           "message": "검색 컨텍스트 크기"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.d2ViX3NlYXJjaF9vcHRpb25z.field.c2VhcmNoX2NvbnRleHRfc2l6ZQ.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "포괄적인 응답을 위한 최대 웹 컨텍스트"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "중지 시퀀스"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RvcA.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "API가 추가 토큰 생성을 중단할 최대 4개의 시퀀스"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "추론 노력"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -2344,7 +2344,7 @@
           "message": "철저한 분석을 위한 최대 추론 노력"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RyZWFtX21vZGU.display_name": {
-          "source": "Stream Mode",
+          "source": "Stream mode",
           "message": "스트림 모드"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c3RyZWFtX21vZGU.short_desc": {
@@ -2380,7 +2380,7 @@
           "message": "스트리밍 중에 별도의 추론 이벤트를 제공합니다"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.display_name": {
-          "source": "Search After Date",
+          "source": "Search after date",
           "message": "이 날짜 이후 검색"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2FmdGVyX2RhdGVfZmlsdGVy.short_desc": {
@@ -2392,7 +2392,7 @@
           "message": "이 날짜 이후에 게시된 출처만 포함합니다. 형식: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.display_name": {
-          "source": "Search Before Date",
+          "source": "Search before date",
           "message": "이 날짜 이전 검색"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.c2VhcmNoX2JlZm9yZV9kYXRlX2ZpbHRlcg.short_desc": {
@@ -2404,7 +2404,7 @@
           "message": "이 날짜 이전에 게시된 출처만 포함합니다. 형식: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.display_name": {
-          "source": "Last Updated After",
+          "source": "Last updated after",
           "message": "이후 업데이트됨"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2FmdGVyX2ZpbHRlcg.short_desc": {
@@ -2416,7 +2416,7 @@
           "message": "이 날짜 이후에 마지막으로 업데이트된 소스만 포함합니다. 형식: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.display_name": {
-          "source": "Last Updated Before",
+          "source": "Last updated before",
           "message": "최종 업데이트 이전"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFzdF91cGRhdGVkX2JlZm9yZV9maWx0ZXI.short_desc": {
@@ -2428,7 +2428,7 @@
           "message": "이 날짜 이전에 마지막으로 업데이트된 소스만 포함합니다. 형식: `MM/DD/YYYY`"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.display_name": {
-          "source": "Enable Search Classifier?",
+          "source": "Enable search classifier?",
           "message": "검색 분류기를 활성화하시겠습니까?"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.ZW5hYmxlX3NlYXJjaF9jbGFzc2lmaWVy.short_desc": {
@@ -2440,7 +2440,7 @@
           "message": "`True`(으)로 설정하면 쿼리에 웹 검색이 필요한지 여부를 분류기를 사용하여 판단한 후 검색을 수행합니다"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.display_name": {
-          "source": "Image Format Filter",
+          "source": "Image format filter",
           "message": "이미지 형식 필터"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZm9ybWF0X2ZpbHRlcg.short_desc": {
@@ -2452,7 +2452,7 @@
           "message": "이미지 결과에 포함할 이미지 형식 목록(예: `png`, `jpg`)입니다. `return_images`이(가) `True`(으)로 설정된 경우에만 적용됩니다"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.display_name": {
-          "source": "Image Domain Filter",
+          "source": "Image domain filter",
           "message": "이미지 도메인 필터"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.aW1hZ2VfZG9tYWluX2ZpbHRlcg.short_desc": {
@@ -2464,7 +2464,7 @@
           "message": "이미지 검색 결과를 제한할 도메인 목록입니다. `return_images`이(가) `True`(으)로 설정된 경우에만 적용됩니다"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.display_name": {
-          "source": "Language Preference",
+          "source": "Language preference",
           "message": "기본 언어 설정"
         },
         "app.UGVycGxleGl0eQ.action.c3RyZWFtLWNoYXQ.option.bGFuZ3VhZ2VfcHJlZmVyZW5jZQ.short_desc": {
@@ -2500,7 +2500,7 @@
           "message": "검색 쿼리 문자열입니다. API 처리를 위해 자동으로 배열로 래핑됩니다"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Max Results",
+          "source": "Max results",
           "message": "최대 결과 수"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -2524,7 +2524,7 @@
           "message": "검색 응답당 최대 토큰 수입니다. 기본값: 10,000, 최대: 1,000,000"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Rva2Vuc19wZXJfcGFnZQ.display_name": {
-          "source": "Max Tokens Per Page",
+          "source": "Max tokens per page",
           "message": "페이지당 최대 토큰 수"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.bWF4X3Rva2Vuc19wZXJfcGFnZQ.short_desc": {
@@ -2548,7 +2548,7 @@
           "message": "검색 결과를 현지화하기 위한 ISO 국가 코드"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.display_name": {
-          "source": "Search Domain Filter",
+          "source": "Search domain filter",
           "message": "검색 도메인 필터"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2RvbWFpbl9maWx0ZXI.short_desc": {
@@ -2560,7 +2560,7 @@
           "message": "검색 결과에 포함하거나 제외할 도메인 목록입니다. 제외하려면 접두사로 `-`을(를) 붙이세요."
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.display_name": {
-          "source": "Search Language Filter",
+          "source": "Search language filter",
           "message": "검색 언어 필터"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX2xhbmd1YWdlX2ZpbHRlcg.short_desc": {
@@ -2572,7 +2572,7 @@
           "message": "검색 결과를 필터링하기 위한 ISO 639-1 언어 코드 목록"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.display_name": {
-          "source": "Search Recency Filter",
+          "source": "Search recency filter",
           "message": "검색 최신성 필터"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.short_desc": {
@@ -2584,7 +2584,7 @@
           "message": "특정 기간의 출처만 포함하도록 검색 결과를 필터링합니다"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.display_name": {
-          "source": "Last Hour",
+          "source": "Last hour",
           "message": "지난 1시간"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmhvdXI.short_desc": {
@@ -2596,7 +2596,7 @@
           "message": "지난 1시간 이내의 출처만 포함"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.display_name": {
-          "source": "Last Day",
+          "source": "Last day",
           "message": "지난 1일"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOmRheQ.short_desc": {
@@ -2608,7 +2608,7 @@
           "message": "지난 하루 이내의 출처만 포함"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.display_name": {
-          "source": "Last Week",
+          "source": "Last week",
           "message": "지난 1주일"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOndlZWs.short_desc": {
@@ -2620,7 +2620,7 @@
           "message": "지난 1주일 이내의 출처만 포함"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.display_name": {
-          "source": "Last Month",
+          "source": "Last month",
           "message": "지난달"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOm1vbnRo.short_desc": {
@@ -2632,7 +2632,7 @@
           "message": "지난 한 달 이내의 출처만 포함"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.display_name": {
-          "source": "Last Year",
+          "source": "Last year",
           "message": "지난 1년"
         },
         "app.UGVycGxleGl0eQ.action.c2VhcmNo.option.c2VhcmNoX3JlY2VuY3lfZmlsdGVy.allowed-value.c3RyaW5nOnllYXI.short_desc": {

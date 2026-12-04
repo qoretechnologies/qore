@@ -352,7 +352,7 @@
           "message": "列出資料夾中的檔案與資料夾。\n\n結果採用分頁顯示；當傳回 `has_more` 時，請在 `cursor` 中傳回所取得的 `cursor` 以擷取下一頁。游標已包含資料夾與遞迴旗標，因此提供游標時會忽略其他選項。"
         },
         "app.RHJvcGJveA.action.bGlzdC1mb2xkZXI.option.cGF0aA.display_name": {
-          "source": "Folder Path",
+          "source": "Folder path",
           "message": "資料夾路徑"
         },
         "app.RHJvcGJveA.action.bGlzdC1mb2xkZXI.option.cGF0aA.short_desc": {
@@ -424,7 +424,7 @@
           "message": "要搜尋的文字，包含檔案名稱以及支援檔案類型的內容"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.cGF0aA.display_name": {
-          "source": "Folder Path",
+          "source": "Folder path",
           "message": "資料夾路徑"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.cGF0aA.short_desc": {
@@ -436,7 +436,7 @@
           "message": "僅在此資料夾及其子資料夾內搜尋；空字串表示搜尋整個帳戶"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Maximum Results",
+          "source": "Maximum results",
           "message": "最大結果數"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -472,7 +472,7 @@
           "message": "最相符者優先"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.display_name": {
-          "source": "Last Modified",
+          "source": "Last modified",
           "message": "上次修改時間"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.short_desc": {
@@ -532,7 +532,7 @@
           "message": "先前搜尋傳回的 `cursor` 值，用於擷取下一頁。\n\n游標已包含查詢及其建立時的每個選項，因此設定游標時將忽略其他選項"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZW5hbWVfb25seQ.display_name": {
-          "source": "File Name Only",
+          "source": "File name only",
           "message": "僅檔案名稱"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZW5hbWVfb25seQ.short_desc": {
@@ -544,7 +544,7 @@
           "message": "僅比對檔案名稱，而非同時搜尋檔案內容"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9leHRlbnNpb25z.display_name": {
-          "source": "File Extensions",
+          "source": "File extensions",
           "message": "副檔名"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9leHRlbnNpb25z.short_desc": {
@@ -628,7 +628,7 @@
           "message": "要上傳的檔案，包含其名稱與內容"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -748,7 +748,7 @@
           "message": "檔案名稱"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.cGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "目的地路徑"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.cGF0aA.short_desc": {
@@ -760,7 +760,7 @@
           "message": "儲存檔案的完整路徑（包含檔案名稱）；若未設定，將使用檔案本身的名稱並儲存在帳戶根目錄"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bW9kZQ.display_name": {
-          "source": "Write Mode",
+          "source": "Write mode",
           "message": "寫入模式"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bW9kZQ.short_desc": {
@@ -796,7 +796,7 @@
           "message": "取代該路徑下的任何現有檔案；**先前的內容只能透過檔案的版本歷史記錄復原**"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "自動重新命名"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -808,7 +808,7 @@
           "message": "當目的地已存在同名檔案時，選擇不衝突的名稱，而不是直接失敗"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bXV0ZQ.display_name": {
-          "source": "Mute Notification",
+          "source": "Mute notification",
           "message": "將通知設為靜音"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bXV0ZQ.short_desc": {
@@ -832,7 +832,7 @@
           "message": "直接從文字內容建立檔案，無需既有檔案。\n\n適用於寫入產生的報告、清單和筆記。"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.cGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "目的地路徑"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.cGF0aA.short_desc": {
@@ -856,7 +856,7 @@
           "message": "新檔案的文字內容"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bW9kZQ.display_name": {
-          "source": "Write Mode",
+          "source": "Write mode",
           "message": "寫入模式"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bW9kZQ.short_desc": {
@@ -892,7 +892,7 @@
           "message": "取代該路徑下的任何現有檔案；**先前的內容只能透過檔案的版本歷史記錄復原**"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "自動重新命名"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -904,7 +904,7 @@
           "message": "當目的地已存在同名檔案時，選擇不衝突的名稱，而不是直接失敗"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bXV0ZQ.display_name": {
-          "source": "Mute Notification",
+          "source": "Mute notification",
           "message": "將通知設為靜音"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bXV0ZQ.short_desc": {
@@ -952,7 +952,7 @@
           "message": "建立資料夾，並自動建立尚不存在的任何上層資料夾。"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.cGF0aA.display_name": {
-          "source": "Folder Path",
+          "source": "Folder path",
           "message": "資料夾路徑"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.cGF0aA.short_desc": {
@@ -964,7 +964,7 @@
           "message": "要建立的資料夾完整路徑；系統會視需要建立上層資料夾"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "自動重新命名"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "將檔案或資料夾複製到新路徑；複製資料夾會同時複製其內部所有內容。"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.ZnJvbV9wYXRo.display_name": {
-          "source": "Source Path",
+          "source": "Source path",
           "message": "來源路徑"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.ZnJvbV9wYXRo.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "要複製的檔案或資料夾路徑"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.dG9fcGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "目的地路徑"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.dG9fcGF0aA.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "要複製到的完整路徑，包含新名稱"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "自動重新命名"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "將現有的 Dropbox 檔案或資料夾從來源路徑移動至目的路徑，無需上傳新的檔案內容。若目的地是同一個資料夾但名稱不同，則會重新命名現有項目。"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.ZnJvbV9wYXRo.display_name": {
-          "source": "Source Path",
+          "source": "Source path",
           "message": "來源路徑"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.ZnJvbV9wYXRo.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "要移動的檔案或資料夾路徑"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.dG9fcGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "目的地路徑"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.dG9fcGF0aA.short_desc": {
@@ -1084,7 +1084,7 @@
           "message": "要移動至的完整路徑（包含新名稱）；移動到同一個資料夾中的不同名稱會將檔案重新命名"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "自動重新命名"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "識別檔案的方式：依目前位於路徑上的內容，或依檔案本身"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOnBhdGg.display_name": {
-          "source": "By Path",
+          "source": "By path",
           "message": "依路徑"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOnBhdGg.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "傳回目前位於該路徑之檔案的修訂版本；若該檔案已被刪除並建立了同名的新檔案，則會傳回新檔案的修訂版本"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOmlk.display_name": {
-          "source": "By File ID",
+          "source": "By file ID",
           "message": "依檔案識別碼"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOmlk.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "任何擁有此連結的人皆可檢視檔案，無需登入；**這會使檔案公開可存取**"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnRlYW1fb25seQ.display_name": {
-          "source": "Team Only",
+          "source": "Team only",
           "message": "僅限團隊"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnRlYW1fb25seQ.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "僅限同一 Dropbox 團隊的成員檢視檔案；需要 Dropbox Business 帳戶"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnBhc3N3b3Jk.display_name": {
-          "source": "Password Protected",
+          "source": "Password protected",
           "message": "密碼保護"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnBhc3N3b3Jk.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "任何擁有此連結和密碼的人皆可檢視檔案；需要付費 Dropbox 帳戶，且密碼必須在 `link_password` 中設定"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.bGlua19wYXNzd29yZA.display_name": {
-          "source": "Link Password",
+          "source": "Link password",
           "message": "連結密碼"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.bGlua19wYXNzd29yZA.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "僅列出指向此檔案或資料夾的連結；若未設定，則會列出帳戶的所有連結"
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.ZGlyZWN0X29ubHk.display_name": {
-          "source": "Direct Links Only",
+          "source": "Direct links only",
           "message": "僅限直接連結"
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.ZGlyZWN0X29ubHk.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "由 `save-url` 從 URL 擷取的檔案"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmRlbGV0ZV9iYXRjaA.display_name": {
-          "source": "Batch Delete",
+          "source": "Batch delete",
           "message": "批次刪除"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmRlbGV0ZV9iYXRjaA.short_desc": {
@@ -1480,7 +1480,7 @@
           "message": "由 `delete-batch` 啟動的批次刪除"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOm1vdmVfYmF0Y2g.display_name": {
-          "source": "Batch Move",
+          "source": "Batch move",
           "message": "批次移動"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOm1vdmVfYmF0Y2g.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "由 `move-batch` 啟動的批次移動"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmNvcHlfYmF0Y2g.display_name": {
-          "source": "Batch Copy",
+          "source": "Batch copy",
           "message": "批次複製"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmNvcHlfYmF0Y2g.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "要執行的操作列表，各項目為包含 `from_path` 與 `to_path` 的 Hash。\n\n**範例**：\n```\n[{\"from_path\": \"/in/a.csv\", \"to_path\": \"/done/a.csv\"}]\n```"
         },
         "app.RHJvcGJveA.action.bW92ZS1iYXRjaA.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "自動重新命名"
         },
         "app.RHJvcGJveA.action.bW92ZS1iYXRjaA.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "要執行的操作列表，各項目為包含 `from_path` 與 `to_path` 的 Hash。\n\n**範例**：\n```\n[{\"from_path\": \"/in/a.csv\", \"to_path\": \"/done/a.csv\"}]\n```"
         },
         "app.RHJvcGJveA.action.Y29weS1iYXRjaA.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "自動重新命名"
         },
         "app.RHJvcGJveA.action.Y29weS1iYXRjaA.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1852,7 +1852,7 @@
           "message": "要共享的檔案，可為 Dropbox 檔案 ID (`id:...`) 或路徑"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
+          "source": "Email addresses",
           "message": "電子郵件地址"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.ZW1haWxz.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "要授予存取權限之人員的電子郵件地址"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "存取層級"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -2092,7 +2092,7 @@
           "message": "僅限已刪除且仍可復原的檔案"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZW5hbWVfb25seQ.display_name": {
-          "source": "Filename Only",
+          "source": "Filename only",
           "message": "僅限檔名"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZW5hbWVfb25seQ.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "最相符者優先"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.display_name": {
-          "source": "Last Modified",
+          "source": "Last modified",
           "message": "上次修改時間"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.short_desc": {
@@ -2140,7 +2140,7 @@
           "message": "最近修改者優先"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9leHRlbnNpb25z.display_name": {
-          "source": "File Extensions",
+          "source": "File extensions",
           "message": "副檔名"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9leHRlbnNpb25z.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "除了資料夾本身外，同時監視子資料夾的內容。\n\n這會擴大回報的內容以及監視器用來區分新檔案與修改檔案的索引，因此若僅關注單一資料夾，請保持未勾選"
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.bWF4X3RyYWNrZWRfZW50cmllcw.display_name": {
-          "source": "Maximum Tracked Entries",
+          "source": "Maximum tracked entries",
           "message": "追蹤項目數量上限"
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.bWF4X3RyYWNrZWRfZW50cmllcw.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "除了資料夾本身外，同時監視子資料夾的內容。\n\n這會擴大回報的內容以及監視器用來區分新檔案與修改檔案的索引，因此若僅關注單一資料夾，請保持未勾選"
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.bWF4X3RyYWNrZWRfZW50cmllcw.display_name": {
-          "source": "Maximum Tracked Entries",
+          "source": "Maximum tracked entries",
           "message": "追蹤項目數量上限"
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.bWF4X3RyYWNrZWRfZW50cmllcw.short_desc": {
@@ -2332,7 +2332,7 @@
           "message": "除了資料夾本身外，同時監視子資料夾的內容。\n\n這會擴大回報的內容以及監視器用來區分新檔案與修改檔案的索引，因此若僅關注單一資料夾，請保持未勾選"
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.bWF4X3RyYWNrZWRfZW50cmllcw.display_name": {
-          "source": "Maximum Tracked Entries",
+          "source": "Maximum tracked entries",
           "message": "追蹤項目數量上限"
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.bWF4X3RyYWNrZWRfZW50cmllcw.short_desc": {

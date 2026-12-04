@@ -111,14 +111,14 @@ public class ElevenLabsSpeechToTextRequestType inherits HashDataType {
                 "ref_data": "models",
             },
             "language_code": {
-                "display_name": "Language Code",
+                "display_name": "Language code",
                 "short_desc": "Language code for the audio (ISO 639-1)",
                 "desc": "An ISO 639-1 language code to specify the language of the audio. If not provided, the "
                     "model will auto-detect the language",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tag_audio_events": {
-                "display_name": "Tag Audio Events",
+                "display_name": "Tag audio events",
                 "short_desc": "Whether to tag audio events like music or laughter",
                 "desc": "If `True`, audio events such as music, laughter, and applause will be tagged in the "
                     "transcription",
@@ -132,7 +132,7 @@ public class ElevenLabsSpeechToTextRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "timestamps_granularity": {
-                "display_name": "Timestamps Granularity",
+                "display_name": "Timestamps granularity",
                 "short_desc": "The granularity of timestamps in the response",
                 "desc": "The granularity of timestamps in the transcription response",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -155,7 +155,7 @@ public class ElevenLabsSpeechToTextRequestType inherits HashDataType {
                 ),
             },
             "num_speakers": {
-                "display_name": "Number of Speakers",
+                "display_name": "Number of speakers",
                 "short_desc": "Maximum number of speakers in the audio",
                 "desc": "The maximum number of speakers expected in the audio. Maximum: `32`. Only used when "
                     "`diarize` is `True`",
@@ -169,7 +169,7 @@ public class ElevenLabsSpeechToTextRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "Other (Auto-detect)",
+                        "display_name": "Other (auto-detect)",
                         "value": "other",
                         "desc": "Auto-detect the audio format (default)",
                     },
@@ -201,13 +201,13 @@ public class ElevenLabsSpeechToTextResponseType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "language_code": {
-                "display_name": "Language Code",
+                "display_name": "Language code",
                 "short_desc": "The detected language code",
                 "desc": "The detected or specified language code (ISO 639-1) of the audio",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "language_probability": {
-                "display_name": "Language Probability",
+                "display_name": "Language probability",
                 "short_desc": "Confidence of the detected language",
                 "desc": "The confidence score of the detected language. Range: `0.0` to `1.0`",
                 "type": AbstractDataProviderTypeMap."*float",

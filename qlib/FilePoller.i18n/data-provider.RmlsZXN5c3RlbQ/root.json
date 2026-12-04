@@ -28,8 +28,8 @@
           "message": "The handler must move, rename or delete the file, or it will be delivered again on the next poll. Move it outside the watched directory or rename it so that it no longer matches the file mask."
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.display_name": {
-          "source": "Polling Mask",
-          "message": "Polling Mask"
+          "source": "Polling mask",
+          "message": "Polling mask"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.short_desc": {
           "source": "The polling mask to use to match files to poll",
@@ -52,8 +52,8 @@
           "message": "The interval in seconds between polling for files"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVnZXg.display_name": {
-          "source": "Regular Expression Match",
-          "message": "Regular Expression Match"
+          "source": "Regular expression match",
+          "message": "Regular expression match"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVnZXg.short_desc": {
           "source": "If true then the 'mask' argument is treated as a regular expression",
@@ -64,8 +64,8 @@
           "message": "If `true` then `mask` is treated as a regular expression instead of a glob pattern"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVvcHQ.display_name": {
-          "source": "Regular Expression Options",
-          "message": "Regular Expression Options"
+          "source": "Regular expression options",
+          "message": "Regular expression options"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVvcHQ.short_desc": {
           "source": "A bitfield of regular expression options",
@@ -76,8 +76,8 @@
           "message": "A bitfield of regular expression options (`1` = ignore case, `2` = treat EOL as a regular character); ignored if `regex` is not `true`"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWluYWdl.display_name": {
-          "source": "Minimum Polling Age",
-          "message": "Minimum Polling Age"
+          "source": "Minimum polling age",
+          "message": "Minimum polling age"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWluYWdl.short_desc": {
           "source": "The minimum age of files to poll in seconds",
@@ -88,8 +88,8 @@
           "message": "An integer giving the minimum file age in seconds before the file will be polled; this is meant to work around non-atomic file transfer operations.\n\nIf this option is necessary, set it to a value that is larger than the longest time it should take to transfer a file"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.c29ydF9kZXNj.display_name": {
-          "source": "Sort Descending",
-          "message": "Sort Descending"
+          "source": "Sort descending",
+          "message": "Sort descending"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.c29ydF9kZXNj.short_desc": {
           "source": "Sort files in descending order",

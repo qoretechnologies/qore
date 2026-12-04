@@ -400,7 +400,7 @@
           "message": "メッセージに含めるオプションの画像またはPDF。画像は `image` コンテンツブロックとして、PDFは `document` コンテンツブロックとして送信されます。サポートされる画像形式: `image/jpeg`、`image/png`、`image/gif`、`image/webp`。サポートされるドキュメント形式: `application/pdf`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -560,7 +560,7 @@
           "message": "停止するまでに生成する最大トークン数。Anthropic APIでは必須です"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c3lzdGVt.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "システムプロンプト"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c3lzdGVt.short_desc": {
@@ -608,7 +608,7 @@
           "message": "後続のトークンごとに上位K個の候補からのみサンプリングします。低確率のロングテール応答を除外するために使用されます"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c3RvcF9zZXF1ZW5jZXM.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "停止シーケンス"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c3RvcF9zZXF1ZW5jZXM.short_desc": {
@@ -620,7 +620,7 @@
           "message": "モデルの生成を停止させるカスタムテキストシーケンス。指定されたいずれかのシーケンスが出現すると、モデルは停止します"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "サービスティア"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.short_desc": {
@@ -640,7 +640,7 @@
           "message": "利用可能な最適なティアを自動的に選択します"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.display_name": {
-          "source": "Standard Only",
+          "source": "Standard only",
           "message": "標準のみ"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.short_desc": {
@@ -684,7 +684,7 @@
           "message": "プロパティ定義。値として単純な型名を使用してください（例：`city`: `string`, `temperature`: `number`）— これらは自動的に適切なJSON Schema形式に変換されます"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.cmVxdWlyZWQ.display_name": {
-          "source": "Required Properties",
+          "source": "Required properties",
           "message": "必須プロパティ"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.cmVxdWlyZWQ.short_desc": {
@@ -696,7 +696,7 @@
           "message": "必須となるプロパティ名のリスト"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.dHlwZQ.display_name": {
-          "source": "Schema Type",
+          "source": "Schema type",
           "message": "スキーマタイプ"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.dHlwZQ.short_desc": {
@@ -784,7 +784,7 @@
           "message": "最大の取り組みと徹底性"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.dGhpbmtpbmdfbW9kZQ.display_name": {
-          "source": "Thinking Mode",
+          "source": "Thinking mode",
           "message": "思考モード"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.dGhpbmtpbmdfbW9kZQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "モデルがタスクに基づいて思考を使用するかどうかを判断します"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Thinking Budget Tokens",
+          "source": "Thinking budget tokens",
           "message": "思考予算トークン数"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -856,7 +856,7 @@
           "message": "複数のリクエスト間でコンテキストを再利用するためのコンテナID。コンテナはサーバー上に会話状態を保存し、効率的なマルチターン対話を実現します"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.Y29udmVyc2F0aW9uX2tleQ.display_name": {
-          "source": "Conversation Key",
+          "source": "Conversation key",
           "message": "会話キー"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.Y29udmVyc2F0aW9uX2tleQ.short_desc": {
@@ -928,7 +928,7 @@
           "message": "メッセージに含めるオプションの画像またはPDF。画像は `image` コンテンツブロックとして、PDFは `document` コンテンツブロックとして送信されます。サポートされる画像形式: `image/jpeg`、`image/png`、`image/gif`、`image/webp`。サポートされるドキュメント形式: `application/pdf`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOmMzUnlaV0Z0TFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOmMzUnlaV0Z0TFcxbGMzTmhaMlU6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "停止するまでに生成する最大トークン数。Anthropic APIでは必須です"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c3lzdGVt.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "システムプロンプト"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c3lzdGVt.short_desc": {
@@ -1136,7 +1136,7 @@
           "message": "後続のトークンごとに上位K個の候補からのみサンプリングします。低確率のロングテール応答を除外するために使用されます"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c3RvcF9zZXF1ZW5jZXM.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "停止シーケンス"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c3RvcF9zZXF1ZW5jZXM.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "モデルの生成を停止させるカスタムテキストシーケンス。指定されたいずれかのシーケンスが出現すると、モデルは停止します"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "サービスティア"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c2VydmljZV90aWVy.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "利用可能な最適なティアを自動的に選択します"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.display_name": {
-          "source": "Standard Only",
+          "source": "Standard only",
           "message": "標準のみ"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "プロパティ定義。値として単純な型名を使用してください（例：`city`: `string`, `temperature`: `number`）— これらは自動的に適切なJSON Schema形式に変換されます"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.cmVxdWlyZWQ.display_name": {
-          "source": "Required Properties",
+          "source": "Required properties",
           "message": "必須プロパティ"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.cmVxdWlyZWQ.short_desc": {
@@ -1224,7 +1224,7 @@
           "message": "必須となるプロパティ名のリスト"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.dHlwZQ.display_name": {
-          "source": "Schema Type",
+          "source": "Schema type",
           "message": "スキーマタイプ"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.field.dHlwZQ.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "最大の取り組みと徹底性"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.dGhpbmtpbmdfbW9kZQ.display_name": {
-          "source": "Thinking Mode",
+          "source": "Thinking mode",
           "message": "思考モード"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.dGhpbmtpbmdfbW9kZQ.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "モデルがタスクに基づいて思考を使用するかどうかを判断します"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Thinking Budget Tokens",
+          "source": "Thinking budget tokens",
           "message": "思考予算トークン数"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -1384,7 +1384,7 @@
           "message": "複数のリクエスト間でコンテキストを再利用するためのコンテナID。コンテナはサーバー上に会話状態を保存し、効率的なマルチターン対話を実現します"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.Y29udmVyc2F0aW9uX2tleQ.display_name": {
-          "source": "Conversation Key",
+          "source": "Conversation key",
           "message": "会話キー"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.Y29udmVyc2F0aW9uX2tleQ.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "メッセージに含めるオプションの画像またはPDF。画像は `image` コンテンツブロックとして、PDFは `document` コンテンツブロックとして送信されます。サポートされる画像形式: `image/jpeg`、`image/png`、`image/gif`、`image/webp`。サポートされるドキュメント形式: `application/pdf`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkyOTFiblF0ZEc5clpXNXo6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkyOTFiblF0ZEc5clpXNXo6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "アシスタントからのメッセージ"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.c3lzdGVt.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "システムプロンプト"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.c3lzdGVt.short_desc": {
@@ -1616,7 +1616,7 @@
           "message": "トークン数に含めるシステムプロンプト"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.dGhpbmtpbmdfbW9kZQ.display_name": {
-          "source": "Thinking Mode",
+          "source": "Thinking mode",
           "message": "思考モード"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.dGhpbmtpbmdfbW9kZQ.short_desc": {
@@ -1652,7 +1652,7 @@
           "message": "モデルがタスクに基づいて思考を使用するかどうかを判断します"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Thinking Budget Tokens",
+          "source": "Thinking budget tokens",
           "message": "思考予算トークン数"
         },
         "app.QW50aHJvcGlj.action.Y291bnQtdG9rZW5z.option.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -1796,7 +1796,7 @@
           "message": "複数のリクエスト間でコンテキストを再利用するためのコンテナID。コンテナはサーバー上に会話状態を保存し、効率的なマルチターン対話を実現します"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.Y29udmVyc2F0aW9uX2tleQ.display_name": {
-          "source": "Conversation Key",
+          "source": "Conversation key",
           "message": "会話キー"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.Y29udmVyc2F0aW9uX2tleQ.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "メッセージに含めるオプションの画像またはPDF。画像は `image` コンテンツブロックとして、PDFは `document` コンテンツブロックとして送信されます。サポートされる画像形式: `image/jpeg`、`image/png`、`image/gif`、`image/webp`。サポートされるドキュメント形式: `application/pdf`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -2084,7 +2084,7 @@
           "message": "プロンプトを補完するモデル（例: `claude-sonnet-4-6-20250514`）"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.b3V0cHV0X2NvbmZpZw.display_name": {
-          "source": "Output Config",
+          "source": "Output config",
           "message": "出力設定"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.b3V0cHV0X2NvbmZpZw.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "プロパティ定義。値として単純な型名を使用してください（例：`city`: `string`, `temperature`: `number`）— これらは自動的に適切なJSON Schema形式に変換されます"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljSnNvblNjaGVtYURhdGFUeXBlOipoYXNoPGF1dG8-I2IwOWQ0MjUyN2I4MWEwNzc5NTFkYTQzZTdiZmE0NmQwNzRhYTcxOTk2ZDk4ZmQ0ZTUyZDhmMDRkOTg1OTI1MTc.field.cmVxdWlyZWQ.display_name": {
-          "source": "Required Properties",
+          "source": "Required properties",
           "message": "必須プロパティ"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljSnNvblNjaGVtYURhdGFUeXBlOipoYXNoPGF1dG8-I2IwOWQ0MjUyN2I4MWEwNzc5NTFkYTQzZTdiZmE0NmQwNzRhYTcxOTk2ZDk4ZmQ0ZTUyZDhmMDRkOTg1OTI1MTc.field.cmVxdWlyZWQ.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "必須となるプロパティ名のリスト"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljSnNvblNjaGVtYURhdGFUeXBlOipoYXNoPGF1dG8-I2IwOWQ0MjUyN2I4MWEwNzc5NTFkYTQzZTdiZmE0NmQwNzRhYTcxOTk2ZDk4ZmQ0ZTUyZDhmMDRkOTg1OTI1MTc.field.dHlwZQ.display_name": {
-          "source": "Schema Type",
+          "source": "Schema type",
           "message": "スキーマタイプ"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljSnNvblNjaGVtYURhdGFUeXBlOipoYXNoPGF1dG8-I2IwOWQ0MjUyN2I4MWEwNzc5NTFkYTQzZTdiZmE0NmQwNzRhYTcxOTk2ZDk4ZmQ0ZTUyZDhmMDRkOTg1OTI1MTc.field.dHlwZQ.short_desc": {
@@ -2276,7 +2276,7 @@
           "message": "モデルの出力を指定された構造に一致するよう制約するJSON Schemaオブジェクト。構造化された機械可読な応答を可能にします。注意: `object`型の場合、`additionalProperties`は`false`に設定する必要があります。\n\n例:\n```\ntype: object\nproperties:\n  sentiment:\n    type: string\n    description: The sentiment of the text\n  score:\n    type: number\n    description: Confidence score from 0 to 1\nrequired:\n  - sentiment\n  - score\nadditionalProperties: false\n```"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "サービスTier"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c2VydmljZV90aWVy.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "利用可能な最適なティアを自動的に選択します"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.display_name": {
-          "source": "Standard Only",
+          "source": "Standard only",
           "message": "標準のみ"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.short_desc": {
@@ -2316,7 +2316,7 @@
           "message": "このリクエストに使用するエージェントスキル。スキルは、ドキュメント（pptx、xlsx、docx、pdf）の作成やカスタムワークフローなどのタスクに関する専門知識によってClaudeの機能を拡張します。スキルが選択されると、必要なコード実行ツールとベータヘッダーが自動的に構成されます。\n\n形式: `{type}/{skill_id}`（例: `anthropic/pptx`、`custom/skill_abc123`）。タイププレフィックスが指定されていない場合は、`custom` と見なされます"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c3RvcF9zZXF1ZW5jZXM.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "停止シーケンス"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c3RvcF9zZXF1ZW5jZXM.short_desc": {
@@ -2340,7 +2340,7 @@
           "message": "Server-Sent Events (SSE) を使用して応答を段階的にストリーミングするか"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c3lzdGVt.display_name": {
-          "source": "System Prompt",
+          "source": "System prompt",
           "message": "システムプロンプト"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.c3lzdGVt.short_desc": {
@@ -2364,7 +2364,7 @@
           "message": "応答に注入されるランダム性の度合い。`0.0` から `1.0` までの範囲です。分析タスクや多肢選択タスクには `0.0` に近い `temperature` を使用し、創造的および生成的タスクには `1.0` に近い値を使用します。デフォルト: `1.0`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmc.display_name": {
-          "source": "Extended Thinking",
+          "source": "Extended thinking",
           "message": "拡張思考"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmc.short_desc": {
@@ -2376,7 +2376,7 @@
           "message": "拡張思考の構成。予算は `1024` 以上、`max_tokens` 未満である必要があります。"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVGhpbmtpbmdDb25maWdEYXRhVHlwZToqaGFzaDxhdXRvPiM4NTQ3ZTBhZjU0ZjYzYjgxMWViNDE3NGMxNzZjMjFhOGZiYTBhNWNhMTNjYjk1N2E1NGJmYWJlZTNiMTFhNDE2.field.YnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Budget Tokens",
+          "source": "Budget tokens",
           "message": "予算トークン"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVGhpbmtpbmdDb25maWdEYXRhVHlwZToqaGFzaDxhdXRvPiM4NTQ3ZTBhZjU0ZjYzYjgxMWViNDE3NGMxNzZjMjFhOGZiYTBhNWNhMTNjYjk1N2E1NGJmYWJlZTNiMTFhNDE2.field.YnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -2424,7 +2424,7 @@
           "message": "モデルがタスクに基づいて思考を使用するかどうかを判断します"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.display_name": {
-          "source": "Thinking Budget Tokens",
+          "source": "Thinking budget tokens",
           "message": "思考予算トークン数"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmdfYnVkZ2V0X3Rva2Vucw.short_desc": {
@@ -2436,7 +2436,7 @@
           "message": "拡張思考に使用する最大トークン数。`1024`以上、`max_tokens`未満である必要があります。思考モードが`enabled`の場合にのみ適用されます"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmdfbW9kZQ.display_name": {
-          "source": "Thinking Mode",
+          "source": "Thinking mode",
           "message": "思考モード"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dGhpbmtpbmdfbW9kZQ.short_desc": {
@@ -2472,7 +2472,7 @@
           "message": "モデルがタスクに基づいて思考を使用するかどうかを判断します"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "ツール選択"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.dG9vbF9jaG9pY2U.short_desc": {
@@ -2484,7 +2484,7 @@
           "message": "モデルが提供されたツールをどのように使用するか。ツール使用の挙動を制御するには `type` を設定"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.ZGlzYWJsZV9wYXJhbGxlbF90b29sX3VzZQ.display_name": {
-          "source": "Disable Parallel Tool Use",
+          "source": "Disable parallel tool use",
           "message": "並列ツール使用を無効化"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.ZGlzYWJsZV9wYXJhbGxlbF90b29sX3VzZQ.short_desc": {
@@ -2496,7 +2496,7 @@
           "message": "並列ツール使用を無効にするか。デフォルトは `False`"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.bmFtZQ.display_name": {
-          "source": "Tool Name",
+          "source": "Tool name",
           "message": "ツール名"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.bmFtZQ.short_desc": {
@@ -2536,7 +2536,7 @@
           "message": "モデルはツールを使用しなければならない"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.dHlwZQ.allowed-value.c3RyaW5nOnRvb2w.display_name": {
-          "source": "Specific Tool",
+          "source": "Specific tool",
           "message": "特定のツール"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbENob2ljZURhdGFUeXBlOipoYXNoPGF1dG8-I2MxZDIyZTVmYTliYzhiODVhN2UyMjEwMmJiMzNiMWFlYjQ0NzA3MzZiMGUyZDMxYTY4MTkwOTdhZWZlZDcxN2U.field.dHlwZQ.allowed-value.c3RyaW5nOnRvb2w.short_desc": {
@@ -2588,7 +2588,7 @@
           "message": "ツールの期待されるパラメータを定義するJSONスキーマオブジェクト。`type`、`properties`を必須で含み、`required`をオプションで含む必要があります"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbERlZmluaXRpb25EYXRhVHlwZTpoYXNoPGF1dG8-I2ZmMzMzODcyMGM1ZGNmMjkxZGJkZWRjM2QzOWUzMzA5NzI3N2UzN2MxNzkxMTJhZjRlNGI5YTE3ODM1ZGM0Zjg.field.bmFtZQ.display_name": {
-          "source": "Tool Name",
+          "source": "Tool name",
           "message": "ツール名"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbERlZmluaXRpb25EYXRhVHlwZTpoYXNoPGF1dG8-I2ZmMzMzODcyMGM1ZGNmMjkxZGJkZWRjM2QzOWUzMzA5NzI3N2UzN2MxNzkxMTJhZjRlNGI5YTE3ODM1ZGM0Zjg.field.bmFtZQ.short_desc": {
@@ -2744,7 +2744,7 @@
           "message": "API 呼び出し間で再利用するために Anthropic にアップロードするファイル。最大 500 MB までの PDF、テキスト、画像ファイルをサポートします"
         },
         "app.QW50aHJvcGlj.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "ファイルデータ"
         },
         "app.QW50aHJvcGlj.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -3008,7 +3008,7 @@
           "message": "SKILL.md のフロントマターで使用されるスキル識別子。最大64文字、英小文字、数字、ハイフンのみ。`anthropic` や `claude` などの予約語を含めることはできません"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLXNraWxs.option.ZGlzcGxheV90aXRsZQ.display_name": {
-          "source": "Display Title",
+          "source": "Display title",
           "message": "表示タイトル"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLXNraWxs.option.ZGlzcGxheV90aXRsZQ.short_desc": {
@@ -3068,7 +3068,7 @@
           "message": "1ページあたりに返すスキルの最大数。デフォルト: `20`、最大: `100`"
         },
         "app.QW50aHJvcGlj.action.bGlzdC1za2lsbHM.option.c291cmNl.display_name": {
-          "source": "Source Filter",
+          "source": "Source filter",
           "message": "ソースフィルター"
         },
         "app.QW50aHJvcGlj.action.bGlzdC1za2lsbHM.option.c291cmNl.short_desc": {
@@ -3192,7 +3192,7 @@
           "message": "SKILL.md のフロントマターで使用されるスキル識別子。最大64文字、英小文字、数字、ハイフンのみ。`anthropic` や `claude` などの予約語を含めることはできません"
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.option.ZGlzcGxheV90aXRsZQ.display_name": {
-          "source": "Display Title",
+          "source": "Display title",
           "message": "表示タイトル"
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.option.ZGlzcGxheV90aXRsZQ.short_desc": {

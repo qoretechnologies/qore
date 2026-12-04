@@ -40,7 +40,7 @@
           "message": "El buzón en el que buscar; el buzón se selecciona antes de ejecutar la búsqueda"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Criterios de búsqueda"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Un charset opcional para los criterios de búsqueda; necesario solo cuando los criterios contienen texto no ASCII"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.display_name": {
-          "source": "Read Only?",
+          "source": "Read only?",
           "message": "¿Solo lectura?"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.short_desc": {
@@ -112,7 +112,7 @@
           "message": "El UID del mensaje que se recuperará, según lo devuelto por una búsqueda"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "¿Marcar como visto?"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.short_desc": {
@@ -160,7 +160,7 @@
           "message": "El UID del mensaje que contiene la parte"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.display_name": {
-          "source": "MIME Part",
+          "source": "MIME part",
           "message": "Parte MIME"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.short_desc": {
@@ -208,7 +208,7 @@
           "message": "El nombre de referencia; normalmente se deja vacío"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.display_name": {
-          "source": "Subscribed Only?",
+          "source": "Subscribed only?",
           "message": "¿Solo suscritos?"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Mover o copiar mensajes a otro buzón.\n\nMover el correo procesado a un buzón de archivo mantiene pequeño el buzón de trabajo y deja claro qué se ha gestionado ya. Los servidores sin la funcionalidad `MOVE` se gestionan con la secuencia equivalente de copiar y eliminar"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.display_name": {
-          "source": "Source Mailbox",
+          "source": "Source mailbox",
           "message": "Buzón de origen"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.short_desc": {
@@ -340,7 +340,7 @@
           "message": "Los UID de los mensajes a mover"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.display_name": {
-          "source": "Target Mailbox",
+          "source": "Target mailbox",
           "message": "Buzón de destino"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.short_desc": {
@@ -352,7 +352,7 @@
           "message": "El buzón al que mover los mensajes; ya debe existir"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.display_name": {
-          "source": "Copy Only?",
+          "source": "Copy only?",
           "message": "¿Solo copiar?"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.short_desc": {
@@ -448,7 +448,7 @@
           "message": "El buzón a monitorizar en busca de nuevos mensajes"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Criterios de búsqueda"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Con qué frecuencia comprobar si hay nuevos mensajes, en segundos.\n\nEn servidores compatibles con `IDLE`, esto solo delimita cuánto tiempo espera la conexión antes de volver a comprobar; el correo nuevo se sigue reportando tan pronto como el servidor lo envía"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "¿Marcar como visto?"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Establecer el flag `\\Seen` en cada mensaje reportado.\n\nÚtil con el criterio `UNSEEN` para que no se vuelva a procesar un mensaje después de haber sido gestionado"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "¿Eliminar mensajes?"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -520,7 +520,7 @@
           "message": "El buzón a monitorizar en busca de nuevos mensajes"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "Criterios de búsqueda"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Con qué frecuencia comprobar si hay nuevos mensajes, en segundos.\n\nEn servidores compatibles con `IDLE`, esto solo delimita cuánto tiempo espera la conexión antes de volver a comprobar; el correo nuevo se sigue reportando tan pronto como el servidor lo envía"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "¿Marcar como visto?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Establecer el flag `\\Seen` en cada mensaje reportado.\n\nÚtil con el criterio `UNSEEN` para que no se vuelva a procesar un mensaje después de haber sido gestionado"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "¿Eliminar mensajes?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Marcar cada mensaje reportado con `\\Deleted` y purgarlo una vez que su evento haya sido generado.\n\n**Esto elimina el correo del servidor permanentemente**; prefiera `mark_seen` o mover a otro buzón a menos que el buzón sea una cola destinada a vaciarse.\n\nEl mensaje se purga tan pronto como su evento ha sido **generado**, lo cual no equivale a que el consumidor lo haya **procesado**. Si la generación del evento lanza una excepción, el mensaje permanece en su lugar para la siguiente pasada, pero un consumidor que recibe el evento y luego falla, agota el tiempo de espera o se reinicia durante el procesamiento ya habrá perdido la única copia. Para cargas de trabajo que no deban perder el mensaje de origen, deje esta opción sin marcar y actúe desde el consumidor una vez que el procesamiento haya finalizado con éxito: cada evento incluye su `uid`, y las acciones `set-flags` y `move-messages` lo aceptan"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.display_name": {
-          "source": "Attachment File Pattern",
+          "source": "Attachment file pattern",
           "message": "Patrón de archivo adjunto"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Un patrón de nombre de archivo opcional (glob) para buscar coincidencias de adjuntos.\n\nCuando no se define, se reportan todos los adjuntos; cuando se define, solo se reportan los adjuntos cuyo nombre de archivo coincide, de modo que un buzón que contenga contenido mixto pueda limitarse únicamente a los archivos de interés (ej.: `*.csv`)"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.display_name": {
-          "source": "Ignore Pattern Case?",
+          "source": "Ignore pattern case?",
           "message": "¿Ignorar mayúsculas y minúsculas del patrón?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Hacer coincidir el patrón de nombre de archivo sin distinguir mayúsculas y minúsculas; se ignora cuando `attachment_glob` no está configurado"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.display_name": {
-          "source": "Retrieve Attachment Data?",
+          "source": "Retrieve attachment data?",
           "message": "¿Recuperar datos del adjunto?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.short_desc": {

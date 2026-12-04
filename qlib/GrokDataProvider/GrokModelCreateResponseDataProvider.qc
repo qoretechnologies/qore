@@ -273,7 +273,7 @@ public class GrokReasoningConfigDataType inherits HashDataType {
                 ),
             },
             "generate_summary": {
-                "display_name": "Generate Summary",
+                "display_name": "Generate summary",
                 "short_desc": "Summary generation control",
                 "desc": "Controls summary generation for reasoning output",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -333,7 +333,7 @@ public class GrokResponseToolDataType inherits HashDataType {
                         "value": "function",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Web Search",
+                        "display_name": "Web search",
                         "short_desc": "Built-in web search tool",
                         "desc": "Built-in web search tool",
                         "value": "web_search",
@@ -379,25 +379,25 @@ public class GrokInputTokenDetailsDataType inherits HashDataType {
     public {
         const Fields = {
             "cached_tokens": {
-                "display_name": "Cached Tokens",
+                "display_name": "Cached tokens",
                 "short_desc": "Number of cached tokens",
                 "desc": "Number of input tokens served from cache",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "audio_tokens": {
-                "display_name": "Audio Tokens",
+                "display_name": "Audio tokens",
                 "short_desc": "Number of audio input tokens",
                 "desc": "Number of audio input tokens",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "image_tokens": {
-                "display_name": "Image Tokens",
+                "display_name": "Image tokens",
                 "short_desc": "Number of image input tokens",
                 "desc": "Number of image input tokens",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "text_tokens": {
-                "display_name": "Text Tokens",
+                "display_name": "Text tokens",
                 "short_desc": "Number of text input tokens",
                 "desc": "Number of text input tokens",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -421,25 +421,25 @@ public class GrokOutputTokenDetailsDataType inherits HashDataType {
     public {
         const Fields = {
             "reasoning_tokens": {
-                "display_name": "Reasoning Tokens",
+                "display_name": "Reasoning tokens",
                 "short_desc": "Number of reasoning tokens",
                 "desc": "Number of tokens used for reasoning",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "accepted_prediction_tokens": {
-                "display_name": "Accepted Prediction Tokens",
+                "display_name": "Accepted prediction tokens",
                 "short_desc": "Number of accepted prediction tokens",
                 "desc": "Number of accepted prediction tokens",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "audio_tokens": {
-                "display_name": "Audio Tokens",
+                "display_name": "Audio tokens",
                 "short_desc": "Number of audio output tokens",
                 "desc": "Number of audio output tokens",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "rejected_prediction_tokens": {
-                "display_name": "Rejected Prediction Tokens",
+                "display_name": "Rejected prediction tokens",
                 "short_desc": "Number of rejected prediction tokens",
                 "desc": "Number of rejected prediction tokens",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -463,37 +463,37 @@ public class GrokServerToolUsageDataType inherits HashDataType {
     public {
         const Fields = {
             "code_interpreter_calls": {
-                "display_name": "Code Interpreter Calls",
+                "display_name": "Code interpreter calls",
                 "short_desc": "Number of code interpreter calls",
                 "desc": "Number of code interpreter calls made",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "document_search_calls": {
-                "display_name": "Document Search Calls",
+                "display_name": "Document search calls",
                 "short_desc": "Number of document search calls",
                 "desc": "Number of document search calls made",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "file_search_calls": {
-                "display_name": "File Search Calls",
+                "display_name": "File search calls",
                 "short_desc": "Number of file search calls",
                 "desc": "Number of file search calls made",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "mcp_calls": {
-                "display_name": "MCP Calls",
+                "display_name": "MCP calls",
                 "short_desc": "Number of MCP calls",
                 "desc": "Number of MCP (Model Context Protocol) calls made",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "web_search_calls": {
-                "display_name": "Web Search Calls",
+                "display_name": "Web search calls",
                 "short_desc": "Number of web search calls",
                 "desc": "Number of web search calls made",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "x_search_calls": {
-                "display_name": "X Search Calls",
+                "display_name": "X search calls",
                 "short_desc": "Number of X search calls",
                 "desc": "Number of X (formerly Twitter) search calls made",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -517,13 +517,13 @@ public class GrokResponseUsageDataType inherits HashDataType {
     public {
         const Fields = {
             "input_tokens": {
-                "display_name": "Input Tokens",
+                "display_name": "Input tokens",
                 "short_desc": "Number of input tokens",
                 "desc": "Number of tokens in the input",
                 "type": AbstractDataProviderTypeMap."int",
             },
             "output_tokens": {
-                "display_name": "Output Tokens",
+                "display_name": "Output tokens",
                 "short_desc": "Number of output tokens",
                 "desc": "Number of tokens in the generated output",
                 "type": AbstractDataProviderTypeMap."int",
@@ -535,43 +535,43 @@ public class GrokResponseUsageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."int",
             },
             "input_tokens_details": {
-                "display_name": "Input Token Details",
+                "display_name": "Input token details",
                 "short_desc": "Detailed breakdown of input tokens",
                 "desc": "Detailed breakdown of input token usage including cached tokens",
                 "type": new GrokInputTokenDetailsDataType(AutoHashOrNothingType),
             },
             "output_tokens_details": {
-                "display_name": "Output Token Details",
+                "display_name": "Output token details",
                 "short_desc": "Detailed breakdown of output tokens",
                 "desc": "Detailed breakdown of output token usage including reasoning tokens",
                 "type": new GrokOutputTokenDetailsDataType(AutoHashOrNothingType),
             },
             "server_side_tool_usage_details": {
-                "display_name": "Server Tool Usage Details",
+                "display_name": "Server tool usage details",
                 "short_desc": "Breakdown of server-side tool usage",
                 "desc": "Detailed breakdown of server-side tool calls made during the response",
                 "type": new GrokServerToolUsageDataType(AutoHashOrNothingType),
             },
             "cost_in_nano_usd": {
-                "display_name": "Cost in Nano USD",
+                "display_name": "Cost in nano USD",
                 "short_desc": "Billing cost in nano USD",
                 "desc": "Billing cost in nano USD (billionths of a dollar)",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "cost_in_usd_ticks": {
-                "display_name": "Cost in USD Ticks",
+                "display_name": "Cost in USD ticks",
                 "short_desc": "Billing cost in ticks (10 billion per dollar)",
                 "desc": "Billing cost in USD ticks (10 billion ticks per dollar)",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "num_server_side_tools_used": {
-                "display_name": "Server Tools Used",
+                "display_name": "Server tools used",
                 "short_desc": "Number of server-side tools used",
                 "desc": "Number of server-side tools used during the response",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "num_sources_used": {
-                "display_name": "Sources Used",
+                "display_name": "Sources used",
                 "short_desc": "Number of sources used",
                 "desc": "Number of live search sources utilized",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -614,7 +614,7 @@ public class GrokTextFormatConfigDataType inherits HashDataType {
                         "value": "json_schema",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "JSON Object",
+                        "display_name": "JSON object",
                         "short_desc": "Valid JSON output without a specific schema",
                         "desc": "Valid JSON output without a specific schema",
                         "value": "json_object",
@@ -623,7 +623,7 @@ public class GrokTextFormatConfigDataType inherits HashDataType {
                 "default_value": "text",
             },
             "name": {
-                "display_name": "Schema Name",
+                "display_name": "Schema name",
                 "short_desc": "Identifier for the JSON schema (required for json_schema type)",
                 "desc": "Identifier for the JSON schema. Required when `type` is `json_schema`. "
                     "Must be alphanumeric with underscores/dashes, max 64 characters",
@@ -804,27 +804,27 @@ public class GrokResponseCreateRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "context_key": {
-                "display_name": "Context Key",
+                "display_name": "Context key",
                 "short_desc": "Key for conversation context store",
                 "desc": "An opaque identifier used to load and save conversation context. Only used when a "
                     "conversation context store is configured",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "max_output_tokens": {
-                "display_name": "Max Output Tokens",
+                "display_name": "Max output tokens",
                 "short_desc": "Maximum tokens to generate including reasoning",
                 "desc": "Maximum number of tokens that can be generated in a response, including both output "
                     "and reasoning tokens",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "max_turns": {
-                "display_name": "Max Turns",
+                "display_name": "Max turns",
                 "short_desc": "Maximum agentic tool-calling rounds",
                 "desc": "Maximum number of agentic tool-calling iterations",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "temperature": {
-                "display_name": "Sampling Temperature",
+                "display_name": "Sampling temperature",
                 "short_desc": "Sampling temperature (0-2)",
                 "desc": "Sampling temperature between 0 and 2. Higher values make output more random",
                 "type": AbstractDataProviderTypeMap."*float",
@@ -862,7 +862,7 @@ public class GrokResponseCreateRequestType inherits HashDataType {
                 "type": new ListDataType("*GrokResponseToolList", GrokResponseToolDataType, True),
             },
             "tool_choice": {
-                "display_name": "Tool Choice",
+                "display_name": "Tool choice",
                 "short_desc": "Tool invocation control",
                 "desc": "Controls which tools the model may use.\n\n"
                     "Use one of the predefined values, or enter a custom value to force a specific function "
@@ -891,13 +891,13 @@ public class GrokResponseCreateRequestType inherits HashDataType {
                 "allowed_values_creatable": True,
             },
             "parallel_tool_calls": {
-                "display_name": "Parallel Tool Calls",
+                "display_name": "Parallel tool calls",
                 "short_desc": "Allow concurrent tool execution",
                 "desc": "Whether to allow parallel tool execution",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "search_parameters": {
-                "display_name": "Search Parameters",
+                "display_name": "Search parameters",
                 "short_desc": "Web search configuration",
                 "desc": "Configuration for web search integration",
                 "type": GrokSearchParametersType.getOrNothingType(),
@@ -916,7 +916,7 @@ public class GrokResponseCreateRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "text": {
-                "display_name": "Text Format",
+                "display_name": "Text format",
                 "short_desc": "Configuration for text response format",
                 "desc": "Configuration for text response format from the model. Use to specify structured output "
                     "via JSON schema",
@@ -929,20 +929,20 @@ public class GrokResponseCreateRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "prompt_cache_key": {
-                "display_name": "Prompt Cache Key",
+                "display_name": "Prompt cache key",
                 "short_desc": "A key for caching prompts to optimize cache hit rates",
                 "desc": "Used by xAI to cache responses for similar requests to optimize cache hit rates",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "logprobs": {
-                "display_name": "Log Probabilities",
+                "display_name": "Log probabilities",
                 "short_desc": "Whether to return log probabilities of output tokens",
                 "desc": "Whether to return log probabilities of the output tokens. If `true`, returns the log "
                     "probabilities of each output token",
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "top_logprobs": {
-                "display_name": "Top Log Probabilities",
+                "display_name": "Top log probabilities",
                 "short_desc": "Number of most likely tokens to return at each position",
                 "desc": "An integer between `0` and `20` specifying the number of most likely tokens to return "
                     "at each token position, each with an associated log probability",
@@ -956,7 +956,7 @@ public class GrokResponseCreateRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "service_tier": {
-                "display_name": "Service Tier",
+                "display_name": "Service tier",
                 "short_desc": "Specifies the latency tier to use for processing",
                 "desc": "Specifies the latency tier to use for processing the request",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -1019,13 +1019,13 @@ public class GrokIncompleteDetailsDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "Max Output Tokens",
+                        "display_name": "Max output tokens",
                         "short_desc": "Response truncated due to token limit",
                         "desc": "Response truncated due to token limit",
                         "value": "max_output_tokens",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Content Filter",
+                        "display_name": "Content filter",
                         "short_desc": "Response truncated due to content filter",
                         "desc": "Response truncated due to content filter",
                         "value": "content_filter",
@@ -1087,13 +1087,13 @@ public class GrokResponseOutputContentDataType inherits HashDataType {
     public {
         const Fields = {
             "type": {
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "short_desc": "The output content type",
                 "desc": "The output content type",
                 "type": AbstractDataProviderTypeMap."string",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "Output Text",
+                        "display_name": "Output text",
                         "short_desc": "Text output from the model",
                         "desc": "Text output from the model",
                         "value": "output_text",
@@ -1147,13 +1147,13 @@ public class GrokUrlCitationAnnotationDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*uri",
             },
             "start_index": {
-                "display_name": "Start Index",
+                "display_name": "Start index",
                 "short_desc": "Start character position in the text",
                 "desc": "Character position where the citation reference starts in the text",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "end_index": {
-                "display_name": "End Index",
+                "display_name": "End index",
                 "short_desc": "End character position in the text",
                 "desc": "Character position where the citation reference ends in the text",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -1174,7 +1174,7 @@ public class GrokResponseOutputItemDataType inherits HashDataType {
     public {
         const Fields = {
             "type": {
-                "display_name": "Output Type",
+                "display_name": "Output type",
                 "short_desc": "The type of output item",
                 "desc": "The type of output item",
                 "type": AbstractDataProviderTypeMap."string",
@@ -1186,13 +1186,13 @@ public class GrokResponseOutputItemDataType inherits HashDataType {
                         "value": "message",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Function Call",
+                        "display_name": "Function call",
                         "short_desc": "A function call output item",
                         "desc": "A function call output item",
                         "value": "function_call",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Function Call Output",
+                        "display_name": "Function call output",
                         "short_desc": "A function call result output item",
                         "desc": "A function call result output item",
                         "value": "function_call_output",
@@ -1225,13 +1225,13 @@ public class GrokResponseOutputItemDataType inherits HashDataType {
                 "type": new ListDataType("*GrokResponseOutputContent", GrokResponseOutputContentDataType, True),
             },
             "name": {
-                "display_name": "Function Name",
+                "display_name": "Function name",
                 "short_desc": "Function name for function call outputs",
                 "desc": "Function name for function call outputs",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "arguments": {
-                "display_name": "Function Arguments",
+                "display_name": "Function arguments",
                 "short_desc": "Function call arguments as JSON string",
                 "desc": "Function call arguments serialized as a JSON string",
                 "type": AbstractDataProviderTypeMap."any",
@@ -1243,7 +1243,7 @@ public class GrokResponseOutputItemDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "output": {
-                "display_name": "Function Output",
+                "display_name": "Function output",
                 "short_desc": "Output from a function call",
                 "desc": "Output from a function call",
                 "type": AbstractDataProviderTypeMap."any",
@@ -1307,7 +1307,7 @@ public class GrokResponseType inherits HashDataType {
                         "value": "completed",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "In Progress",
+                        "display_name": "In progress",
                         "short_desc": "Response still being generated",
                         "desc": "Response still being generated",
                         "value": "in_progress",
@@ -1327,19 +1327,19 @@ public class GrokResponseType inherits HashDataType {
                 "type": new ListDataType("*GrokResponseOutputItems", GrokResponseOutputItemDataType, True),
             },
             "output_text": {
-                "display_name": "Output Text",
+                "display_name": "Output text",
                 "short_desc": "Extracted text from output",
                 "desc": "Extracted text content from the output messages",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_calls": {
-                "display_name": "Tool Calls",
+                "display_name": "Tool calls",
                 "short_desc": "Tool calls from output",
                 "desc": "Extracted function call items from the output",
                 "type": new ListDataType("*GrokExtractedToolCalls", GrokResponseOutputItemDataType, True),
             },
             "tool_results": {
-                "display_name": "Tool Results",
+                "display_name": "Tool results",
                 "short_desc": "Tool results from output",
                 "desc": "Extracted function call output items from the output",
                 "type": new ListDataType("*GrokExtractedToolResults", GrokResponseOutputItemDataType, True),
@@ -1351,13 +1351,13 @@ public class GrokResponseType inherits HashDataType {
                 "type": new GrokResponseUsageDataType(AutoHashOrNothingType),
             },
             "incomplete_details": {
-                "display_name": "Incomplete Details",
+                "display_name": "Incomplete details",
                 "short_desc": "Reason for incomplete response",
                 "desc": "Details about why the response was incomplete, if applicable",
                 "type": new GrokIncompleteDetailsDataType(AutoHashOrNothingType),
             },
             "conversation_context": {
-                "display_name": "Conversation Context",
+                "display_name": "Conversation context",
                 "short_desc": "Context for follow-up requests",
                 "desc": "Conversation context including `previous_response_id` for continuation",
                 "type": new GrokConversationContextDataType(AutoHashOrNothingType),

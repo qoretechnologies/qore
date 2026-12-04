@@ -864,7 +864,7 @@
           "message": "Faktúra na refundáciu"
         },
         "app.Q2hhcmdlYmVl.action.cmVmdW5kLWludm9pY2U.option.cmVmdW5kX2Ftb3VudA.display_name": {
-          "source": "Refund Amount",
+          "source": "Refund amount",
           "message": "Suma refundácie"
         },
         "app.Q2hhcmdlYmVl.action.cmVmdW5kLWludm9pY2U.option.cmVmdW5kX2Ftb3VudA.short_desc": {
@@ -1028,7 +1028,7 @@
           "message": "Množstvo v ponuke"
         },
         "app.Q2hhcmdlYmVl.action.Y3JlYXRlLWNvdXBvbg.option.ZHVyYXRpb25fdHlwZQ.display_name": {
-          "source": "Duration Type",
+          "source": "Duration type",
           "message": "Typ trvania"
         },
         "app.Q2hhcmdlYmVl.action.Y3JlYXRlLWNvdXBvbg.option.ZHVyYXRpb25fdHlwZQ.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "Získať podrobné informácie o konkrétnom propagačnom kredite v službe Chargebee."
         },
         "app.Q2hhcmdlYmVl.action.Z2V0LXByb21vdGlvbmFsLWNyZWRpdA.option.aWQ.display_name": {
-          "source": "Promotional Credit ID",
+          "source": "Promotional credit ID",
           "message": "ID propagačného kreditu"
         },
         "app.Q2hhcmdlYmVl.action.Z2V0LXByb21vdGlvbmFsLWNyZWRpdA.option.aWQ.short_desc": {

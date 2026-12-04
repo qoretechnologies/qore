@@ -400,7 +400,7 @@
           "message": "Доступ має лише власник бакета; значення за замовчуванням і рекомендоване значення"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOnB1YmxpYy1yZWFk.display_name": {
-          "source": "Public Read",
+          "source": "Public read",
           "message": "Public Read"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOnB1YmxpYy1yZWFk.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Будь-хто в інтернеті може читати вміст бакета; **використовуйте з обережністю**, оскільки це відкриває доступ до кожного об'єкта в бакеті"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOnB1YmxpYy1yZWFkLXdyaXRl.display_name": {
-          "source": "Public Read/Write",
+          "source": "Public read/write",
           "message": "Public Read/Write"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOnB1YmxpYy1yZWFkLXdyaXRl.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Будь-хто в інтернеті може читати та записувати вміст бакета; **настійно не рекомендується**, оскільки це дозволяє будь-кому зберігати об'єкти за рахунок власника облікового запису"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOmF1dGhlbnRpY2F0ZWQtcmVhZA.display_name": {
-          "source": "Authenticated Read",
+          "source": "Authenticated read",
           "message": "Authenticated Read"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.YWNs.allowed-value.c3RyaW5nOmF1dGhlbnRpY2F0ZWQtcmVhZA.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Будь-який автентифікований користувач AWS може читати вміст бакета, не лише користувачі цього облікового запису"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.b2JqZWN0X2xvY2tfZW5hYmxlZA.display_name": {
-          "source": "Object Lock Enabled",
+          "source": "Object lock enabled",
           "message": "Блокування об'єктів увімкнено"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLWJ1Y2tldA.option.b2JqZWN0X2xvY2tfZW5hYmxlZA.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Групувати ключі зі спільним префіксом до першого входження цього символу; установіть на `/` разом із `prefix`, щоб отримати список одного рівня ієрархії ключів, а не всіх ключів під ним"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.bWF4X2tleXM.display_name": {
-          "source": "Maximum Keys",
+          "source": "Maximum keys",
           "message": "Максимальна кількість ключів"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.bWF4X2tleXM.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Починати список після цього ключа; ключі повертаються за зростанням"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.Y29udGludWF0aW9uX3Rva2Vu.display_name": {
-          "source": "Continuation Token",
+          "source": "Continuation token",
           "message": "Токен продовження"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.Y29udGludWF0aW9uX3Rva2Vu.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Ім'я бакета S3, що містить об'єкт"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdA.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Ключ об'єкта"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdA.option.b2JqZWN0X2tleQ.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Повний ключ об'єкта в бакеті, включаючи будь-який префікс; ключі S3 є плоскими рядками, тому символи `/` є частиною ключа, а не роздільниками каталогів"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdA.option.aW5jbHVkZV9jb250ZW50.display_name": {
-          "source": "Include Content",
+          "source": "Include content",
           "message": "Включити вміст"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdA.option.aW5jbHVkZV9jb250ZW50.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Ім'я бакета S3, що містить об'єкт"
         },
         "app.QW1hem9uUzM.action.ZG93bmxvYWQtZmlsZQ.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Ключ об'єкта"
         },
         "app.QW1hem9uUzM.action.ZG93bmxvYWQtZmlsZQ.option.b2JqZWN0X2tleQ.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Файл для вивантаження, включно з його назвою, вмістом та MIME-типом"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Ім’я файлу"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Ключ об'єкта"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.b2JqZWN0X2tleQ.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Ключ, під яким зберігається об'єкт; якщо не вказано, використовується ім'я файлу"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "Клас сховища"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Визначені користувачем метадані для збереження з об'єктом; кожен ключ надсилається як заголовок `x-amz-meta-<key>` і повертається під час отримання об'єкта"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.display_name": {
-          "source": "Server-Side Encryption",
+          "source": "Server-side encryption",
           "message": "Шифрування на стороні сервера"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Шифрувати неактивний об'єкт (at rest) за допомогою вибраної схеми.\n\nЯкщо не встановлено, застосовується конфігурація шифрування за замовчуванням для бакета; встановлення значення тут замінює її для цього об'єкта"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOkFFUzI1Ng.display_name": {
-          "source": "S3-Managed Keys (SSE-S3)",
+          "source": "S3-managed keys (SSE-S3)",
           "message": "Ключі під керуванням S3 (SSE-S3)"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOkFFUzI1Ng.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Шифрувати об'єкт ключами, якими повністю керує Amazon S3; більше нічого не потрібно"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM.display_name": {
-          "source": "KMS Keys (SSE-KMS)",
+          "source": "KMS keys (SSE-KMS)",
           "message": "Ключі KMS (SSE-KMS)"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Шифрувати об'єкт ключем AWS KMS.\n\nВкажіть назву ключа в `kms_key_id`; якщо поле не заповнено, використовується стандартний ключ KMS для бакета. Облікові дані повинні мати дозвіл на використання ключа, інакше вивантаження завершиться помилкою, навіть якщо вони мають право запису до бакета"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM6ZHNzZQ.display_name": {
-          "source": "Dual-Layer KMS (DSSE-KMS)",
+          "source": "Dual-layer KMS (DSSE-KMS)",
           "message": "Дворівневий KMS (DSSE-KMS)"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM6ZHNzZQ.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Застосувати два незалежні рівні шифрування ключем AWS KMS для даних, які підпадають під таку вимогу"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.a21zX2tleV9pZA.display_name": {
-          "source": "KMS Key ID",
+          "source": "KMS key ID",
           "message": "ID ключа KMS"
         },
         "app.QW1hem9uUzM.action.dXBsb2FkLWZpbGU.option.a21zX2tleV9pZA.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "Ім'я бакета S3, що містить об'єкт"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Ключ об'єкта"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "Тип MIME для збереження разом з об'єктом"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "Клас сховища"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "Визначені користувачем метадані для збереження з об'єктом"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.display_name": {
-          "source": "Server-Side Encryption",
+          "source": "Server-side encryption",
           "message": "Шифрування на стороні сервера"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Шифрувати неактивний об'єкт (at rest) за допомогою вибраної схеми.\n\nЯкщо не встановлено, застосовується конфігурація шифрування за замовчуванням для бакета; встановлення значення тут замінює її для цього об'єкта"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOkFFUzI1Ng.display_name": {
-          "source": "S3-Managed Keys (SSE-S3)",
+          "source": "S3-managed keys (SSE-S3)",
           "message": "Ключі під керуванням S3 (SSE-S3)"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOkFFUzI1Ng.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Шифрувати об'єкт ключами, якими повністю керує Amazon S3; більше нічого не потрібно"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM.display_name": {
-          "source": "KMS Keys (SSE-KMS)",
+          "source": "KMS keys (SSE-KMS)",
           "message": "Ключі KMS (SSE-KMS)"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Шифрувати об'єкт ключем AWS KMS.\n\nВкажіть назву ключа в `kms_key_id`; якщо поле не заповнено, використовується стандартний ключ KMS для бакета. Облікові дані повинні мати дозвіл на використання ключа, інакше вивантаження завершиться помилкою, навіть якщо вони мають право запису до бакета"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM6ZHNzZQ.display_name": {
-          "source": "Dual-Layer KMS (DSSE-KMS)",
+          "source": "Dual-layer KMS (DSSE-KMS)",
           "message": "Дворівневий KMS (DSSE-KMS)"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.c2VydmVyX3NpZGVfZW5jcnlwdGlvbg.allowed-value.c3RyaW5nOmF3czprbXM6ZHNzZQ.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "Застосувати два незалежні рівні шифрування ключем AWS KMS для даних, які підпадають під таку вимогу"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.a21zX2tleV9pZA.display_name": {
-          "source": "KMS Key ID",
+          "source": "KMS key ID",
           "message": "ID ключа KMS"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.a21zX2tleV9pZA.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "Ім'я бакета S3, що містить об'єкт"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdA.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Ключ об'єкта"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdA.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Копіює об’єкт у межах бакета або між бакетами без передавання вмісту через клієнт.\n\nОбидва бакети мають бути доступні за обліковими даними підключення."
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.display_name": {
-          "source": "Source Bucket",
+          "source": "Source bucket",
           "message": "Вихідний бакет"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Бакет, що містить об'єкт для копіювання"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c291cmNlX2tleQ.display_name": {
-          "source": "Source Key",
+          "source": "Source key",
           "message": "Вихідний ключ"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c291cmNlX2tleQ.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Ключ об'єкта для копіювання"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.YnVja2V0.display_name": {
-          "source": "Target Bucket",
+          "source": "Target bucket",
           "message": "Цільовий бакет"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.YnVja2V0.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Бакет, у який потрібно скопіювати об’єкт"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Target Key",
+          "source": "Target key",
           "message": "Ключ призначення"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "Ключ призначення для копіювання об'єкта"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "Клас сховища"
         },
         "app.QW1hem9uUzM.action.Y29weS1vYmplY3Q.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -1432,7 +1432,7 @@
           "message": "Ім'я бакета S3, що містить об'єкт"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Ключ об'єкта"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1480,7 +1480,7 @@
           "message": "Власник може вивантажувати вміст за ключем, **замінюючи все, що там є**"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.bWV0aG9k.allowed-value.c3RyaW5nOkhFQUQ.display_name": {
-          "source": "Metadata Only (HEAD)",
+          "source": "Metadata only (HEAD)",
           "message": "Лише метадані (HEAD)"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.bWV0aG9k.allowed-value.c3RyaW5nOkhFQUQ.short_desc": {
@@ -1504,7 +1504,7 @@
           "message": "Власник може видалити об'єкт; **це неможливо скасувати в бакеті без версійності**"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.ZXhwaXJhdGlvbl9zZWNvbmRz.display_name": {
-          "source": "Valid For (seconds)",
+          "source": "Valid for (seconds)",
           "message": "Термін дії (секунди)"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.ZXhwaXJhdGlvbl9zZWNvbmRz.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "Заголовок `Content-Type`, з яким Amazon S3 має видавати завантаження, перекриваючи тип, збережений з об'єктом"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.cmVzcG9uc2VfY29udGVudF9kaXNwb3NpdGlvbg.display_name": {
-          "source": "Response Content Disposition",
+          "source": "Response content disposition",
           "message": "Content-Disposition відповіді"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.cmVzcG9uc2VfY29udGVudF9kaXNwb3NpdGlvbg.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Ім'я бакета S3, що містить об'єкт"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdHM.option.b2JqZWN0X2tleXM.display_name": {
-          "source": "Object Keys",
+          "source": "Object keys",
           "message": "Ключі об'єктів"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdHM.option.b2JqZWN0X2tleXM.short_desc": {
@@ -1600,7 +1600,7 @@
           "message": "Повідомляти лише про ключі з помилками, а не про всі оброблені ключі; корисно під час видалення великого пакета"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdHM.option.YnlwYXNzX2dvdmVybmFuY2VfcmV0ZW50aW9u.display_name": {
-          "source": "Bypass Governance Retention",
+          "source": "Bypass governance retention",
           "message": "Обійти утримання в режимі управління"
         },
         "app.QW1hem9uUzM.action.ZGVsZXRlLW9iamVjdHM.option.YnlwYXNzX2dvdmVybmFuY2VfcmV0ZW50aW9u.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "Переміщує об'єкт до іншого ключа, іншого бакета або до обох.\n\nВ Amazon S3 немає операції переміщення, тому ця дія копіює об'єкт, а потім видаляє оригінал. Копіювання виконується самим сервісом Amazon S3, тому вміст ніколи не передається через цю систему, а **оригінал видаляється лише після підтвердження копіювання** — збій під час виконання залишає його на місці, запобігаючи втраті."
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.display_name": {
-          "source": "Source Bucket",
+          "source": "Source bucket",
           "message": "Вихідний бакет"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c291cmNlX2J1Y2tldA.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "Бакет, що містить об'єкт для переміщення"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c291cmNlX2tleQ.display_name": {
-          "source": "Source Key",
+          "source": "Source key",
           "message": "Вихідний ключ"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c291cmNlX2tleQ.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "Ключ об'єкта для переміщення"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.YnVja2V0.display_name": {
-          "source": "Target Bucket",
+          "source": "Target bucket",
           "message": "Цільовий бакет"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.YnVja2V0.short_desc": {
@@ -1660,7 +1660,7 @@
           "message": "Бакет, у який потрібно перемістити об'єкт; може збігатися з вихідним бакетом"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Target Key",
+          "source": "Target key",
           "message": "Ключ призначення"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "Ключ, до якого потрібно перемістити об'єкт"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c3RvcmFnZV9jbGFzcw.display_name": {
-          "source": "Storage Class",
+          "source": "Storage class",
           "message": "Клас сховища"
         },
         "app.QW1hem9uUzM.action.bW92ZS1vYmplY3Q.option.c3RvcmFnZV9jbGFzcw.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "Ім'я бакета S3, що містить об'єкт"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdC10YWdnaW5n.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Ключ об'єкта"
         },
         "app.QW1hem9uUzM.action.Z2V0LW9iamVjdC10YWdnaW5n.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "Ім'я бакета S3, що містить об'єкт"
         },
         "app.QW1hem9uUzM.action.cHV0LW9iamVjdC10YWdnaW5n.option.b2JqZWN0X2tleQ.display_name": {
-          "source": "Object Key",
+          "source": "Object key",
           "message": "Ключ об'єкта"
         },
         "app.QW1hem9uUzM.action.cHV0LW9iamVjdC10YWdnaW5n.option.b2JqZWN0X2tleQ.short_desc": {
@@ -1912,7 +1912,7 @@
           "message": "Показувати лише ключі, що починаються з цього рядка"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.bWF4X2tleXM.display_name": {
-          "source": "Maximum Versions",
+          "source": "Maximum versions",
           "message": "Максимальна кількість версій"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.bWF4X2tleXM.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "Максимальна кількість версій для повернення на сторінку; Amazon S3 обмежує це значення до `1000`"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.a2V5X21hcmtlcg.display_name": {
-          "source": "Key Marker",
+          "source": "Key marker",
           "message": "Маркер ключа"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.a2V5X21hcmtlcg.short_desc": {
@@ -1936,7 +1936,7 @@
           "message": "Значення `next_key_marker`, повернуте попереднім усіченим списком"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.dmVyc2lvbl9pZF9tYXJrZXI.display_name": {
-          "source": "Version ID Marker",
+          "source": "Version ID marker",
           "message": "Маркер ідентифікатора версії"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3QtdmVyc2lvbnM.option.dmVyc2lvbl9pZF9tYXJrZXI.short_desc": {
@@ -2140,7 +2140,7 @@
           "message": "Відстежувати лише ключі, що починаються з цього рядка.\n\nПрефікс застосовується самим Amazon S3, а не після отримання списку, тому звуження вибірки у великому бакеті зменшує обсяг переданих даних і витрати під час кожного опитування, а не лише кількість перевірених ключів"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.bWF4X3NjYW5fa2V5cw.display_name": {
-          "source": "Maximum Keys Scanned",
+          "source": "Maximum keys scanned",
           "message": "Максимальна кількість сканованих ключів"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.bWF4X3NjYW5fa2V5cw.short_desc": {

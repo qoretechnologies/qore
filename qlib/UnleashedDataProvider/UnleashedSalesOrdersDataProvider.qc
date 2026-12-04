@@ -92,7 +92,7 @@ public class UnleashedSalesOrdersDataProvider inherits UnleashedDataProviderBase
                 "desc": "Return orders until this date (YYYY-MM-DD)",
             },
             "modifiedSince": <DataProviderOptionInfo>{
-                "display_name": "Modified Since",
+                "display_name": "Modified since",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return orders modified after this date/time (UTC)",

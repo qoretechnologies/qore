@@ -222,7 +222,7 @@ public class BitbucketRecordTables {
         */
         const PullRequestsTable = <RestSchemaRecordTableInfo>{
             "name": "pullrequests",
-            "display_name": "Pull Requests",
+            "display_name": "Pull requests",
             "short_desc": "the pull requests in one repository",
             "desc": "The pull requests in one repository, as records",
             "list_action": "repositories_workspace_repo_slug_pullrequests_get",
@@ -253,7 +253,7 @@ public class BitbucketRecordTables {
         #! The pull request comments table
         const PullRequestCommentsTable = <RestSchemaRecordTableInfo>{
             "name": "pullrequest-comments",
-            "display_name": "Pull Request Comments",
+            "display_name": "Pull request comments",
             "short_desc": "the comments on one pull request",
             "desc": "The comments on one pull request, as records",
             "list_action": "repositories_workspace_repo_slug_pullrequests_pull_request_id_comments_get",
@@ -276,7 +276,7 @@ public class BitbucketRecordTables {
         */
         const CommitCommentsTable = <RestSchemaRecordTableInfo>{
             "name": "commit-comments",
-            "display_name": "Commit Comments",
+            "display_name": "Commit comments",
             "short_desc": "the comments on one commit",
             "desc": "The comments on one commit, as records; Bitbucket evaluates a search over them itself",
             "list_action": "repositories_workspace_repo_slug_commit_commit_comments_get",
@@ -328,7 +328,7 @@ public class BitbucketRecordTables {
         */
         const WorkspaceMembersTable = <RestSchemaRecordTableInfo>{
             "name": "workspace-members",
-            "display_name": "Workspace Members",
+            "display_name": "Workspace members",
             "short_desc": "the members of one workspace",
             "desc": "The members of one workspace, as records; a record is a membership and carries the "
                 "member under `user`, with their display name and their account UUID.  Members are read "

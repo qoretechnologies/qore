@@ -55,7 +55,7 @@ public class ApolloCreateContactRequestDataType inherits HashDataType {
             },
             "title": {
                 "type": StringOrNothingType,
-                "display_name": "Job Title",
+                "display_name": "Job title",
                 "short_desc": "The contact's job title",
                 "desc": "The job title of the contact",
             },

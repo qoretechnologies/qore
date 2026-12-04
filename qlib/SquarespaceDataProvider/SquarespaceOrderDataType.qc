@@ -44,13 +44,13 @@ public class SquarespaceOrderDataType inherits HashDataType {
             },
             "createdOn": {
                 "type": DateOrNothingType,
-                "display_name": "Created On",
+                "display_name": "Created on",
                 "short_desc": "When the order was created",
                 "desc": "The timestamp when the order was created",
             },
             "modifiedOn": {
                 "type": DateOrNothingType,
-                "display_name": "Modified On",
+                "display_name": "Modified on",
                 "short_desc": "When the order was last modified",
                 "desc": "The timestamp when the order was last modified",
             },
@@ -62,7 +62,7 @@ public class SquarespaceOrderDataType inherits HashDataType {
             },
             "testmode": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Test Mode",
+                "display_name": "Test mode",
                 "short_desc": "Whether this is a test order",
                 "desc": "Indicates whether the order was placed in test mode",
             },
@@ -86,7 +86,7 @@ public class SquarespaceOrderDataType inherits HashDataType {
             },
             "fulfillmentStatus": {
                 "type": StringOrNothingType,
-                "display_name": "Fulfillment Status",
+                "display_name": "Fulfillment status",
                 "short_desc": "The fulfillment status of the order",
                 "desc": "The fulfillment status of the order (`PENDING`, `FULFILLED`, or `CANCELED`)",
                 "allowed_values": (
@@ -115,13 +115,13 @@ public class SquarespaceOrderDataType inherits HashDataType {
             },
             "discountLines": {
                 "type": new ListDataType("DiscountLines", AutoHashType, True),
-                "display_name": "Discount Lines",
+                "display_name": "Discount lines",
                 "short_desc": "The discount lines",
                 "desc": "The list of discount lines applied to the order",
             },
             "formSubmission": {
                 "type": new ListDataType("FormSubmissions", AutoHashType, True),
-                "display_name": "Form Submission",
+                "display_name": "Form submission",
                 "short_desc": "Custom form submissions",
                 "desc": "The list of custom form field submissions on the order",
             },
@@ -157,19 +157,19 @@ public class SquarespaceOrderDataType inherits HashDataType {
             },
             "refundedTotal": {
                 "type": new SquarespaceMoneyDataType(AutoHashOrNothingType),
-                "display_name": "Refunded Total",
+                "display_name": "Refunded total",
                 "short_desc": "The total refunded amount",
                 "desc": "The total amount refunded for the order",
             },
             "grandTotal": {
                 "type": new SquarespaceMoneyDataType(AutoHashOrNothingType),
-                "display_name": "Grand Total",
+                "display_name": "Grand total",
                 "short_desc": "The order grand total",
                 "desc": "The grand total of the order including shipping, taxes, and discounts",
             },
             "channelName": {
                 "type": StringOrNothingType,
-                "display_name": "Channel Name",
+                "display_name": "Channel name",
                 "short_desc": "The sales channel name",
                 "desc": "The name of the sales channel through which the order was placed",
             },
@@ -181,13 +181,13 @@ public class SquarespaceOrderDataType inherits HashDataType {
             },
             "fulfilledOn": {
                 "type": DateOrNothingType,
-                "display_name": "Fulfilled On",
+                "display_name": "Fulfilled on",
                 "short_desc": "When the order was fulfilled",
                 "desc": "The timestamp when the order was fulfilled",
             },
             "priceTaxInterpretation": {
                 "type": StringOrNothingType,
-                "display_name": "Price Tax Interpretation",
+                "display_name": "Price tax interpretation",
                 "short_desc": "How prices are interpreted for tax",
                 "desc": "Indicates how prices are interpreted for tax calculation purposes",
                 "allowed_values": (

@@ -213,12 +213,12 @@ module BitlyDataProvider {
                     "preselected": True,
                 },
                 "created_after": <ActionOptionInfo>{
-                    "display_name": "Created After",
+                    "display_name": "Created after",
                     "short_desc": "Filter by creation date",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "created_before": <ActionOptionInfo>{
-                    "display_name": "Created Before",
+                    "display_name": "Created before",
                     "short_desc": "Filter by creation date",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -233,17 +233,17 @@ module BitlyDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": (
                         <AllowedValueInfo>{"value": "on", "display_name": "Archived"},
-                        <AllowedValueInfo>{"value": "off", "display_name": "Not Archived"},
+                        <AllowedValueInfo>{"value": "off", "display_name": "Not archived"},
                         <AllowedValueInfo>{"value": "both", "display_name": "Both"},
                     ),
                 },
                 "custom_bitlink": <ActionOptionInfo>{
-                    "display_name": "Custom Bitlink",
+                    "display_name": "Custom bitlink",
                     "short_desc": "Filter custom back-halves",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": (
-                        <AllowedValueInfo>{"value": "on", "display_name": "Has Custom"},
-                        <AllowedValueInfo>{"value": "off", "display_name": "No Custom"},
+                        <AllowedValueInfo>{"value": "on", "display_name": "Has custom"},
+                        <AllowedValueInfo>{"value": "off", "display_name": "No custom"},
                         <AllowedValueInfo>{"value": "both", "display_name": "Both"},
                     ),
                 },
@@ -554,7 +554,7 @@ module BitlyDataProvider {
             "action_code": DPAT_FIND,
             "options": {
                 "qrcode_id": <ActionOptionInfo>{
-                    "display_name": "QR Code ID",
+                    "display_name": "QR code ID",
                     "short_desc": "Get a specific QR code",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "qrcodes",
@@ -582,7 +582,7 @@ module BitlyDataProvider {
             "action_code": DPAT_FIND_SINGLE,
             "options": {
                 "qrcode_id": <ActionOptionInfo>{
-                    "display_name": "QR Code ID",
+                    "display_name": "QR code ID",
                     "short_desc": "The QR code ID",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,

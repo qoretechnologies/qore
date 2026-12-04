@@ -768,7 +768,7 @@ public class AssemblyAiTranscriberFactory inherits QoreSpeechUtils::AbstractTran
         return "assemblyai";
     }
     string getDisplayName() {
-        return "AssemblyAI Speech Recognition";
+        return "AssemblyAI speech recognition";
     }
     QoreSpeechUtils::AbstractTranscriber create(
             hash<QoreSpeechUtils::TranscriberConfig> config) {

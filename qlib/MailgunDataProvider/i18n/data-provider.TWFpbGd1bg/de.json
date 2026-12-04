@@ -388,7 +388,7 @@
           "message": "Die E-Mail-Betreffzeile"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.dGV4dA.display_name": {
-          "source": "Text Body",
+          "source": "Text body",
           "message": "Text-Inhalt"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.dGV4dA.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Nur-Text-Version des E-Mail-Texts"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.aHRtbA.display_name": {
-          "source": "HTML Body",
+          "source": "HTML body",
           "message": "HTML-Inhalt"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.aHRtbA.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Tags für Nachrichtenkategorisierung und Tracking"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZw.display_name": {
-          "source": "Enable Tracking",
+          "source": "Enable tracking",
           "message": "Tracking aktivieren"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZw.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Tracking für diese Nachricht aktivieren"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1jbGlja3M.display_name": {
-          "source": "Track Clicks",
+          "source": "Track clicks",
           "message": "Klicks erfassen"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1jbGlja3M.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Klick-Tracking für diese Nachricht aktivieren"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1vcGVucw.display_name": {
-          "source": "Track Opens",
+          "source": "Track opens",
           "message": "Öffnungen erfassen"
         },
         "app.TWFpbGd1bg.action.c2VuZC1lbWFpbA.option.bzp0cmFja2luZy1vcGVucw.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Validieren Sie eine E-Mail-Adresse mit der E-Mail-Validierungs-API von Mailgun. Gibt Informationen über Zustellbarkeit, Risikobewertung und vorgeschlagene Korrekturen zurück."
         },
         "app.TWFpbGd1bg.action.dmFsaWRhdGUtZW1haWw.option.YWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "E-Mail-Adresse"
         },
         "app.TWFpbGd1bg.action.dmFsaWRhdGUtZW1haWw.option.YWRkcmVzcw.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Ein neues Mitglied zu einer Mailgun-Mailingliste hinzufügen. Unterstützt benutzerdefinierte Variablen und den Upsert-Modus."
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "Mailingliste"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Wählen Sie die Mailingliste aus, zu der das Mitglied hinzugefügt werden soll"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.YWRkcmVzcw.display_name": {
-          "source": "Member Email",
+          "source": "Member email",
           "message": "Mitglieds-E-Mail"
         },
         "app.TWFpbGd1bg.action.YWRkLW1haWxpbmctbGlzdC1tZW1iZXI.option.YWRkcmVzcw.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Ein bestimmtes Mitglied anhand seiner E-Mail-Adresse aus einer Mailgun-Mailingliste abrufen."
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "Mailingliste"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Wählen Sie die Mailingliste aus, von der das Mitglied abgerufen werden soll"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.display_name": {
-          "source": "Member Email",
+          "source": "Member email",
           "message": "Mitglieds-E-Mail"
         },
         "app.TWFpbGd1bg.action.Z2V0LW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Ein Mitglied anhand seiner E-Mail-Adresse aus einer Mailgun-Mailingliste entfernen."
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "Mailingliste"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bGlzdF9hZGRyZXNz.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Wählen Sie die Mailingliste aus, aus der das Mitglied entfernt werden soll"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.display_name": {
-          "source": "Member Email",
+          "source": "Member email",
           "message": "Mitglieds-E-Mail"
         },
         "app.TWFpbGd1bg.action.ZGVsZXRlLW1haWxpbmctbGlzdC1tZW1iZXI.option.bWVtYmVyX2FkZHJlc3M.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Alle Mitglieder einer Mailgun-Mailingliste auflisten, mit optionaler Filterung nach Abonnementstatus."
         },
         "app.TWFpbGd1bg.action.bGlzdC1tYWlsaW5nLWxpc3QtbWVtYmVycw.option.bGlzdF9hZGRyZXNz.display_name": {
-          "source": "Mailing List",
+          "source": "Mailing list",
           "message": "Mailingliste"
         },
         "app.TWFpbGd1bg.action.bGlzdC1tYWlsaW5nLWxpc3QtbWVtYmVycw.option.bGlzdF9hZGRyZXNz.short_desc": {

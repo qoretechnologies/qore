@@ -424,7 +424,7 @@
           "message": "Typ zasobu FHIR do wyszukania"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "Parametry wyszukiwania"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.cGFyYW1z.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Parametry wyszukiwania FHIR jako hash. Kluczami są nazwy parametrów FHIR, takie jak `family`, `_include` lub `_revinclude`; wartości list są wysyłane jako powtórzone parametry zapytania.\n\n**Przykład**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.aWQ.display_name": {
-          "source": "ID Search",
+          "source": "ID search",
           "message": "Wyszukiwanie według ID"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.aWQ.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Typ zasobu FHIR do wyszukania"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "Parametry wyszukiwania"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.cGFyYW1z.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Parametry wyszukiwania FHIR jako hash. Kluczami są nazwy parametrów FHIR, takie jak `family`, `_include` lub `_revinclude`; wartości list są wysyłane jako powtórzone parametry zapytania.\n\n**Przykład**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.aWQ.display_name": {
-          "source": "ID Search",
+          "source": "ID search",
           "message": "Wyszukiwanie według ID"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.aWQ.short_desc": {
@@ -736,7 +736,7 @@
           "message": "Pole pomocnicze zamapowane na parametr wyszukiwania FHIR `_revinclude`; użyj listy dla powtarzających się wartości odwrotnego dołączenia"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.bWF4X3BhZ2Vz.display_name": {
-          "source": "Maximum Pages",
+          "source": "Maximum pages",
           "message": "Maksymalna liczba stron"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.bWF4X3BhZ2Vz.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Typ zasobu FHIR do warunkowej aktualizacji"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXJlc291cmNl.option.c2VhcmNoX3BhcmFtcw.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "Parametry wyszukiwania"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXJlc291cmNl.option.c2VhcmNoX3BhcmFtcw.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Wyszukuj zasoby FHIR `Bundle`. Użyj `params` dla parametrów wyszukiwania FHIR obsługiwanych przez serwer."
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "Parametry wyszukiwania"
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.cGFyYW1z.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Parametry wyszukiwania FHIR jako hash. Kluczami są nazwy parametrów FHIR, takie jak `family`, `_include` lub `_revinclude`; wartości list są wysyłane jako powtórzone parametry zapytania.\n\n**Przykład**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.aWQ.display_name": {
-          "source": "ID Search",
+          "source": "ID search",
           "message": "Wyszukiwanie według ID"
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.aWQ.short_desc": {
@@ -1432,7 +1432,7 @@
           "message": "Wyszukuj zasoby FHIR `Bundle` i przechodź po łączach stronnicowania Bundle `next`."
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "Parametry wyszukiwania"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.cGFyYW1z.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "Parametry wyszukiwania FHIR jako hash. Kluczami są nazwy parametrów FHIR, takie jak `family`, `_include` lub `_revinclude`; wartości list są wysyłane jako powtórzone parametry zapytania.\n\n**Przykład**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.aWQ.display_name": {
-          "source": "ID Search",
+          "source": "ID search",
           "message": "Wyszukiwanie według ID"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.aWQ.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Pole pomocnicze zamapowane na parametr wyszukiwania FHIR `_revinclude`; użyj listy dla powtarzających się wartości odwrotnego dołączenia"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.bWF4X3BhZ2Vz.display_name": {
-          "source": "Maximum Pages",
+          "source": "Maximum pages",
           "message": "Maksymalna liczba stron"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.bWF4X3BhZ2Vz.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "Wpis w zasobie zestawu — zawiera albo zasób, albo informacje o zasobie (tylko transakcje i historia)."
         },
         "app.RkhJUg.action.Y3JlYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "Id"
         },
         "app.RkhJUg.action.Y3JlYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "Trwały identyfikator zestawu, który nie zmienia się podczas kopiowania zestawu z serwera na serwer."
         },
         "app.RkhJUg.action.Y3JlYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "Zasady niejawne"
         },
         "app.RkhJUg.action.Y3JlYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -1696,7 +1696,7 @@
           "message": "Metadane dotyczące zasobu. Jest to zawartość utrzymywana przez infrastrukturę. Zmiany w zawartości nie zawsze są powiązane z zmianami wersji zasobu."
         },
         "app.RkhJUg.action.Y3JlYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ zasobu"
         },
         "app.RkhJUg.action.Y3JlYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -1820,7 +1820,7 @@
           "message": "Wpis w zasobie zestawu — zawiera albo zasób, albo informacje o zasobie (tylko transakcje i historia)."
         },
         "app.RkhJUg.action.dXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "Id"
         },
         "app.RkhJUg.action.dXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -1844,7 +1844,7 @@
           "message": "Trwały identyfikator zestawu, który nie zmienia się podczas kopiowania zestawu z serwera na serwer."
         },
         "app.RkhJUg.action.dXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "Zasady niejawne"
         },
         "app.RkhJUg.action.dXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -1892,7 +1892,7 @@
           "message": "Metadane dotyczące zasobu. Jest to zawartość utrzymywana przez infrastrukturę. Zmiany w zawartości nie zawsze są powiązane z zmianami wersji zasobu."
         },
         "app.RkhJUg.action.dXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ zasobu"
         },
         "app.RkhJUg.action.dXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -1980,7 +1980,7 @@
           "message": "Warunkowo zaktualizuj zasób FHIR `Bundle` według kryteriów wyszukiwania."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.c2VhcmNoX3BhcmFtcw.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "Parametry wyszukiwania"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.c2VhcmNoX3BhcmFtcw.short_desc": {
@@ -2016,7 +2016,7 @@
           "message": "Wpis w zasobie zestawu — zawiera albo zasób, albo informacje o zasobie (tylko transakcje i historia)."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "Id"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -2040,7 +2040,7 @@
           "message": "Trwały identyfikator zestawu, który nie zmienia się podczas kopiowania zestawu z serwera na serwer."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "Zasady niejawne"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -2088,7 +2088,7 @@
           "message": "Metadane dotyczące zasobu. Jest to zawartość utrzymywana przez infrastrukturę. Zmiany w zawartości nie zawsze są powiązane z zmianami wersji zasobu."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ zasobu"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLWJ1bmRsZQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -2284,7 +2284,7 @@
           "message": "Wpis w zasobie zestawu — zawiera albo zasób, albo informacje o zasobie (tylko transakcje i historia)."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtYnVuZGxl.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "Id"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtYnVuZGxl.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -2308,7 +2308,7 @@
           "message": "Trwały identyfikator zestawu, który nie zmienia się podczas kopiowania zestawu z serwera na serwer."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtYnVuZGxl.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "Zasady niejawne"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtYnVuZGxl.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -2356,7 +2356,7 @@
           "message": "Metadane dotyczące zasobu. Jest to zawartość utrzymywana przez infrastrukturę. Zmiany w zawartości nie zawsze są powiązane z zmianami wersji zasobu."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtYnVuZGxl.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ zasobu"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtYnVuZGxl.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -2468,7 +2468,7 @@
           "message": "Wyszukuj zasoby FHIR `Observation`. Użyj `params` dla parametrów wyszukiwania FHIR obsługiwanych przez serwer."
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "Parametry wyszukiwania"
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.cGFyYW1z.short_desc": {
@@ -2480,7 +2480,7 @@
           "message": "Parametry wyszukiwania FHIR jako hash. Kluczami są nazwy parametrów FHIR, takie jak `family`, `_include` lub `_revinclude`; wartości list są wysyłane jako powtórzone parametry zapytania.\n\n**Przykład**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.aWQ.display_name": {
-          "source": "ID Search",
+          "source": "ID search",
           "message": "Wyszukiwanie według ID"
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.aWQ.short_desc": {
@@ -2624,7 +2624,7 @@
           "message": "Wyszukuj zasoby FHIR `Observation` i przechodź po łączach stronnicowania Bundle `next`."
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "Parametry wyszukiwania"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.cGFyYW1z.short_desc": {
@@ -2636,7 +2636,7 @@
           "message": "Parametry wyszukiwania FHIR jako hash. Kluczami są nazwy parametrów FHIR, takie jak `family`, `_include` lub `_revinclude`; wartości list są wysyłane jako powtórzone parametry zapytania.\n\n**Przykład**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.aWQ.display_name": {
-          "source": "ID Search",
+          "source": "ID search",
           "message": "Wyszukiwanie według ID"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.aWQ.short_desc": {
@@ -2768,7 +2768,7 @@
           "message": "Pole pomocnicze zamapowane na parametr wyszukiwania FHIR `_revinclude`; użyj listy dla powtarzających się wartości odwrotnego dołączenia"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.bWF4X3BhZ2Vz.display_name": {
-          "source": "Maximum Pages",
+          "source": "Maximum pages",
           "message": "Maksymalna liczba stron"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.bWF4X3BhZ2Vz.short_desc": {
@@ -2804,7 +2804,7 @@
           "message": "Treść zasobu FHIR `Observation` do utworzenia. Hash musi zawierać `resourceType` ze stałą wartością `Observation`.\n\n**Przykład**: `null`"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.YmFzZWRPbg.display_name": {
-          "source": "Based On",
+          "source": "Based on",
           "message": "Oparte na"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.YmFzZWRPbg.short_desc": {
@@ -2816,7 +2816,7 @@
           "message": "Plan, propozycja lub zamówienie, które jest realizowane w całości lub częściowo przez to zdarzenie. Na przykład, żądanie leku może wymagać wykonania testu laboratoryjnego przed jego wydaniem."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.Ym9keVNpdGU.display_name": {
-          "source": "Body Site",
+          "source": "Body site",
           "message": "Miejsce ciała"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.Ym9keVNpdGU.short_desc": {
@@ -2876,7 +2876,7 @@
           "message": "Te zasoby nie mają niezależnego istnienia poza zasobem, który je zawiera – nie mogą być identyfikowane niezależnie i nie mogą mieć własnego zakresu transakcji."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.display_name": {
-          "source": "Data Absent Reason",
+          "source": "Data absent reason",
           "message": "Powód braku danych"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.short_desc": {
@@ -2888,7 +2888,7 @@
           "message": "Podaje powód, dlaczego oczekiwana wartość w elemencie Observation.value[x] jest pusta."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.display_name": {
-          "source": "Derived From",
+          "source": "Derived from",
           "message": "Pochodzenie"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.short_desc": {
@@ -2912,7 +2912,7 @@
           "message": "Urządzenie użyte do generowania danych obserwacji."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.display_name": {
-          "source": "Effective Date Time",
+          "source": "Effective date time",
           "message": "Data i godzina skuteczności"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.short_desc": {
@@ -2924,7 +2924,7 @@
           "message": "Czas lub okres, w którym wartość obserwacji jest uznawana za prawdziwą. W przypadku obiektów biologicznych – np. pacjentów – nazywa się to czasem \"fizjologicznie istotnym\". Zazwyczaj jest to czas procedury lub pobrania próbki, ale często źródło daty/czasu nie jest znane, tylko sam czas."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.display_name": {
-          "source": "Effective Instant",
+          "source": "Effective instant",
           "message": "Skuteczny moment"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.short_desc": {
@@ -2936,7 +2936,7 @@
           "message": "Czas lub okres, w którym wartość obserwacji jest uznawana za prawdziwą. W przypadku obiektów biologicznych – np. pacjentów – nazywa się to czasem \"fizjologicznie istotnym\". Zazwyczaj jest to czas procedury lub pobrania próbki, ale często źródło daty/czasu nie jest znane, tylko sam czas."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.display_name": {
-          "source": "Effective Period",
+          "source": "Effective period",
           "message": "Okres skuteczności"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.short_desc": {
@@ -2948,7 +2948,7 @@
           "message": "Czas lub okres, w którym wartość obserwacji jest uznawana za prawdziwą. W przypadku obiektów biologicznych – np. pacjentów – nazywa się to czasem \"fizjologicznie istotnym\". Zazwyczaj jest to czas procedury lub pobrania próbki, ale często źródło daty/czasu nie jest znane, tylko sam czas."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.display_name": {
-          "source": "Effective Timing",
+          "source": "Effective timing",
           "message": "Czas skuteczności"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.short_desc": {
@@ -2996,7 +2996,7 @@
           "message": "Rzeczywisty obiekt obserwacji, gdy nie jest to pacjent rejestrowany, a coś lub ktoś powiązany z pacjentem, np. małżonek, rodzic, płód lub dawca. Na przykład obserwacje dotyczące płodu w rekordzie matki. Obiektem obserwacji może być również istniejąca choroba, interwencja, dieta pacjenta, inna obserwacja tego samego pacjenta lub struktura ciała, np. guz lub zaimplantowany urządzenie. Przykładem może być użycie zasobu Observation do zapisania, czy matka została wyszkolona w zmianie rurki tracheostomii dziecka. W tym przykładzie dziecko jest pacjentem rejestrowanym, a matka to obiekt obserwacji."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.display_name": {
-          "source": "Has Member",
+          "source": "Has member",
           "message": "Posiada członka"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.short_desc": {
@@ -3008,7 +3008,7 @@
           "message": "To obserwacja jest grupą obserwacji (np. bateria, zestaw testów, zestaw pomiarów stanu zdrowia), która zawiera cel jako członka grupy."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "Id"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -3032,7 +3032,7 @@
           "message": "Unikalny identyfikator przypisany do tej obserwacji."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "Zasady niejawne"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -3104,7 +3104,7 @@
           "message": "Wskazuje mechanizm użyty do wykonania obserwacji."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
+          "source": "Modifier extension",
           "message": "Rozszerzenie modyfikatora"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
@@ -3128,7 +3128,7 @@
           "message": "Komentarze dotyczące obserwacji lub wyników."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cGFydE9m.display_name": {
-          "source": "Part Of",
+          "source": "Part of",
           "message": "Część"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cGFydE9m.short_desc": {
@@ -3152,7 +3152,7 @@
           "message": "Kto był odpowiedzialny za stwierdzenie wartości obserwowanej jako \"prawda\"."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.display_name": {
-          "source": "Reference Range",
+          "source": "Reference range",
           "message": "Zakres referencji"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.short_desc": {
@@ -3164,7 +3164,7 @@
           "message": "Wskazówki dotyczące interpretacji wartości poprzez porównanie z normalnym lub zalecanym zakresem. Wiele zakresów referencyjnych interpretowanych jest jako \"LUB\". Innymi słowy, aby przedstawić dwie różne populacje docelowe, użyto by dwóch elementów `referenceRange`."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ zasobu"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -3228,7 +3228,7 @@
           "message": "Czytelny dla człowieka opis zawierający podsumowanie zasobu i służący do przedstawienia jego treści osobie. Narracja nie musi kodować całej struktury danych, ale musi zawierać wystarczająco dużo szczegółów, aby była \"klinicznie bezpieczna\" dla człowieka, który tylko czyta narrację. Definicje zasobów mogą określać, jakie treści powinny być przedstawione w narracji, aby zapewnić bezpieczeństwo kliniczne."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.display_name": {
-          "source": "Value Boolean",
+          "source": "Value boolean",
           "message": "Wartość logiczna"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.short_desc": {
@@ -3240,7 +3240,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.display_name": {
-          "source": "Value Codeable Concept",
+          "source": "Value codeable concept",
           "message": "Wartość kodowana"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.short_desc": {
@@ -3252,7 +3252,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.display_name": {
-          "source": "Value Date Time",
+          "source": "Value date time",
           "message": "Wartość daty i godziny"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.short_desc": {
@@ -3264,7 +3264,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.display_name": {
-          "source": "Value Integer",
+          "source": "Value integer",
           "message": "Wartość całkowita"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.short_desc": {
@@ -3276,7 +3276,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.display_name": {
-          "source": "Value Period",
+          "source": "Value period",
           "message": "Okres wartości"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.short_desc": {
@@ -3288,7 +3288,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.display_name": {
-          "source": "Value Quantity",
+          "source": "Value quantity",
           "message": "Wartość ilości"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.short_desc": {
@@ -3300,7 +3300,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.display_name": {
-          "source": "Value Range",
+          "source": "Value range",
           "message": "Wartość zakresu"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.short_desc": {
@@ -3312,7 +3312,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.display_name": {
-          "source": "Value Ratio",
+          "source": "Value ratio",
           "message": "Wartość stosunku"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.short_desc": {
@@ -3324,7 +3324,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.display_name": {
-          "source": "Value Sampled Data",
+          "source": "Value sampled data",
           "message": "Wartość danych próbkowanych"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.short_desc": {
@@ -3336,7 +3336,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.display_name": {
-          "source": "Value String",
+          "source": "Value string",
           "message": "Wartość ciągu"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.short_desc": {
@@ -3348,7 +3348,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.display_name": {
-          "source": "Value Time",
+          "source": "Value time",
           "message": "Wartość godziny"
         },
         "app.RkhJUg.action.Y3JlYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.short_desc": {
@@ -3408,7 +3408,7 @@
           "message": "Treść zasobu FHIR `Observation` do zaktualizowania. Hash musi zawierać `resourceType` ze stałą wartością `Observation`.\n\n**Przykład**: `null`"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.YmFzZWRPbg.display_name": {
-          "source": "Based On",
+          "source": "Based on",
           "message": "Oparte na"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.YmFzZWRPbg.short_desc": {
@@ -3420,7 +3420,7 @@
           "message": "Plan, propozycja lub zamówienie, które jest realizowane w całości lub częściowo przez to zdarzenie. Na przykład, żądanie leku może wymagać wykonania testu laboratoryjnego przed jego wydaniem."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.Ym9keVNpdGU.display_name": {
-          "source": "Body Site",
+          "source": "Body site",
           "message": "Miejsce ciała"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.Ym9keVNpdGU.short_desc": {
@@ -3480,7 +3480,7 @@
           "message": "Te zasoby nie mają niezależnego istnienia poza zasobem, który je zawiera – nie mogą być identyfikowane niezależnie i nie mogą mieć własnego zakresu transakcji."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.display_name": {
-          "source": "Data Absent Reason",
+          "source": "Data absent reason",
           "message": "Powód braku danych"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.short_desc": {
@@ -3492,7 +3492,7 @@
           "message": "Podaje powód, dlaczego oczekiwana wartość w elemencie Observation.value[x] jest pusta."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.display_name": {
-          "source": "Derived From",
+          "source": "Derived from",
           "message": "Pochodzenie"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.short_desc": {
@@ -3516,7 +3516,7 @@
           "message": "Urządzenie użyte do generowania danych obserwacji."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.display_name": {
-          "source": "Effective Date Time",
+          "source": "Effective date time",
           "message": "Data i godzina skuteczności"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.short_desc": {
@@ -3528,7 +3528,7 @@
           "message": "Czas lub okres, w którym wartość obserwacji jest uznawana za prawdziwą. W przypadku obiektów biologicznych – np. pacjentów – nazywa się to czasem \"fizjologicznie istotnym\". Zazwyczaj jest to czas procedury lub pobrania próbki, ale często źródło daty/czasu nie jest znane, tylko sam czas."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.display_name": {
-          "source": "Effective Instant",
+          "source": "Effective instant",
           "message": "Skuteczny moment"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.short_desc": {
@@ -3540,7 +3540,7 @@
           "message": "Czas lub okres, w którym wartość obserwacji jest uznawana za prawdziwą. W przypadku obiektów biologicznych – np. pacjentów – nazywa się to czasem \"fizjologicznie istotnym\". Zazwyczaj jest to czas procedury lub pobrania próbki, ale często źródło daty/czasu nie jest znane, tylko sam czas."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.display_name": {
-          "source": "Effective Period",
+          "source": "Effective period",
           "message": "Okres skuteczności"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.short_desc": {
@@ -3552,7 +3552,7 @@
           "message": "Czas lub okres, w którym wartość obserwacji jest uznawana za prawdziwą. W przypadku obiektów biologicznych – np. pacjentów – nazywa się to czasem \"fizjologicznie istotnym\". Zazwyczaj jest to czas procedury lub pobrania próbki, ale często źródło daty/czasu nie jest znane, tylko sam czas."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.display_name": {
-          "source": "Effective Timing",
+          "source": "Effective timing",
           "message": "Czas skuteczności"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.short_desc": {
@@ -3600,7 +3600,7 @@
           "message": "Rzeczywisty obiekt obserwacji, gdy nie jest to pacjent rejestrowany, a coś lub ktoś powiązany z pacjentem, np. małżonek, rodzic, płód lub dawca. Na przykład obserwacje dotyczące płodu w rekordzie matki. Obiektem obserwacji może być również istniejąca choroba, interwencja, dieta pacjenta, inna obserwacja tego samego pacjenta lub struktura ciała, np. guz lub zaimplantowany urządzenie. Przykładem może być użycie zasobu Observation do zapisania, czy matka została wyszkolona w zmianie rurki tracheostomii dziecka. W tym przykładzie dziecko jest pacjentem rejestrowanym, a matka to obiekt obserwacji."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.display_name": {
-          "source": "Has Member",
+          "source": "Has member",
           "message": "Posiada członka"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.short_desc": {
@@ -3612,7 +3612,7 @@
           "message": "To obserwacja jest grupą obserwacji (np. bateria, zestaw testów, zestaw pomiarów stanu zdrowia), która zawiera cel jako członka grupy."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "Id"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "Unikalny identyfikator przypisany do tej obserwacji."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "Zasady niejawne"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -3708,7 +3708,7 @@
           "message": "Wskazuje mechanizm użyty do wykonania obserwacji."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
+          "source": "Modifier extension",
           "message": "Rozszerzenie modyfikatora"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
@@ -3732,7 +3732,7 @@
           "message": "Komentarze dotyczące obserwacji lub wyników."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cGFydE9m.display_name": {
-          "source": "Part Of",
+          "source": "Part of",
           "message": "Część"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cGFydE9m.short_desc": {
@@ -3756,7 +3756,7 @@
           "message": "Kto był odpowiedzialny za stwierdzenie wartości obserwowanej jako \"prawda\"."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.display_name": {
-          "source": "Reference Range",
+          "source": "Reference range",
           "message": "Zakres referencji"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.short_desc": {
@@ -3768,7 +3768,7 @@
           "message": "Wskazówki dotyczące interpretacji wartości poprzez porównanie z normalnym lub zalecanym zakresem. Wiele zakresów referencyjnych interpretowanych jest jako \"LUB\". Innymi słowy, aby przedstawić dwie różne populacje docelowe, użyto by dwóch elementów `referenceRange`."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ zasobu"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -3832,7 +3832,7 @@
           "message": "Czytelny dla człowieka opis zawierający podsumowanie zasobu i służący do przedstawienia jego treści osobie. Narracja nie musi kodować całej struktury danych, ale musi zawierać wystarczająco dużo szczegółów, aby była \"klinicznie bezpieczna\" dla człowieka, który tylko czyta narrację. Definicje zasobów mogą określać, jakie treści powinny być przedstawione w narracji, aby zapewnić bezpieczeństwo kliniczne."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.display_name": {
-          "source": "Value Boolean",
+          "source": "Value boolean",
           "message": "Wartość logiczna"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.short_desc": {
@@ -3844,7 +3844,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.display_name": {
-          "source": "Value Codeable Concept",
+          "source": "Value codeable concept",
           "message": "Wartość kodowana"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.short_desc": {
@@ -3856,7 +3856,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.display_name": {
-          "source": "Value Date Time",
+          "source": "Value date time",
           "message": "Wartość daty i godziny"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.short_desc": {
@@ -3868,7 +3868,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.display_name": {
-          "source": "Value Integer",
+          "source": "Value integer",
           "message": "Wartość całkowita"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.short_desc": {
@@ -3880,7 +3880,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.display_name": {
-          "source": "Value Period",
+          "source": "Value period",
           "message": "Okres wartości"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.short_desc": {
@@ -3892,7 +3892,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.display_name": {
-          "source": "Value Quantity",
+          "source": "Value quantity",
           "message": "Wartość ilości"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.short_desc": {
@@ -3904,7 +3904,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.display_name": {
-          "source": "Value Range",
+          "source": "Value range",
           "message": "Wartość zakresu"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.short_desc": {
@@ -3916,7 +3916,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.display_name": {
-          "source": "Value Ratio",
+          "source": "Value ratio",
           "message": "Wartość stosunku"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.short_desc": {
@@ -3928,7 +3928,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.display_name": {
-          "source": "Value Sampled Data",
+          "source": "Value sampled data",
           "message": "Wartość danych próbkowanych"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.short_desc": {
@@ -3940,7 +3940,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.display_name": {
-          "source": "Value String",
+          "source": "Value string",
           "message": "Wartość ciągu"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.short_desc": {
@@ -3952,7 +3952,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.display_name": {
-          "source": "Value Time",
+          "source": "Value time",
           "message": "Wartość godziny"
         },
         "app.RkhJUg.action.dXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.short_desc": {
@@ -3988,7 +3988,7 @@
           "message": "Warunkowo zaktualizuj zasób FHIR `Observation` według kryteriów wyszukiwania."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.c2VhcmNoX3BhcmFtcw.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "Parametry wyszukiwania"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.c2VhcmNoX3BhcmFtcw.short_desc": {
@@ -4012,7 +4012,7 @@
           "message": "Ciało zasobu FHIR `Observation` do warunkowej aktualizacji. Obiekt hash musi zawierać `resourceType` ze stałą wartością `Observation`.\n\n**Przykład**: `null`"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.YmFzZWRPbg.display_name": {
-          "source": "Based On",
+          "source": "Based on",
           "message": "Oparte na"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.YmFzZWRPbg.short_desc": {
@@ -4024,7 +4024,7 @@
           "message": "Plan, propozycja lub zamówienie, które jest realizowane w całości lub częściowo przez to zdarzenie. Na przykład, żądanie leku może wymagać wykonania testu laboratoryjnego przed jego wydaniem."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.Ym9keVNpdGU.display_name": {
-          "source": "Body Site",
+          "source": "Body site",
           "message": "Miejsce ciała"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.Ym9keVNpdGU.short_desc": {
@@ -4084,7 +4084,7 @@
           "message": "Te zasoby nie mają niezależnego istnienia poza zasobem, który je zawiera – nie mogą być identyfikowane niezależnie i nie mogą mieć własnego zakresu transakcji."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.display_name": {
-          "source": "Data Absent Reason",
+          "source": "Data absent reason",
           "message": "Powód braku danych"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.short_desc": {
@@ -4096,7 +4096,7 @@
           "message": "Podaje powód, dlaczego oczekiwana wartość w elemencie Observation.value[x] jest pusta."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.display_name": {
-          "source": "Derived From",
+          "source": "Derived from",
           "message": "Pochodzenie"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.short_desc": {
@@ -4120,7 +4120,7 @@
           "message": "Urządzenie użyte do generowania danych obserwacji."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.display_name": {
-          "source": "Effective Date Time",
+          "source": "Effective date time",
           "message": "Data i godzina skuteczności"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.short_desc": {
@@ -4132,7 +4132,7 @@
           "message": "Czas lub okres, w którym wartość obserwacji jest uznawana za prawdziwą. W przypadku obiektów biologicznych – np. pacjentów – nazywa się to czasem \"fizjologicznie istotnym\". Zazwyczaj jest to czas procedury lub pobrania próbki, ale często źródło daty/czasu nie jest znane, tylko sam czas."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.display_name": {
-          "source": "Effective Instant",
+          "source": "Effective instant",
           "message": "Skuteczny moment"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.short_desc": {
@@ -4144,7 +4144,7 @@
           "message": "Czas lub okres, w którym wartość obserwacji jest uznawana za prawdziwą. W przypadku obiektów biologicznych – np. pacjentów – nazywa się to czasem \"fizjologicznie istotnym\". Zazwyczaj jest to czas procedury lub pobrania próbki, ale często źródło daty/czasu nie jest znane, tylko sam czas."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.display_name": {
-          "source": "Effective Period",
+          "source": "Effective period",
           "message": "Okres skuteczności"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.short_desc": {
@@ -4156,7 +4156,7 @@
           "message": "Czas lub okres, w którym wartość obserwacji jest uznawana za prawdziwą. W przypadku obiektów biologicznych – np. pacjentów – nazywa się to czasem \"fizjologicznie istotnym\". Zazwyczaj jest to czas procedury lub pobrania próbki, ale często źródło daty/czasu nie jest znane, tylko sam czas."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.display_name": {
-          "source": "Effective Timing",
+          "source": "Effective timing",
           "message": "Czas skuteczności"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.short_desc": {
@@ -4204,7 +4204,7 @@
           "message": "Rzeczywisty obiekt obserwacji, gdy nie jest to pacjent rejestrowany, a coś lub ktoś powiązany z pacjentem, np. małżonek, rodzic, płód lub dawca. Na przykład obserwacje dotyczące płodu w rekordzie matki. Obiektem obserwacji może być również istniejąca choroba, interwencja, dieta pacjenta, inna obserwacja tego samego pacjenta lub struktura ciała, np. guz lub zaimplantowany urządzenie. Przykładem może być użycie zasobu Observation do zapisania, czy matka została wyszkolona w zmianie rurki tracheostomii dziecka. W tym przykładzie dziecko jest pacjentem rejestrowanym, a matka to obiekt obserwacji."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.display_name": {
-          "source": "Has Member",
+          "source": "Has member",
           "message": "Posiada członka"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.short_desc": {
@@ -4216,7 +4216,7 @@
           "message": "To obserwacja jest grupą obserwacji (np. bateria, zestaw testów, zestaw pomiarów stanu zdrowia), która zawiera cel jako członka grupy."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "Id"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -4240,7 +4240,7 @@
           "message": "Unikalny identyfikator przypisany do tej obserwacji."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "Zasady niejawne"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -4312,7 +4312,7 @@
           "message": "Wskazuje mechanizm użyty do wykonania obserwacji."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
+          "source": "Modifier extension",
           "message": "Rozszerzenie modyfikatora"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
@@ -4336,7 +4336,7 @@
           "message": "Komentarze dotyczące obserwacji lub wyników."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cGFydE9m.display_name": {
-          "source": "Part Of",
+          "source": "Part of",
           "message": "Część"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cGFydE9m.short_desc": {
@@ -4360,7 +4360,7 @@
           "message": "Kto był odpowiedzialny za stwierdzenie wartości obserwowanej jako \"prawda\"."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.display_name": {
-          "source": "Reference Range",
+          "source": "Reference range",
           "message": "Zakres referencji"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.short_desc": {
@@ -4372,7 +4372,7 @@
           "message": "Wskazówki dotyczące interpretacji wartości poprzez porównanie z normalnym lub zalecanym zakresem. Wiele zakresów referencyjnych interpretowanych jest jako \"LUB\". Innymi słowy, aby przedstawić dwie różne populacje docelowe, użyto by dwóch elementów `referenceRange`."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ zasobu"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -4436,7 +4436,7 @@
           "message": "Czytelny dla człowieka opis zawierający podsumowanie zasobu i służący do przedstawienia jego treści osobie. Narracja nie musi kodować całej struktury danych, ale musi zawierać wystarczająco dużo szczegółów, aby była \"klinicznie bezpieczna\" dla człowieka, który tylko czyta narrację. Definicje zasobów mogą określać, jakie treści powinny być przedstawione w narracji, aby zapewnić bezpieczeństwo kliniczne."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.display_name": {
-          "source": "Value Boolean",
+          "source": "Value boolean",
           "message": "Wartość logiczna"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.short_desc": {
@@ -4448,7 +4448,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.display_name": {
-          "source": "Value Codeable Concept",
+          "source": "Value codeable concept",
           "message": "Wartość kodowana"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.short_desc": {
@@ -4460,7 +4460,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.display_name": {
-          "source": "Value Date Time",
+          "source": "Value date time",
           "message": "Wartość daty i godziny"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.short_desc": {
@@ -4472,7 +4472,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.display_name": {
-          "source": "Value Integer",
+          "source": "Value integer",
           "message": "Wartość całkowita"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.short_desc": {
@@ -4484,7 +4484,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.display_name": {
-          "source": "Value Period",
+          "source": "Value period",
           "message": "Okres wartości"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.short_desc": {
@@ -4496,7 +4496,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.display_name": {
-          "source": "Value Quantity",
+          "source": "Value quantity",
           "message": "Wartość ilości"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.short_desc": {
@@ -4508,7 +4508,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.display_name": {
-          "source": "Value Range",
+          "source": "Value range",
           "message": "Wartość zakresu"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.short_desc": {
@@ -4520,7 +4520,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.display_name": {
-          "source": "Value Ratio",
+          "source": "Value ratio",
           "message": "Wartość stosunku"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.short_desc": {
@@ -4532,7 +4532,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.display_name": {
-          "source": "Value Sampled Data",
+          "source": "Value sampled data",
           "message": "Wartość danych próbkowanych"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.short_desc": {
@@ -4544,7 +4544,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.display_name": {
-          "source": "Value String",
+          "source": "Value string",
           "message": "Wartość ciągu"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.short_desc": {
@@ -4556,7 +4556,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.display_name": {
-          "source": "Value Time",
+          "source": "Value time",
           "message": "Wartość godziny"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLW9ic2VydmF0aW9u.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.short_desc": {
@@ -4688,7 +4688,7 @@
           "message": "Treść zasobu FHIR `Observation` do walidacji. Hash musi zawierać `resourceType` ze stałą wartością `Observation`.\n\n**Przykład**: `null`"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.YmFzZWRPbg.display_name": {
-          "source": "Based On",
+          "source": "Based on",
           "message": "Oparte na"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.YmFzZWRPbg.short_desc": {
@@ -4700,7 +4700,7 @@
           "message": "Plan, propozycja lub zamówienie, które jest realizowane w całości lub częściowo przez to zdarzenie. Na przykład, żądanie leku może wymagać wykonania testu laboratoryjnego przed jego wydaniem."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.Ym9keVNpdGU.display_name": {
-          "source": "Body Site",
+          "source": "Body site",
           "message": "Miejsce ciała"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.Ym9keVNpdGU.short_desc": {
@@ -4760,7 +4760,7 @@
           "message": "Te zasoby nie mają niezależnego istnienia poza zasobem, który je zawiera – nie mogą być identyfikowane niezależnie i nie mogą mieć własnego zakresu transakcji."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.display_name": {
-          "source": "Data Absent Reason",
+          "source": "Data absent reason",
           "message": "Powód braku danych"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZGF0YUFic2VudFJlYXNvbg.short_desc": {
@@ -4772,7 +4772,7 @@
           "message": "Podaje powód, dlaczego oczekiwana wartość w elemencie Observation.value[x] jest pusta."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.display_name": {
-          "source": "Derived From",
+          "source": "Derived from",
           "message": "Pochodzenie"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZGVyaXZlZEZyb20.short_desc": {
@@ -4796,7 +4796,7 @@
           "message": "Urządzenie użyte do generowania danych obserwacji."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.display_name": {
-          "source": "Effective Date Time",
+          "source": "Effective date time",
           "message": "Data i godzina skuteczności"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlRGF0ZVRpbWU.short_desc": {
@@ -4808,7 +4808,7 @@
           "message": "Czas lub okres, w którym wartość obserwacji jest uznawana za prawdziwą. W przypadku obiektów biologicznych – np. pacjentów – nazywa się to czasem \"fizjologicznie istotnym\". Zazwyczaj jest to czas procedury lub pobrania próbki, ale często źródło daty/czasu nie jest znane, tylko sam czas."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.display_name": {
-          "source": "Effective Instant",
+          "source": "Effective instant",
           "message": "Skuteczny moment"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlSW5zdGFudA.short_desc": {
@@ -4820,7 +4820,7 @@
           "message": "Czas lub okres, w którym wartość obserwacji jest uznawana za prawdziwą. W przypadku obiektów biologicznych – np. pacjentów – nazywa się to czasem \"fizjologicznie istotnym\". Zazwyczaj jest to czas procedury lub pobrania próbki, ale często źródło daty/czasu nie jest znane, tylko sam czas."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.display_name": {
-          "source": "Effective Period",
+          "source": "Effective period",
           "message": "Okres skuteczności"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlUGVyaW9k.short_desc": {
@@ -4832,7 +4832,7 @@
           "message": "Czas lub okres, w którym wartość obserwacji jest uznawana za prawdziwą. W przypadku obiektów biologicznych – np. pacjentów – nazywa się to czasem \"fizjologicznie istotnym\". Zazwyczaj jest to czas procedury lub pobrania próbki, ale często źródło daty/czasu nie jest znane, tylko sam czas."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.display_name": {
-          "source": "Effective Timing",
+          "source": "Effective timing",
           "message": "Czas skuteczności"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.ZWZmZWN0aXZlVGltaW5n.short_desc": {
@@ -4880,7 +4880,7 @@
           "message": "Rzeczywisty obiekt obserwacji, gdy nie jest to pacjent rejestrowany, a coś lub ktoś powiązany z pacjentem, np. małżonek, rodzic, płód lub dawca. Na przykład obserwacje dotyczące płodu w rekordzie matki. Obiektem obserwacji może być również istniejąca choroba, interwencja, dieta pacjenta, inna obserwacja tego samego pacjenta lub struktura ciała, np. guz lub zaimplantowany urządzenie. Przykładem może być użycie zasobu Observation do zapisania, czy matka została wyszkolona w zmianie rurki tracheostomii dziecka. W tym przykładzie dziecko jest pacjentem rejestrowanym, a matka to obiekt obserwacji."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.display_name": {
-          "source": "Has Member",
+          "source": "Has member",
           "message": "Posiada członka"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.aGFzTWVtYmVy.short_desc": {
@@ -4892,7 +4892,7 @@
           "message": "To obserwacja jest grupą obserwacji (np. bateria, zestaw testów, zestaw pomiarów stanu zdrowia), która zawiera cel jako członka grupy."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "Id"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -4916,7 +4916,7 @@
           "message": "Unikalny identyfikator przypisany do tej obserwacji."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "Zasady niejawne"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -4988,7 +4988,7 @@
           "message": "Wskazuje mechanizm użyty do wykonania obserwacji."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
+          "source": "Modifier extension",
           "message": "Rozszerzenie modyfikatora"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
@@ -5012,7 +5012,7 @@
           "message": "Komentarze dotyczące obserwacji lub wyników."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.cGFydE9m.display_name": {
-          "source": "Part Of",
+          "source": "Part of",
           "message": "Część"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.cGFydE9m.short_desc": {
@@ -5036,7 +5036,7 @@
           "message": "Kto był odpowiedzialny za stwierdzenie wartości obserwowanej jako \"prawda\"."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.display_name": {
-          "source": "Reference Range",
+          "source": "Reference range",
           "message": "Zakres referencji"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.cmVmZXJlbmNlUmFuZ2U.short_desc": {
@@ -5048,7 +5048,7 @@
           "message": "Wskazówki dotyczące interpretacji wartości poprzez porównanie z normalnym lub zalecanym zakresem. Wiele zakresów referencyjnych interpretowanych jest jako \"LUB\". Innymi słowy, aby przedstawić dwie różne populacje docelowe, użyto by dwóch elementów `referenceRange`."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ zasobu"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -5112,7 +5112,7 @@
           "message": "Czytelny dla człowieka opis zawierający podsumowanie zasobu i służący do przedstawienia jego treści osobie. Narracja nie musi kodować całej struktury danych, ale musi zawierać wystarczająco dużo szczegółów, aby była \"klinicznie bezpieczna\" dla człowieka, który tylko czyta narrację. Definicje zasobów mogą określać, jakie treści powinny być przedstawione w narracji, aby zapewnić bezpieczeństwo kliniczne."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.display_name": {
-          "source": "Value Boolean",
+          "source": "Value boolean",
           "message": "Wartość logiczna"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVCb29sZWFu.short_desc": {
@@ -5124,7 +5124,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.display_name": {
-          "source": "Value Codeable Concept",
+          "source": "Value codeable concept",
           "message": "Wartość kodowana"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVDb2RlYWJsZUNvbmNlcHQ.short_desc": {
@@ -5136,7 +5136,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.display_name": {
-          "source": "Value Date Time",
+          "source": "Value date time",
           "message": "Wartość daty i godziny"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVEYXRlVGltZQ.short_desc": {
@@ -5148,7 +5148,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.display_name": {
-          "source": "Value Integer",
+          "source": "Value integer",
           "message": "Wartość całkowita"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVJbnRlZ2Vy.short_desc": {
@@ -5160,7 +5160,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.display_name": {
-          "source": "Value Period",
+          "source": "Value period",
           "message": "Okres wartości"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVQZXJpb2Q.short_desc": {
@@ -5172,7 +5172,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.display_name": {
-          "source": "Value Quantity",
+          "source": "Value quantity",
           "message": "Wartość ilości"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVRdWFudGl0eQ.short_desc": {
@@ -5184,7 +5184,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.display_name": {
-          "source": "Value Range",
+          "source": "Value range",
           "message": "Wartość zakresu"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVSYW5nZQ.short_desc": {
@@ -5196,7 +5196,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.display_name": {
-          "source": "Value Ratio",
+          "source": "Value ratio",
           "message": "Wartość stosunku"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVSYXRpbw.short_desc": {
@@ -5208,7 +5208,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.display_name": {
-          "source": "Value Sampled Data",
+          "source": "Value sampled data",
           "message": "Wartość danych próbkowanych"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVTYW1wbGVkRGF0YQ.short_desc": {
@@ -5220,7 +5220,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.display_name": {
-          "source": "Value String",
+          "source": "Value string",
           "message": "Wartość ciągu"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVTdHJpbmc.short_desc": {
@@ -5232,7 +5232,7 @@
           "message": "Informacja ustalona w wyniku obserwacji, jeśli informacja ma prostą wartość."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.display_name": {
-          "source": "Value Time",
+          "source": "Value time",
           "message": "Wartość godziny"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtb2JzZXJ2YXRpb24.option.cmVzb3VyY2U.field.dmFsdWVUaW1l.short_desc": {
@@ -5292,7 +5292,7 @@
           "message": "Wyszukuj zasoby FHIR `Patient`. Użyj `params` dla parametrów wyszukiwania FHIR obsługiwanych przez serwer."
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "Parametry wyszukiwania"
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.cGFyYW1z.short_desc": {
@@ -5304,7 +5304,7 @@
           "message": "Parametry wyszukiwania FHIR jako hash. Kluczami są nazwy parametrów FHIR, takie jak `family`, `_include` lub `_revinclude`; wartości list są wysyłane jako powtórzone parametry zapytania.\n\n**Przykład**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.aWQ.display_name": {
-          "source": "ID Search",
+          "source": "ID search",
           "message": "Wyszukiwanie według ID"
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.aWQ.short_desc": {
@@ -5448,7 +5448,7 @@
           "message": "Wyszukuj zasoby FHIR `Patient` i przechodź po łączach stronnicowania Bundle `next`."
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.cGFyYW1z.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "Parametry wyszukiwania"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.cGFyYW1z.short_desc": {
@@ -5460,7 +5460,7 @@
           "message": "Parametry wyszukiwania FHIR jako hash. Kluczami są nazwy parametrów FHIR, takie jak `family`, `_include` lub `_revinclude`; wartości list są wysyłane jako powtórzone parametry zapytania.\n\n**Przykład**: `{\"family\": \"Smith\"}`"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.aWQ.display_name": {
-          "source": "ID Search",
+          "source": "ID search",
           "message": "Wyszukiwanie według ID"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.aWQ.short_desc": {
@@ -5592,7 +5592,7 @@
           "message": "Pole pomocnicze zamapowane na parametr wyszukiwania FHIR `_revinclude`; użyj listy dla powtarzających się wartości odwrotnego dołączenia"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.bWF4X3BhZ2Vz.display_name": {
-          "source": "Maximum Pages",
+          "source": "Maximum pages",
           "message": "Maksymalna liczba stron"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.bWF4X3BhZ2Vz.short_desc": {
@@ -5652,7 +5652,7 @@
           "message": "Adres dla osoby fizycznej."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.YmlydGhEYXRl.display_name": {
-          "source": "Birth Date",
+          "source": "Birth date",
           "message": "Data urodzenia"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.YmlydGhEYXRl.short_desc": {
@@ -5700,7 +5700,7 @@
           "message": "Te zasoby nie mają niezależnego istnienia poza zasobem, który je zawiera – nie mogą być identyfikowane niezależnie i nie mogą mieć własnego zakresu transakcji."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.display_name": {
-          "source": "Deceased Boolean",
+          "source": "Deceased boolean",
           "message": "Czy zmarły (wartość logiczna)"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.short_desc": {
@@ -5712,7 +5712,7 @@
           "message": "Wskazuje, czy osoba jest zmarła, czy nie."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.display_name": {
-          "source": "Deceased Date Time",
+          "source": "Deceased date time",
           "message": "Data i godzina śmierci"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.short_desc": {
@@ -5748,7 +5748,7 @@
           "message": "Płeć administracyjna – płeć, którą pacjent jest uznawany za mający w celach administracyjnych i prowadzenia rekordów."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.display_name": {
-          "source": "General Practitioner",
+          "source": "General practitioner",
           "message": "Lekarz rodzinnny"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.short_desc": {
@@ -5760,7 +5760,7 @@
           "message": "Zatwierdzony świadczeniodawca pacjenta."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "Id"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -5784,7 +5784,7 @@
           "message": "Identyfikator tego pacjenta."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "Zasady niejawne"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -5820,7 +5820,7 @@
           "message": "Link do innego zasobu pacjenta dotyczący tego samego rzeczywistego pacjenta."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.display_name": {
-          "source": "Managing Organization",
+          "source": "Managing organization",
           "message": "Organizacja zarządzająca"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.short_desc": {
@@ -5832,7 +5832,7 @@
           "message": "Organizacja, która jest opiekunem rekordu pacjenta."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.display_name": {
-          "source": "Marital Status",
+          "source": "Marital status",
           "message": "Stan cywilny"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.short_desc": {
@@ -5856,7 +5856,7 @@
           "message": "Metadane dotyczące zasobu. Jest to zawartość utrzymywana przez infrastrukturę. Zmiany w zawartości nie zawsze są powiązane z zmianami wersji zasobu."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
+          "source": "Modifier extension",
           "message": "Rozszerzenie modyfikatora"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
@@ -5868,7 +5868,7 @@
           "message": "Może być używany do reprezentowania dodatkowych informacji, które nie są częścią podstawowej definicji zasobu i które modyfikują zrozumienie elementu zawierającego go i/lub zrozumienie potomków zawierającego elementu. Zazwyczaj elementy modyfikujące zapewniają negację lub kwalifikację. Aby użycie rozszerzeń było bezpieczne i zarządzalne, stosuje się rygorystyczny zestaw zasad zarządzania ich definicją i użyciem. Choć każdy wykonawca może zdefiniować rozszerzenie, musi spełniać zestaw wymagań, które muszą być spełnione w definicji rozszerzenia. Aplikacje przetwarzające zasób są zobowiązane do sprawdzania rozszerzeń modyfikujących.\n\nRozszerzenia modyfikujące NIE MÓGĄ zmieniać znaczenia żadnych elementów w Resource lub DomainResource (w tym nie mogą zmieniać znaczenia samego modifierExtension)."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.display_name": {
-          "source": "Multiple Birth Boolean",
+          "source": "Multiple birth boolean",
           "message": "Wielorodzajowy urodzeń – wartość logiczna"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.short_desc": {
@@ -5880,7 +5880,7 @@
           "message": "Wskazuje, czy pacjent należy do wielu urodzeń (wartość logiczna) lub wskazuje rzeczywistą kolejność urodzenia (liczba całkowita)."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.display_name": {
-          "source": "Multiple Birth Integer",
+          "source": "Multiple birth integer",
           "message": "Wielorodzajowy urodzeń – wartość całkowita"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.short_desc": {
@@ -5916,7 +5916,7 @@
           "message": "Obraz pacjenta."
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ zasobu"
         },
         "app.RkhJUg.action.Y3JlYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -6028,7 +6028,7 @@
           "message": "Adres dla osoby fizycznej."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.YmlydGhEYXRl.display_name": {
-          "source": "Birth Date",
+          "source": "Birth date",
           "message": "Data urodzenia"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.YmlydGhEYXRl.short_desc": {
@@ -6076,7 +6076,7 @@
           "message": "Te zasoby nie mają niezależnego istnienia poza zasobem, który je zawiera – nie mogą być identyfikowane niezależnie i nie mogą mieć własnego zakresu transakcji."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.display_name": {
-          "source": "Deceased Boolean",
+          "source": "Deceased boolean",
           "message": "Czy zmarły (wartość logiczna)"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.short_desc": {
@@ -6088,7 +6088,7 @@
           "message": "Wskazuje, czy osoba jest zmarła, czy nie."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.display_name": {
-          "source": "Deceased Date Time",
+          "source": "Deceased date time",
           "message": "Data i godzina śmierci"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.short_desc": {
@@ -6124,7 +6124,7 @@
           "message": "Płeć administracyjna – płeć, którą pacjent jest uznawany za mający w celach administracyjnych i prowadzenia rekordów."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.display_name": {
-          "source": "General Practitioner",
+          "source": "General practitioner",
           "message": "Lekarz rodzinnny"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.short_desc": {
@@ -6136,7 +6136,7 @@
           "message": "Zatwierdzony świadczeniodawca pacjenta."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "Id"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -6160,7 +6160,7 @@
           "message": "Identyfikator tego pacjenta."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "Zasady niejawne"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -6196,7 +6196,7 @@
           "message": "Link do innego zasobu pacjenta dotyczący tego samego rzeczywistego pacjenta."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.display_name": {
-          "source": "Managing Organization",
+          "source": "Managing organization",
           "message": "Organizacja zarządzająca"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.short_desc": {
@@ -6208,7 +6208,7 @@
           "message": "Organizacja, która jest opiekunem rekordu pacjenta."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.display_name": {
-          "source": "Marital Status",
+          "source": "Marital status",
           "message": "Stan cywilny"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.short_desc": {
@@ -6232,7 +6232,7 @@
           "message": "Metadane dotyczące zasobu. Jest to zawartość utrzymywana przez infrastrukturę. Zmiany w zawartości nie zawsze są powiązane z zmianami wersji zasobu."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
+          "source": "Modifier extension",
           "message": "Rozszerzenie modyfikatora"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
@@ -6244,7 +6244,7 @@
           "message": "Może być używany do reprezentowania dodatkowych informacji, które nie są częścią podstawowej definicji zasobu i które modyfikują zrozumienie elementu zawierającego go i/lub zrozumienie potomków zawierającego elementu. Zazwyczaj elementy modyfikujące zapewniają negację lub kwalifikację. Aby użycie rozszerzeń było bezpieczne i zarządzalne, stosuje się rygorystyczny zestaw zasad zarządzania ich definicją i użyciem. Choć każdy wykonawca może zdefiniować rozszerzenie, musi spełniać zestaw wymagań, które muszą być spełnione w definicji rozszerzenia. Aplikacje przetwarzające zasób są zobowiązane do sprawdzania rozszerzeń modyfikujących.\n\nRozszerzenia modyfikujące NIE MÓGĄ zmieniać znaczenia żadnych elementów w Resource lub DomainResource (w tym nie mogą zmieniać znaczenia samego modifierExtension)."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.display_name": {
-          "source": "Multiple Birth Boolean",
+          "source": "Multiple birth boolean",
           "message": "Wielorodzajowy urodzeń – wartość logiczna"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.short_desc": {
@@ -6256,7 +6256,7 @@
           "message": "Wskazuje, czy pacjent należy do wielu urodzeń (wartość logiczna) lub wskazuje rzeczywistą kolejność urodzenia (liczba całkowita)."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.display_name": {
-          "source": "Multiple Birth Integer",
+          "source": "Multiple birth integer",
           "message": "Wielorodzajowy urodzeń – wartość całkowita"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.short_desc": {
@@ -6292,7 +6292,7 @@
           "message": "Obraz pacjenta."
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ zasobu"
         },
         "app.RkhJUg.action.dXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -6356,7 +6356,7 @@
           "message": "Warunkowo zaktualizuj zasób FHIR `Patient` według kryteriów wyszukiwania."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.c2VhcmNoX3BhcmFtcw.display_name": {
-          "source": "Search Parameters",
+          "source": "Search parameters",
           "message": "Parametry wyszukiwania"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.c2VhcmNoX3BhcmFtcw.short_desc": {
@@ -6404,7 +6404,7 @@
           "message": "Adres dla osoby fizycznej."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.YmlydGhEYXRl.display_name": {
-          "source": "Birth Date",
+          "source": "Birth date",
           "message": "Data urodzenia"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.YmlydGhEYXRl.short_desc": {
@@ -6452,7 +6452,7 @@
           "message": "Te zasoby nie mają niezależnego istnienia poza zasobem, który je zawiera – nie mogą być identyfikowane niezależnie i nie mogą mieć własnego zakresu transakcji."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.display_name": {
-          "source": "Deceased Boolean",
+          "source": "Deceased boolean",
           "message": "Czy zmarły (wartość logiczna)"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.short_desc": {
@@ -6464,7 +6464,7 @@
           "message": "Wskazuje, czy osoba jest zmarła, czy nie."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.display_name": {
-          "source": "Deceased Date Time",
+          "source": "Deceased date time",
           "message": "Data i godzina śmierci"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.short_desc": {
@@ -6500,7 +6500,7 @@
           "message": "Płeć administracyjna – płeć, którą pacjent jest uznawany za mający w celach administracyjnych i prowadzenia rekordów."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.display_name": {
-          "source": "General Practitioner",
+          "source": "General practitioner",
           "message": "Lekarz rodzinnny"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.short_desc": {
@@ -6512,7 +6512,7 @@
           "message": "Zatwierdzony świadczeniodawca pacjenta."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "Id"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -6536,7 +6536,7 @@
           "message": "Identyfikator tego pacjenta."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "Zasady niejawne"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -6572,7 +6572,7 @@
           "message": "Link do innego zasobu pacjenta dotyczący tego samego rzeczywistego pacjenta."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.display_name": {
-          "source": "Managing Organization",
+          "source": "Managing organization",
           "message": "Organizacja zarządzająca"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.short_desc": {
@@ -6584,7 +6584,7 @@
           "message": "Organizacja, która jest opiekunem rekordu pacjenta."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.display_name": {
-          "source": "Marital Status",
+          "source": "Marital status",
           "message": "Stan cywilny"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.short_desc": {
@@ -6608,7 +6608,7 @@
           "message": "Metadane dotyczące zasobu. Jest to zawartość utrzymywana przez infrastrukturę. Zmiany w zawartości nie zawsze są powiązane z zmianami wersji zasobu."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
+          "source": "Modifier extension",
           "message": "Rozszerzenie modyfikatora"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
@@ -6620,7 +6620,7 @@
           "message": "Może być używany do reprezentowania dodatkowych informacji, które nie są częścią podstawowej definicji zasobu i które modyfikują zrozumienie elementu zawierającego go i/lub zrozumienie potomków zawierającego elementu. Zazwyczaj elementy modyfikujące zapewniają negację lub kwalifikację. Aby użycie rozszerzeń było bezpieczne i zarządzalne, stosuje się rygorystyczny zestaw zasad zarządzania ich definicją i użyciem. Choć każdy wykonawca może zdefiniować rozszerzenie, musi spełniać zestaw wymagań, które muszą być spełnione w definicji rozszerzenia. Aplikacje przetwarzające zasób są zobowiązane do sprawdzania rozszerzeń modyfikujących.\n\nRozszerzenia modyfikujące NIE MÓGĄ zmieniać znaczenia żadnych elementów w Resource lub DomainResource (w tym nie mogą zmieniać znaczenia samego modifierExtension)."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.display_name": {
-          "source": "Multiple Birth Boolean",
+          "source": "Multiple birth boolean",
           "message": "Wielorodzajowy urodzeń – wartość logiczna"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.short_desc": {
@@ -6632,7 +6632,7 @@
           "message": "Wskazuje, czy pacjent należy do wielu urodzeń (wartość logiczna) lub wskazuje rzeczywistą kolejność urodzenia (liczba całkowita)."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.display_name": {
-          "source": "Multiple Birth Integer",
+          "source": "Multiple birth integer",
           "message": "Wielorodzajowy urodzeń – wartość całkowita"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.short_desc": {
@@ -6668,7 +6668,7 @@
           "message": "Obraz pacjenta."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ zasobu"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXBhdGllbnQ.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {
@@ -6852,7 +6852,7 @@
           "message": "Adres dla osoby fizycznej."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.YmlydGhEYXRl.display_name": {
-          "source": "Birth Date",
+          "source": "Birth date",
           "message": "Data urodzenia"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.YmlydGhEYXRl.short_desc": {
@@ -6900,7 +6900,7 @@
           "message": "Te zasoby nie mają niezależnego istnienia poza zasobem, który je zawiera – nie mogą być identyfikowane niezależnie i nie mogą mieć własnego zakresu transakcji."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.display_name": {
-          "source": "Deceased Boolean",
+          "source": "Deceased boolean",
           "message": "Czy zmarły (wartość logiczna)"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.ZGVjZWFzZWRCb29sZWFu.short_desc": {
@@ -6912,7 +6912,7 @@
           "message": "Wskazuje, czy osoba jest zmarła, czy nie."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.display_name": {
-          "source": "Deceased Date Time",
+          "source": "Deceased date time",
           "message": "Data i godzina śmierci"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.ZGVjZWFzZWREYXRlVGltZQ.short_desc": {
@@ -6948,7 +6948,7 @@
           "message": "Płeć administracyjna – płeć, którą pacjent jest uznawany za mający w celach administracyjnych i prowadzenia rekordów."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.display_name": {
-          "source": "General Practitioner",
+          "source": "General practitioner",
           "message": "Lekarz rodzinnny"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.Z2VuZXJhbFByYWN0aXRpb25lcg.short_desc": {
@@ -6960,7 +6960,7 @@
           "message": "Zatwierdzony świadczeniodawca pacjenta."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.aWQ.display_name": {
-          "source": "Id",
+          "source": "ID",
           "message": "Id"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.aWQ.short_desc": {
@@ -6984,7 +6984,7 @@
           "message": "Identyfikator tego pacjenta."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.display_name": {
-          "source": "Implicit Rules",
+          "source": "Implicit rules",
           "message": "Zasady niejawne"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.aW1wbGljaXRSdWxlcw.short_desc": {
@@ -7020,7 +7020,7 @@
           "message": "Link do innego zasobu pacjenta dotyczący tego samego rzeczywistego pacjenta."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.display_name": {
-          "source": "Managing Organization",
+          "source": "Managing organization",
           "message": "Organizacja zarządzająca"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bWFuYWdpbmdPcmdhbml6YXRpb24.short_desc": {
@@ -7032,7 +7032,7 @@
           "message": "Organizacja, która jest opiekunem rekordu pacjenta."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.display_name": {
-          "source": "Marital Status",
+          "source": "Marital status",
           "message": "Stan cywilny"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bWFyaXRhbFN0YXR1cw.short_desc": {
@@ -7056,7 +7056,7 @@
           "message": "Metadane dotyczące zasobu. Jest to zawartość utrzymywana przez infrastrukturę. Zmiany w zawartości nie zawsze są powiązane z zmianami wersji zasobu."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.display_name": {
-          "source": "Modifier Extension",
+          "source": "Modifier extension",
           "message": "Rozszerzenie modyfikatora"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bW9kaWZpZXJFeHRlbnNpb24.short_desc": {
@@ -7068,7 +7068,7 @@
           "message": "Może być używany do reprezentowania dodatkowych informacji, które nie są częścią podstawowej definicji zasobu i które modyfikują zrozumienie elementu zawierającego go i/lub zrozumienie potomków zawierającego elementu. Zazwyczaj elementy modyfikujące zapewniają negację lub kwalifikację. Aby użycie rozszerzeń było bezpieczne i zarządzalne, stosuje się rygorystyczny zestaw zasad zarządzania ich definicją i użyciem. Choć każdy wykonawca może zdefiniować rozszerzenie, musi spełniać zestaw wymagań, które muszą być spełnione w definicji rozszerzenia. Aplikacje przetwarzające zasób są zobowiązane do sprawdzania rozszerzeń modyfikujących.\n\nRozszerzenia modyfikujące NIE MÓGĄ zmieniać znaczenia żadnych elementów w Resource lub DomainResource (w tym nie mogą zmieniać znaczenia samego modifierExtension)."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.display_name": {
-          "source": "Multiple Birth Boolean",
+          "source": "Multiple birth boolean",
           "message": "Wielorodzajowy urodzeń – wartość logiczna"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEJvb2xlYW4.short_desc": {
@@ -7080,7 +7080,7 @@
           "message": "Wskazuje, czy pacjent należy do wielu urodzeń (wartość logiczna) lub wskazuje rzeczywistą kolejność urodzenia (liczba całkowita)."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.display_name": {
-          "source": "Multiple Birth Integer",
+          "source": "Multiple birth integer",
           "message": "Wielorodzajowy urodzeń – wartość całkowita"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.bXVsdGlwbGVCaXJ0aEludGVnZXI.short_desc": {
@@ -7116,7 +7116,7 @@
           "message": "Obraz pacjenta."
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ zasobu"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcGF0aWVudA.option.cmVzb3VyY2U.field.cmVzb3VyY2VUeXBl.short_desc": {

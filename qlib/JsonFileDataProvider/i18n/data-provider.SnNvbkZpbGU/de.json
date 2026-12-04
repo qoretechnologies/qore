@@ -84,7 +84,7 @@
           "message": "US-ASCII-Kodierung"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "Kodierungsfehler"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -96,7 +96,7 @@
           "message": "Was Eingabetext ergibt, der in seiner Zeichenkodierung nicht gültig ist: `raise` (der Standard) löst einen `INVALID-ENCODING`-Fehler aus, `latin1` liest den ungültigen Text (bei zeilenweise gelesenen Daten die ganze Zeile) als `ISO-8859-1`, und `keep` behält ihn ohne Prüfung in der Eingabekodierung"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "Fehler auslösen"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -112,7 +112,7 @@
           "message": "Ungültigen Text (bei zeilenweise gelesenen Daten die ganze Zeile) mit seinen Bytes als `ISO-8859-1` lesen"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "Ohne Prüfung behalten"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -200,7 +200,7 @@
           "message": "Schreiben Sie Datensätze als Standard-JSON-Array an einen bestimmten Dateispeicherort.\n\nDatensätze werden gesammelt und beim Abschluss der Aktion als JSON-Array geschrieben.\n\n### Hauptoptionen\n- `path`: der Ausgabedateispeicherort (erforderlich)\n- `pretty_print`: JSON-Ausgabe mit Einrückung formatieren (Standard: `True`)\n- `encoding`: Zeichenkodierung (Standard: `UTF-8`)\n"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "Output File Path",
+          "source": "Output file path",
           "message": "Ausgabedateipfad"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cGF0aA.short_desc": {
@@ -256,7 +256,7 @@
           "message": "US-ASCII-Kodierung"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cHJldHR5X3ByaW50.display_name": {
-          "source": "Pretty Print",
+          "source": "Pretty print",
           "message": "Formatierte Ausgabe"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cHJldHR5X3ByaW50.short_desc": {
@@ -348,7 +348,7 @@
           "message": "US-ASCII-Kodierung"
         },
         "app.SnNvbkZpbGU.action.d3JpdGUtZGF0YQ.option.cHJldHR5X3ByaW50.display_name": {
-          "source": "Pretty Print",
+          "source": "Pretty print",
           "message": "Formatierte Ausgabe"
         },
         "app.SnNvbkZpbGU.action.d3JpdGUtZGF0YQ.option.cHJldHR5X3ByaW50.short_desc": {

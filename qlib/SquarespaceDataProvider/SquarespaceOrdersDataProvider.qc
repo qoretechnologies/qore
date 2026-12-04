@@ -59,7 +59,7 @@ public class SquarespaceOrdersDataProvider inherits SquarespaceDataProviderBase 
                 "desc": "Filter orders by customer ID",
             },
             "fulfillment_status": <DataProviderOptionInfo>{
-                "display_name": "Fulfillment Status",
+                "display_name": "Fulfillment status",
                 "short_desc": "Filter by status (PENDING, FULFILLED, CANCELED)",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by fulfillment status (`PENDING`, `FULFILLED`, `CANCELED`)",

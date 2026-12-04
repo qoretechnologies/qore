@@ -416,7 +416,7 @@
           "message": "Інструмент"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "Виклики інструментів"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -476,7 +476,7 @@
           "message": "Поріг ядерної вибірки (nucleus sampling)."
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Послідовності зупинки"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.short_desc": {
@@ -572,7 +572,7 @@
           "message": "Якщо `True` (за замовчуванням), вхідні дані, довші за контекстне вікно моделі, усікаються. Якщо `False`, запит завершується помилкою."
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3B0aW9ucw.display_name": {
-          "source": "Model Options",
+          "source": "Model options",
           "message": "Параметри моделі"
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.b3B0aW9ucw.short_desc": {
@@ -584,7 +584,7 @@
           "message": "Хеш специфічних параметрів виконання моделі. Специфічне для Ollama розширення; поширені ключі включають `num_ctx`, `num_thread`."
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.a2VlcF9hbGl2ZQ.display_name": {
-          "source": "Keep Alive",
+          "source": "Keep alive",
           "message": "Keep Alive"
         },
         "app.T2xsYW1h.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.a2VlcF9hbGl2ZQ.short_desc": {

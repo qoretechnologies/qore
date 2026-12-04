@@ -32,14 +32,14 @@ public class ConvertApiMergePdfRequestDataType inherits HashDataType {
         const Fields = ConvertApiMultiSourceFields + {
             "Password": {
                 "type": StringOrNothingType,
-                "display_name": "Open Password",
+                "display_name": "Open password",
                 "short_desc": "The password to open protected PDF files",
                 "desc": "The password to open the protected PDF files",
                 "sensitive": True,
             },
             "BookmarksTableOfContents": {
                 "type": StringOrNothingType,
-                "display_name": "Bookmarks Table of Contents",
+                "display_name": "Bookmarks table of contents",
                 "short_desc": "Add a bookmark for each merged file",
                 "desc": "Adds a top-level bookmark for each merged file",
                 "allowed_values": (
@@ -62,7 +62,7 @@ public class ConvertApiMergePdfRequestDataType inherits HashDataType {
             },
             "RemoveDuplicateFonts": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Remove Duplicate Fonts",
+                "display_name": "Remove duplicate fonts",
                 "short_desc": "Include fonts used by several files only once",
                 "desc": "Set to `True` to include the fonts used by several of the merged files only once",
             },
@@ -88,7 +88,7 @@ public class ConvertApiMergePdfRequestDataType inherits HashDataType {
             },
             "PageOrientation": {
                 "type": StringOrNothingType,
-                "display_name": "Page Orientation",
+                "display_name": "Page orientation",
                 "short_desc": "The orientation of every page",
                 "desc": "The orientation of every page of the merged PDF",
                 "allowed_values": (
@@ -103,7 +103,7 @@ public class ConvertApiMergePdfRequestDataType inherits HashDataType {
             },
             "OpenPage": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Open to Page",
+                "display_name": "Open to page",
                 "short_desc": "The page that the PDF opens at",
                 "desc": "The number of the page that the merged PDF opens at, from `1` to `3000`; the default is `1`",
                 "example_value": 2,

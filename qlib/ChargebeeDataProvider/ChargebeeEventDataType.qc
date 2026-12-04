@@ -38,7 +38,7 @@ public class ChargebeeEventDataType inherits HashDataType {
                 "required": True,
             },
             "occurred_at": {
-                "display_name": "Occurred At",
+                "display_name": "Occurred at",
                 "short_desc": "Event timestamp",
                 "type": IntOrNothingType,
                 "desc": "Timestamp (UTC, seconds) when the event occurred",

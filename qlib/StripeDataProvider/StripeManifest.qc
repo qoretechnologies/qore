@@ -258,7 +258,7 @@ public class StripeManifest {
                 "groups": (GroupBalance,),
                 "fields": {
                     "id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Balance Transaction",
+                        "display_name": "Balance transaction",
                         "short_desc": "The balance transaction to retrieve",
                         "supports_custom_values": True,
                         "ref_data": RefBalanceTransaction,
@@ -298,7 +298,7 @@ public class StripeManifest {
                 "groups": (GroupConnect,),
                 "fields": {
                     "account": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connected Account",
+                        "display_name": "Connected account",
                         "supports_custom_values": True,
                         "ref_data": RefAccount,
                     },
@@ -319,7 +319,7 @@ public class StripeManifest {
                 "field_order": ("account", "email", "business_profile", "metadata"),
                 "fields": {
                     "account": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connected Account",
+                        "display_name": "Connected account",
                         "supports_custom_values": True,
                         "ref_data": RefAccount,
                     },
@@ -342,7 +342,7 @@ public class StripeManifest {
                 "groups": (GroupConnect,),
                 "fields": {
                     "account": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connected Account",
+                        "display_name": "Connected account",
                         "supports_custom_values": True,
                         "ref_data": RefAccount,
                     },
@@ -365,7 +365,7 @@ public class StripeManifest {
                 "field_order": ("account", "type", "refresh_url", "return_url"),
                 "fields": {
                     "account": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connected Account",
+                        "display_name": "Connected account",
                         "supports_custom_values": True,
                         "ref_data": RefAccount,
                         "preselected": True,
@@ -396,7 +396,7 @@ public class StripeManifest {
                 "groups": (GroupConnect,),
                 "fields": {
                     "account": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connected Account",
+                        "display_name": "Connected account",
                         "supports_custom_values": True,
                         "ref_data": RefAccount,
                     },
@@ -415,7 +415,7 @@ public class StripeManifest {
                 "field_order": ("account", "object", "limit"),
                 "fields": {
                     "account": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connected Account",
+                        "display_name": "Connected account",
                         "supports_custom_values": True,
                         "ref_data": RefAccount,
                     },
@@ -438,7 +438,7 @@ public class StripeManifest {
                 "field_order": ("account", "external_account", "default_for_currency", "metadata"),
                 "fields": {
                     "account": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connected Account",
+                        "display_name": "Connected account",
                         "supports_custom_values": True,
                         "ref_data": RefAccount,
                     },
@@ -462,7 +462,7 @@ public class StripeManifest {
                 "field_order": ("account", "relationship", "limit"),
                 "fields": {
                     "account": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connected Account",
+                        "display_name": "Connected account",
                         "supports_custom_values": True,
                         "ref_data": RefAccount,
                     },
@@ -484,7 +484,7 @@ public class StripeManifest {
                 "field_order": ("account", "first_name", "last_name", "email", "relationship"),
                 "fields": {
                     "account": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connected Account",
+                        "display_name": "Connected account",
                         "supports_custom_values": True,
                         "ref_data": RefAccount,
                     },

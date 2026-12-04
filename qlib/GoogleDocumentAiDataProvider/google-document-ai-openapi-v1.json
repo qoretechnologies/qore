@@ -165,7 +165,7 @@
               "Operation is cancelled."
             ],
             "x-enumNames": [
-              "State Unspecified",
+              "State unspecified",
               "Running",
               "Cancelling",
               "Succeeded",
@@ -844,7 +844,7 @@
               "The entity's value is derived through inference and is not necessarily an exact text extraction from the document."
             ],
             "x-enumNames": [
-              "Method Unspecified",
+              "Method unspecified",
               "Extract",
               "Derive"
             ]
@@ -1034,11 +1034,11 @@
               "The validation is not applicable."
             ],
             "x-enumNames": [
-              "Validation Result Type Unspecified",
-              "Validation Result Type Valid",
-              "Validation Result Type Invalid",
-              "Validation Result Type Skipped",
-              "Validation Result Type Not Applicable"
+              "Validation result type unspecified",
+              "Validation result type valid",
+              "Validation result type invalid",
+              "Validation result type skipped",
+              "Validation result type not applicable"
             ]
           }
         },
@@ -1284,14 +1284,14 @@
               "References a Page.form_fields element."
             ],
             "x-enumNames": [
-              "Layout Type Unspecified",
+              "Layout type unspecified",
               "Block",
               "Paragraph",
               "Line",
               "Token",
-              "Visual Element",
+              "Visual element",
               "Table",
-              "Form Field"
+              "Form field"
             ]
           },
           "page": {
@@ -1540,11 +1540,11 @@
               "Orientation is aligned with page left. Turn the head 90 degrees counterclockwise from upright to read."
             ],
             "x-enumNames": [
-              "Orientation Unspecified",
-              "Page Up",
-              "Page Right",
-              "Page Down",
-              "Page Left"
+              "Orientation unspecified",
+              "Page up",
+              "Page right",
+              "Page down",
+              "Page left"
             ]
           },
           "textAnchor": {
@@ -1818,9 +1818,9 @@
               "A hyphen that indicates that a token has been split across lines."
             ],
             "x-enumNames": [
-              "Type Unspecified",
+              "Type unspecified",
               "Space",
-              "Wide Space",
+              "Wide space",
               "Hyphen"
             ]
           }
@@ -1976,14 +1976,14 @@
               "Deprecated. Element is skipped in the validation process."
             ],
             "x-enumNames": [
-              "Operation Type Unspecified",
+              "Operation type unspecified",
               "Add",
               "Remove",
               "Update",
               "Replace",
-              "Eval Requested",
-              "Eval Approved",
-              "Eval Skipped"
+              "Eval requested",
+              "Eval approved",
+              "Eval skipped"
             ],
             "x-google-enum-deprecated": [
               false,
@@ -2187,10 +2187,10 @@
               "Attempts to extract the position and value as-is from the document text. If the value cannot be grounded in the text, it falls back to derivation through inference, for both position and value. Note: The inference fallback is currently only supported for boolean entities."
             ],
             "x-enumNames": [
-              "Method Unspecified",
+              "Method unspecified",
               "Extract",
               "Derive",
-              "Relaxed Extract"
+              "Relaxed extract"
             ]
           },
           "name": {
@@ -2215,11 +2215,11 @@
               "The entity type will appear once or more times."
             ],
             "x-enumNames": [
-              "Occurrence Type Unspecified",
-              "Optional Once",
-              "Optional Multiple",
-              "Required Once",
-              "Required Multiple"
+              "Occurrence type unspecified",
+              "Optional once",
+              "Optional multiple",
+              "Required once",
+              "Required multiple"
             ]
           },
           "valueType": {
@@ -2682,7 +2682,7 @@
               "Indicates whether metrics for this particular label type represent an aggregate of metrics for other types instead of being based on actual TP/FP/FN values for the label type. Metrics for parent (i.e., non-leaf) entity types are an aggregate of metrics for their children."
             ],
             "x-enumNames": [
-              "Metrics Type Unspecified",
+              "Metrics type unspecified",
               "Aggregate"
             ]
           }
@@ -2863,10 +2863,10 @@
               "Some error happened during triggering human review, see the state_message for details."
             ],
             "x-enumNames": [
-              "State Unspecified",
+              "State unspecified",
               "Skipped",
-              "Validation Passed",
-              "In Progress",
+              "Validation passed",
+              "In progress",
               "Error"
             ]
           },
@@ -3411,7 +3411,7 @@
               "The processor is being deleted, will be removed if successful."
             ],
             "x-enumNames": [
-              "State Unspecified",
+              "State unspecified",
               "Enabled",
               "Disabled",
               "Enabling",
@@ -3470,10 +3470,10 @@
               "Deprecated features are scheduled to be shut down and removed. For more information, see the \"Deprecation Policy\" section of our [Terms of Service](https://cloud.google.com/terms/) and the [Google Cloud Platform Subject to the Deprecation Policy](https://cloud.google.com/terms/deprecation) documentation."
             ],
             "x-enumNames": [
-              "Launch Stage Unspecified",
+              "Launch stage unspecified",
               "Unimplemented",
               "Prelaunch",
-              "Early Access",
+              "Early access",
               "Alpha",
               "Beta",
               "Ga",
@@ -3587,9 +3587,9 @@
               "The processor version has custom model type."
             ],
             "x-enumNames": [
-              "Model Type Unspecified",
-              "Model Type Generative",
-              "Model Type Custom"
+              "Model type unspecified",
+              "Model type generative",
+              "Model type custom"
             ]
           },
           "name": {
@@ -3633,7 +3633,7 @@
               "The processor version is being imported."
             ],
             "x-enumNames": [
-              "State Unspecified",
+              "State unspecified",
               "Deployed",
               "Deploying",
               "Undeployed",
@@ -3719,9 +3719,9 @@
               "The model is a finetuned foundation model."
             ],
             "x-enumNames": [
-              "Custom Model Type Unspecified",
-              "Versioned Foundation",
-              "Fine Tuned"
+              "Custom model type unspecified",
+              "Versioned foundation",
+              "Fine tuned"
             ]
           }
         },
@@ -4006,9 +4006,9 @@
               ""
             ],
             "x-enumNames": [
-              "Training Method Unspecified",
-              "Model Based",
-              "Template Based"
+              "Training method unspecified",
+              "Model based",
+              "Template based"
             ]
           }
         },
@@ -4210,7 +4210,7 @@
                       "The batch processing has failed."
                     ],
                     "x-enumNames": [
-                      "State Unspecified",
+                      "State unspecified",
                       "Waiting",
                       "Running",
                       "Succeeded",
@@ -4685,7 +4685,7 @@
                       "The processor is being deleted, will be removed if successful."
                     ],
                     "x-enumNames": [
-                      "State Unspecified",
+                      "State unspecified",
                       "Enabled",
                       "Disabled",
                       "Enabling",
@@ -4790,9 +4790,9 @@
                       "The processor version has custom model type."
                     ],
                     "x-enumNames": [
-                      "Model Type Unspecified",
-                      "Model Type Generative",
-                      "Model Type Custom"
+                      "Model type unspecified",
+                      "Model type generative",
+                      "Model type custom"
                     ]
                   },
                   "name": {
@@ -4836,7 +4836,7 @@
                       "The processor version is being imported."
                     ],
                     "x-enumNames": [
-                      "State Unspecified",
+                      "State unspecified",
                       "Deployed",
                       "Deploying",
                       "Undeployed",

@@ -35,7 +35,7 @@ public class AwsTextractBlockDataType inherits HashDataType {
     public {
         const Fields = {
             "BlockType": {
-                "display_name": "Block Type",
+                "display_name": "Block type",
                 "desc": "Block type: `PAGE`, `LINE`, `WORD`, `TABLE`, `CELL`, "
                     "`KEY_VALUE_SET`, `SELECTION_ELEMENT`, `QUERY`, "
                     "`QUERY_RESULT`, `SIGNATURE`, `LAYOUT_TITLE`, "
@@ -59,7 +59,7 @@ public class AwsTextractBlockDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*float",
             },
             "Page": {
-                "display_name": "Page Number",
+                "display_name": "Page number",
                 "desc": "1-indexed page number this block belongs to.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
@@ -84,27 +84,27 @@ public class AwsTextractBlockDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "RowIndex": {
-                "display_name": "Row Index",
+                "display_name": "Row index",
                 "desc": "For `CELL` blocks: 1-indexed row position.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "ColumnIndex": {
-                "display_name": "Column Index",
+                "display_name": "Column index",
                 "desc": "For `CELL` blocks: 1-indexed column position.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "RowSpan": {
-                "display_name": "Row Span",
+                "display_name": "Row span",
                 "desc": "For `CELL` blocks: how many rows this cell spans.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "ColumnSpan": {
-                "display_name": "Column Span",
+                "display_name": "Column span",
                 "desc": "For `CELL` blocks: how many columns this cell spans.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "SelectionStatus": {
-                "display_name": "Selection Status",
+                "display_name": "Selection status",
                 "desc": "For `SELECTION_ELEMENT` blocks: `SELECTED` or "
                     "`NOT_SELECTED`.",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -116,7 +116,7 @@ public class AwsTextractBlockDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "EntityTypes": {
-                "display_name": "Entity Types",
+                "display_name": "Entity types",
                 "desc": "For `KEY_VALUE_SET` blocks: list of `KEY` or `VALUE`.",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
@@ -144,7 +144,7 @@ public class AwsTextractDetectDocumentTextRequestDataType inherits HashDataType 
     public {
         const Fields = {
             "document_bytes": {
-                "display_name": "Document Bytes",
+                "display_name": "Document bytes",
                 "short_desc": "Raw bytes of the document (PNG / JPEG / PDF / TIFF)",
                 "type": AbstractDataProviderTypeMap."*binary",
                 "desc": "Raw bytes of the document.  Supported formats: PNG, JPEG, "
@@ -160,7 +160,7 @@ public class AwsTextractDetectDocumentTextRequestDataType inherits HashDataType 
                     "the `s3_*` fields.",
             },
             "s3_bucket": {
-                "display_name": "S3 Bucket",
+                "display_name": "S3 bucket",
                 "short_desc": "S3 bucket containing the document",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Name of the S3 bucket containing the document.  Use "
@@ -168,13 +168,13 @@ public class AwsTextractDetectDocumentTextRequestDataType inherits HashDataType 
                     "`document_bytes` and `document_path`.",
             },
             "s3_name": {
-                "display_name": "S3 Object Name",
+                "display_name": "S3 object name",
                 "short_desc": "S3 object key (path within the bucket)",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "S3 object key (path within the bucket).",
             },
             "s3_version": {
-                "display_name": "S3 Object Version",
+                "display_name": "S3 object version",
                 "short_desc": "Optional S3 object version ID",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Optional S3 object version ID for versioned buckets.",
@@ -189,7 +189,7 @@ public class AwsTextractDetectDocumentTextResponseDataType inherits HashDataType
     public {
         const Fields = {
             "DocumentMetadata": {
-                "display_name": "Document Metadata",
+                "display_name": "Document metadata",
                 "desc": "Document-level metadata (`Pages` count).",
                 "type": new AwsTextractDocumentMetadataDataType(),
             },
@@ -202,7 +202,7 @@ public class AwsTextractDetectDocumentTextResponseDataType inherits HashDataType
                     new AwsTextractBlockDataType(), True),
             },
             "DetectDocumentTextModelVersion": {
-                "display_name": "Model Version",
+                "display_name": "Model version",
                 "desc": "Textract model version that produced this result.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -216,7 +216,7 @@ public class AwsTextractAnalyzeDocumentRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "feature_types": {
-                "display_name": "Feature Types",
+                "display_name": "Feature types",
                 "short_desc": "Which structural features to extract (list)",
                 "type": new ListDataType(AbstractDataProviderTypeMap."string", True),
                 "desc": "Which structural features to extract.  Pass at least one.",
@@ -241,7 +241,7 @@ public class AwsTextractAnalyzeDocumentRequestDataType inherits HashDataType {
                     "\"Alias\": \"total\"}]`",
             },
             "document_bytes": {
-                "display_name": "Document Bytes",
+                "display_name": "Document bytes",
                 "short_desc": "Raw bytes of the document (PNG / JPEG / PDF / TIFF)",
                 "type": AbstractDataProviderTypeMap."*binary",
                 "desc": "Raw bytes of the document.  See "
@@ -255,19 +255,19 @@ public class AwsTextractAnalyzeDocumentRequestDataType inherits HashDataType {
                 "desc": "Local file path.  The file is read and uploaded as `Bytes`.",
             },
             "s3_bucket": {
-                "display_name": "S3 Bucket",
+                "display_name": "S3 bucket",
                 "short_desc": "S3 bucket containing the document",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Name of the S3 bucket containing the document.",
             },
             "s3_name": {
-                "display_name": "S3 Object Name",
+                "display_name": "S3 object name",
                 "short_desc": "S3 object key",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "S3 object key (path within the bucket).",
             },
             "s3_version": {
-                "display_name": "S3 Object Version",
+                "display_name": "S3 object version",
                 "short_desc": "Optional S3 object version ID",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Optional S3 object version ID for versioned buckets.",
@@ -282,7 +282,7 @@ public class AwsTextractAnalyzeDocumentResponseDataType inherits HashDataType {
     public {
         const Fields = {
             "DocumentMetadata": {
-                "display_name": "Document Metadata",
+                "display_name": "Document metadata",
                 "desc": "Document-level metadata (`Pages` count).",
                 "type": new AwsTextractDocumentMetadataDataType(),
             },
@@ -296,7 +296,7 @@ public class AwsTextractAnalyzeDocumentResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "AnalyzeDocumentModelVersion": {
-                "display_name": "Model Version",
+                "display_name": "Model version",
                 "desc": "Textract model version that produced this result.",
                 "type": AbstractDataProviderTypeMap."*string",
             },

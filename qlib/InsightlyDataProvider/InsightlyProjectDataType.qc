@@ -22,7 +22,7 @@ public class InsightlyProjectDataType inherits HashDataType {
             },
             "PROJECT_DETAILS": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Project Details",
+                "display_name": "Project details",
                 "short_desc": "Description of the project",
                 "desc": "Detailed description of the project",
             },
@@ -32,9 +32,9 @@ public class InsightlyProjectDataType inherits HashDataType {
                 "short_desc": "Project status",
                 "desc": "The current status of the project",
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "Not Started", "display_name": "Not Started",
+                    <AllowedValueInfo>{"value": "Not Started", "display_name": "Not started",
                         "desc": "Not yet started"},
-                    <AllowedValueInfo>{"value": "In Progress", "display_name": "In Progress",
+                    <AllowedValueInfo>{"value": "In Progress", "display_name": "In progress",
                         "desc": "Currently in progress"},
                     <AllowedValueInfo>{"value": "Deferred", "display_name": "Deferred",
                         "desc": "Deferred to a later date"},
@@ -88,7 +88,7 @@ public class InsightlyProjectDataType inherits HashDataType {
             },
             "RESPONSIBLE_USER_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Responsible User ID",
+                "display_name": "Responsible user ID",
                 "short_desc": "Responsible user identifier",
                 "desc": "The ID of the user responsible for this project",
             },
@@ -134,7 +134,7 @@ public class InsightlyProjectDataType inherits HashDataType {
             },
             "DATE_UPDATED_UTC": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Date Updated",
+                "display_name": "Date updated",
                 "short_desc": "Last update timestamp (UTC)",
                 "desc": "The UTC timestamp when the project was last updated",
             },
@@ -157,7 +157,7 @@ public class InsightlyCreateProjectRequestDataType inherits HashDataType {
             },
             "PROJECT_DETAILS": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Project Details",
+                "display_name": "Project details",
                 "short_desc": "Description of the project",
                 "desc": "Detailed description of the project",
                 "preselected": True,
@@ -169,9 +169,9 @@ public class InsightlyCreateProjectRequestDataType inherits HashDataType {
                 "desc": "The current status of the project",
                 "preselected": True,
                 "allowed_values": (
-                    <AllowedValueInfo>{"value": "Not Started", "display_name": "Not Started",
+                    <AllowedValueInfo>{"value": "Not Started", "display_name": "Not started",
                         "desc": "Not yet started"},
-                    <AllowedValueInfo>{"value": "In Progress", "display_name": "In Progress",
+                    <AllowedValueInfo>{"value": "In Progress", "display_name": "In progress",
                         "desc": "Currently in progress"},
                     <AllowedValueInfo>{"value": "Deferred", "display_name": "Deferred",
                         "desc": "Deferred to a later date"},
@@ -217,7 +217,7 @@ public class InsightlyCreateProjectRequestDataType inherits HashDataType {
             },
             "RESPONSIBLE_USER_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Responsible User ID",
+                "display_name": "Responsible user ID",
                 "short_desc": "Responsible user identifier",
                 "desc": "The ID of the user responsible for this project",
                 "ref_data": "users",

@@ -28,7 +28,7 @@
           "message": "Reagovať na súbory nahrané na FTP server; konfigurácia akcie určuje, či udalosť obsahuje samotné údaje súboru alebo odkaz na umiestnenie súboru v lokálnom súborovom systéme. V každom prípade udalosť označuje, že údaje súboru už boli stiahnuté a sú lokálne dostupné. Nastavením remote_file_disposition na DELETE alebo MOVE po spracovaní odstránite vzdialený súbor z adresára. Pri nastavení NONE platí nasledujúce pravidlo. Obsluha udalosti musí súbor presunúť, premenovať alebo odstrániť, inak sa pri ďalšej kontrole doručí znova."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.display_name": {
-          "source": "Glob Mask",
+          "source": "Glob mask",
           "message": "Maska Glob"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Maska glob na vyhľadávanie súborov na sledovanie; bude sa považovať za regulárny výraz, ak `regex` je `true`"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
-          "source": "Atomic File Transfer",
+          "source": "Atomic file transfer",
           "message": "Atomický prenos súborov"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Použiť mechanizmus atomického prenosu s `local_dir`, kde sa vzdialené súbory najprv presunú do dočasného umiestnenia (určeného parametrom `tempfile_template`) a potom sa po úplnom prenesení presunú do konečného umiestnenia.\n\nTým sa zabezpečí, že súbory sa nebudú čítať, kým nebudú úplne prenesené"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.display_name": {
-          "source": "Local Directory",
+          "source": "Local directory",
           "message": "Lokálny adresár"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Lokálny adresár, ktorý sa použije na získanie súborov"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWluYWdl.display_name": {
-          "source": "Minimum Polling Age",
+          "source": "Minimum polling age",
           "message": "Minimálny vek na sledovanie"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWluYWdl.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Interval v sekundách medzi kontrolami súborov"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZXJyb3JfZGVsYXk.display_name": {
-          "source": "Error Retry Delay",
+          "source": "Error retry delay",
           "message": "Oneskorenie opakovaného pokusu pri chybe"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZXJyb3JfZGVsYXk.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Počet sekúnd, počas ktorých sa má čakať pred opätovným dotazovaním po chybe FTP a po odmietnutom súbore; chyba sa zaznamená na úrovni error a po tomto oneskorení dotazovanie pokračuje.\n\nPrechodné problémy, ako je prerušenie siete alebo reštart servera, sú pri FTP bežné; nízka hodnota zabezpečuje rýchle zotavenie z takýchto problémov, zatiaľ čo vysoká hodnota znižuje zaťaženie servera, ktorý trvalo zlyháva.\n\n**POZNÁMKA**: kým je toto oneskorenie aktívne, súbory sa nedotazujú"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVnZXg.display_name": {
-          "source": "Regular Expression Match",
+          "source": "Regular expression match",
           "message": "Zhoda s regulárnym výrazom"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVnZXg.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Ak `true`, potom sa `mask` považuje za regulárny výraz namiesto vzoru glob"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfZGlzcG9zaXRpb24.display_name": {
-          "source": "Remote File Disposition",
+          "source": "Remote file disposition",
           "message": "Naloženie so vzdialeným súborom"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfZGlzcG9zaXRpb24.short_desc": {
@@ -160,7 +160,7 @@
           "message": "Ponechať súbor po spracovaní nezmenený; súbor sa musí presunúť alebo vymazať manuálne počas následného spracovania, inak sa objaví aj pri nasledujúcich kontrolách"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfbW92ZV90YXJnZXQ.display_name": {
-          "source": "Remote File Move Target",
+          "source": "Remote file move target",
           "message": "Cieľ presunutia vzdialeného súboru"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVtb3RlX2ZpbGVfbW92ZV90YXJnZXQ.short_desc": {
@@ -172,7 +172,7 @@
           "message": "Cieľová šablóna pre vzdialený súbor po spracovaní; použite `%s` pre pôvodný názov súboru. Táto možnosť sa používa iba vtedy, keď je `remote_file_disposition` nastavené na `MOVE`, inak sa ignoruje"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVvcHQ.display_name": {
-          "source": "Regular Expression Options",
+          "source": "Regular expression options",
           "message": "Možnosti regulárneho výrazu"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cmVvcHQ.short_desc": {
@@ -184,7 +184,7 @@
           "message": "Bitové pole možností regulárneho výrazu (`1` = ignorovať veľkosť písmen, `2` = považovať EOL za bežný znak); ignoruje sa, ak `regex` nie je `true`"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF9kZXNj.display_name": {
-          "source": "Sort Descending",
+          "source": "Sort descending",
           "message": "Triediť zostupne"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF9kZXNj.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Buď `name`, alebo `date` pre údaje použité na triedenie"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.dGVtcGZpbGVfdGVtcGxhdGU.display_name": {
-          "source": "Temporary Filename Template",
+          "source": "Temporary filename template",
           "message": "Šablóna dočasného názvu súboru"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.dGVtcGZpbGVfdGVtcGxhdGU.short_desc": {

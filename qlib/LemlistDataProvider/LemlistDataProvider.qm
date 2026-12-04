@@ -306,7 +306,7 @@ module LemlistDataProvider {
             },
             "options": {
                 "type": <ActionOptionInfo>{
-                    "display_name": "Activity Type",
+                    "display_name": "Activity type",
                     "short_desc": "Filter by activity type",
                     "desc": "Filter activities by their type",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -337,7 +337,7 @@ module LemlistDataProvider {
                     "ref_data": "leads",
                 },
                 "isFirst": <ActionOptionInfo>{
-                    "display_name": "First Occurrence Only",
+                    "display_name": "First occurrence only",
                     "short_desc": "Only return first occurrences",
                     "desc": "If `True`, only returns the first occurrence of each activity type per lead per campaign",
                     "type": AbstractDataProviderTypeMap."*bool",

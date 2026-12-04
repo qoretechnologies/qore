@@ -448,8 +448,8 @@
           "message": "How many records to return in one page. Xero's default is 100 and its maximum is 1000."
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
-          "message": "Modified Since"
+          "source": "Modified since",
+          "message": "Modified since"
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
           "source": "Return only records created or changed since this time",
@@ -3624,8 +3624,8 @@
           "message": "How many records to return in one page. Xero's default is 100 and its maximum is 1000."
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
-          "message": "Modified Since"
+          "source": "Modified since",
+          "message": "Modified since"
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
           "source": "Return only records created or changed since this time",
@@ -12760,8 +12760,8 @@
           "message": "Creates or updates repeating invoice templates.\n\n`Schedule` is what makes it repeat - its period, unit and next scheduled date - and `Status` decides whether Xero sends each occurrence (`AUTHORISED`) or leaves it as a draft (`DRAFT`)."
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.display_name": {
-          "source": "Repeating Invoices",
-          "message": "Repeating Invoices"
+          "source": "Repeating invoices",
+          "message": "Repeating invoices"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.short_desc": {
           "source": "The templates to create or update; an array even for one",
@@ -17288,8 +17288,8 @@
           "message": "How many records to return in one page. Xero's default is 100 and its maximum is 1000."
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
-          "message": "Modified Since"
+          "source": "Modified since",
+          "message": "Modified since"
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
           "source": "Return only records created or changed since this time",
@@ -22868,8 +22868,8 @@
           "message": "An optional description for the payment e.g. Direct Debit"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.display_name": {
-          "source": "Credit Note",
-          "message": "Credit Note"
+          "source": "Credit note",
+          "message": "Credit note"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.short_desc": {
           "source": "The credit note being paid, instead of an invoice",
@@ -29236,8 +29236,8 @@
           "message": "Contact"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.field.Q3JlZGl0Tm90ZUlE.display_name": {
-          "source": "Credit Note",
-          "message": "Credit Note"
+          "source": "Credit note",
+          "message": "Credit note"
         },
         "app.WGVybw.action.Y3JlYXRlUGF5bWVudA.option.Q3JlZGl0Tm90ZQ.field.Q3JlZGl0Tm90ZUlE.short_desc": {
           "source": "Xero generated unique identifier",
@@ -32412,8 +32412,8 @@
           "message": "How many records to return in one page. Xero's default is 100 and its maximum is 1000."
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
-          "message": "Modified Since"
+          "source": "Modified since",
+          "message": "Modified since"
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
           "source": "Return only records created or changed since this time",
@@ -32436,8 +32436,8 @@
           "message": "Applies a credit note to one or more invoices.\n\n`Allocations` is an **array** even for one allocation, and each names the `Invoice` it applies to and the `Amount` applied. The credit note has to have enough remaining credit, and the invoice has to be `AUTHORISED`."
         },
         "app.WGVybw.action.Y3JlYXRlQ3JlZGl0Tm90ZUFsbG9jYXRpb24.option.Q3JlZGl0Tm90ZUlE.display_name": {
-          "source": "Credit Note",
-          "message": "Credit Note"
+          "source": "Credit note",
+          "message": "Credit note"
         },
         "app.WGVybw.action.Y3JlYXRlQ3JlZGl0Tm90ZUFsbG9jYXRpb24.option.Q3JlZGl0Tm90ZUlE.short_desc": {
           "source": "Unique identifier for a Credit Note",
@@ -43500,8 +43500,8 @@
           "message": "How many records to return in one page. Xero's default is 100 and its maximum is 1000."
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
-          "message": "Modified Since"
+          "source": "Modified since",
+          "message": "Modified since"
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
           "source": "Return only records created or changed since this time",
@@ -43524,20 +43524,20 @@
           "message": "Creates or updates bank transactions.\n\n`BankTransactions` is an **array** even for one. Each needs a `Type` - `SPEND` or `RECEIVE` - a `Contact`, a `BankAccount` and `LineItems`.\n\nThe bank account must be an account of type `BANK`, which is what its dropdown offers; a line item needs `AccountCode` or `AccountID` to say which account it posts to."
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.display_name": {
-          "source": "Bank Transactions",
-          "message": "Bank Transactions"
+          "source": "Bank transactions",
+          "message": "Bank transactions"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.short_desc": {
           "source": "The transactions to create or update; an array even for one",
           "message": "The transactions to create or update; an array even for one"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.field.QmFua0FjY291bnQ.display_name": {
-          "source": "Bank Account",
-          "message": "Bank Account"
+          "source": "Bank account",
+          "message": "Bank account"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6QWNjb3VudCMzMTIwOTgzZWJhNjdkM2ZkMjE0YmEyYjZhMDMxNjZmMTYzZTNhMWZjN2JkOWQyMmI2NTU4NzkzYjk0OGNhYzg2.field.QWNjb3VudElE.display_name": {
-          "source": "Bank Account",
-          "message": "Bank Account"
+          "source": "Bank account",
+          "message": "Bank account"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6QWNjb3VudCMzMTIwOTgzZWJhNjdkM2ZkMjE0YmEyYjZhMDMxNjZmMTYzZTNhMWZjN2JkOWQyMmI2NTU4NzkzYjk0OGNhYzg2.field.QWNjb3VudElE.short_desc": {
           "source": "The Xero identifier for an account – specified as a string following  the…",
@@ -48900,8 +48900,8 @@
           "message": "e.g. unitdp=4 – (Unit Decimal Places) You can opt in to use four decimal places for unit amounts"
         },
         "app.WGVybw.action.Z2V0SXRlbXM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
-          "message": "Modified Since"
+          "source": "Modified since",
+          "message": "Modified since"
         },
         "app.WGVybw.action.Z2V0SXRlbXM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
           "source": "Return only records created or changed since this time",
@@ -49216,8 +49216,8 @@
           "message": "Order by an any element"
         },
         "app.WGVybw.action.Z2V0QWNjb3VudHM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
-          "message": "Modified Since"
+          "source": "Modified since",
+          "message": "Modified since"
         },
         "app.WGVybw.action.Z2V0QWNjb3VudHM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
           "source": "Return only records created or changed since this time",
@@ -49368,8 +49368,8 @@
           "message": "How many records to return in one page. Xero's default is 100 and its maximum is 1000."
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.SWYtTW9kaWZpZWQtU2luY2U.display_name": {
-          "source": "Modified Since",
-          "message": "Modified Since"
+          "source": "Modified since",
+          "message": "Modified since"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.SWYtTW9kaWZpZWQtU2luY2U.short_desc": {
           "source": "Return only records created or changed since this time",
@@ -49588,8 +49588,8 @@
           "message": "NON_CHARGEABLE"
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.dGFza0lkcw.display_name": {
-          "source": "Task ids",
-          "message": "Task ids"
+          "source": "Task IDs",
+          "message": "Task IDs"
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.dGFza0lkcw.short_desc": {
           "source": "Search for all tasks that match a comma separated list of taskIds, i.e. GET…",

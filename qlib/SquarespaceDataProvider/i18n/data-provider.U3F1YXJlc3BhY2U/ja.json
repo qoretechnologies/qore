@@ -352,7 +352,7 @@
           "message": "Squarespaceで新しい注文を作成します"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.Y2hhbm5lbE5hbWU.display_name": {
-          "source": "Channel Name",
+          "source": "Channel name",
           "message": "チャンネル名"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.Y2hhbm5lbE5hbWU.short_desc": {
@@ -376,7 +376,7 @@
           "message": "サードパーティの注文参照（最大200文字）"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.Y3JlYXRlZE9u.display_name": {
-          "source": "Created On",
+          "source": "Created on",
           "message": "作成日時"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.Y3JlYXRlZE9u.short_desc": {
@@ -388,7 +388,7 @@
           "message": "注文が行われた日時"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.cHJpY2VUYXhJbnRlcnByZXRhdGlvbg.display_name": {
-          "source": "Price Tax Interpretation",
+          "source": "Price tax interpretation",
           "message": "価格の税解釈"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.cHJpY2VUYXhJbnRlcnByZXRhdGlvbg.short_desc": {
@@ -408,7 +408,7 @@
           "message": "価格は税込です"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.Z3JhbmRUb3RhbA.display_name": {
-          "source": "Grand Total",
+          "source": "Grand total",
           "message": "総合計"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.Z3JhbmRUb3RhbA.short_desc": {
@@ -480,7 +480,7 @@
           "message": "この行項目の数量"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dW5pdFByaWNlUGFpZA.display_name": {
-          "source": "Unit Price Paid",
+          "source": "Unit price paid",
           "message": "支払った単位価格"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZUl0ZW1z.field.dW5pdFByaWNlUGFpZA.short_desc": {
@@ -768,7 +768,7 @@
           "message": "州または州名。"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRTdGF0dXM.display_name": {
-          "source": "Fulfillment Status",
+          "source": "Fulfillment status",
           "message": "フルフィルメントステータス"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.ZnVsZmlsbG1lbnRTdGF0dXM.short_desc": {
@@ -788,7 +788,7 @@
           "message": "注文が履行されました"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.aW52ZW50b3J5QmVoYXZpb3I.display_name": {
-          "source": "Inventory Behavior",
+          "source": "Inventory behavior",
           "message": "在庫動作"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLW9yZGVy.option.aW52ZW50b3J5QmVoYXZpb3I.short_desc": {
@@ -976,7 +976,7 @@
           "message": "履行する注文 ID"
         },
         "app.U3F1YXJlc3BhY2U.action.ZnVsZmlsbC1vcmRlcg.option.c2hvdWxkU2VuZE5vdGlmaWNhdGlvbg.display_name": {
-          "source": "Send Notification",
+          "source": "Send notification",
           "message": "通知を送信"
         },
         "app.U3F1YXJlc3BhY2U.action.ZnVsZmlsbC1vcmRlcg.option.c2hvdWxkU2VuZE5vdGlmaWNhdGlvbg.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "顧客IDで絞り込み"
         },
         "app.U3F1YXJlc3BhY2U.action.bGlzdC1vcmRlcnM.option.ZnVsZmlsbG1lbnRfc3RhdHVz.display_name": {
-          "source": "Fulfillment Status",
+          "source": "Fulfillment status",
           "message": "フルフィルメントステータス"
         },
         "app.U3F1YXJlc3BhY2U.action.bGlzdC1vcmRlcnM.option.ZnVsZmlsbG1lbnRfc3RhdHVz.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "ギフトカード"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.c3RvcmVQYWdlSWQ.display_name": {
-          "source": "Store Page ID",
+          "source": "Store page ID",
           "message": "ストアページID"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.c3RvcmVQYWdlSWQ.short_desc": {
@@ -1236,7 +1236,7 @@
           "message": "HTML形式の商品説明（最大102,400文字）"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.dXJsU2x1Zw.display_name": {
-          "source": "URL Slug",
+          "source": "URL slug",
           "message": "URL スラッグ"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.dXJsU2x1Zw.short_desc": {
@@ -1260,7 +1260,7 @@
           "message": "商品のタグ一覧（最大100個、各最大100文字）"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.aXNWaXNpYmxl.display_name": {
-          "source": "Is Visible",
+          "source": "Is visible",
           "message": "表示中"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.aXNWaXNpYmxl.short_desc": {
@@ -1272,7 +1272,7 @@
           "message": "商品がストア上で表示されるかどうか（省略時はデフォルトで非表示）"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudEF0dHJpYnV0ZXM.display_name": {
-          "source": "Variant Attributes",
+          "source": "Variant attributes",
           "message": "バリアント属性"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudEF0dHJpYnV0ZXM.short_desc": {
@@ -1320,7 +1320,7 @@
           "message": "バリエーション価格（basePrice、onSale、salePrice）"
         },
         "app.U3F1YXJlc3BhY2U.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6U3F1YXJlc3BhY2VGdWxsUHJpY2luZ0RhdGFUeXBlOkZ1bGxQcmljaW5nIzBjZDFkNjI5YTI2M2I0YjU3OWQ2ZWQ0NjI5Zjk3ZDY0NTlmZWIzZTFlMmM2YThkOWM5ZjYzMTNhZGFmNGU3OTI.field.YmFzZVByaWNl.display_name": {
-          "source": "Base Price",
+          "source": "Base price",
           "message": "基本価格"
         },
         "app.U3F1YXJlc3BhY2U.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6U3F1YXJlc3BhY2VGdWxsUHJpY2luZ0RhdGFUeXBlOkZ1bGxQcmljaW5nIzBjZDFkNjI5YTI2M2I0YjU3OWQ2ZWQ0NjI5Zjk3ZDY0NTlmZWIzZTFlMmM2YThkOWM5ZjYzMTNhZGFmNGU3OTI.field.YmFzZVByaWNl.short_desc": {
@@ -1356,7 +1356,7 @@
           "message": "文字列としての金額（例：\"9.99\"）"
         },
         "app.U3F1YXJlc3BhY2U.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6U3F1YXJlc3BhY2VGdWxsUHJpY2luZ0RhdGFUeXBlOkZ1bGxQcmljaW5nIzBjZDFkNjI5YTI2M2I0YjU3OWQ2ZWQ0NjI5Zjk3ZDY0NTlmZWIzZTFlMmM2YThkOWM5ZjYzMTNhZGFmNGU3OTI.field.b25TYWxl.display_name": {
-          "source": "On Sale",
+          "source": "On sale",
           "message": "セール中"
         },
         "app.U3F1YXJlc3BhY2U.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6U3F1YXJlc3BhY2VGdWxsUHJpY2luZ0RhdGFUeXBlOkZ1bGxQcmljaW5nIzBjZDFkNjI5YTI2M2I0YjU3OWQ2ZWQ0NjI5Zjk3ZDY0NTlmZWIzZTFlMmM2YThkOWM5ZjYzMTNhZGFmNGU3OTI.field.b25TYWxl.short_desc": {
@@ -1380,7 +1380,7 @@
           "message": "バリアントの販売価格（通貨 + 値）；`onSale` が `true` の場合、必須です"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.c2hpcHBpbmdNZWFzdXJlbWVudHM.display_name": {
-          "source": "Shipping Measurements",
+          "source": "Shipping measurements",
           "message": "配送測定値"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.dmFyaWFudHM.field.c2hpcHBpbmdNZWFzdXJlbWVudHM.short_desc": {
@@ -1600,7 +1600,7 @@
           "message": "商品説明（HTML）"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3Q.option.dXJsU2x1Zw.display_name": {
-          "source": "URL Slug",
+          "source": "URL slug",
           "message": "URL スラッグ"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3Q.option.dXJsU2x1Zw.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "商品のタグ一覧"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aXNWaXNpYmxl.display_name": {
-          "source": "Is Visible",
+          "source": "Is visible",
           "message": "表示中"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aXNWaXNpYmxl.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "商品がストア上で表示されるかどうか"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3Q.option.c2VvT3B0aW9ucw.display_name": {
-          "source": "SEO Options",
+          "source": "SEO options",
           "message": "SEOオプション"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3Q.option.c2VvT3B0aW9ucw.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "商品のSEOタイトル"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3Q.option.dmFyaWFudEF0dHJpYnV0ZXM.display_name": {
-          "source": "Variant Attributes",
+          "source": "Variant attributes",
           "message": "バリアント属性"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3Q.option.dmFyaWFudEF0dHJpYnV0ZXM.short_desc": {
@@ -1848,7 +1848,7 @@
           "message": "`basePrice`、`salePrice`、および `onSale` を含むバリアント価格"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3QtdmFyaWFudA.option.cHJpY2luZw.field.YmFzZVByaWNl.display_name": {
-          "source": "Base Price",
+          "source": "Base price",
           "message": "基本価格"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3QtdmFyaWFudA.option.cHJpY2luZw.field.YmFzZVByaWNl.short_desc": {
@@ -1884,7 +1884,7 @@
           "message": "文字列としての金額（例：\"9.99\"）"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3QtdmFyaWFudA.option.cHJpY2luZw.field.b25TYWxl.display_name": {
-          "source": "On Sale",
+          "source": "On sale",
           "message": "セール中"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3QtdmFyaWFudA.option.cHJpY2luZw.field.b25TYWxl.short_desc": {
@@ -1956,7 +1956,7 @@
           "message": "バリアント属性（自由形式のキーと値のペア）"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3QtdmFyaWFudA.option.c2hpcHBpbmdNZWFzdXJlbWVudHM.display_name": {
-          "source": "Shipping Measurements",
+          "source": "Shipping measurements",
           "message": "配送測定値"
         },
         "app.U3F1YXJlc3BhY2U.action.Y3JlYXRlLXByb2R1Y3QtdmFyaWFudA.option.c2hpcHBpbmdNZWFzdXJlbWVudHM.short_desc": {
@@ -2140,7 +2140,7 @@
           "message": "`basePrice`、`salePrice`、および `onSale` を含むバリアント価格"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3QtdmFyaWFudA.option.cHJpY2luZw.field.YmFzZVByaWNl.display_name": {
-          "source": "Base Price",
+          "source": "Base price",
           "message": "基本価格"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3QtdmFyaWFudA.option.cHJpY2luZw.field.YmFzZVByaWNl.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "文字列としての金額（例：\"9.99\"）"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3QtdmFyaWFudA.option.cHJpY2luZw.field.b25TYWxl.display_name": {
-          "source": "On Sale",
+          "source": "On sale",
           "message": "セール中"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3QtdmFyaWFudA.option.cHJpY2luZw.field.b25TYWxl.short_desc": {
@@ -2248,7 +2248,7 @@
           "message": "バリアント属性（自由形式のキーと値のペア）"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3QtdmFyaWFudA.option.c2hpcHBpbmdNZWFzdXJlbWVudHM.display_name": {
-          "source": "Shipping Measurements",
+          "source": "Shipping measurements",
           "message": "配送測定値"
         },
         "app.U3F1YXJlc3BhY2U.action.dXBkYXRlLXByb2R1Y3QtdmFyaWFudA.option.c2hpcHBpbmdNZWFzdXJlbWVudHM.short_desc": {

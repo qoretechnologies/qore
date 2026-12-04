@@ -82,19 +82,19 @@ public class BigCommerceOrdersDataProvider inherits BigCommerceDataProviderBase 
                 ),
             },
             "min_date_created": <DataProviderOptionInfo>{
-                "display_name": "Min Date Created",
+                "display_name": "Min date created",
                 "short_desc": "Minimum creation date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Filter orders created on or after this date (RFC 2822 format)",
             },
             "max_date_created": <DataProviderOptionInfo>{
-                "display_name": "Max Date Created",
+                "display_name": "Max date created",
                 "short_desc": "Maximum creation date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Filter orders created on or before this date (RFC 2822 format)",
             },
             "min_date_modified": <DataProviderOptionInfo>{
-                "display_name": "Min Date Modified",
+                "display_name": "Min date modified",
                 "short_desc": "Minimum modification date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Filter orders modified on or after this date (RFC 2822 format)",
@@ -112,7 +112,7 @@ public class BigCommerceOrdersDataProvider inherits BigCommerceDataProviderBase 
                 "desc": "Filter orders with total less than or equal to this value",
             },
             "is_deleted": <DataProviderOptionInfo>{
-                "display_name": "Is Deleted",
+                "display_name": "Is deleted",
                 "short_desc": "Filter by deletion status",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "Filter by whether orders are deleted",

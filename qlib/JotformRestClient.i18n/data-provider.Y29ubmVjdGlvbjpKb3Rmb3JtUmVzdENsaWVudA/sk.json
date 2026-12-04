@@ -8,7 +8,7 @@
           "message": "Spojenie s JotForm REST API pre správu formulárov a odoslaní.\n\n**Na získanie vášho kľúča API:**\n1. Prihláste sa do svojho účtu JotForm\n2. Prejdite na Nastavenia > API\n3. Kliknite na 'Vytvoriť nový kľúč' alebo skopírujte existujúci kľúč\n\n**Výber domény:**\n- **Štandardné**: Pre globálne používateľov (api.jotform.com)\n- **EÚ**: Pre úložisko dát v Európskej únii a dodržiavanie GDPR (eu-api.jotform.com)\n- **HIPAA**: Pre zdravotnícke údaje s dodržaním HIPAA (hipaa-api.jotform.com)"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "JotForm REST Connection",
+          "source": "JotForm REST connection",
           "message": "JotForm REST spojenie"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "Štandardné JotForm API pre globálne používateľov - api.jotform.com"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmFwaS5qb3Rmb3JtLmNvbQ.display_name": {
-          "source": "Standard (Global)",
+          "source": "Standard (global)",
           "message": "Štandardné (Globálne)"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmFwaS5qb3Rmb3JtLmNvbQ.short_desc": {
@@ -56,7 +56,7 @@
           "message": "HIPAA kompatibilný API pre zdravotné údaje - hipaa-api.jotform.com"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmhpcGFhLWFwaS5qb3Rmb3JtLmNvbQ.display_name": {
-          "source": "HIPAA Compliant",
+          "source": "HIPAA compliant",
           "message": "HIPAA kompatibilný"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.allowed_values.c3RyaW5nOmhpcGFhLWFwaS5qb3Rmb3JtLmNvbQ.short_desc": {

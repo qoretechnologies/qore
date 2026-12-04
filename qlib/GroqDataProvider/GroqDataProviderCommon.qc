@@ -38,7 +38,7 @@ public class GroqDataProviderCommon inherits DataProvider::AbstractDataProvider 
         #! Constructor options
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "Groq API Key",
+                "display_name": "Groq API key",
                 "short_desc": "Groq API key for Bearer authentication",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Groq API key used for Bearer authentication.  Get your API key from "

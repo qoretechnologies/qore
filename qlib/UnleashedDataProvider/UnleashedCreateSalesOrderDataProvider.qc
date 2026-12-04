@@ -154,7 +154,7 @@ public class UnleashedCreateSalesOrderRequestDataType inherits HashDataType {
             },
             "SalesOrderLines": {
                 "type": new ListDataType("SalesOrderLines", new UnleashedSalesOrderLineDataType(), True),
-                "display_name": "Sales Order Lines",
+                "display_name": "Sales order lines",
                 "short_desc": "Order line items",
                 "desc": "List of line items for this sales order",
                 "preselected": True,
@@ -179,13 +179,13 @@ public class UnleashedCreateSalesOrderRequestDataType inherits HashDataType {
             },
             "DeliverySuburb": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Suburb",
+                "display_name": "Delivery suburb",
                 "short_desc": "Delivery suburb",
                 "desc": "Suburb for delivery",
             },
             "DeliveryCity": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery City",
+                "display_name": "Delivery city",
                 "short_desc": "Delivery city",
                 "desc": "City for delivery",
             },
@@ -197,13 +197,13 @@ public class UnleashedCreateSalesOrderRequestDataType inherits HashDataType {
             },
             "DeliveryCountry": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Country",
+                "display_name": "Delivery country",
                 "short_desc": "Delivery country",
                 "desc": "Country for delivery",
             },
             "DeliveryPostCode": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Delivery Post Code",
+                "display_name": "Delivery post code",
                 "short_desc": "Delivery postal code",
                 "desc": "Postal code for delivery",
             },

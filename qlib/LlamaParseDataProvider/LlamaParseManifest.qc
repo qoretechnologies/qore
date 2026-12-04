@@ -150,7 +150,7 @@ public class LlamaParseManifest {
         #! Parsing tiers, restored from the schema's own enum
         const TierValues = (
             <AllowedValueInfo>{"value": "fast", "display_name": "Fast"},
-            <AllowedValueInfo>{"value": "cost_effective", "display_name": "Cost Effective"},
+            <AllowedValueInfo>{"value": "cost_effective", "display_name": "Cost effective"},
             <AllowedValueInfo>{"value": "agentic", "display_name": "Agentic"},
             <AllowedValueInfo>{"value": "agentic_plus", "display_name": "Agentic Plus"},
         );
@@ -167,31 +167,31 @@ public class LlamaParseManifest {
 
         #! What a parse job can be asked to include, named in the parameter's prose and typed as string
         const ParseExpandValues = (
-            <AllowedValueInfo>{"value": "text", "display_name": "Plain Text"},
+            <AllowedValueInfo>{"value": "text", "display_name": "Plain text"},
             <AllowedValueInfo>{"value": "markdown", "display_name": "Markdown"},
-            <AllowedValueInfo>{"value": "items", "display_name": "Structured Items"},
+            <AllowedValueInfo>{"value": "items", "display_name": "Structured items"},
             <AllowedValueInfo>{"value": "metadata", "display_name": "Metadata"},
             <AllowedValueInfo>{"value": "forms", "display_name": "Forms"},
-            <AllowedValueInfo>{"value": "job_metadata", "display_name": "Job Metadata"},
+            <AllowedValueInfo>{"value": "job_metadata", "display_name": "Job metadata"},
             <AllowedValueInfo>{"value": "usage", "display_name": "Usage"},
             <AllowedValueInfo>{"value": "text_content_metadata",
-                "display_name": "Plain Text Download URL"},
+                "display_name": "Plain text download URL"},
             <AllowedValueInfo>{"value": "markdown_content_metadata",
-                "display_name": "Markdown Download URL"},
+                "display_name": "Markdown download URL"},
             <AllowedValueInfo>{"value": "items_content_metadata",
-                "display_name": "Structured Items Download URL"},
+                "display_name": "Structured items download URL"},
             <AllowedValueInfo>{"value": "metadata_content_metadata",
-                "display_name": "Metadata Download URL"},
+                "display_name": "Metadata download URL"},
             <AllowedValueInfo>{"value": "forms_content_metadata",
-                "display_name": "Forms Download URL"},
+                "display_name": "Forms download URL"},
             <AllowedValueInfo>{"value": "raw_words_content_metadata",
-                "display_name": "Raw Words Download URL"},
+                "display_name": "Raw words download URL"},
             <AllowedValueInfo>{"value": "xlsx_content_metadata",
-                "display_name": "Spreadsheet Download URL"},
+                "display_name": "Spreadsheet download URL"},
             <AllowedValueInfo>{"value": "output_pdf_content_metadata",
-                "display_name": "Output PDF Download URL"},
+                "display_name": "Output PDF download URL"},
             <AllowedValueInfo>{"value": "images_content_metadata",
-                "display_name": "Images Download URL"},
+                "display_name": "Images download URL"},
         );
 
         #! How a file listing may be ordered, named in the parameter's prose and typed as string
@@ -201,7 +201,7 @@ public class LlamaParseManifest {
         const FileOrderValues = (
             <AllowedValueInfo>{"value": "name", "display_name": "Name (A-Z)"},
             <AllowedValueInfo>{"value": "id", "display_name": "ID (ascending)"},
-            <AllowedValueInfo>{"value": "created_at", "display_name": "Newest First"},
+            <AllowedValueInfo>{"value": "created_at", "display_name": "Newest first"},
         );
 
         #! Dropdowns backed by the application's own listing actions
@@ -359,7 +359,7 @@ public class LlamaParseManifest {
                         "preselected": True,
                     },
                     "version": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Tier Version",
+                        "display_name": "Tier version",
                         "short_desc": "Which dated version of the tier to run",
                         "desc": "Which dated version of the chosen tier to run.  `latest` tracks the "
                             "newest; a dated version pins the behaviour.  **List Parse Versions** "
@@ -370,22 +370,22 @@ public class LlamaParseManifest {
                         "preselected": True,
                     },
                     "configuration_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Saved Configuration",
+                        "display_name": "Saved configuration",
                         "short_desc": "A saved parse configuration to start from",
                         "desc": "A saved parse configuration to start from.  When set, `tier` and "
                             "`version` default to the saved configuration's own.",
                         "ref_data": RefConfiguration,
                     },
                     "webhook_configuration_ids": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Saved Webhook Configurations",
+                        "display_name": "Saved webhook configurations",
                         "short_desc": "Saved webhook configurations to notify about this job",
                     },
                     "disable_cache": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Bypass Cache",
+                        "display_name": "Bypass cache",
                         "short_desc": "Re-parse even if this document was parsed before",
                     },
                     "http_proxy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "HTTP Proxy",
+                        "display_name": "HTTP proxy",
                         "short_desc": "Proxy used to fetch the document URL",
                         "desc": "Proxy LlamaParse uses to fetch `source_url`.  Ignored when the "
                             "document is given as `file_id`.",
@@ -424,11 +424,11 @@ public class LlamaParseManifest {
                         "short_desc": "The next_page_token of the previous response",
                     },
                     "created_at_on_or_after": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Created Since",
+                        "display_name": "Created since",
                         "short_desc": "Return only jobs created on or after this date",
                     },
                     "created_at_on_or_before": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Created Before",
+                        "display_name": "Created before",
                         "short_desc": "Return only jobs created on or before this date",
                     },
                 },
@@ -449,7 +449,7 @@ public class LlamaParseManifest {
                 "field_order": ("job_id", "expand"),
                 "fields": CommonFields + {
                     "job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Parse Job",
+                        "display_name": "Parse job",
                         "short_desc": "The job to read",
                         "ref_data": RefParseJob,
                         "preselected": True,
@@ -466,7 +466,7 @@ public class LlamaParseManifest {
                         "preselected": True,
                     },
                     "image_filenames": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Image Filenames",
+                        "display_name": "Image filenames",
                         "short_desc": "Restrict returned image metadata to these filenames",
                     },
                 },
@@ -482,7 +482,7 @@ public class LlamaParseManifest {
                 "groups": (GroupParse,),
                 "fields": CommonFields + {
                     "job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Parse Job",
+                        "display_name": "Parse job",
                         "short_desc": "The job to cancel",
                         "ref_data": RefParseJob,
                         "preselected": True,
@@ -619,7 +619,7 @@ public class LlamaParseManifest {
                         "preselected": True,
                     },
                     "expires_at_seconds": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Expires In",
+                        "display_name": "Expires in",
                         "short_desc": "How long the URL stays valid, in seconds",
                     },
                 },
@@ -735,7 +735,7 @@ public class LlamaParseManifest {
                         "preselected": True,
                     },
                     "configuration_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Saved Configuration",
+                        "display_name": "Saved configuration",
                         "short_desc": "A saved extraction configuration to use",
                         "desc": "A saved extraction configuration to use.  Supply this or "
                             "`configuration`, not both.",
@@ -752,7 +752,7 @@ public class LlamaParseManifest {
                         "preselected": True,
                     },
                     "webhook_configuration_ids": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Saved Webhook Configurations",
+                        "display_name": "Saved webhook configurations",
                         "short_desc": "Saved webhook configurations to notify about this job",
                     },
                 },
@@ -774,7 +774,7 @@ public class LlamaParseManifest {
                         "preselected": True,
                     },
                     "configuration_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Saved Configuration",
+                        "display_name": "Saved configuration",
                         "short_desc": "Return only jobs that used this configuration",
                         "ref_data": RefConfiguration,
                     },
@@ -793,9 +793,9 @@ public class LlamaParseManifest {
                         "short_desc": "Extra fields to include on each job",
                         "element_allowed_values": (
                             <AllowedValueInfo>{"value": "configuration",
-                                "display_name": "Configuration Used"},
+                                "display_name": "Configuration used"},
                             <AllowedValueInfo>{"value": "extract_metadata",
-                                "display_name": "Per-Field Metadata"},
+                                "display_name": "Per-field metadata"},
                         ),
                         "element_allowed_values_creatable": True,
                     },
@@ -808,11 +808,11 @@ public class LlamaParseManifest {
                         "short_desc": "The next_page_token of the previous response",
                     },
                     "created_at_on_or_after": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Created Since",
+                        "display_name": "Created since",
                         "short_desc": "Return only jobs created on or after this date",
                     },
                     "created_at_on_or_before": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Created Before",
+                        "display_name": "Created before",
                         "short_desc": "Return only jobs created on or before this date",
                     },
                 },
@@ -828,7 +828,7 @@ public class LlamaParseManifest {
                 "groups": (GroupExtract,),
                 "fields": CommonFields + {
                     "job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Extraction Job",
+                        "display_name": "Extraction job",
                         "short_desc": "The job to read",
                         "ref_data": RefExtractJob,
                         "preselected": True,
@@ -846,7 +846,7 @@ public class LlamaParseManifest {
                 "groups": (GroupExtract,),
                 "fields": CommonFields + {
                     "job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Extraction Job",
+                        "display_name": "Extraction job",
                         "short_desc": "The job to cancel",
                         "ref_data": RefExtractJob,
                         "preselected": True,
@@ -864,7 +864,7 @@ public class LlamaParseManifest {
                 "groups": (GroupExtract,),
                 "fields": CommonFields + {
                     "job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Extraction Job",
+                        "display_name": "Extraction job",
                         "short_desc": "The job to delete",
                         "ref_data": RefExtractJob,
                         "preselected": True,
@@ -893,7 +893,7 @@ public class LlamaParseManifest {
                         "preselected": True,
                     },
                     "file_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Example Document",
+                        "display_name": "Example document",
                         "short_desc": "A document to infer the schema from",
                         "desc": "A document to infer the schema from, instead of or as well as "
                             "describing it in `prompt`.",
@@ -950,7 +950,7 @@ public class LlamaParseManifest {
                         "preselected": True,
                     },
                     "configuration_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Saved Configuration",
+                        "display_name": "Saved configuration",
                         "short_desc": "A saved set of classification rules to use",
                         "ref_data": RefConfiguration,
                         "exclusive_with": ("configuration",),
@@ -965,11 +965,11 @@ public class LlamaParseManifest {
                         "preselected": True,
                     },
                     "transaction_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Idempotency Key",
+                        "display_name": "Idempotency key",
                         "short_desc": "Reusing a key returns the original job instead of a new one",
                     },
                     "webhook_configuration_ids": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Saved Webhook Configurations",
+                        "display_name": "Saved webhook configurations",
                         "short_desc": "Saved webhook configurations to notify about this job",
                     },
                 },
@@ -991,7 +991,7 @@ public class LlamaParseManifest {
                         "preselected": True,
                     },
                     "configuration_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Saved Configuration",
+                        "display_name": "Saved configuration",
                         "short_desc": "Return only jobs that used this configuration",
                         "ref_data": RefConfiguration,
                     },
@@ -1009,11 +1009,11 @@ public class LlamaParseManifest {
                         "short_desc": "The next_page_token of the previous response",
                     },
                     "created_at_on_or_after": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Created Since",
+                        "display_name": "Created since",
                         "short_desc": "Return only jobs created on or after this date",
                     },
                     "created_at_on_or_before": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Created Before",
+                        "display_name": "Created before",
                         "short_desc": "Return only jobs created on or before this date",
                     },
                 },
@@ -1029,7 +1029,7 @@ public class LlamaParseManifest {
                 "groups": (GroupClassify,),
                 "fields": CommonFields + {
                     "job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Classification Job",
+                        "display_name": "Classification job",
                         "short_desc": "The job to read",
                         "ref_data": RefClassifyJob,
                         "preselected": True,
@@ -1047,7 +1047,7 @@ public class LlamaParseManifest {
                 "groups": (GroupClassify,),
                 "fields": CommonFields + {
                     "job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Classification Job",
+                        "display_name": "Classification job",
                         "short_desc": "The job to cancel",
                         "ref_data": RefClassifyJob,
                         "preselected": True,
@@ -1076,7 +1076,7 @@ public class LlamaParseManifest {
                         "preselected": True,
                     },
                     "configuration_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Saved Configuration",
+                        "display_name": "Saved configuration",
                         "short_desc": "A saved split configuration to use",
                         "ref_data": RefConfiguration,
                         "exclusive_with": ("configuration",),
@@ -1088,11 +1088,11 @@ public class LlamaParseManifest {
                         "exclusive_with": ("configuration_id",),
                     },
                     "transaction_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Idempotency Key",
+                        "display_name": "Idempotency key",
                         "short_desc": "Reusing a key returns the original job instead of a new one",
                     },
                     "webhook_configuration_ids": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Saved Webhook Configurations",
+                        "display_name": "Saved webhook configurations",
                         "short_desc": "Saved webhook configurations to notify about this job",
                     },
                 },
@@ -1129,11 +1129,11 @@ public class LlamaParseManifest {
                         "short_desc": "The next_page_token of the previous response",
                     },
                     "created_at_on_or_after": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Created Since",
+                        "display_name": "Created since",
                         "short_desc": "Return only jobs created on or after this date",
                     },
                     "created_at_on_or_before": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Created Before",
+                        "display_name": "Created before",
                         "short_desc": "Return only jobs created on or before this date",
                     },
                 },
@@ -1149,7 +1149,7 @@ public class LlamaParseManifest {
                 "groups": (GroupSplit,),
                 "fields": CommonFields + {
                     "split_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Split Job",
+                        "display_name": "Split job",
                         "short_desc": "The job to read",
                         "ref_data": RefSplitJob,
                         "preselected": True,
@@ -1166,7 +1166,7 @@ public class LlamaParseManifest {
                 "groups": (GroupSplit,),
                 "fields": CommonFields + {
                     "split_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Split Job",
+                        "display_name": "Split job",
                         "short_desc": "The job to cancel",
                         "ref_data": RefSplitJob,
                         "preselected": True,
@@ -1184,7 +1184,7 @@ public class LlamaParseManifest {
                 "groups": (GroupSplit,),
                 "fields": CommonFields + {
                     "split_job_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Split Job",
+                        "display_name": "Split job",
                         "short_desc": "The job to delete",
                         "ref_data": RefSplitJob,
                         "preselected": True,
@@ -1208,7 +1208,7 @@ public class LlamaParseManifest {
                 "field_order": ("source_directory_id", "config"),
                 "fields": CommonFields + {
                     "source_directory_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Source Directory",
+                        "display_name": "Source directory",
                         "short_desc": "The directory whose files should be processed",
                         "ref_data": RefDirectory,
                         "preselected": True,
@@ -1219,7 +1219,7 @@ public class LlamaParseManifest {
                         "preselected": True,
                     },
                     "webhook_configuration_ids": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Saved Webhook Configurations",
+                        "display_name": "Saved webhook configurations",
                         "short_desc": "Saved webhook configurations to notify as the batch progresses",
                     },
                 },
@@ -1241,7 +1241,7 @@ public class LlamaParseManifest {
                         "preselected": True,
                     },
                     "source_directory_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Source Directory",
+                        "display_name": "Source directory",
                         "short_desc": "Return only batches over this directory",
                         "ref_data": RefDirectory,
                     },
@@ -1254,11 +1254,11 @@ public class LlamaParseManifest {
                         "short_desc": "The next_page_token of the previous response",
                     },
                     "created_at_on_or_after": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Created Since",
+                        "display_name": "Created since",
                         "short_desc": "Return only batches created on or after this date",
                     },
                     "created_at_on_or_before": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Created Before",
+                        "display_name": "Created before",
                         "short_desc": "Return only batches created on or before this date",
                     },
                 },
@@ -1284,7 +1284,7 @@ public class LlamaParseManifest {
                         "short_desc": "Extra fields to include",
                         "element_allowed_values": (
                             <AllowedValueInfo>{"value": "results",
-                                "display_name": "Per-File Results"},
+                                "display_name": "Per-file results"},
                         ),
                         "element_allowed_values_creatable": True,
                         "preselected": True,
@@ -1359,7 +1359,7 @@ public class LlamaParseManifest {
                         "short_desc": "Return only configurations with this name",
                     },
                     "latest_only": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Latest Version Only",
+                        "display_name": "Latest version only",
                         "short_desc": "Return only the newest version of each configuration",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
@@ -1601,7 +1601,7 @@ public class LlamaParseManifest {
                         "short_desc": "Return only files shown under this name",
                     },
                     "display_name_contains": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Name Contains",
+                        "display_name": "Name contains",
                         "short_desc": "Return only files whose name contains this text",
                         "preselected": True,
                     },
@@ -1623,11 +1623,11 @@ public class LlamaParseManifest {
                         "short_desc": "The next_page_token of the previous response",
                     },
                     "updated_at_on_or_after": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Updated Since",
+                        "display_name": "Updated since",
                         "short_desc": "Return only files changed on or after this date",
                     },
                     "updated_at_on_or_before": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Updated Before",
+                        "display_name": "Updated before",
                         "short_desc": "Return only files changed on or before this date",
                     },
                 },
@@ -1687,7 +1687,7 @@ public class LlamaParseManifest {
                         "short_desc": "The name the file is shown under",
                     },
                     "target_directory_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Move to Directory",
+                        "display_name": "Move to directory",
                         "short_desc": "The directory to move the file into",
                         "ref_data": RefDirectory,
                     },

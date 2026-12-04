@@ -39,14 +39,14 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
         #! Base constructor options for BigCommerce data providers
         const BaseConstructorOptions = {
             "bigcommercerestclient": <DataProviderOptionInfo>{
-                "display_name": "BigCommerce REST Client",
+                "display_name": "BigCommerce REST client",
                 "short_desc": "The BigCommerceRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("BigCommerceRestClient::BigCommerceRestClientIo")),
                 "desc": "The `BigCommerceRestClientIo` object to use for API calls",
             },
             "bigcommercerestclient_options": <DataProviderOptionInfo>{
-                "display_name": "BigCommerce REST Client Options",
+                "display_name": "BigCommerce REST client options",
                 "short_desc": "Options for creating a BigCommerceRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `BigCommerceRestClientIo` object if one is not "

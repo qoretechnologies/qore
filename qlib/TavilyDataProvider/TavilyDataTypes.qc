@@ -28,7 +28,7 @@ public namespace TavilyDataProvider {
     'basic' or 'advanced'."</tt>
 */
 public const TavilySearchDepthValues = (
-    <AllowedValueInfo>{"value": "ultra-fast", "display_name": "Ultra Fast"},
+    <AllowedValueInfo>{"value": "ultra-fast", "display_name": "Ultra fast"},
     <AllowedValueInfo>{"value": "fast",       "display_name": "Fast"},
     <AllowedValueInfo>{"value": "basic",      "display_name": "Basic"},
     <AllowedValueInfo>{"value": "advanced",   "display_name": "Advanced"},
@@ -46,10 +46,10 @@ public const TavilyTopicValues = (
     same four choices would only invite the question of how they differ.
 */
 public const TavilyTimeRangeValues = (
-    <AllowedValueInfo>{"value": "day",   "display_name": "Past Day"},
-    <AllowedValueInfo>{"value": "week",  "display_name": "Past Week"},
-    <AllowedValueInfo>{"value": "month", "display_name": "Past Month"},
-    <AllowedValueInfo>{"value": "year",  "display_name": "Past Year"},
+    <AllowedValueInfo>{"value": "day",   "display_name": "Past day"},
+    <AllowedValueInfo>{"value": "week",  "display_name": "Past week"},
+    <AllowedValueInfo>{"value": "month", "display_name": "Past month"},
+    <AllowedValueInfo>{"value": "year",  "display_name": "Past year"},
 );
 
 #! Whether and how hard Tavily writes an answer over the results
@@ -61,13 +61,13 @@ public const TavilyIncludeAnswerValues = (
 #! The form the full page text is returned in
 public const TavilyRawContentValues = (
     <AllowedValueInfo>{"value": "markdown", "display_name": "Markdown"},
-    <AllowedValueInfo>{"value": "text",     "display_name": "Plain Text"},
+    <AllowedValueInfo>{"value": "text",     "display_name": "Plain text"},
 );
 
 #! Whether the listed domains are the only ones allowed, or merely preferred
 public const TavilyDomainsModeValues = (
-    <AllowedValueInfo>{"value": "filter", "display_name": "Only These Domains"},
-    <AllowedValueInfo>{"value": "boost",  "display_name": "Prefer These Domains"},
+    <AllowedValueInfo>{"value": "filter", "display_name": "Only these domains"},
+    <AllowedValueInfo>{"value": "boost",  "display_name": "Prefer these domains"},
 );
 
 #! How hard Tavily works to extract a page
@@ -82,14 +82,14 @@ public const TavilyExtractDepthValues = (
 */
 public const TavilyExtractFormatValues = (
     <AllowedValueInfo>{"value": "markdown",  "display_name": "Markdown"},
-    <AllowedValueInfo>{"value": "text",      "display_name": "Plain Text"},
-    <AllowedValueInfo>{"value": "html_tags", "display_name": "HTML Tags"},
+    <AllowedValueInfo>{"value": "text",      "display_name": "Plain text"},
+    <AllowedValueInfo>{"value": "html_tags", "display_name": "HTML tags"},
 );
 
 #! The form crawled page content is returned in
 public const TavilyCrawlFormatValues = (
     <AllowedValueInfo>{"value": "markdown", "display_name": "Markdown"},
-    <AllowedValueInfo>{"value": "text",     "display_name": "Plain Text"},
+    <AllowedValueInfo>{"value": "text",     "display_name": "Plain text"},
 );
 
 #! Which model runs a research task
@@ -126,7 +126,7 @@ public const TavilyLogEndpointValues = (
 #! Where a research task has got to
 public const TavilyResearchStatusValues = (
     <AllowedValueInfo>{"value": "pending",     "display_name": "Pending"},
-    <AllowedValueInfo>{"value": "in_progress", "display_name": "In Progress"},
+    <AllowedValueInfo>{"value": "in_progress", "display_name": "In progress"},
     <AllowedValueInfo>{"value": "completed",   "display_name": "Completed"},
     <AllowedValueInfo>{"value": "failed",      "display_name": "Failed"},
 );
@@ -161,7 +161,7 @@ public class TavilySearchRequestDataType inherits HashDataType {
                 "example_value": "Qore 3.0 release date",
             },
             "search_depth": {
-                "display_name": "Search Depth",
+                "display_name": "Search depth",
                 "short_desc": "How hard Tavily works on the query",
                 "desc": "How hard Tavily works on the query, trading latency and credits against "
                     "recall.  `ultra-fast` and `fast` answer in well under a second; `advanced` "
@@ -180,7 +180,7 @@ public class TavilySearchRequestDataType inherits HashDataType {
                 "allowed_values": TavilyTopicValues,
             },
             "max_results": {
-                "display_name": "Result Count",
+                "display_name": "Result count",
                 "short_desc": "How many results to return",
                 "desc": "How many results to return, from 0 to 20.  Defaults to 10.",
                 "type": AbstractDataProviderTypeMap."*softint",
@@ -197,7 +197,7 @@ public class TavilySearchRequestDataType inherits HashDataType {
                 "allowed_values": TavilyIncludeAnswerValues,
             },
             "include_raw_content": {
-                "display_name": "Full Page Text",
+                "display_name": "Full page text",
                 "short_desc": "Return the full text of each result, not just the snippet",
                 "desc": "Return the full text of each result as `raw_content`, in the form named "
                     "here.  This is what makes a search usable as a retrieval step: without it each "
@@ -206,7 +206,7 @@ public class TavilySearchRequestDataType inherits HashDataType {
                 "allowed_values": TavilyRawContentValues,
             },
             "chunks_per_source": {
-                "display_name": "Chunks per Source",
+                "display_name": "Chunks per source",
                 "short_desc": "How many content chunks to keep from each source",
                 "desc": "How many separately-scored content chunks to keep from each source, from 1 "
                     "to 5, or `auto`.  Only has an effect at `advanced` search depth.  Defaults "
@@ -223,21 +223,21 @@ public class TavilySearchRequestDataType inherits HashDataType {
                 "allowed_values": TavilyTimeRangeValues,
             },
             "start_date": {
-                "display_name": "Published Since",
+                "display_name": "Published since",
                 "short_desc": "Return only pages published on or after this date",
                 "desc": "Return only pages published on or after this date, as `YYYY-MM-DD`.",
                 "type": AbstractDataProviderTypeMap."*softstring",
                 "example_value": "2026-01-01",
             },
             "end_date": {
-                "display_name": "Published Before",
+                "display_name": "Published before",
                 "short_desc": "Return only pages published on or before this date",
                 "desc": "Return only pages published on or before this date, as `YYYY-MM-DD`.",
                 "type": AbstractDataProviderTypeMap."*softstring",
                 "example_value": "2026-09-01",
             },
             "include_domains": {
-                "display_name": "Include Domains",
+                "display_name": "Include domains",
                 "short_desc": "Domains to restrict the search to, or prefer",
                 "desc": "Domains the results may come from - up to 300.  Whether this restricts the "
                     "search or merely prefers those domains is decided by `include_domains_mode`.",
@@ -245,13 +245,13 @@ public class TavilySearchRequestDataType inherits HashDataType {
                 "example_value": ("docs.qore.org",),
             },
             "exclude_domains": {
-                "display_name": "Exclude Domains",
+                "display_name": "Exclude domains",
                 "short_desc": "Domains never to return results from",
                 "desc": "Domains never to return results from - up to 150.",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "include_domains_mode": {
-                "display_name": "Domain Mode",
+                "display_name": "Domain mode",
                 "short_desc": "Whether the listed domains are required or merely preferred",
                 "desc": "Whether `include_domains` is a hard restriction (`filter`) or a preference "
                     "Tavily weighs alongside relevance (`boost`).  A hard restriction on a small "
@@ -278,14 +278,14 @@ public class TavilySearchRequestDataType inherits HashDataType {
                 "example_value": "en",
             },
             "filter_by_language": {
-                "display_name": "Only This Language",
+                "display_name": "Only this language",
                 "short_desc": "Exclude results not in the chosen language",
                 "desc": "Exclude results that are not in `language`, rather than ranking them lower.  "
                     "Has no effect unless `language` is set.",
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "exact_match": {
-                "display_name": "Exact Phrase",
+                "display_name": "Exact phrase",
                 "short_desc": "Require the quoted phrase in the query to appear verbatim",
                 "desc": "Require the quoted phrase in the query to appear verbatim.\n\n"
                     "**The query must contain a quoted phrase** - for example "
@@ -293,7 +293,7 @@ public class TavilySearchRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "auto_parameters": {
-                "display_name": "Automatic Parameters",
+                "display_name": "Automatic parameters",
                 "short_desc": "Let Tavily choose the search parameters from the query",
                 "desc": "Let Tavily infer the search parameters - depth, topic and the rest - from "
                     "the query itself, and report what it chose as `auto_parameters` in the "
@@ -301,7 +301,7 @@ public class TavilySearchRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "safe_search": {
-                "display_name": "Safe Search",
+                "display_name": "Safe search",
                 "short_desc": "Filter out adult and explicit results",
                 "desc": "Filter out adult and explicit results.",
                 "type": AbstractDataProviderTypeMap."*softbool",
@@ -313,7 +313,7 @@ public class TavilySearchRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "include_image_descriptions": {
-                "display_name": "Image Descriptions",
+                "display_name": "Image descriptions",
                 "short_desc": "Describe each returned image",
                 "desc": "Add a written description to each returned image.  Has no effect unless "
                     "`include_images` is set.",
@@ -326,7 +326,7 @@ public class TavilySearchRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "include_usage": {
-                "display_name": "Credit Usage",
+                "display_name": "Credit usage",
                 "short_desc": "Return what this request cost",
                 "desc": "Return what this request cost in credits, as `usage`.",
                 "type": AbstractDataProviderTypeMap."*softbool",
@@ -381,7 +381,7 @@ public class TavilySearchResultDataType inherits HashDataType {
             "content": {"display_name": "Content",
                 "desc": "The passage of the page that matched, not the whole page.",
                 "type": AbstractDataProviderTypeMap."*string"},
-            "raw_content": {"display_name": "Full Page Text",
+            "raw_content": {"display_name": "Full page text",
                 "desc": "The full page text, when `include_raw_content` was set.",
                 "type": AbstractDataProviderTypeMap."*string"},
             "score": {"display_name": "Score",
@@ -422,16 +422,16 @@ public class TavilySearchResponseDataType inherits HashDataType {
                 "desc": "Images found alongside the results, when `include_images` was set.",
                 "type": new ListDataType("TavilySearchImageList",
                     new TavilySearchImageDataType(), True)},
-            "auto_parameters": {"display_name": "Automatic Parameters",
+            "auto_parameters": {"display_name": "Automatic parameters",
                 "desc": "The parameters Tavily chose, when `auto_parameters` was set.",
                 "type": AbstractDataProviderTypeMap."*hash"},
-            "follow_up_questions": {"display_name": "Follow-Up Questions",
+            "follow_up_questions": {"display_name": "Follow-up questions",
                 "desc": "Questions Tavily suggests asking next.",
                 "type": AbstractDataProviderTypeMap."*list"},
             "response_time": {"display_name": "Response time",
                 "desc": "How long the request took, in seconds.",
                 "type": AbstractDataProviderTypeMap."*float"},
-            "usage": {"display_name": "Credit Usage",
+            "usage": {"display_name": "Credit usage",
                 "desc": "What the request cost, when `include_usage` was set.",
                 "type": new TavilyUsageDataType()},
             "request_id": {"display_name": "Request ID",
@@ -467,7 +467,7 @@ public class TavilyExtractRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softstring",
             },
             "extract_depth": {
-                "display_name": "Extraction Depth",
+                "display_name": "Extraction depth",
                 "short_desc": "How hard Tavily works to read the page",
                 "desc": "How hard Tavily works to read the page.  `advanced` recovers content from "
                     "pages that render it with scripts, at higher cost and latency; `basic` is "
@@ -484,7 +484,7 @@ public class TavilyExtractRequestDataType inherits HashDataType {
                 "allowed_values": TavilyExtractFormatValues,
             },
             "chunks_per_source": {
-                "display_name": "Chunks per Source",
+                "display_name": "Chunks per source",
                 "short_desc": "How many relevant chunks to keep from each page",
                 "desc": "How many separately-scored chunks to keep from each page, from 1 to 5.  "
                     "Has an effect only together with `query`.  Defaults to 3.",
@@ -509,7 +509,7 @@ public class TavilyExtractRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "include_usage": {
-                "display_name": "Credit Usage",
+                "display_name": "Credit usage",
                 "short_desc": "Return what this request cost",
                 "desc": "Return what this request cost in credits, as `usage`.",
                 "type": AbstractDataProviderTypeMap."*softbool",
@@ -575,7 +575,7 @@ public class TavilyExtractResponseDataType inherits HashDataType {
                 "desc": "The pages that were read.",
                 "type": new ListDataType("TavilyExtractResultList",
                     new TavilyExtractResultDataType(), True)},
-            "failed_results": {"display_name": "Failed Results",
+            "failed_results": {"display_name": "Failed results",
                 "desc": "The pages that could not be read, each with the reason.  A partial "
                     "success is reported here rather than as an error, so this is worth reading "
                     "even when the request succeeded.",
@@ -584,7 +584,7 @@ public class TavilyExtractResponseDataType inherits HashDataType {
             "response_time": {"display_name": "Response time",
                 "desc": "How long the request took, in seconds.",
                 "type": AbstractDataProviderTypeMap."*float"},
-            "usage": {"display_name": "Credit Usage",
+            "usage": {"display_name": "Credit usage",
                 "desc": "What the request cost, when `include_usage` was set.",
                 "type": new TavilyUsageDataType()},
             "request_id": {"display_name": "Request ID",
@@ -621,60 +621,60 @@ public class TavilyCrawlRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softstring",
             },
             "max_depth": {
-                "display_name": "Maximum Depth",
+                "display_name": "Maximum depth",
                 "short_desc": "How many links away from the start URL to go",
                 "desc": "How many links away from the start URL the crawl may go, from 1 to 5.  "
                     "Defaults to 1, which reads only the pages the start URL links to directly.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "max_breadth": {
-                "display_name": "Maximum Breadth",
+                "display_name": "Maximum breadth",
                 "short_desc": "How many links to follow from each page",
                 "desc": "How many links to follow from each page, from 1 to 500.  Defaults to 20.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "limit": {
-                "display_name": "Page Limit",
+                "display_name": "Page limit",
                 "short_desc": "How many pages to read in total",
                 "desc": "How many pages to read in total.  Defaults to 50.  This is the ceiling on "
                     "what the crawl costs, so set it before setting the depth and breadth.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "select_paths": {
-                "display_name": "Only These Paths",
+                "display_name": "Only these paths",
                 "short_desc": "Regular expressions the path must match",
                 "desc": "Regular expressions the URL path must match for a page to be read, for "
                     "example `/docs/.*`.",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "exclude_paths": {
-                "display_name": "Exclude Paths",
+                "display_name": "Exclude paths",
                 "short_desc": "Regular expressions that exclude a path",
                 "desc": "Regular expressions that exclude a page from the crawl by its URL path.",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "select_domains": {
-                "display_name": "Only These Domains",
+                "display_name": "Only these domains",
                 "short_desc": "Regular expressions the domain must match",
                 "desc": "Regular expressions the domain must match for a page to be read, for "
                     "example `^docs\\.qore\\.org$`.",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "exclude_domains": {
-                "display_name": "Exclude Domains",
+                "display_name": "Exclude domains",
                 "short_desc": "Regular expressions that exclude a domain",
                 "desc": "Regular expressions that exclude a domain from the crawl.",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "allow_external": {
-                "display_name": "Follow External Links",
+                "display_name": "Follow external links",
                 "short_desc": "Whether the crawl may leave the starting site",
                 "desc": "Whether the crawl may follow links off the starting site.  Defaults to "
                     "`True`, so a crawl meant to stay on one site should set this to `False`.",
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "extract_depth": {
-                "display_name": "Extraction Depth",
+                "display_name": "Extraction depth",
                 "short_desc": "How hard Tavily works to read each page",
                 "desc": "How hard Tavily works to read each page it fetches.  `advanced` recovers "
                     "content from pages that render it with scripts, at higher cost and latency.",
@@ -690,7 +690,7 @@ public class TavilyCrawlRequestDataType inherits HashDataType {
                 "allowed_values": TavilyCrawlFormatValues,
             },
             "chunks_per_source": {
-                "display_name": "Chunks per Page",
+                "display_name": "Chunks per page",
                 "short_desc": "How many relevant chunks to keep from each page",
                 "desc": "How many separately-scored chunks to keep from each page, from 1 to 5.  "
                     "Defaults to 3.",
@@ -716,7 +716,7 @@ public class TavilyCrawlRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softbool",
             },
             "include_usage": {
-                "display_name": "Credit Usage",
+                "display_name": "Credit usage",
                 "short_desc": "Return what this request cost",
                 "desc": "Return what this request cost in credits, as `usage`.",
                 "type": AbstractDataProviderTypeMap."*softbool",
@@ -767,7 +767,7 @@ public class TavilyCrawlResponseDataType inherits HashDataType {
             "response_time": {"display_name": "Response time",
                 "desc": "How long the crawl took, in seconds.",
                 "type": AbstractDataProviderTypeMap."*float"},
-            "usage": {"display_name": "Credit Usage",
+            "usage": {"display_name": "Credit usage",
                 "desc": "What the crawl cost, when `include_usage` was set.",
                 "type": new TavilyUsageDataType()},
             "request_id": {"display_name": "Request ID",
@@ -802,50 +802,50 @@ public class TavilyMapRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softstring",
             },
             "max_depth": {
-                "display_name": "Maximum Depth",
+                "display_name": "Maximum depth",
                 "short_desc": "How many links away from the start URL to go",
                 "desc": "How many links away from the start URL the map may go, from 1 to 5.  "
                     "Defaults to 1.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "max_breadth": {
-                "display_name": "Maximum Breadth",
+                "display_name": "Maximum breadth",
                 "short_desc": "How many links to follow from each page",
                 "desc": "How many links to follow from each page, from 1 to 500.  Defaults to 20.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "limit": {
-                "display_name": "URL Limit",
+                "display_name": "URL limit",
                 "short_desc": "How many URLs to return in total",
                 "desc": "How many URLs to return in total.  Defaults to 50.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "select_paths": {
-                "display_name": "Only These Paths",
+                "display_name": "Only these paths",
                 "short_desc": "Regular expressions the path must match",
                 "desc": "Regular expressions the URL path must match for a URL to be returned.",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "exclude_paths": {
-                "display_name": "Exclude Paths",
+                "display_name": "Exclude paths",
                 "short_desc": "Regular expressions that exclude a path",
                 "desc": "Regular expressions that exclude a URL by its path.",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "select_domains": {
-                "display_name": "Only These Domains",
+                "display_name": "Only these domains",
                 "short_desc": "Regular expressions the domain must match",
                 "desc": "Regular expressions the domain must match for a URL to be returned.",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "exclude_domains": {
-                "display_name": "Exclude Domains",
+                "display_name": "Exclude domains",
                 "short_desc": "Regular expressions that exclude a domain",
                 "desc": "Regular expressions that exclude a domain.",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "allow_external": {
-                "display_name": "Follow External Links",
+                "display_name": "Follow external links",
                 "short_desc": "Whether the map may leave the starting site",
                 "desc": "Whether the map may follow links off the starting site.  Defaults to "
                     "`True`, so a map meant to stay on one site should set this to `False`.",
@@ -859,7 +859,7 @@ public class TavilyMapRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softfloat",
             },
             "include_usage": {
-                "display_name": "Credit Usage",
+                "display_name": "Credit usage",
                 "short_desc": "Return what this request cost",
                 "desc": "Return what this request cost in credits, as `usage`.",
                 "type": AbstractDataProviderTypeMap."*softbool",
@@ -885,7 +885,7 @@ public class TavilyMapResponseDataType inherits HashDataType {
             "response_time": {"display_name": "Response time",
                 "desc": "How long the map took, in seconds.",
                 "type": AbstractDataProviderTypeMap."*float"},
-            "usage": {"display_name": "Credit Usage",
+            "usage": {"display_name": "Credit usage",
                 "desc": "What the map cost, when `include_usage` was set.",
                 "type": new TavilyUsageDataType()},
             "request_id": {"display_name": "Request ID",
@@ -958,7 +958,7 @@ public class TavilyResearchRequestDataType inherits HashDataType {
                 "allowed_values": TavilyResearchModelValues,
             },
             "output_length": {
-                "display_name": "Report Length",
+                "display_name": "Report length",
                 "short_desc": "How long the report should be",
                 "desc": "How long the report should be.  Defaults to `standard`.",
                 "type": AbstractDataProviderTypeMap."*softstring",
@@ -973,7 +973,7 @@ public class TavilyResearchRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "citation_format": {
-                "display_name": "Citation Format",
+                "display_name": "Citation format",
                 "short_desc": "How the report cites its sources",
                 "desc": "How the report cites its sources within `content`.  The sources "
                     "themselves are always returned separately as `sources`.",
@@ -981,14 +981,14 @@ public class TavilyResearchRequestDataType inherits HashDataType {
                 "allowed_values": TavilyCitationFormatValues,
             },
             "include_domains": {
-                "display_name": "Preferred Domains",
+                "display_name": "Preferred domains",
                 "short_desc": "Domains the agent should prefer, up to 20",
                 "desc": "Domains the agent should prefer - a soft preference, not a restriction - "
                     "up to 20.",
                 "type": AbstractDataProviderTypeMap."*softlist",
             },
             "exclude_domains": {
-                "display_name": "Excluded Domains",
+                "display_name": "Excluded domains",
                 "short_desc": "Domains the agent must not use, up to 20",
                 "desc": "Domains the agent must not use - a hard blocklist - up to 20.",
                 "type": AbstractDataProviderTypeMap."*softlist",
@@ -1149,25 +1149,25 @@ public class TavilyUsageRequestDataType inherits HashDataType {
 public class TavilyKeyUsageDataType inherits HashDataType {
     private {
         const Fields = {
-            "usage": {"display_name": "Credits Used",
+            "usage": {"display_name": "Credits used",
                 "desc": "Credits this key has used in the current billing period.",
                 "type": AbstractDataProviderTypeMap."*softint"},
-            "limit": {"display_name": "Credit Limit",
+            "limit": {"display_name": "Credit limit",
                 "desc": "The key's own credit limit; absent when the key is not capped.",
                 "type": AbstractDataProviderTypeMap."*softint"},
-            "search_usage": {"display_name": "Search Credits",
+            "search_usage": {"display_name": "Search credits",
                 "desc": "Credits this key has spent on searches.",
                 "type": AbstractDataProviderTypeMap."*softint"},
-            "extract_usage": {"display_name": "Extract Credits",
+            "extract_usage": {"display_name": "Extract credits",
                 "desc": "Credits this key has spent reading pages.",
                 "type": AbstractDataProviderTypeMap."*softint"},
-            "crawl_usage": {"display_name": "Crawl Credits",
+            "crawl_usage": {"display_name": "Crawl credits",
                 "desc": "Credits this key has spent crawling.",
                 "type": AbstractDataProviderTypeMap."*softint"},
-            "map_usage": {"display_name": "Map Credits",
+            "map_usage": {"display_name": "Map credits",
                 "desc": "Credits this key has spent mapping.",
                 "type": AbstractDataProviderTypeMap."*softint"},
-            "research_usage": {"display_name": "Research Credits",
+            "research_usage": {"display_name": "Research credits",
                 "desc": "Credits this key has spent on research tasks.",
                 "type": AbstractDataProviderTypeMap."*softint"},
         };
@@ -1185,32 +1185,32 @@ public class TavilyAccountUsageDataType inherits HashDataType {
             "current_plan": {"display_name": "Plan",
                 "desc": "The subscription plan the account is on.",
                 "type": AbstractDataProviderTypeMap."*string"},
-            "plan_usage": {"display_name": "Plan Credits Used",
+            "plan_usage": {"display_name": "Plan credits used",
                 "desc": "Credits used against the plan's allowance.",
                 "type": AbstractDataProviderTypeMap."*softint"},
-            "plan_limit": {"display_name": "Plan Credit Limit",
+            "plan_limit": {"display_name": "Plan credit limit",
                 "desc": "The plan's credit allowance.  Comparing this with `plan_usage` is what "
                     "tells a flow whether it is about to run out.",
                 "type": AbstractDataProviderTypeMap."*softint"},
-            "paygo_usage": {"display_name": "Pay-As-You-Go Credits Used",
+            "paygo_usage": {"display_name": "Pay-as-you-go credits used",
                 "desc": "Credits used beyond the plan's allowance.",
                 "type": AbstractDataProviderTypeMap."*softint"},
-            "paygo_limit": {"display_name": "Pay-As-You-Go Limit",
+            "paygo_limit": {"display_name": "Pay-as-you-go limit",
                 "desc": "The ceiling on credits beyond the plan's allowance; absent when uncapped.",
                 "type": AbstractDataProviderTypeMap."*softint"},
-            "search_usage": {"display_name": "Search Credits",
+            "search_usage": {"display_name": "Search credits",
                 "desc": "Credits the account has spent on searches.",
                 "type": AbstractDataProviderTypeMap."*softint"},
-            "extract_usage": {"display_name": "Extract Credits",
+            "extract_usage": {"display_name": "Extract credits",
                 "desc": "Credits the account has spent reading pages.",
                 "type": AbstractDataProviderTypeMap."*softint"},
-            "crawl_usage": {"display_name": "Crawl Credits",
+            "crawl_usage": {"display_name": "Crawl credits",
                 "desc": "Credits the account has spent crawling.",
                 "type": AbstractDataProviderTypeMap."*softint"},
-            "map_usage": {"display_name": "Map Credits",
+            "map_usage": {"display_name": "Map credits",
                 "desc": "Credits the account has spent mapping.",
                 "type": AbstractDataProviderTypeMap."*softint"},
-            "research_usage": {"display_name": "Research Credits",
+            "research_usage": {"display_name": "Research credits",
                 "desc": "Credits the account has spent on research tasks.",
                 "type": AbstractDataProviderTypeMap."*softint"},
         };
@@ -1225,7 +1225,7 @@ public class TavilyAccountUsageDataType inherits HashDataType {
 public class TavilyUsageResponseDataType inherits HashDataType {
     private {
         const Fields = {
-            "key": {"display_name": "This Key",
+            "key": {"display_name": "This key",
                 "desc": "What the API key making this request has spent.",
                 "type": new TavilyKeyUsageDataType()},
             "account": {"display_name": "Account",
@@ -1244,7 +1244,7 @@ public class TavilyLogsRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "limit": {
-                "display_name": "Entry Count",
+                "display_name": "Entry count",
                 "short_desc": "How many entries to return, newest first",
                 "desc": "How many entries to return, newest first, from 1 to 10000.  Defaults "
                     "to 10.",
@@ -1281,7 +1281,7 @@ public class TavilyLogsRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softstring",
             },
             "filter_by_api_key": {
-                "display_name": "This Key Only",
+                "display_name": "This key only",
                 "short_desc": "Return only entries for the key making the request",
                 "desc": "Return only entries for the API key making the request, rather than for "
                     "every key on the account.",
@@ -1337,7 +1337,7 @@ public class TavilyLogsResponseDataType inherits HashDataType {
                 "desc": "The matching entries, newest first.",
                 "type": new ListDataType("TavilyLogEntryList",
                     new TavilyLogEntryDataType(), True)},
-            "count": {"display_name": "Entry Count",
+            "count": {"display_name": "Entry count",
                 "desc": "How many entries were returned.",
                 "type": AbstractDataProviderTypeMap."*softint"},
             "response_time": {"display_name": "Response time",

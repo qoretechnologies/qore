@@ -583,7 +583,7 @@ module ChargebeeDataProvider {
                     "ref_data": "invoices",
                 },
                 "refund_amount": <ActionOptionInfo>{
-                    "display_name": "Refund Amount",
+                    "display_name": "Refund amount",
                     "short_desc": "Refund amount in cents",
                     "type": AbstractDataProviderTypeMap."*int",
                     "preselected": True,
@@ -721,7 +721,7 @@ module ChargebeeDataProvider {
                     ),
                 },
                 "duration_type": <ActionOptionInfo>{
-                    "display_name": "Duration Type",
+                    "display_name": "Duration type",
                     "short_desc": "How long the discount lasts",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -837,7 +837,7 @@ module ChargebeeDataProvider {
             "action_code": DPAT_FIND_SINGLE,
             "options": {
                 "id": <ActionOptionInfo>{
-                    "display_name": "Promotional Credit ID",
+                    "display_name": "Promotional credit ID",
                     "short_desc": "The promotional credit ID",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,

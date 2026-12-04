@@ -122,31 +122,31 @@ public class AzureDocumentIntelligenceManifest {
         }
         bool submit = path =~ /:analyze$/;
         if (submit || id == "start-batch-analysis") {
-            fields.stringIndexType = choices("String Index Type", {
-                "textElements": "Text Elements", "unicodeCodePoint": "Unicode Code Points",
-                "utf16CodeUnit": "UTF-16 Code Units"});
+            fields.stringIndexType = choices("String index type", {
+                "textElements": "Text elements", "unicodeCodePoint": "Unicode code points",
+                "utf16CodeUnit": "UTF-16 code units"});
         }
         if ((submit && path.find("documentModels") != -1) || id == "start-batch-analysis") {
-            fields.features = choices("Analysis Features", {"ocrHighResolution": "High Resolution OCR",
+            fields.features = choices("Analysis features", {"ocrHighResolution": "High resolution OCR",
                 "languages": "Languages", "barcodes": "Barcodes", "formulas": "Formulas",
-                "keyValuePairs": "Key/Value Pairs", "styleFont": "Font Styles", "queryFields": "Query Fields"}, True);
-            fields.outputContentFormat = choices("Content Format", {"text": "Plain Text", "markdown": "Markdown"});
-            fields.output = choices("Additional Outputs", {"pdf": "Searchable PDF", "figures": "Figures"}, True);
+                "keyValuePairs": "Key/value pairs", "styleFont": "Font styles", "queryFields": "Query fields"}, True);
+            fields.outputContentFormat = choices("Content format", {"text": "Plain text", "markdown": "Markdown"});
+            fields.output = choices("Additional outputs", {"pdf": "Searchable PDF", "figures": "Figures"}, True);
         }
         if ((submit && path.find("documentClassifiers") != -1) || id == "compose-model") {
-            fields.split = choices("Document Splitting", {"auto": "Automatic", "none": "None", "perPage": "Per Page"});
+            fields.split = choices("Document splitting", {"auto": "Automatic", "none": "None", "perPage": "Per page"});
         }
         if (id == "build-model") {
-            fields.buildMode = choices("Build Mode", {"template": "Template", "neural": "Neural"});
+            fields.buildMode = choices("Build mode", {"template": "Template", "neural": "Neural"});
         }
         if (submit && id !~ /-stream$/) {
             fields.urlSource = <RestSchemaFieldOverlayInfo>{"display_name": "Document URL", "preselected": True,
                 "required_groups": ("document_source",), "exclusive_with": ("base64Source",), "sensitive": True};
-            fields.base64Source = <RestSchemaFieldOverlayInfo>{"display_name": "Base64 Document", "preselected": True,
+            fields.base64Source = <RestSchemaFieldOverlayInfo>{"display_name": "Base64 document", "preselected": True,
                 "required_groups": ("document_source",), "exclusive_with": ("urlSource",), "sensitive": True};
         }
         if (id =~ /-stream$/) {
-            fields.body = <RestSchemaFieldOverlayInfo>{"display_name": "Document Bytes", "sensitive": True,
+            fields.body = <RestSchemaFieldOverlayInfo>{"display_name": "Document bytes", "sensitive": True,
                 "desc": "Original document bytes, uploaded without base64 encoding."};
         }
         if (id == "build-model" || id == "start-batch-analysis") {

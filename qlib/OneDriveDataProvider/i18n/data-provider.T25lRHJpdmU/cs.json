@@ -376,7 +376,7 @@
           "message": "ID složky, ze které se mají vypsat položky. Pokud je vynecháno, vypíše položky z kořene disku"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Vyhledávací dotaz"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Jedinečný identifikátor položky, která se má načíst. Zadejte buď `id`, nebo `path`"
         },
         "app.T25lRHJpdmU.action.Z2V0LWl0ZW0.option.cGF0aA.display_name": {
-          "source": "Item Path",
+          "source": "Item path",
           "message": "Cesta k položce"
         },
         "app.T25lRHJpdmU.action.Z2V0LWl0ZW0.option.cGF0aA.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Vytvoří novou složku na OneDrivu, volitelně v konkrétní nadřazené složce"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.display_name": {
-          "source": "Folder Name",
+          "source": "Folder name",
           "message": "Název složky"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Volitelný popis složky"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "ID nadřazené složky"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.short_desc": {
@@ -496,7 +496,7 @@
           "message": "ID nadřazené složky. Pokud je vynecháno, složka se vytvoří v kořenovém adresáři disku"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "Chování při konfliktu"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Soubor k nahrání na OneDrive, včetně názvu souboru, obsahu a typu MIME. Pro soubory větší než 4 MB použijte raději akci `create-upload-session`"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Data souboru"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Název souboru"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "ID nadřazené složky"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.short_desc": {
@@ -712,7 +712,7 @@
           "message": "Název souboru k nahrání (např. `large-file.zip`)"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "ID nadřazené složky"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.short_desc": {
@@ -724,7 +724,7 @@
           "message": "ID nadřazené složky. Pokud je vynecháno, soubor se nahraje do kořenového adresáře disku"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "Chování při konfliktu"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -832,7 +832,7 @@
           "message": "Jedinečný identifikátor položky k aktualizaci"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "Nový název"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Poskytuje uživatelsky viditelný popis položky"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.display_name": {
-          "source": "New Parent Folder ID",
+          "source": "New parent folder ID",
           "message": "ID nové nadřazené složky"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Jedinečný identifikátor souboru nebo složky ke zkopírování"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "Nový název"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.bmFtZQ.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Nový název zkopírované položky. Pokud není zadán, použije se původní název"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2lk.display_name": {
-          "source": "Destination Folder ID",
+          "source": "Destination folder ID",
           "message": "ID cílové složky"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2lk.short_desc": {
@@ -916,7 +916,7 @@
           "message": "ID cílové složky. Pokud je vynecháno, položka se zkopíruje do kořenového adresáře disku"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.display_name": {
-          "source": "Destination Drive ID",
+          "source": "Destination drive ID",
           "message": "ID cílového disku"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Jedinečný identifikátor cílového disku. Vyžadováno při kopírování na jiný disk"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "Chování při konfliktu"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -988,7 +988,7 @@
           "message": "Jedinečný identifikátor položky, pro kterou se má vytvořit odkaz pro sdílení"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.display_name": {
-          "source": "Link Type",
+          "source": "Link type",
           "message": "Typ odkazu"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Odkaz pro vložení"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.display_name": {
-          "source": "Link Scope",
+          "source": "Link scope",
           "message": "Rozsah odkazu"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.short_desc": {

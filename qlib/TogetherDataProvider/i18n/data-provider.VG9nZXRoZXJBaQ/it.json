@@ -3432,7 +3432,7 @@
           "message": "Il contenuto del file viene caricato"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dati File"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -5100,7 +5100,7 @@
           "message": "Caricamento di file audio o pubblico HTTP/HTTPS URL. Formati supportati: .wav, .mp3, .m4a, .webm, .flac, .ogg, .opus, .aac. Durata massima 4 ore; l'audio più lungo viene respinto con `audio_too_long`. Gli upload binari sono inoltre bloccati a 80 MB (HTTP 413); l'audio in uscita dall'URL è bloccato a 1 GB."
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dati File"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -5364,7 +5364,7 @@
           "message": "Caricamento di file audio o pubblico HTTP/HTTPS URL. Formati supportati: .wav, .mp3, .m4a, .webm, .flac, .ogg, .opus, .aac. Durata massima 4 ore; l'audio più lungo viene respinto con `audio_too_long`. Gli upload binari sono inoltre bloccati a 80 MB (HTTP 413); l'audio in uscita dall'URL è bloccato a 1 GB."
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dati File"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {

@@ -2420,7 +2420,7 @@
           "message": "成績單 ID"
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LXN1YnRpdGxlcw.option.c3VidGl0bGVfZm9ybWF0.display_name": {
-          "source": "Subtitle Format",
+          "source": "Subtitle format",
           "message": "字幕格式"
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LXN1YnRpdGxlcw.option.c3VidGl0bGVfZm9ybWF0.short_desc": {
@@ -3132,7 +3132,7 @@
           "message": "通过 ID 检索代理。秘密工具標頭值被服務屏蔽。"
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LWFnZW50.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "語音代理"
         },
         "app.QXNzZW1ibHlBSQ.action.Z2V0LWFnZW50.option.YWdlbnRfaWQ.short_desc": {
@@ -3156,7 +3156,7 @@
           "message": "僅更新您提供的代理程式欄位。省略的欄位保留其現有值。"
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLWFnZW50.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "語音代理"
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLWFnZW50.option.YWdlbnRfaWQ.short_desc": {
@@ -3676,7 +3676,7 @@
           "message": "刪除選取的代理程式。成功的請求不返回正文。"
         },
         "app.QXNzZW1ibHlBSQ.action.ZGVsZXRlLWFnZW50.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "語音代理"
         },
         "app.QXNzZW1ibHlBSQ.action.ZGVsZXRlLWFnZW50.option.YWdlbnRfaWQ.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "僅傳回具有此狀態的會話。"
         },
         "app.QXNzZW1ibHlBSQ.action.bGlzdC1zZXNzaW9ucw.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "語音代理"
         },
         "app.QXNzZW1ibHlBSQ.action.bGlzdC1zZXNzaW9ucw.option.YWdlbnRfaWQ.short_desc": {
@@ -3992,7 +3992,7 @@
           "message": "此操作會傳回完整的回應。使用本機客戶端來處理伺服器傳送的事件。"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.c3RyZWFt.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Completed Response",
+          "source": "Completed response",
           "message": "已完成回覆"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.dG9vbHM.display_name": {
@@ -4736,7 +4736,7 @@
           "message": "事件"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "簽章密鑰"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.c2VjcmV0.short_desc": {
@@ -4748,7 +4748,7 @@
           "message": "簽名秘密，32–256 個可列印 ASCII 字元（無空格）。只寫；再也沒有回來。"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.YWdlbnRfaWQ.display_name": {
-          "source": "Voice Agent",
+          "source": "Voice agent",
           "message": "語音代理"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXdlYmhvb2s.option.YWdlbnRfaWQ.short_desc": {
@@ -4824,7 +4824,7 @@
           "message": "事件"
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLXdlYmhvb2s.option.c2VjcmV0.display_name": {
-          "source": "Signing Secret",
+          "source": "Signing secret",
           "message": "簽章密鑰"
         },
         "app.QXNzZW1ibHlBSQ.action.dXBkYXRlLXdlYmhvb2s.option.ZW5hYmxlZA.display_name": {
@@ -4872,7 +4872,7 @@
           "message": "WAV 格式的音訊位元組，或具有取樣率和通道配置的原始 16 位元小端 PCM。"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -5124,7 +5124,7 @@
           "message": "是否計算每個字的 `start`/`end` 時間戳記。當 `false` （預設）時，不計算時間戳，且 `start`/`end` 從 `words` 物件中省略。当 `true` 时，会计算每个字的精确时序，但会产生额外的延迟成本。无法对齐的单词将省略而不是估计 `start`/`end` 。英語音頻的準確性最好。"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.bW9kZWw.display_name": {
-          "source": "Speech Model",
+          "source": "Speech model",
           "message": "語音模型"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.bW9kZWw.short_desc": {
@@ -5296,7 +5296,7 @@
           "message": "WAV 格式的音訊位元組，或具有取樣率和通道配置的原始 16 位元小端 PCM。"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -5416,7 +5416,7 @@
           "message": "檔案名稱"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.bW9kZWw.display_name": {
-          "source": "Speech Model",
+          "source": "Speech model",
           "message": "語音模型"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.bW9kZWw.short_desc": {
@@ -5540,7 +5540,7 @@
           "message": "WAV 格式的音訊位元組，或具有取樣率和通道配置的原始 16 位元小端 PCM。"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.YXVkaW8.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -7544,7 +7544,7 @@
           "message": "该参数当前没有附加任何功能。"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Polling Interval",
+          "source": "Polling interval",
           "message": "輪詢間隔"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -7556,7 +7556,7 @@
           "message": "狀態檢查之間的正間隔。預設為三秒。"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdGlvbl90aW1lb3V0.display_name": {
-          "source": "Overall Transcription Timeout",
+          "source": "Overall transcription timeout",
           "message": "整體轉錄逾時"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdGlvbl90aW1lb3V0.short_desc": {

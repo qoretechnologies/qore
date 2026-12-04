@@ -52,7 +52,7 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
         #! Constructor options
         const ConstructorOptions = {
             "path": <DataProviderOptionInfo>{
-                "display_name": "Output File Path",
+                "display_name": "Output file path",
                 "short_desc": "The path to the JSON output file",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The filesystem path or location URL for the output JSON data file; mutually "
@@ -64,7 +64,7 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
                 "example_value": "/tmp/output.json",
             },
             "stream": <DataProviderOptionInfo>{
-                "display_name": "Output Stream",
+                "display_name": "Output stream",
                 "short_desc": "An output stream object for the JSON data",
                 "type": AbstractDataProviderType::get(new Type("OutputStream")),
                 "desc": "An output stream to write JSON data to; mutually exclusive with `path`",
@@ -100,7 +100,7 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
                 ),
             },
             "pretty_print": <DataProviderOptionInfo>{
-                "display_name": "Pretty Print",
+                "display_name": "Pretty print",
                 "short_desc": "Format JSON with indentation",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "If `True` (default), the JSON output is formatted with indentation for readability; "

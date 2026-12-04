@@ -59,28 +59,28 @@ public class WaveProductDataType inherits HashDataType {
             },
             "isSold": {
                 "type": BoolOrNothingType,
-                "display_name": "Is Sold",
+                "display_name": "Is sold",
                 "short_desc": "Whether the product is sold",
                 "desc": "If `True`, this product/service is used on invoices (income)",
                 "example_value": True,
             },
             "isBought": {
                 "type": BoolOrNothingType,
-                "display_name": "Is Bought",
+                "display_name": "Is bought",
                 "short_desc": "Whether the product is bought",
                 "desc": "If `True`, this product/service is used on bills (expense)",
                 "example_value": False,
             },
             "isArchived": {
                 "type": BoolOrNothingType,
-                "display_name": "Is Archived",
+                "display_name": "Is archived",
                 "short_desc": "Whether the product is archived",
                 "desc": "If `True`, the product has been archived and is no longer active",
                 "example_value": False,
             },
             "defaultSalesTaxes": {
                 "type": new ListDataType("SalesTaxRefList", new WaveSalesTaxRefDataType(), True),
-                "display_name": "Default Sales Taxes",
+                "display_name": "Default sales taxes",
                 "short_desc": "The default sales taxes",
                 "desc": "The default sales taxes applied to this product (array of tax objects with id, "
                     "name, rate)",
@@ -142,14 +142,14 @@ public class WaveProductCreateDataType inherits HashDataType {
             },
             "incomeAccountId": {
                 "type": StringOrNothingType,
-                "display_name": "Income Account ID",
+                "display_name": "Income account ID",
                 "short_desc": "The income account for this product",
                 "desc": "The ID of the income account to use when this product is sold (at least one of "
                     "incomeAccountId or expenseAccountId is required)",
             },
             "expenseAccountId": {
                 "type": StringOrNothingType,
-                "display_name": "Expense Account ID",
+                "display_name": "Expense account ID",
                 "short_desc": "The expense account for this product",
                 "desc": "The ID of the expense account to use when this product is purchased (at least one of "
                     "incomeAccountId or expenseAccountId is required)",

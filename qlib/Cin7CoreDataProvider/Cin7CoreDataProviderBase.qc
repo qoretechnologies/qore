@@ -31,13 +31,13 @@ public class Cin7CoreDataProviderBase inherits DataProvider::AbstractDataProvide
         #! Base constructor options for Cin7Core data providers
         const BaseConstructorOptions = {
             "cin7corerestclient": <DataProviderOptionInfo>{
-                "display_name": "Cin7Core REST Client",
+                "display_name": "Cin7Core REST client",
                 "short_desc": "The Cin7CoreRestClientIo object",
                 "type": AbstractDataProviderType::get(new Type("Cin7CoreRestClient::Cin7CoreRestClientIo")),
                 "desc": "The `Cin7CoreRestClientIo` object to use for API calls",
             },
             "cin7corerestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Cin7Core REST Client Options",
+                "display_name": "Cin7Core REST client options",
                 "short_desc": "Options for creating a Cin7CoreRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `Cin7CoreRestClientIo` object if one is not provided directly",

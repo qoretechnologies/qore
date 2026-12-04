@@ -8,7 +8,7 @@
           "message": "AWS 클라우드 REST API 서비스에 연결"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "AWS REST Connection",
+          "source": "AWS REST connection",
           "message": "AWS REST 연결"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX2tleWlk.desc": {

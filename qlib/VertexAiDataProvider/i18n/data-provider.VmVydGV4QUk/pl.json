@@ -376,7 +376,7 @@
           "message": "Historia konwersacji Gemini; każdy wpis to hash z `role` (`user` / `model`) oraz `parts` (lista części `{text: \"...\"}`, `{inlineData: {mimeType, data}}` lub `{functionCall: ...}` / `{functionResponse: ...}`)"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c3lzdGVtSW5zdHJ1Y3Rpb24.display_name": {
-          "source": "System Instruction",
+          "source": "System instruction",
           "message": "Instrukcja systemowa"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c3lzdGVtSW5zdHJ1Y3Rpb24.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Opcjonalny blok instrukcji systemowych: `{parts: ({text: \"...\"},)}`"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.display_name": {
-          "source": "Generation Config",
+          "source": "Generation config",
           "message": "Konfiguracja generowania"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Narzędzia wywoływania funkcji: lista `{functionDeclarations: ({name, description, parameters},)}`"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.dG9vbENvbmZpZw.display_name": {
-          "source": "Tool Config",
+          "source": "Tool config",
           "message": "Konfiguracja narzędzi"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.dG9vbENvbmZpZw.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Zasady wyboru narzędzi: `{functionCallingConfig: {mode: \"AUTO\"|\"ANY\"|\"NONE\"}}`"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.display_name": {
-          "source": "Safety Settings",
+          "source": "Safety settings",
           "message": "Ustawienia bezpieczeństwa"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Progi filtrów bezpieczeństwa dla poszczególnych kategorii; lista `{category: HARM_CATEGORY_*, threshold: BLOCK_*}`"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Y2FjaGVkQ29udGVudA.display_name": {
-          "source": "Cached Content",
+          "source": "Cached content",
           "message": "Buforowana zawartość"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Y2FjaGVkQ29udGVudA.short_desc": {

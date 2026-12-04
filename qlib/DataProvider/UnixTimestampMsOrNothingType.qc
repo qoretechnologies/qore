@@ -43,7 +43,7 @@ public class UnixTimestampMsOrNothingType inherits UnixTimestampOrNothingType {
         @since DataProvider 3.0
     */
     string getDisplayName() {
-        return "Unix Timestamp Milliseconds Or Nothing";
+        return "Unix timestamp milliseconds or nothing";
     }
 
     #! Returns the type's short description

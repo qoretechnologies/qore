@@ -376,7 +376,7 @@
           "message": "El ID de la carpeta cuyos elementos se van a enumerar. Si se omite, enumera los elementos de la raíz de la unidad"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Consulta de búsqueda"
         },
         "app.T25lRHJpdmU.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -436,7 +436,7 @@
           "message": "El identificador único del elemento que se va a recuperar. Proporcione `id` o `path`"
         },
         "app.T25lRHJpdmU.action.Z2V0LWl0ZW0.option.cGF0aA.display_name": {
-          "source": "Item Path",
+          "source": "Item path",
           "message": "Ruta del elemento"
         },
         "app.T25lRHJpdmU.action.Z2V0LWl0ZW0.option.cGF0aA.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Crea una nueva carpeta en OneDrive, opcionalmente dentro de una carpeta principal específica"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.display_name": {
-          "source": "Folder Name",
+          "source": "Folder name",
           "message": "Nombre de la carpeta"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Una descripción opcional de la carpeta"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "ID de la carpeta principal"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.short_desc": {
@@ -496,7 +496,7 @@
           "message": "El ID de la carpeta principal. Si se omite, la carpeta se crea en la raíz de la unidad"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "Comportamiento en caso de conflicto"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -556,7 +556,7 @@
           "message": "El archivo que se va a cargar en OneDrive, incluidos el nombre del archivo, el contenido y el tipo MIME. Para archivos de más de 4 MB, utilice la acción `create-upload-session` en su lugar"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Datos del archivo"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -676,7 +676,7 @@
           "message": "El nombre del archivo"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "ID de la carpeta principal"
         },
         "app.T25lRHJpdmU.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.short_desc": {
@@ -712,7 +712,7 @@
           "message": "El nombre del archivo a cargar (por ejemplo, `large-file.zip`)"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "ID de la carpeta principal"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.short_desc": {
@@ -724,7 +724,7 @@
           "message": "El ID de la carpeta principal. Si se omite, el archivo se carga en la raíz de la unidad"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "Comportamiento en caso de conflicto"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -832,7 +832,7 @@
           "message": "El identificador único del elemento a actualizar"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "Nuevo nombre"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Proporciona una descripción del elemento visible para el usuario"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.display_name": {
-          "source": "New Parent Folder ID",
+          "source": "New parent folder ID",
           "message": "Nuevo ID de carpeta principal"
         },
         "app.T25lRHJpdmU.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.short_desc": {
@@ -892,7 +892,7 @@
           "message": "El identificador único del archivo o carpeta que se va a copiar"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "Nuevo nombre"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.bmFtZQ.short_desc": {
@@ -904,7 +904,7 @@
           "message": "El nuevo nombre para el elemento copiado. Si no se proporciona, se utiliza el mismo nombre que el original"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2lk.display_name": {
-          "source": "Destination Folder ID",
+          "source": "Destination folder ID",
           "message": "ID de la carpeta de destino"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2lk.short_desc": {
@@ -916,7 +916,7 @@
           "message": "El ID de la carpeta de destino. Si se omite, el elemento se copia en la raíz de la unidad"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.display_name": {
-          "source": "Destination Drive ID",
+          "source": "Destination drive ID",
           "message": "ID de la unidad de destino"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.short_desc": {
@@ -928,7 +928,7 @@
           "message": "El identificador único de la unidad de destino. Requerido al copiar a una unidad diferente"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "Comportamiento en caso de conflicto"
         },
         "app.T25lRHJpdmU.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -988,7 +988,7 @@
           "message": "El identificador único del elemento para el que se creará un enlace para compartir"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.display_name": {
-          "source": "Link Type",
+          "source": "Link type",
           "message": "Tipo de enlace"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Enlace insertable"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.display_name": {
-          "source": "Link Scope",
+          "source": "Link scope",
           "message": "Alcance del enlace"
         },
         "app.T25lRHJpdmU.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.short_desc": {

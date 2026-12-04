@@ -294,7 +294,7 @@ public const OptionInteractionsKey = "interactions";
     @since %DataProvider 3.12
 */
 public const EncodingErrorsOptionInfo = <DataProviderOptionInfo>{
-    "display_name": "Encoding Errors",
+    "display_name": "Encoding errors",
     "short_desc": "What text that is not valid in its character encoding gives",
     "type": AbstractDataProviderTypeMap."string",
     "desc": "What input text that is not valid in its character encoding gives: `raise` (the default) raises an "
@@ -304,7 +304,7 @@ public const EncodingErrorsOptionInfo = <DataProviderOptionInfo>{
     "allowed_values": (
         <AllowedValueInfo>{
             "value": ENCODING_ERRORS_RAISE,
-            "display_name": "Raise an Error",
+            "display_name": "Raise an error",
             "desc": "Raise an `INVALID-ENCODING` error for text that is not valid; the default",
         },
         <AllowedValueInfo>{
@@ -315,7 +315,7 @@ public const EncodingErrorsOptionInfo = <DataProviderOptionInfo>{
         },
         <AllowedValueInfo>{
             "value": ENCODING_ERRORS_KEEP,
-            "display_name": "Keep Without a Check",
+            "display_name": "Keep without a check",
             "desc": "Keep the text in the input encoding as read, without a check",
         },
     ),
@@ -1758,31 +1758,31 @@ public const hash<auto> RegexOpts = {
 #! Regular expression argument info
 public const list<hash<DataProviderArgInfo>> RegularExpressionArgInfo = (
     <DataProviderArgInfo>{
-        "display_name": "String Value",
+        "display_name": "String value",
         "short_desc": "The string value to be matched to the next argument",
         "desc": "The string value to be matched to the next argument",
         "label_after": "~= /",
     },
     <DataProviderArgInfo>{
-        "display_name": "Regular Expression",
+        "display_name": "Regular expression",
         "short_desc": "The regular expression to use to match with the first argument",
         "desc": "The regular expression to use to match with the first argument",
         "example_value": "^[A-Z][0-9]+$",
         "label_after": "/",
     },
     <DataProviderArgInfo>{
-        "display_name": "Regex Options",
+        "display_name": "Regex options",
         "short_desc": "The regular expression options to use when performing the match",
         "desc": "The regular expression options to use when performing the match",
         "allowed_values": (
             <AllowedValueInfo>{
-                "display_name": "Dot Matches Newline?",
+                "display_name": "Dot matches newline?",
                 "short_desc": "The dot '.' character matches also a newline",
                 "desc": "The dot `.` character matches also a newline",
                 "value": "RE_DotAll",
             },
             <AllowedValueInfo>{
-                "display_name": "Extended Regex?",
+                "display_name": "Extended regex?",
                 "short_desc": "Ignores whitespace characters and enables comments prefixed by '#'",
                 "desc": "Ignores whitespace characters and enables comments prefixed by `#`",
                 "value": "RE_Extended",
@@ -1794,7 +1794,7 @@ public const list<hash<DataProviderArgInfo>> RegularExpressionArgInfo = (
                 "value": "RE_Unicode",
             },
             <AllowedValueInfo>{
-                "display_name": "Ignore Case?",
+                "display_name": "Ignore case?",
                 "short_desc": "Ignore case when matching",
                 "desc": "Ignore case when matching",
                 "value": "RE_Caseless",
@@ -2153,13 +2153,13 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                             "label_after": "between",
                         },
                         <DataProviderArgInfo>{
-                            "display_name": "Lower Bound",
+                            "display_name": "Lower bound",
                             "short_desc": "The lower bound for the first argument",
                             "desc": "The lower bound for the first argument",
                             "label_after": "and",
                         },
                         <DataProviderArgInfo>{
-                            "display_name": "Upper Bound",
+                            "display_name": "Upper bound",
                             "short_desc": "The upper bound for the first argument",
                             "desc": "The upper bound for the first argument",
                         },
@@ -2199,7 +2199,7 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                             "label_after": "in",
                         },
                         <DataProviderArgInfo>{
-                            "display_name": "Search Source",
+                            "display_name": "Search source",
                             "short_desc": "The value to look for the value in (haystack)",
                             "desc": "The value to look for the value in (haystack)",
                         },
@@ -2404,7 +2404,7 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
 
         #! 'Requires Result' option info
         const hash<DataProviderOptionInfo> RequiresResultOption = <DataProviderOptionInfo>{
-            "display_name": "Requires Result",
+            "display_name": "Requires result",
             "short_desc": "If True, the operation requires a result or affected records",
             "desc": "If `True`, then an operation that returns no result or affects no records results in an error",
             "type": AbstractDataProviderTypeMap."bool",
@@ -2437,7 +2437,7 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                 "type": AbstractDataProviderTypeMap."int",
             },
             "max_records": <DataProviderOptionInfo>{
-                "display_name": "Max Records",
+                "display_name": "Max records",
                 "short_desc": "The maximum number of records to return or to affect",
                 "desc": "The maximum number of records to return or to affect; if more records are returned or "
                     "affected, the operation results in an error; for data providers supporting transactions, this "
@@ -6117,7 +6117,7 @@ if (provider.supportsRequestObservation()) {
     private hash<string, hash<ActionOptionInfo>> getSearchOptionsAsActionOptions() {
         return cast<hash<string, hash<ActionOptionInfo>>>({
             "block_size": <ActionOptionInfo>{
-                "display_name": "Block Size",
+                "display_name": "Block size",
                 "desc": "The maximum number of records to return in a single block when opening a record stream",
                 "type": AbstractDataProviderTypeMap."*int",
             },
@@ -6184,7 +6184,7 @@ if (provider.supportsRequestObservation()) {
                 rv += DataProviderActionCatalog::getActionOptionFromFields(fields);
             } else {
                 rv.request_data = <ActionOptionInfo>{
-                    "display_name": "API Request Data",
+                    "display_name": "API request data",
                     "desc": "The request data",
                     "type": type,
                 };
@@ -6376,7 +6376,7 @@ if (provider.supportsRequestObservation()) {
         }
         if (!rv.recs) {
             rv.recs = <ActionOptionInfo>{
-                "display_name": "Record Data",
+                "display_name": "Record data",
                 "desc": "The records to create",
                 # a provider with an open record type accepts records with any fields
                 "type": new SoftListDataType("RecordSet", record_type ?? AbstractDataProviderTypeMap."hash"),
@@ -6393,7 +6393,7 @@ if (provider.supportsRequestObservation()) {
     */
     private hash<ActionOptionInfo> getWhereCondActionOption() {
         return <ActionOptionInfo>{
-            "display_name": "Search Expression",
+            "display_name": "Search expression",
             "desc": "A boolean expression to be applied to each record to determine if it will be "
                 "processed by the current operation",
             "type": AbstractDataProviderTypeMap."*bool",

@@ -32,7 +32,7 @@ public class ConvertApiConvertWordToPdfRequestDataType inherits HashDataType {
         const Fields = ConvertApiSingleSourceFields + {
             "PageRange": {
                 "type": StringOrNothingType,
-                "display_name": "Page Range",
+                "display_name": "Page range",
                 "short_desc": "The pages to convert",
                 "desc": "The pages to convert, as a range or a comma-separated list.\n\n**Example**: `1-10` or "
                     "`1,2,5`; all pages are converted by default",
@@ -40,21 +40,21 @@ public class ConvertApiConvertWordToPdfRequestDataType inherits HashDataType {
             },
             "Password": {
                 "type": StringOrNothingType,
-                "display_name": "Open Password",
+                "display_name": "Open password",
                 "short_desc": "The password to open a protected document",
                 "desc": "The password to open a protected document",
                 "sensitive": True,
             },
             "IncludeMarkup": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Include Markup",
+                "display_name": "Include markup",
                 "short_desc": "Include tracked changes and comments",
                 "desc": "Set to `True` to include the document markup, such as tracked changes and comments, in the "
                     "PDF",
             },
             "IncludeStructureTags": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Include Structure Tags",
+                "display_name": "Include structure tags",
                 "short_desc": "Create a tagged PDF for accessibility",
                 "desc": "Set to `True` to include the structure tags of the document, which make a tagged PDF for "
                     "accessibility",
@@ -62,7 +62,7 @@ public class ConvertApiConvertWordToPdfRequestDataType inherits HashDataType {
             "IncludeMetadata": ConvertApiIncludeMetadataField,
             "BookmarkMode": {
                 "type": StringOrNothingType,
-                "display_name": "Bookmark Mode",
+                "display_name": "Bookmark mode",
                 "short_desc": "How bookmarks are created in the PDF",
                 "desc": "How the bookmarks of the PDF are created",
                 "allowed_values": (
@@ -85,13 +85,13 @@ public class ConvertApiConvertWordToPdfRequestDataType inherits HashDataType {
             },
             "UpdateTableOfContents": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Update Table of Contents",
+                "display_name": "Update table of contents",
                 "short_desc": "Update the tables of contents before converting",
                 "desc": "Set to `True` to update all tables of contents in the document before the conversion",
             },
             "SubsetFonts": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Subset Fonts",
+                "display_name": "Subset fonts",
                 "short_desc": "Embed only the characters of the fonts that are used",
                 "desc": "Set to `True` to make the PDF smaller by embedding only the characters of the fonts that "
                     "the document uses",

@@ -9386,7 +9386,7 @@ public class DpqlTest inherits QUnit::Test {
         };
         assertEq((), map $1.message, DataProvider::validateDpqlExpression('coalesce(@a, (1,2))', fields));
         assertEq((), map $1.message, DataProvider::validateDpqlExpression('map @value * 2, (1, 2)', fields));
-        assertEq(("The value 'String Value' of 'substr' must be text, not a list.",),
+        assertEq(("The value 'String value' of 'substr' must be text, not a list.",),
             map $1.message, DataProvider::validateDpqlExpression('substr((1,2), 0)', fields));
         assertEq(("The value 'Start' of 'substr' must be a whole number, not a list.",),
             map $1.message, DataProvider::validateDpqlExpression('substr("abc", (1,2))', fields));

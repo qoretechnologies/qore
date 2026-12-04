@@ -83,13 +83,13 @@ public class SendCloudParcelsDataProvider inherits SendCloudDataProviderBase {
                 "desc": "Filter parcels by the merchant-supplied `external_reference` field",
             },
             "parcel_status": <DataProviderOptionInfo>{
-                "display_name": "Parcel Status",
+                "display_name": "Parcel status",
                 "short_desc": "Filter by parcel status ID",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Numeric SendCloud parcel-status ID to filter on (see SendCloud's status IDs)",
             },
             "announced_after": <DataProviderOptionInfo>{
-                "display_name": "Announced After",
+                "display_name": "Announced after",
                 "short_desc": "Earliest announcement date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Only return parcels announced to the carrier on or after this timestamp",

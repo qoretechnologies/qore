@@ -30,7 +30,7 @@ public class DiscordMessageCreatePayloadDataType inherits HashDataType {
         #! Field descriptions
         const Fields = DiscordMessageDataType::Fields + {
             "mentions": {
-                "display_name": "User Mentions",
+                "display_name": "User mentions",
                 "type": new ListDataType("DiscordGuildUserList", DiscordGuildUserDataType, True),
                 "desc": "Users specifically mentioned in the message",
             },
@@ -41,7 +41,7 @@ public class DiscordMessageCreatePayloadDataType inherits HashDataType {
                 "desc": "ID of the guild the message was sent in - unless it is an ephemeral message",
             },
             "member": {
-                "display_name": "Message Author Properties",
+                "display_name": "Message author properties",
                 "type": DiscordGuildMemberDataType.getOrNothingType(),
                 "short_desc": "Member properties for this message's author",
                 "desc": "Member properties for this message's author. Missing for ephemeral messages and messages "
@@ -65,7 +65,7 @@ public class DiscordMessageCreateEventDataType inherits DiscordGatewayEventBaseD
         #! Field descriptions
         const Fields = {
             "d": {
-                "display_name": "Message Data",
+                "display_name": "Message data",
                 "type": DiscordMessageCreatePayloadDataType,
                 "desc": "The message create information",
             },

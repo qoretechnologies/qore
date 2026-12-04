@@ -352,8 +352,8 @@
           "message": "Converts files with any ConvertAPI converter, given by its source and destination formats.\n\n**Formats**: select the `from` format first; the `to` list then shows the destination formats of the converters for that source format.\n\n**Input**: a `file` or a source `url`; converters that take several files (such as `pdf` to `merge`) take `files` or `urls`, and a few converters take their input in `parameters` instead, for example `data` to `qrcode` with `{\"Data\": \"https://www.convertapi.com\"}`.\n\n**Parameters**: when both formats are selected, the parameters of the converter are added as typed options, as ConvertAPI describes them; parameters can also be given in `parameters` by their ConvertAPI names, which the `get-converter-info` action lists.\n\n**Output**: the output files are returned as `FileData`, or as download URLs if `store_file` is `True`."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZnJvbQ.display_name": {
-          "source": "Source Format",
-          "message": "Source Format"
+          "source": "Source format",
+          "message": "Source format"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZnJvbQ.short_desc": {
           "source": "The source format of the converter",
@@ -364,8 +364,8 @@
           "message": "The source format of the converter, for example `docx`, `html`, `pdf`, `jpg` or `eml`.\n\nThe list of converters is in the [ConvertAPI documentation](https://www.convertapi.com/doc)."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.dG8.display_name": {
-          "source": "Destination Format",
-          "message": "Destination Format"
+          "source": "Destination format",
+          "message": "Destination format"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.dG8.short_desc": {
           "source": "The destination format of the converter",
@@ -388,8 +388,8 @@
           "message": "The file to convert; provide either this or a source URL.\n\nThe file is sent to ConvertAPI in the request; the file name extension must match the source format of the converter."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -532,8 +532,8 @@
           "message": "The files to convert for converters that take several input files, such as `pdf` to `merge`, `images` to `pdf` or `any` to `zip`.\n\nThey are sent as the `Files` parameter, together with any files given in `urls`."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZXM.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZXM.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -664,8 +664,8 @@
           "message": "The URLs of the files to convert for converters that take several input files, such as `pdf` to `merge`.\n\nThey are sent as the `Files` parameter, together with any files given in `files`."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
-          "message": "Converter Parameters"
+          "source": "Converter parameters",
+          "message": "Converter parameters"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.cGFyYW1ldGVycw.short_desc": {
           "source": "Other converter parameters by their ConvertAPI names",
@@ -676,8 +676,8 @@
           "message": "Other parameters of the converter, as a hash of ConvertAPI parameter names to values.\n\nThe parameters of each converter are listed in the [ConvertAPI documentation](https://docs.convertapi.com) and returned by the `get-converter-info` action.\n\n- Scalar values are sent as they are\n- A file hash (`name` and `content`) is sent as a file\n- A list of file hashes is sent as a list of files\n\n**Example**: `{\"PageRange\": \"1-3\", \"Pdfa\": true}`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
-          "message": "Store File"
+          "source": "Store file",
+          "message": "Store file"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.c3RvcmVfZmlsZQ.short_desc": {
           "source": "Return a download URL instead of the file data",
@@ -688,8 +688,8 @@
           "message": "Set to `True` to have ConvertAPI store the output files and return a download `Url` for each one; the files are kept in encrypted temporary storage for up to **3 hours**.\n\nIf `False` (the default), the output files are returned in the response as `FileData` and nothing is stored."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
-          "message": "Output File Name"
+          "source": "Output file name",
+          "message": "Output file name"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZV9uYW1l.short_desc": {
           "source": "The name of the output file without the extension",
@@ -724,8 +724,8 @@
           "message": "Returns the description and the parameters of a ConvertAPI converter, given by its source and destination formats.\n\nUse it to find the parameter names and allowed values for the `parameters` field of the `convert-file` action."
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.ZnJvbQ.display_name": {
-          "source": "Source Format",
-          "message": "Source Format"
+          "source": "Source format",
+          "message": "Source format"
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.ZnJvbQ.short_desc": {
           "source": "The source format of the converter",
@@ -736,8 +736,8 @@
           "message": "The source format of the converter, for example `docx`, `html`, `pdf`, `jpg` or `eml`.\n\nThe list of converters is in the [ConvertAPI documentation](https://www.convertapi.com/doc)."
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.dG8.display_name": {
-          "source": "Destination Format",
-          "message": "Destination Format"
+          "source": "Destination format",
+          "message": "Destination format"
         },
         "app.Q29udmVydEFwaQ.action.Z2V0LWNvbnZlcnRlci1pbmZv.option.dG8.short_desc": {
           "source": "The destination format of the converter",
@@ -772,8 +772,8 @@
           "message": "The file to convert; provide either this or a source URL.\n\nThe file is sent to ConvertAPI in the request; the file name extension must match the source format of the converter."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -904,8 +904,8 @@
           "message": "The URL of the file to convert; ConvertAPI downloads the file from this URL.\n\n**Example**: `https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
-          "message": "Page Range"
+          "source": "Page range",
+          "message": "Page range"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFnZVJhbmdl.short_desc": {
           "source": "The pages to convert",
@@ -916,8 +916,8 @@
           "message": "The pages to convert, as a range or a comma-separated list.\n\n**Example**: `1-10` or `1,2,5`; all pages are converted by default"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
-          "message": "Open Password"
+          "source": "Open password",
+          "message": "Open password"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.UGFzc3dvcmQ.short_desc": {
           "source": "The password to open a protected document",
@@ -928,8 +928,8 @@
           "message": "The password to open a protected document"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1hcmt1cA.display_name": {
-          "source": "Include Markup",
-          "message": "Include Markup"
+          "source": "Include markup",
+          "message": "Include markup"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1hcmt1cA.short_desc": {
           "source": "Include tracked changes and comments",
@@ -940,8 +940,8 @@
           "message": "Set to `True` to include the document markup, such as tracked changes and comments, in the PDF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZVN0cnVjdHVyZVRhZ3M.display_name": {
-          "source": "Include Structure Tags",
-          "message": "Include Structure Tags"
+          "source": "Include structure tags",
+          "message": "Include structure tags"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZVN0cnVjdHVyZVRhZ3M.short_desc": {
           "source": "Create a tagged PDF for accessibility",
@@ -952,8 +952,8 @@
           "message": "Set to `True` to include the structure tags of the document, which make a tagged PDF for accessibility"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
-          "message": "Include Metadata"
+          "source": "Include metadata",
+          "message": "Include metadata"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.short_desc": {
           "source": "Include the document metadata",
@@ -964,8 +964,8 @@
           "message": "Set to `False` to leave out the document metadata, such as the title, author and keywords; it is included by default"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.Qm9va21hcmtNb2Rl.display_name": {
-          "source": "Bookmark Mode",
-          "message": "Bookmark Mode"
+          "source": "Bookmark mode",
+          "message": "Bookmark mode"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.Qm9va21hcmtNb2Rl.short_desc": {
           "source": "How bookmarks are created in the PDF",
@@ -1000,8 +1000,8 @@
           "message": "The bookmarks of the document"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.VXBkYXRlVGFibGVPZkNvbnRlbnRz.display_name": {
-          "source": "Update Table of Contents",
-          "message": "Update Table of Contents"
+          "source": "Update table of contents",
+          "message": "Update table of contents"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.VXBkYXRlVGFibGVPZkNvbnRlbnRz.short_desc": {
           "source": "Update the tables of contents before converting",
@@ -1012,8 +1012,8 @@
           "message": "Set to `True` to update all tables of contents in the document before the conversion"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.U3Vic2V0Rm9udHM.display_name": {
-          "source": "Subset Fonts",
-          "message": "Subset Fonts"
+          "source": "Subset fonts",
+          "message": "Subset fonts"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.U3Vic2V0Rm9udHM.short_desc": {
           "source": "Embed only the characters of the fonts that are used",
@@ -1036,8 +1036,8 @@
           "message": "Set to `True` to create a PDF/A-3a compliant document for long-term archiving"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
-          "message": "Store File"
+          "source": "Store file",
+          "message": "Store file"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.c3RvcmVfZmlsZQ.short_desc": {
           "source": "Return a download URL instead of the file data",
@@ -1048,8 +1048,8 @@
           "message": "Set to `True` to have ConvertAPI store the output files and return a download `Url` for each one; the files are kept in encrypted temporary storage for up to **3 hours**.\n\nIf `False` (the default), the output files are returned in the response as `FileData` and nothing is stored."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
-          "message": "Output File Name"
+          "source": "Output file name",
+          "message": "Output file name"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZV9uYW1l.short_desc": {
           "source": "The name of the output file without the extension",
@@ -1072,8 +1072,8 @@
           "message": "The conversion timeout in seconds, from `10` to `1200`; if not set, the converter's default applies, for example `900` for office documents and `120` for web pages."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
-          "message": "Converter Parameters"
+          "source": "Converter parameters",
+          "message": "Converter parameters"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.cGFyYW1ldGVycw.short_desc": {
           "source": "Other converter parameters by their ConvertAPI names",
@@ -1108,8 +1108,8 @@
           "message": "The file to convert; provide either this or a source URL.\n\nThe file is sent to ConvertAPI in the request; the file name extension must match the source format of the converter."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -1240,8 +1240,8 @@
           "message": "The URL of the file to convert; ConvertAPI downloads the file from this URL.\n\n**Example**: `https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
-          "message": "Open Password"
+          "source": "Open password",
+          "message": "Open password"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFzc3dvcmQ.short_desc": {
           "source": "The password to open a protected workbook",
@@ -1252,8 +1252,8 @@
           "message": "The password to open a protected workbook"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QWN0aXZlV29ya3NoZWV0T25seQ.display_name": {
-          "source": "Active Worksheet Only",
-          "message": "Active Worksheet Only"
+          "source": "Active worksheet only",
+          "message": "Active worksheet only"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QWN0aXZlV29ya3NoZWV0T25seQ.short_desc": {
           "source": "Convert only the active worksheet",
@@ -1264,8 +1264,8 @@
           "message": "Set to `True` to convert only the active worksheet"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0SW5kZXg.display_name": {
-          "source": "Worksheet Number",
-          "message": "Worksheet Number"
+          "source": "Worksheet number",
+          "message": "Worksheet number"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0SW5kZXg.short_desc": {
           "source": "The number of the worksheet to convert",
@@ -1276,8 +1276,8 @@
           "message": "The number of the worksheet to convert, from `1` to `2000`; all worksheets are converted by default"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0TmFtZQ.display_name": {
-          "source": "Worksheet Name",
-          "message": "Worksheet Name"
+          "source": "Worksheet name",
+          "message": "Worksheet name"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.V29ya3NoZWV0TmFtZQ.short_desc": {
           "source": "The name of the worksheet to convert",
@@ -1288,8 +1288,8 @@
           "message": "The name of the worksheet to convert; all worksheets are converted by default"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
-          "message": "Include Metadata"
+          "source": "Include metadata",
+          "message": "Include metadata"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SW5jbHVkZU1ldGFkYXRh.short_desc": {
           "source": "Include the document metadata",
@@ -1300,8 +1300,8 @@
           "message": "Set to `False` to leave out the document metadata, such as the title, author and keywords; it is included by default"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZU9yaWVudGF0aW9u.display_name": {
-          "source": "Page Orientation",
-          "message": "Page Orientation"
+          "source": "Page orientation",
+          "message": "Page orientation"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZU9yaWVudGF0aW9u.short_desc": {
           "source": "The page orientation",
@@ -1352,8 +1352,8 @@
           "message": "Letter"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOmxldHRlcnNtYWxs.display_name": {
-          "source": "Letter Small",
-          "message": "Letter Small"
+          "source": "Letter small",
+          "message": "Letter small"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOnRhYmxvaWQ.display_name": {
           "source": "Tabloid",
@@ -1384,8 +1384,8 @@
           "message": "A4"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOmE0c21hbGw.display_name": {
-          "source": "A4 Small",
-          "message": "A4 Small"
+          "source": "A4 small",
+          "message": "A4 small"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.allowed-value.c3RyaW5nOmE1.display_name": {
           "source": "A5",
@@ -1400,8 +1400,8 @@
           "message": "B5"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Rml0VG9QYWdl.display_name": {
-          "source": "Fit to Page",
-          "message": "Fit to Page"
+          "source": "Fit to page",
+          "message": "Fit to page"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Rml0VG9QYWdl.short_desc": {
           "source": "Scale each sheet to the page width",
@@ -1412,8 +1412,8 @@
           "message": "Set to `True` to enlarge the page size, switch to landscape when needed, trim the margins and scale each sheet to one page width"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QXV0b0ZpdENvbHVtbnM.display_name": {
-          "source": "Auto Fit Columns",
-          "message": "Auto Fit Columns"
+          "source": "Auto fit columns",
+          "message": "Auto fit columns"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.QXV0b0ZpdENvbHVtbnM.short_desc": {
           "source": "Fit the column widths to their content",
@@ -1424,8 +1424,8 @@
           "message": "Set to `True` to fit the column widths to their content, which removes unnecessary empty space"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Q2xlYXJQcmludEFyZWE.display_name": {
-          "source": "Clear Print Area",
-          "message": "Clear Print Area"
+          "source": "Clear print area",
+          "message": "Clear print area"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.Q2xlYXJQcmludEFyZWE.short_desc": {
           "source": "Ignore the print areas and convert whole worksheets",
@@ -1448,8 +1448,8 @@
           "message": "The scale of the content in percent, from `10` to `300`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SGVhZGVyT25FYWNoUGFnZQ.display_name": {
-          "source": "Header on Each Page",
-          "message": "Header on Each Page"
+          "source": "Header on each page",
+          "message": "Header on each page"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.SGVhZGVyT25FYWNoUGFnZQ.short_desc": {
           "source": "Repeat the header row on every page",
@@ -1460,8 +1460,8 @@
           "message": "Set to `True` to repeat the header row on each page of a worksheet that spans several pages: the header row of a table in the worksheet, or else its first row with data"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.VGhvdXNhbmRzU2VwYXJhdG9y.display_name": {
-          "source": "Thousands Separator",
-          "message": "Thousands Separator"
+          "source": "Thousands separator",
+          "message": "Thousands separator"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.VGhvdXNhbmRzU2VwYXJhdG9y.short_desc": {
           "source": "The thousands separator of numbers",
@@ -1472,8 +1472,8 @@
           "message": "The thousands separator of the numbers in the PDF; the default is `,`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.RGVjaW1hbFNlcGFyYXRvcg.display_name": {
-          "source": "Decimal Separator",
-          "message": "Decimal Separator"
+          "source": "Decimal separator",
+          "message": "Decimal separator"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.RGVjaW1hbFNlcGFyYXRvcg.short_desc": {
           "source": "The decimal separator of numbers",
@@ -1532,8 +1532,8 @@
           "message": "Set to `True` to create a PDF/A-1b compliant document for long-term archiving"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
-          "message": "Store File"
+          "source": "Store file",
+          "message": "Store file"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.c3RvcmVfZmlsZQ.short_desc": {
           "source": "Return a download URL instead of the file data",
@@ -1544,8 +1544,8 @@
           "message": "Set to `True` to have ConvertAPI store the output files and return a download `Url` for each one; the files are kept in encrypted temporary storage for up to **3 hours**.\n\nIf `False` (the default), the output files are returned in the response as `FileData` and nothing is stored."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
-          "message": "Output File Name"
+          "source": "Output file name",
+          "message": "Output file name"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZV9uYW1l.short_desc": {
           "source": "The name of the output file without the extension",
@@ -1568,8 +1568,8 @@
           "message": "The conversion timeout in seconds, from `10` to `1200`; if not set, the converter's default applies, for example `900` for office documents and `120` for web pages."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
-          "message": "Converter Parameters"
+          "source": "Converter parameters",
+          "message": "Converter parameters"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.cGFyYW1ldGVycw.short_desc": {
           "source": "Other converter parameters by their ConvertAPI names",
@@ -1604,8 +1604,8 @@
           "message": "The file to convert; provide either this or a source URL.\n\nThe file is sent to ConvertAPI in the request; the file name extension must match the source format of the converter."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -1736,8 +1736,8 @@
           "message": "The URL of the file to convert; ConvertAPI downloads the file from this URL.\n\n**Example**: `https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
-          "message": "Page Range"
+          "source": "Page range",
+          "message": "Page range"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFnZVJhbmdl.short_desc": {
           "source": "The pages to convert",
@@ -1748,8 +1748,8 @@
           "message": "The pages to convert, as a range or a comma-separated list.\n\n**Example**: `1-10` or `1,2,5`; all pages are converted by default"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
-          "message": "Open Password"
+          "source": "Open password",
+          "message": "Open password"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.UGFzc3dvcmQ.short_desc": {
           "source": "The password to open a protected presentation",
@@ -1760,8 +1760,8 @@
           "message": "The password to open a protected presentation"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydEhpZGRlblNsaWRlcw.display_name": {
-          "source": "Convert Hidden Slides",
-          "message": "Convert Hidden Slides"
+          "source": "Convert hidden slides",
+          "message": "Convert hidden slides"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydEhpZGRlblNsaWRlcw.short_desc": {
           "source": "Include the hidden slides",
@@ -1772,8 +1772,8 @@
           "message": "Set to `True` to include the hidden slides in the PDF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.display_name": {
-          "source": "Include Metadata",
-          "message": "Include Metadata"
+          "source": "Include metadata",
+          "message": "Include metadata"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.SW5jbHVkZU1ldGFkYXRh.short_desc": {
           "source": "Include the document metadata",
@@ -1784,8 +1784,8 @@
           "message": "Set to `False` to leave out the document metadata, such as the title, author and keywords; it is included by default"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.display_name": {
-          "source": "Convert Speaker Notes",
-          "message": "Convert Speaker Notes"
+          "source": "Convert speaker notes",
+          "message": "Convert speaker notes"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.short_desc": {
           "source": "How speaker notes are converted",
@@ -1804,24 +1804,24 @@
           "message": "Speaker notes are not converted (the default)"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlNlcGFyYXRlUGFnZQ.display_name": {
-          "source": "Convert to Separate Page",
-          "message": "Convert to Separate Page"
+          "source": "Convert to separate page",
+          "message": "Convert to separate page"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlNlcGFyYXRlUGFnZQ.desc": {
           "source": "The notes of each slide on a separate page",
           "message": "The notes of each slide on a separate page"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlBhZ2VDb21tZW50cw.display_name": {
-          "source": "Convert to Page Comments",
-          "message": "Convert to Page Comments"
+          "source": "Convert to page comments",
+          "message": "Convert to page comments"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.Q29udmVydFNwZWFrZXJOb3Rlcw.allowed-value.c3RyaW5nOlBhZ2VDb21tZW50cw.desc": {
           "source": "The notes as page comments",
           "message": "The notes as page comments"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.RW1iZWRGb250cw.display_name": {
-          "source": "Embed Fonts",
-          "message": "Embed Fonts"
+          "source": "Embed fonts",
+          "message": "Embed fonts"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.RW1iZWRGb250cw.short_desc": {
           "source": "Embed the fonts in the PDF",
@@ -1844,8 +1844,8 @@
           "message": "Set to `True` to create a PDF/A-3a compliant document for long-term archiving"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
-          "message": "Store File"
+          "source": "Store file",
+          "message": "Store file"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.c3RvcmVfZmlsZQ.short_desc": {
           "source": "Return a download URL instead of the file data",
@@ -1856,8 +1856,8 @@
           "message": "Set to `True` to have ConvertAPI store the output files and return a download `Url` for each one; the files are kept in encrypted temporary storage for up to **3 hours**.\n\nIf `False` (the default), the output files are returned in the response as `FileData` and nothing is stored."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
-          "message": "Output File Name"
+          "source": "Output file name",
+          "message": "Output file name"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZV9uYW1l.short_desc": {
           "source": "The name of the output file without the extension",
@@ -1880,8 +1880,8 @@
           "message": "The conversion timeout in seconds, from `10` to `1200`; if not set, the converter's default applies, for example `900` for office documents and `120` for web pages."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
-          "message": "Converter Parameters"
+          "source": "Converter parameters",
+          "message": "Converter parameters"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.cGFyYW1ldGVycw.short_desc": {
           "source": "Other converter parameters by their ConvertAPI names",
@@ -1928,8 +1928,8 @@
           "message": "The file to convert; provide either this or a source URL.\n\nThe file is sent to ConvertAPI in the request; the file name extension must match the source format of the converter."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -2048,8 +2048,8 @@
           "message": "The filename"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
-          "message": "Page Range"
+          "source": "Page range",
+          "message": "Page range"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVJhbmdl.short_desc": {
           "source": "The pages to convert",
@@ -2060,8 +2060,8 @@
           "message": "The pages to convert, as a range or a comma-separated list.\n\n**Example**: `1-10` or `1,2,5`; all pages are converted by default"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFVzZXJuYW1l.display_name": {
-          "source": "Authentication User Name",
-          "message": "Authentication User Name"
+          "source": "Authentication user name",
+          "message": "Authentication user name"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFVzZXJuYW1l.short_desc": {
           "source": "The user name for HTTP authentication of the page",
@@ -2072,8 +2072,8 @@
           "message": "The user name for a web page that is protected with HTTP authentication"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFBhc3N3b3Jk.display_name": {
-          "source": "Authentication Password",
-          "message": "Authentication Password"
+          "source": "Authentication password",
+          "message": "Authentication password"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXV0aFBhc3N3b3Jk.short_desc": {
           "source": "The password for HTTP authentication of the page",
@@ -2096,8 +2096,8 @@
           "message": "Cookies to send with the request for the web page, separated by semicolons.\n\n**Example**: `name1=value1; name2=value2`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGVhZGVycw.display_name": {
-          "source": "HTTP Headers",
-          "message": "HTTP Headers"
+          "source": "HTTP headers",
+          "message": "HTTP headers"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGVhZGVycw.short_desc": {
           "source": "Custom HTTP headers to send with the page request",
@@ -2108,8 +2108,8 @@
           "message": "Custom HTTP headers to send with the request for the web page, as `name:value` pairs separated by `|`.\n\n**Example**: `Accept-Language:de|Cache-Control:no-cache`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QWRCbG9jaw.display_name": {
-          "source": "Block Ads",
-          "message": "Block Ads"
+          "source": "Block ads",
+          "message": "Block ads"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QWRCbG9jaw.short_desc": {
           "source": "Block the ads of the page",
@@ -2120,8 +2120,8 @@
           "message": "Set to `True` to block the ads of the web page"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29va2llQ29uc2VudEJsb2Nr.display_name": {
-          "source": "Remove Cookie Warnings",
-          "message": "Remove Cookie Warnings"
+          "source": "Remove cookie warnings",
+          "message": "Remove cookie warnings"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29va2llQ29uc2VudEJsb2Nr.short_desc": {
           "source": "Remove cookie consent banners",
@@ -2132,8 +2132,8 @@
           "message": "Set to `True` to try to remove the cookie consent warnings of the web page"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.V2FpdEVsZW1lbnQ.display_name": {
-          "source": "Wait for Element",
-          "message": "Wait for Element"
+          "source": "Wait for element",
+          "message": "Wait for element"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.V2FpdEVsZW1lbnQ.short_desc": {
           "source": "CSS selector of an element to wait for",
@@ -2168,8 +2168,8 @@
           "message": "CSS to apply to the web page before the conversion begins"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGlkZUVsZW1lbnRz.display_name": {
-          "source": "Hide Elements",
-          "message": "Hide Elements"
+          "source": "Hide elements",
+          "message": "Hide elements"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.SGlkZUVsZW1lbnRz.short_desc": {
           "source": "CSS selector of the elements to hide",
@@ -2180,8 +2180,8 @@
           "message": "The CSS selector of the elements to hide during the conversion.\n\n**Example**: `.banner, #chat`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.U2hvd0VsZW1lbnRz.display_name": {
-          "source": "Show Only Elements",
-          "message": "Show Only Elements"
+          "source": "Show only elements",
+          "message": "Show only elements"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.U2hvd0VsZW1lbnRz.short_desc": {
           "source": "CSS selector of the only elements to show",
@@ -2192,8 +2192,8 @@
           "message": "The CSS selector of the elements to show during the conversion; all other elements are hidden"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRXaWR0aA.display_name": {
-          "source": "Viewport Width",
-          "message": "Viewport Width"
+          "source": "Viewport width",
+          "message": "Viewport width"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRXaWR0aA.short_desc": {
           "source": "The browser viewport width in pixels",
@@ -2204,8 +2204,8 @@
           "message": "The width of the browser viewport in pixels, from `200` to `4000`; the default is `1366`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRIZWlnaHQ.display_name": {
-          "source": "Viewport Height",
-          "message": "Viewport Height"
+          "source": "Viewport height",
+          "message": "Viewport height"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Vmlld3BvcnRIZWlnaHQ.short_desc": {
           "source": "The browser viewport height in pixels",
@@ -2216,8 +2216,8 @@
           "message": "The height of the browser viewport in pixels, from `200` to `4000`; the default is `1024`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.display_name": {
-          "source": "Fixed Elements",
-          "message": "Fixed Elements"
+          "source": "Fixed elements",
+          "message": "Fixed elements"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.short_desc": {
           "source": "How elements with a fixed position are handled",
@@ -2228,8 +2228,8 @@
           "message": "How the elements with a fixed CSS position are changed to adapt the page for the PDF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.allowed-value.c3RyaW5nOmZpeGVk.display_name": {
-          "source": "Leave Unchanged",
-          "message": "Leave Unchanged"
+          "source": "Leave unchanged",
+          "message": "Leave unchanged"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Rml4ZWRFbGVtZW50cw.allowed-value.c3RyaW5nOmZpeGVk.desc": {
           "source": "The elements keep their fixed position (the default)",
@@ -2260,8 +2260,8 @@
           "message": "The elements are hidden"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXZvaWRCcmVha0VsZW1lbnRz.display_name": {
-          "source": "Avoid Page Breaks in Elements",
-          "message": "Avoid Page Breaks in Elements"
+          "source": "Avoid page breaks in elements",
+          "message": "Avoid page breaks in elements"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QXZvaWRCcmVha0VsZW1lbnRz.short_desc": {
           "source": "CSS selector of elements not to split across pages",
@@ -2272,8 +2272,8 @@
           "message": "The CSS selector of the elements that must not be split by a page break"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtCZWZvcmVFbGVtZW50cw.display_name": {
-          "source": "Page Break Before Elements",
-          "message": "Page Break Before Elements"
+          "source": "Page break before elements",
+          "message": "Page break before elements"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtCZWZvcmVFbGVtZW50cw.short_desc": {
           "source": "CSS selector of elements that start a new page",
@@ -2284,8 +2284,8 @@
           "message": "The CSS selector of the elements to insert a page break before"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtBZnRlckVsZW1lbnRz.display_name": {
-          "source": "Page Break After Elements",
-          "message": "Page Break After Elements"
+          "source": "Page break after elements",
+          "message": "Page break after elements"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.QnJlYWtBZnRlckVsZW1lbnRz.short_desc": {
           "source": "CSS selector of elements that end a page",
@@ -2296,8 +2296,8 @@
           "message": "The CSS selector of the elements to insert a page break after"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UmVzcGVjdFZpZXdwb3J0.display_name": {
-          "source": "Respect Viewport",
-          "message": "Respect Viewport"
+          "source": "Respect viewport",
+          "message": "Respect viewport"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UmVzcGVjdFZpZXdwb3J0.short_desc": {
           "source": "Show the page as it looks in the browser",
@@ -2412,8 +2412,8 @@
           "message": "Ledger"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZU9yaWVudGF0aW9u.display_name": {
-          "source": "Page Orientation",
-          "message": "Page Orientation"
+          "source": "Page orientation",
+          "message": "Page orientation"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZU9yaWVudGF0aW9u.short_desc": {
           "source": "The PDF page orientation",
@@ -2460,8 +2460,8 @@
           "message": "A custom page height in millimeters, from `10` to `30000`, which overrides `PageSize`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luVG9w.display_name": {
-          "source": "Top Margin",
-          "message": "Top Margin"
+          "source": "Top margin",
+          "message": "Top margin"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luVG9w.short_desc": {
           "source": "The top page margin in millimeters",
@@ -2472,8 +2472,8 @@
           "message": "The top page margin in millimeters; the default is `10`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luUmlnaHQ.display_name": {
-          "source": "Right Margin",
-          "message": "Right Margin"
+          "source": "Right margin",
+          "message": "Right margin"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luUmlnaHQ.short_desc": {
           "source": "The right page margin in millimeters",
@@ -2484,8 +2484,8 @@
           "message": "The right page margin in millimeters; the default is `10`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luQm90dG9t.display_name": {
-          "source": "Bottom Margin",
-          "message": "Bottom Margin"
+          "source": "Bottom margin",
+          "message": "Bottom margin"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luQm90dG9t.short_desc": {
           "source": "The bottom page margin in millimeters",
@@ -2496,8 +2496,8 @@
           "message": "The bottom page margin in millimeters; the default is `10`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luTGVmdA.display_name": {
-          "source": "Left Margin",
-          "message": "Left Margin"
+          "source": "Left margin",
+          "message": "Left margin"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TWFyZ2luTGVmdA.short_desc": {
           "source": "The left page margin in millimeters",
@@ -2556,8 +2556,8 @@
           "message": "Set to `False` to disable JavaScript in the page; the default is `True`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVyc2lvbkRlbGF5.display_name": {
-          "source": "Conversion Delay",
-          "message": "Conversion Delay"
+          "source": "Conversion delay",
+          "message": "Conversion delay"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVyc2lvbkRlbGF5.short_desc": {
           "source": "Seconds to wait before creating the PDF",
@@ -2568,8 +2568,8 @@
           "message": "The delay in seconds after the page is loaded and before the PDF is created, to let the page finish loading; the default is `0`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q3NzTWVkaWFUeXBl.display_name": {
-          "source": "CSS Media Type",
-          "message": "CSS Media Type"
+          "source": "CSS media type",
+          "message": "CSS media type"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q3NzTWVkaWFUeXBl.short_desc": {
           "source": "The CSS media type used for rendering",
@@ -2608,8 +2608,8 @@
           "message": "Set to `True` to turn HTML form controls into fillable PDF fields. The default is `False`."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TG9hZExhenlDb250ZW50.display_name": {
-          "source": "Load Lazy Content",
-          "message": "Load Lazy Content"
+          "source": "Load lazy content",
+          "message": "Load lazy content"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TG9hZExhenlDb250ZW50.short_desc": {
           "source": "Load images that load only when visible",
@@ -2620,8 +2620,8 @@
           "message": "Set to `True` to load the images of the page that load only when they become visible"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
-          "message": "Store File"
+          "source": "Store file",
+          "message": "Store file"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.c3RvcmVfZmlsZQ.short_desc": {
           "source": "Return a download URL instead of the file data",
@@ -2632,8 +2632,8 @@
           "message": "Set to `True` to have ConvertAPI store the output files and return a download `Url` for each one; the files are kept in encrypted temporary storage for up to **3 hours**.\n\nIf `False` (the default), the output files are returned in the response as `FileData` and nothing is stored."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
-          "message": "Output File Name"
+          "source": "Output file name",
+          "message": "Output file name"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZV9uYW1l.short_desc": {
           "source": "The name of the output file without the extension",
@@ -2656,8 +2656,8 @@
           "message": "The conversion timeout in seconds, from `10` to `1200`; if not set, the converter's default applies, for example `900` for office documents and `120` for web pages."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
-          "message": "Converter Parameters"
+          "source": "Converter parameters",
+          "message": "Converter parameters"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.cGFyYW1ldGVycw.short_desc": {
           "source": "Other converter parameters by their ConvertAPI names",
@@ -2692,8 +2692,8 @@
           "message": "The file to convert; provide either this or a source URL.\n\nThe file is sent to ConvertAPI in the request; the file name extension must match the source format of the converter."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -2824,8 +2824,8 @@
           "message": "The URL of the file to convert; ConvertAPI downloads the file from this URL.\n\n**Example**: `https://cdn.convertapi.com/public/files/demo.docx`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Zm9ybWF0.display_name": {
-          "source": "Image Format",
-          "message": "Image Format"
+          "source": "Image format",
+          "message": "Image format"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Zm9ybWF0.short_desc": {
           "source": "The image format",
@@ -2856,8 +2856,8 @@
           "message": "WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFnZVJhbmdl.display_name": {
-          "source": "Page Range",
-          "message": "Page Range"
+          "source": "Page range",
+          "message": "Page range"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFnZVJhbmdl.short_desc": {
           "source": "The pages to convert",
@@ -2868,8 +2868,8 @@
           "message": "The pages to convert, as a range or a comma-separated list.\n\n**Example**: `1-10` or `1,2,5`; all pages are converted by default"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
-          "message": "Open Password"
+          "source": "Open password",
+          "message": "Open password"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.UGFzc3dvcmQ.short_desc": {
           "source": "The password to open a protected PDF",
@@ -2880,8 +2880,8 @@
           "message": "The password to open a protected PDF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VSZXNvbHV0aW9u.display_name": {
-          "source": "Image Resolution",
-          "message": "Image Resolution"
+          "source": "Image resolution",
+          "message": "Image resolution"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VSZXNvbHV0aW9u.short_desc": {
           "source": "The image resolution in DPI",
@@ -2928,8 +2928,8 @@
           "message": "The size of the images in percent of the size of the pages at the image resolution, from `10` to `300`; it overrides `ImageWidth` and `ImageHeight`.\n\n**Formats**: JPG, PNG and TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Rml0VG9TaXpl.display_name": {
-          "source": "Fit to Size",
-          "message": "Fit to Size"
+          "source": "Fit to size",
+          "message": "Fit to size"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Rml0VG9TaXpl.short_desc": {
           "source": "Fit the images within the width and height",
@@ -2940,8 +2940,8 @@
           "message": "Set to `True` to scale the images to fit within both `ImageWidth` and `ImageHeight`, which must both be given, keeping the aspect ratio.\n\n**Formats**: JPG, PNG and TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.U2NhbGVQcm9wb3J0aW9ucw.display_name": {
-          "source": "Scale Proportions",
-          "message": "Scale Proportions"
+          "source": "Scale proportions",
+          "message": "Scale proportions"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.U2NhbGVQcm9wb3J0aW9ucw.short_desc": {
           "source": "Keep the aspect ratio of the pages",
@@ -2952,8 +2952,8 @@
           "message": "Set to `False` to scale the images to `ImageWidth` and `ImageHeight` without keeping the aspect ratio of the pages; it is kept by default.\n\n**Formats**: WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Um90YXRl.display_name": {
-          "source": "Rotate Pages",
-          "message": "Rotate Pages"
+          "source": "Rotate pages",
+          "message": "Rotate pages"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Um90YXRl.short_desc": {
           "source": "Rotate the pages before converting them",
@@ -2992,8 +2992,8 @@
           "message": "Rotate 270°"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.display_name": {
-          "source": "Crop to Box",
-          "message": "Crop to Box"
+          "source": "Crop to box",
+          "message": "Crop to box"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.short_desc": {
           "source": "The page box that the images show",
@@ -3004,32 +3004,32 @@
           "message": "The page box that the images are cropped to.\n\n**Formats**: JPG, PNG and TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkJvdW5kaW5nQm94.display_name": {
-          "source": "Bounding Box",
-          "message": "Bounding Box"
+          "source": "Bounding box",
+          "message": "Bounding box"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkJvdW5kaW5nQm94.desc": {
           "source": "The content of the page (the default)",
           "message": "The content of the page (the default)"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOlRyaW1Cb3g.display_name": {
-          "source": "Trim Box",
-          "message": "Trim Box"
+          "source": "Trim box",
+          "message": "Trim box"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOk1lZGlhQm94.display_name": {
-          "source": "Media Box",
-          "message": "Media Box"
+          "source": "Media box",
+          "message": "Media box"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkFydEJveA.display_name": {
-          "source": "Art Box",
-          "message": "Art Box"
+          "source": "Art box",
+          "message": "Art box"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q3JvcFRv.allowed-value.c3RyaW5nOkJsZWVkQm94.display_name": {
-          "source": "Bleed Box",
-          "message": "Bleed Box"
+          "source": "Bleed box",
+          "message": "Bleed box"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.QmFja2dyb3VuZENvbG9y.display_name": {
-          "source": "Background Color",
-          "message": "Background Color"
+          "source": "Background color",
+          "message": "Background color"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.QmFja2dyb3VuZENvbG9y.short_desc": {
           "source": "The background color of transparent pages",
@@ -3040,8 +3040,8 @@
           "message": "The background color of the images where the pages are transparent: a color name, RGB values or a hexadecimal color code, or `transparent` to keep the transparency; the default is `white`.\n\n**Examples**: `black`, `255,0,0` or `#FF0000`\n\n**Formats**: JPG, PNG and TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.VHJhbnNwYXJlbnRDb2xvcg.display_name": {
-          "source": "Transparent Color",
-          "message": "Transparent Color"
+          "source": "Transparent color",
+          "message": "Transparent color"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.VHJhbnNwYXJlbnRDb2xvcg.short_desc": {
           "source": "The color to make transparent",
@@ -3052,8 +3052,8 @@
           "message": "The color that is made transparent in the images: a color name, RGB values with an optional alpha value, or a hexadecimal color code.\n\n**Examples**: `white`, `255,255,255` or `255,255,255,150`\n\n**Formats**: WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VRdWFsaXR5.display_name": {
-          "source": "Image Quality",
-          "message": "Image Quality"
+          "source": "Image quality",
+          "message": "Image quality"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VRdWFsaXR5.short_desc": {
           "source": "The image quality in percent",
@@ -3064,8 +3064,8 @@
           "message": "The quality of the images in percent, from `10` to `100`; the default is `75`.\n\n**Formats**: JPG and WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JTcGFjZQ.display_name": {
-          "source": "Color Space",
-          "message": "Color Space"
+          "source": "Color space",
+          "message": "Color space"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JTcGFjZQ.short_desc": {
           "source": "The color space of the images",
@@ -3096,8 +3096,8 @@
           "message": "Monochrome"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JNb2Rl.display_name": {
-          "source": "Color Mode",
-          "message": "Color Mode"
+          "source": "Color mode",
+          "message": "Color mode"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29sb3JNb2Rl.short_desc": {
           "source": "The color mode of the TIFF file",
@@ -3128,8 +3128,8 @@
           "message": "Bitonal"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.display_name": {
-          "source": "Bit Depth",
-          "message": "Bit Depth"
+          "source": "Bit depth",
+          "message": "Bit depth"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.short_desc": {
           "source": "The number of bits per color channel",
@@ -3148,28 +3148,28 @@
           "message": "The default"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjE.display_name": {
-          "source": "1 Bit",
-          "message": "1 Bit"
+          "source": "1 bit",
+          "message": "1 bit"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjI.display_name": {
-          "source": "2 Bits",
-          "message": "2 Bits"
+          "source": "2 bits",
+          "message": "2 bits"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjQ.display_name": {
-          "source": "4 Bits",
-          "message": "4 Bits"
+          "source": "4 bits",
+          "message": "4 bits"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjg.display_name": {
-          "source": "8 Bits",
-          "message": "8 Bits"
+          "source": "8 bits",
+          "message": "8 bits"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Qml0RGVwdGg.allowed-value.c3RyaW5nOjE2.display_name": {
-          "source": "16 Bits",
-          "message": "16 Bits"
+          "source": "16 bits",
+          "message": "16 bits"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29tcHJlc3Npb25MZXZlbA.display_name": {
-          "source": "Compression Level",
-          "message": "Compression Level"
+          "source": "Compression level",
+          "message": "Compression level"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.Q29tcHJlc3Npb25MZXZlbA.short_desc": {
           "source": "The compression level, from 0 to 9",
@@ -3192,8 +3192,8 @@
           "message": "The subsampling box size for the antialiasing of text and graphics, from `0` to `8`; the default, `8`, gives the best text, and smaller values render faster.\n\n**Formats**: WebP"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.TXVsdGlQYWdl.display_name": {
-          "source": "Multi-Page File",
-          "message": "Multi-Page File"
+          "source": "Multi-page file",
+          "message": "Multi-page file"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.TXVsdGlQYWdl.short_desc": {
           "source": "Create one multi-page TIFF file",
@@ -3204,8 +3204,8 @@
           "message": "Set to `False` to create a TIFF file for each page; by default, all pages are in one multi-page TIFF file.\n\n**Formats**: TIFF"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
-          "message": "Store File"
+          "source": "Store file",
+          "message": "Store file"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.c3RvcmVfZmlsZQ.short_desc": {
           "source": "Return a download URL instead of the file data",
@@ -3216,8 +3216,8 @@
           "message": "Set to `True` to have ConvertAPI store the output files and return a download `Url` for each one; the files are kept in encrypted temporary storage for up to **3 hours**.\n\nIf `False` (the default), the output files are returned in the response as `FileData` and nothing is stored."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
-          "message": "Output File Name"
+          "source": "Output file name",
+          "message": "Output file name"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZV9uYW1l.short_desc": {
           "source": "The name of the output file without the extension",
@@ -3240,8 +3240,8 @@
           "message": "The conversion timeout in seconds, from `10` to `1200`; if not set, the converter's default applies, for example `900` for office documents and `120` for web pages."
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
-          "message": "Converter Parameters"
+          "source": "Converter parameters",
+          "message": "Converter parameters"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.cGFyYW1ldGVycw.short_desc": {
           "source": "Other converter parameters by their ConvertAPI names",
@@ -3276,8 +3276,8 @@
           "message": "The files to convert for converters that take several input files, such as `pdf` to `merge`, `images` to `pdf` or `any` to `zip`.\n\nThey are sent as the `Files` parameter, together with any files given in `urls`."
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZXM.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZXM.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -3408,8 +3408,8 @@
           "message": "The URLs of the files to convert for converters that take several input files, such as `pdf` to `merge`.\n\nThey are sent as the `Files` parameter, together with any files given in `files`."
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
-          "message": "Open Password"
+          "source": "Open password",
+          "message": "Open password"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFzc3dvcmQ.short_desc": {
           "source": "The password to open protected PDF files",
@@ -3420,8 +3420,8 @@
           "message": "The password to open the protected PDF files"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.Qm9va21hcmtzVGFibGVPZkNvbnRlbnRz.display_name": {
-          "source": "Bookmarks Table of Contents",
-          "message": "Bookmarks Table of Contents"
+          "source": "Bookmarks table of contents",
+          "message": "Bookmarks table of contents"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.Qm9va21hcmtzVGFibGVPZkNvbnRlbnRz.short_desc": {
           "source": "Add a bookmark for each merged file",
@@ -3456,8 +3456,8 @@
           "message": "Bookmarks named with the PDF titles from the metadata"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UmVtb3ZlRHVwbGljYXRlRm9udHM.display_name": {
-          "source": "Remove Duplicate Fonts",
-          "message": "Remove Duplicate Fonts"
+          "source": "Remove duplicate fonts",
+          "message": "Remove duplicate fonts"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UmVtb3ZlRHVwbGljYXRlRm9udHM.short_desc": {
           "source": "Include fonts used by several files only once",
@@ -3516,8 +3516,8 @@
           "message": "Legal"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFnZU9yaWVudGF0aW9u.display_name": {
-          "source": "Page Orientation",
-          "message": "Page Orientation"
+          "source": "Page orientation",
+          "message": "Page orientation"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFnZU9yaWVudGF0aW9u.short_desc": {
           "source": "The orientation of every page",
@@ -3544,8 +3544,8 @@
           "message": "Landscape"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.T3BlblBhZ2U.display_name": {
-          "source": "Open to Page",
-          "message": "Open to Page"
+          "source": "Open to page",
+          "message": "Open to page"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.T3BlblBhZ2U.short_desc": {
           "source": "The page that the PDF opens at",
@@ -3556,8 +3556,8 @@
           "message": "The number of the page that the merged PDF opens at, from `1` to `3000`; the default is `1`"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
-          "message": "Store File"
+          "source": "Store file",
+          "message": "Store file"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.c3RvcmVfZmlsZQ.short_desc": {
           "source": "Return a download URL instead of the file data",
@@ -3568,8 +3568,8 @@
           "message": "Set to `True` to have ConvertAPI store the output files and return a download `Url` for each one; the files are kept in encrypted temporary storage for up to **3 hours**.\n\nIf `False` (the default), the output files are returned in the response as `FileData` and nothing is stored."
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
-          "message": "Output File Name"
+          "source": "Output file name",
+          "message": "Output file name"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZV9uYW1l.short_desc": {
           "source": "The name of the output file without the extension",
@@ -3592,8 +3592,8 @@
           "message": "The conversion timeout in seconds, from `10` to `1200`; if not set, the converter's default applies, for example `900` for office documents and `120` for web pages."
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
-          "message": "Converter Parameters"
+          "source": "Converter parameters",
+          "message": "Converter parameters"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.cGFyYW1ldGVycw.short_desc": {
           "source": "Other converter parameters by their ConvertAPI names",
@@ -3628,8 +3628,8 @@
           "message": "The file to convert; provide either this or a source URL.\n\nThe file is sent to ConvertAPI in the request; the file name extension must match the source format of the converter."
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -3772,36 +3772,36 @@
           "message": "The compression preset; when a preset other than `none` is given, the other compression parameters are ignored"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOm5vbmU.display_name": {
-          "source": "Not Set (Advanced Parameters)",
-          "message": "Not Set (Advanced Parameters)"
+          "source": "Not set (advanced parameters)",
+          "message": "Not set (advanced parameters)"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOmxvc3NsZXNz.display_name": {
           "source": "Lossless",
           "message": "Lossless"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Text (20 DPI Images)",
-          "message": "Text (20 DPI Images)"
+          "source": "Text (20 DPI images)",
+          "message": "Text (20 DPI images)"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOmFyY2hpdmU.display_name": {
-          "source": "Archive (40 DPI Images)",
-          "message": "Archive (40 DPI Images)"
+          "source": "Archive (40 DPI images)",
+          "message": "Archive (40 DPI images)"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOndlYg.display_name": {
-          "source": "Web (96 DPI Images)",
-          "message": "Web (96 DPI Images)"
+          "source": "Web (96 DPI images)",
+          "message": "Web (96 DPI images)"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOmVib29r.display_name": {
-          "source": "Ebook (150 DPI Images)",
-          "message": "Ebook (150 DPI Images)"
+          "source": "Ebook (150 DPI images)",
+          "message": "Ebook (150 DPI images)"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UHJlc2V0.allowed-value.c3RyaW5nOnByaW50ZXI.display_name": {
-          "source": "Printer (300 DPI Images)",
-          "message": "Printer (300 DPI Images)"
+          "source": "Printer (300 DPI images)",
+          "message": "Printer (300 DPI images)"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UGFzc3dvcmQ.display_name": {
-          "source": "Open Password",
-          "message": "Open Password"
+          "source": "Open password",
+          "message": "Open password"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UGFzc3dvcmQ.short_desc": {
           "source": "The password to open a protected PDF",
@@ -3812,8 +3812,8 @@
           "message": "The password to open a protected PDF"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VSZXNvbHV0aW9u.display_name": {
-          "source": "Image Resolution",
-          "message": "Image Resolution"
+          "source": "Image resolution",
+          "message": "Image resolution"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VSZXNvbHV0aW9u.short_desc": {
           "source": "The maximum image resolution in DPI",
@@ -3824,8 +3824,8 @@
           "message": "The maximum resolution of the images in DPI, from `10` to `800`; the default is `150`"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VRdWFsaXR5.display_name": {
-          "source": "Image Quality",
-          "message": "Image Quality"
+          "source": "Image quality",
+          "message": "Image quality"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.SW1hZ2VRdWFsaXR5.short_desc": {
           "source": "The image quality in percent",
@@ -3836,8 +3836,8 @@
           "message": "The quality of the images in percent, from `10` to `100`; the default is `80`"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRm9ybXM.display_name": {
-          "source": "Remove Forms",
-          "message": "Remove Forms"
+          "source": "Remove forms",
+          "message": "Remove forms"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRm9ybXM.short_desc": {
           "source": "Remove the forms of the PDF",
@@ -3848,8 +3848,8 @@
           "message": "Set to `True` to remove the forms of the PDF"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRHVwbGljYXRlcw.display_name": {
-          "source": "Remove Duplicates",
-          "message": "Remove Duplicates"
+          "source": "Remove duplicates",
+          "message": "Remove duplicates"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRHVwbGljYXRlcw.short_desc": {
           "source": "Remove duplicate fonts and color profiles",
@@ -3860,8 +3860,8 @@
           "message": "Set to `False` to keep duplicate fonts and color profiles; they are removed by default"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlUGllY2VJbmZvcm1hdGlvbg.display_name": {
-          "source": "Remove Piece Information",
-          "message": "Remove Piece Information"
+          "source": "Remove piece information",
+          "message": "Remove piece information"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlUGllY2VJbmZvcm1hdGlvbg.short_desc": {
           "source": "Remove the private data of editing applications",
@@ -3872,8 +3872,8 @@
           "message": "Set to `False` to keep the piece information dictionaries, the private data of applications such as Adobe Illustrator or Photoshop; they are removed by default"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRW1iZWRkZWRGaWxlcw.display_name": {
-          "source": "Remove Embedded Files",
-          "message": "Remove Embedded Files"
+          "source": "Remove embedded files",
+          "message": "Remove embedded files"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlRW1iZWRkZWRGaWxlcw.short_desc": {
           "source": "Remove embedded files and attachments",
@@ -3884,8 +3884,8 @@
           "message": "Set to `False` to keep the embedded files and attachments; they are removed by default"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlU3RydWN0dXJlSW5mb3JtYXRpb24.display_name": {
-          "source": "Remove Structure Information",
-          "message": "Remove Structure Information"
+          "source": "Remove structure information",
+          "message": "Remove structure information"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlU3RydWN0dXJlSW5mb3JtYXRpb24.short_desc": {
           "source": "Remove the structure information of the document",
@@ -3896,8 +3896,8 @@
           "message": "Set to `False` to keep the structure information of the document; it is removed by default"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlTWV0YWRhdGE.display_name": {
-          "source": "Remove Metadata",
-          "message": "Remove Metadata"
+          "source": "Remove metadata",
+          "message": "Remove metadata"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlTWV0YWRhdGE.short_desc": {
           "source": "Remove the XMP metadata",
@@ -3908,8 +3908,8 @@
           "message": "Set to `False` to keep the XMP metadata of the document; it is removed by default"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlVW51c2VkUmVzb3VyY2Vz.display_name": {
-          "source": "Remove Unused Resources",
-          "message": "Remove Unused Resources"
+          "source": "Remove unused resources",
+          "message": "Remove unused resources"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.UmVtb3ZlVW51c2VkUmVzb3VyY2Vz.short_desc": {
           "source": "Remove unused fonts, images and patterns",
@@ -3920,8 +3920,8 @@
           "message": "Set to `False` to keep unused resources such as fonts, images and patterns; they are removed by default"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.VW5lbWJlZEJhc2VGb250cw.display_name": {
-          "source": "Unembed Base Fonts",
-          "message": "Unembed Base Fonts"
+          "source": "Unembed base fonts",
+          "message": "Unembed base fonts"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.VW5lbWJlZEJhc2VGb250cw.short_desc": {
           "source": "Remove the embedded base fonts",
@@ -3932,8 +3932,8 @@
           "message": "Set to `True` to remove the embedded base fonts from the PDF"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.U3Vic2V0RW1iZWRkZWRGb250cw.display_name": {
-          "source": "Subset Embedded Fonts",
-          "message": "Subset Embedded Fonts"
+          "source": "Subset embedded fonts",
+          "message": "Subset embedded fonts"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.U3Vic2V0RW1iZWRkZWRGb250cw.short_desc": {
           "source": "Keep only the characters of the fonts that are used",
@@ -3944,8 +3944,8 @@
           "message": "Set to `True` to keep only the characters of the embedded fonts that the document uses"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.T3B0aW1pemU.display_name": {
-          "source": "Optimize Content",
-          "message": "Optimize Content"
+          "source": "Optimize content",
+          "message": "Optimize content"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.T3B0aW1pemU.short_desc": {
           "source": "Optimize the page content streams",
@@ -3980,8 +3980,8 @@
           "message": "Set to `True` to keep the PDF/A conformance of the PDF"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.c3RvcmVfZmlsZQ.display_name": {
-          "source": "Store File",
-          "message": "Store File"
+          "source": "Store file",
+          "message": "Store file"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.c3RvcmVfZmlsZQ.short_desc": {
           "source": "Return a download URL instead of the file data",
@@ -3992,8 +3992,8 @@
           "message": "Set to `True` to have ConvertAPI store the output files and return a download `Url` for each one; the files are kept in encrypted temporary storage for up to **3 hours**.\n\nIf `False` (the default), the output files are returned in the response as `FileData` and nothing is stored."
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZV9uYW1l.display_name": {
-          "source": "Output File Name",
-          "message": "Output File Name"
+          "source": "Output file name",
+          "message": "Output file name"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZV9uYW1l.short_desc": {
           "source": "The name of the output file without the extension",
@@ -4016,8 +4016,8 @@
           "message": "The conversion timeout in seconds, from `10` to `1200`; if not set, the converter's default applies, for example `900` for office documents and `120` for web pages."
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.cGFyYW1ldGVycw.display_name": {
-          "source": "Converter Parameters",
-          "message": "Converter Parameters"
+          "source": "Converter parameters",
+          "message": "Converter parameters"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.cGFyYW1ldGVycw.short_desc": {
           "source": "Other converter parameters by their ConvertAPI names",

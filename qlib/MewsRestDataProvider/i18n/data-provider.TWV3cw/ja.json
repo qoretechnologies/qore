@@ -352,7 +352,7 @@
           "message": "Mews から注文項目情報を取得"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjU3RhcnQ.display_name": {
-          "source": "Closed Date Start",
+          "source": "Closed date start",
           "message": "クローズ日時の開始"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjU3RhcnQ.short_desc": {
@@ -364,7 +364,7 @@
           "message": "クローズ日時の最も早い日時（例: `ClosedUtc` >= <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjRW5k.display_name": {
-          "source": "Closed Date End",
+          "source": "Closed date end",
           "message": "クローズ日時の終了"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjRW5k.short_desc": {
@@ -376,7 +376,7 @@
           "message": "クローズ日時範囲の上限（例: `ClosedUtc` < <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Created Date Start",
+          "source": "Created date start",
           "message": "作成日時の開始"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -388,7 +388,7 @@
           "message": "更新日時の最も早い日時（例: `CreatedUtc` >= <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "更新日時の終了"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
@@ -400,7 +400,7 @@
           "message": "作成日時範囲の上限（例: `CreatedUtc` < <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Updated Date Start",
+          "source": "Updated date start",
           "message": "更新日時の開始"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -412,7 +412,7 @@
           "message": "更新日時の最も早い日時（例: `UpdatedUtc` >= <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "更新日時の終了"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y0VuZA.short_desc": {
@@ -424,7 +424,7 @@
           "message": "更新日時範囲の上限（例: `UpdatedUtc` < <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.display_name": {
-          "source": "Charged Date Start",
+          "source": "Charged date start",
           "message": "請求日時の開始"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.short_desc": {
@@ -436,7 +436,7 @@
           "message": "請求日時の最も早い日時（例: `ChargedUtc` >= <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.display_name": {
-          "source": "Charged Date End",
+          "source": "Charged date end",
           "message": "請求日時の終了"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.short_desc": {
@@ -448,7 +448,7 @@
           "message": "請求日時範囲の上限（例: `ChargedUtc` < <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNTdGFydA.display_name": {
-          "source": "Consumed Date Start",
+          "source": "Consumed date start",
           "message": "消費日時の開始"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNTdGFydA.short_desc": {
@@ -460,7 +460,7 @@
           "message": "消費日時の最も早い日時（例: `ConsumedUtc` >= <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "更新日時の終了"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.short_desc": {
@@ -472,7 +472,7 @@
           "message": "消費日時範囲の上限（例: `UpdatedUtc` < <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNTdGFydA.display_name": {
-          "source": "Canceled Date Start",
+          "source": "Canceled date start",
           "message": "キャンセル日時の開始"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNTdGFydA.short_desc": {
@@ -484,7 +484,7 @@
           "message": "キャンセル日時の最も早い日時（例: `CanceledUtc` >= <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNFbmQ.display_name": {
-          "source": "Canceled Date End",
+          "source": "Canceled date end",
           "message": "キャンセル日時の終了"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNFbmQ.short_desc": {
@@ -520,7 +520,7 @@
           "message": "検索対象の注文項目ID"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.U2VydmljZU9yZGVySWQ.display_name": {
-          "source": "Service Order ID",
+          "source": "Service order ID",
           "message": "サービス注文ID"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.U2VydmljZU9yZGVySWQ.short_desc": {
@@ -556,7 +556,7 @@
           "message": "検索対象の請求書ID"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.QWNjb3VudGluZ1N0YXRl.display_name": {
-          "source": "Accounting State",
+          "source": "Accounting state",
           "message": "会計状態"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.QWNjb3VudGluZ1N0YXRl.short_desc": {
@@ -568,7 +568,7 @@
           "message": "検索対象の会計状態（`Open`、`Closed`、`Inactive`、または `Canceled`）"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VHlwZQ.display_name": {
-          "source": "Order Item Type",
+          "source": "Order item type",
           "message": "注文項目タイプ"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VHlwZQ.short_desc": {
@@ -592,7 +592,7 @@
           "message": "金額をレポートする通貨コード"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.bGltaXQ.display_name": {
-          "source": "Record Limit",
+          "source": "Record limit",
           "message": "レコード制限"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.bGltaXQ.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Mewsから支払い情報を取得します"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjU3RhcnQ.display_name": {
-          "source": "Closed Date Start",
+          "source": "Closed date start",
           "message": "クローズ日時の開始"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjU3RhcnQ.short_desc": {
@@ -628,7 +628,7 @@
           "message": "クローズ日時の最も早い日時（例: `ClosedUtc` >= <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjRW5k.display_name": {
-          "source": "Closed Date End",
+          "source": "Closed date end",
           "message": "クローズ日時の終了"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjRW5k.short_desc": {
@@ -640,7 +640,7 @@
           "message": "クローズ日時範囲の上限（例: `ClosedUtc` < <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Created Date Start",
+          "source": "Created date start",
           "message": "作成日時の開始"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -652,7 +652,7 @@
           "message": "更新日時の最も早い日時（例: `CreatedUtc` >= <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "更新日時の終了"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
@@ -664,7 +664,7 @@
           "message": "作成日時範囲の上限（例: `CreatedUtc` < <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Updated Date Start",
+          "source": "Updated date start",
           "message": "更新日時の開始"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -676,7 +676,7 @@
           "message": "更新日時の最も早い日時（例: `UpdatedUtc` >= <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "更新日時の終了"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y0VuZA.short_desc": {
@@ -688,7 +688,7 @@
           "message": "更新日時範囲の上限（例: `UpdatedUtc` < <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y1N0YXJ0.display_name": {
-          "source": "Charged Date Start",
+          "source": "Charged date start",
           "message": "請求日時の開始"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y1N0YXJ0.short_desc": {
@@ -700,7 +700,7 @@
           "message": "請求日時の最も早い日時（例: `ChargedUtc` >= <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y0VuZA.display_name": {
-          "source": "Charged Date End",
+          "source": "Charged date end",
           "message": "請求日時の終了"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y0VuZA.short_desc": {
@@ -712,7 +712,7 @@
           "message": "請求日時範囲の上限（例: `ChargedUtc` < <この日時>）"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y1N0YXJ0.display_name": {
-          "source": "Settlement Date Start",
+          "source": "Settlement date start",
           "message": "決済日（開始）"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y1N0YXJ0.short_desc": {
@@ -724,7 +724,7 @@
           "message": "決済日時の最も早い日時（例: `SettlementUtc` >= <この日付>）"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y0VuZA.display_name": {
-          "source": "Settlement Date End",
+          "source": "Settlement date end",
           "message": "決済日（終了）"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y0VuZA.short_desc": {
@@ -772,7 +772,7 @@
           "message": "検索対象の請求書ID"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.QWNjb3VudGluZ1N0YXRl.display_name": {
-          "source": "Accounting State",
+          "source": "Accounting state",
           "message": "会計状態"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.QWNjb3VudGluZ1N0YXRl.short_desc": {
@@ -784,7 +784,7 @@
           "message": "検索対象の会計状態（`Open`、`Closed`、`Inactive`、または `Canceled`）"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U3RhdGU.display_name": {
-          "source": "Payment State",
+          "source": "Payment state",
           "message": "支払い状態"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U3RhdGU.short_desc": {
@@ -808,7 +808,7 @@
           "message": "金額をレポートする通貨コード"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.display_name": {
-          "source": "Payment Type",
+          "source": "Payment type",
           "message": "支払いタイプ"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "検索対象の支払いタイプ"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.bGltaXQ.display_name": {
-          "source": "Record Limit",
+          "source": "Record limit",
           "message": "レコード制限"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.bGltaXQ.short_desc": {
@@ -868,7 +868,7 @@
           "message": "検索を指定されたチェーンIDに限定"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.RW1haWw.display_name": {
-          "source": "EMail Address",
+          "source": "EMail address",
           "message": "メールアドレス"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.RW1haWw.short_desc": {
@@ -904,7 +904,7 @@
           "message": "指定された姓を持つ顧客を検索します"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.TG95YWx0eUNvZGU.display_name": {
-          "source": "Loyalty Code",
+          "source": "Loyalty code",
           "message": "ロイヤルティコード"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.TG95YWx0eUNvZGU.short_desc": {
@@ -916,7 +916,7 @@
           "message": "指定されたロイヤルティコードの顧客を検索"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.QWN0aXZpdHlTdGF0ZQ.display_name": {
-          "source": "Activity State",
+          "source": "Activity state",
           "message": "アクティビティ状態"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.QWN0aXZpdHlTdGF0ZQ.short_desc": {

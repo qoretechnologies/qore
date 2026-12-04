@@ -364,8 +364,8 @@
           "message": "Get info about a Discord server accessible to the user"
         },
         "app.RGlzY29yZA.action.Z3VpbGQtaW5mbw.option.Z3VpbGQ.display_name": {
-          "source": "Server Name",
-          "message": "Server Name"
+          "source": "Server name",
+          "message": "Server name"
         },
         "app.RGlzY29yZA.action.Z3VpbGQtaW5mbw.option.Z3VpbGQ.short_desc": {
           "source": "The name of the Discord server",

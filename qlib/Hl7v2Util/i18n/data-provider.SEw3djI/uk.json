@@ -40,7 +40,7 @@
           "message": "Шлях до файлу, що містить одне повідомлення HL7 v2."
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "Помилки кодування"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Що дає вхідний текст, недійсний у своєму кодуванні символів: `raise` (за замовчуванням) викликає помилку `INVALID-ENCODING`, `latin1` читає недійсний текст (увесь рядок для даних, що читаються рядками) як `ISO-8859-1`, а `keep` залишає його у вхідному кодуванні без перевірки"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "Викликати помилку"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -68,7 +68,7 @@
           "message": "Читати недійсний текст (увесь рядок для даних, що читаються рядками) як `ISO-8859-1` з його байтами"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "Залишити без перевірки"
         },
         "app.SEw3djI.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -88,7 +88,7 @@
           "message": "Читати дані повідомлення HL7 v2 із вбудованого рядка та повертати один типізований запис на сегмент."
         },
         "app.SEw3djI.action.cmVhZC1kYXRh.option.ZGF0YQ.display_name": {
-          "source": "HL7 v2 Data",
+          "source": "HL7 v2 data",
           "message": "Дані HL7 v2"
         },
         "app.SEw3djI.action.cmVhZC1kYXRh.option.ZGF0YQ.short_desc": {
@@ -136,7 +136,7 @@
           "message": "Завантажити метадані згенерованої схеми HL7 v2 з артефакту значення Qore. Використовуйте `path` для конкретного артефакту або `version` разом із `schema_dir`, коли схеми зберігаються за версіями."
         },
         "app.SEw3djI.action.c2NoZW1h.option.cGF0aA.display_name": {
-          "source": "Schema Location",
+          "source": "Schema location",
           "message": "Розташування схеми"
         },
         "app.SEw3djI.action.c2NoZW1h.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Шлях або сумісне з FileLocationHandler розташування для артефакту згенерованої схеми HL7 v2 у форматі значення Qore."
         },
         "app.SEw3djI.action.c2NoZW1h.option.dmVyc2lvbg.display_name": {
-          "source": "Schema Version",
+          "source": "Schema version",
           "message": "Версія схеми"
         },
         "app.SEw3djI.action.c2NoZW1h.option.dmVyc2lvbg.short_desc": {
@@ -160,7 +160,7 @@
           "message": "Версія HL7 v2 для завантаження з `schema_dir`. Використовуйте це з `schema_dir`, коли схеми зберігаються як `<schema_dir>/<version>/schema.qv`."
         },
         "app.SEw3djI.action.c2NoZW1h.option.c2NoZW1hX2Rpcg.display_name": {
-          "source": "Schema Directory",
+          "source": "Schema directory",
           "message": "Каталог схем"
         },
         "app.SEw3djI.action.c2NoZW1h.option.c2NoZW1hX2Rpcg.short_desc": {
@@ -172,7 +172,7 @@
           "message": "Кореневий каталог, що містить згенеровані схеми HL7 v2, впорядковані за версіями."
         },
         "app.SEw3djI.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.display_name": {
-          "source": "Summary Only",
+          "source": "Summary only",
           "message": "Лише зведення"
         },
         "app.SEw3djI.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Завантажити лише метадані згенерованої схеми HL7 v2, підрахунки та теги сегментів."
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.cGF0aA.display_name": {
-          "source": "Schema Location",
+          "source": "Schema location",
           "message": "Розташування схеми"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.cGF0aA.short_desc": {
@@ -220,7 +220,7 @@
           "message": "Шлях або сумісне з FileLocationHandler розташування для артефакту згенерованої схеми HL7 v2 у форматі значення Qore."
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.dmVyc2lvbg.display_name": {
-          "source": "Schema Version",
+          "source": "Schema version",
           "message": "Версія схеми"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.dmVyc2lvbg.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Версія HL7 v2 для завантаження з `schema_dir`. Використовуйте це з `schema_dir`, коли схеми зберігаються як `<schema_dir>/<version>/schema.qv`."
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.c2NoZW1hX2Rpcg.display_name": {
-          "source": "Schema Directory",
+          "source": "Schema directory",
           "message": "Каталог схем"
         },
         "app.SEw3djI.action.c2NoZW1hLXN1bW1hcnk.option.c2NoZW1hX2Rpcg.short_desc": {

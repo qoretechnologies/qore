@@ -145,13 +145,13 @@ public class Cin7CoreUpdateSaleRequestDataType inherits HashDataType {
             },
             "SaleOrderDate": {
                 "type": DateOrNothingType,
-                "display_name": "Sale Order Date",
+                "display_name": "Sale order date",
                 "short_desc": "Date of the order",
                 "desc": "The date when the sale order was created",
             },
             "ShipBy": {
                 "type": DateOrNothingType,
-                "display_name": "Ship By",
+                "display_name": "Ship by",
                 "short_desc": "Ship by date",
                 "desc": "The date by which the order should be shipped",
             },
@@ -188,13 +188,13 @@ public class Cin7CoreUpdateSaleRequestDataType inherits HashDataType {
             },
             "TaxRule": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Rule",
+                "display_name": "Tax rule",
                 "short_desc": "Tax rule",
                 "desc": "The tax rule to apply",
             },
             "TaxCalculation": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Calculation",
+                "display_name": "Tax calculation",
                 "short_desc": "Tax calculation method",
                 "desc": "How taxes should be calculated (Inclusive, Exclusive)",
             },
@@ -206,7 +206,7 @@ public class Cin7CoreUpdateSaleRequestDataType inherits HashDataType {
             },
             "PriceTier": {
                 "type": StringOrNothingType,
-                "display_name": "Price Tier",
+                "display_name": "Price tier",
                 "short_desc": "Price tier",
                 "desc": "The price tier for this sale",
             },
@@ -224,7 +224,7 @@ public class Cin7CoreUpdateSaleRequestDataType inherits HashDataType {
             },
             "ShippingNotes": {
                 "type": StringOrNothingType,
-                "display_name": "Shipping Notes",
+                "display_name": "Shipping notes",
                 "short_desc": "Shipping notes",
                 "desc": "Notes for shipping",
             },
@@ -242,7 +242,7 @@ public class Cin7CoreUpdateSaleRequestDataType inherits HashDataType {
             },
             "InternalComments": {
                 "type": StringOrNothingType,
-                "display_name": "Internal Comments",
+                "display_name": "Internal comments",
                 "short_desc": "Internal comments",
                 "desc": "Internal notes not visible to customer",
             },
@@ -254,7 +254,7 @@ public class Cin7CoreUpdateSaleRequestDataType inherits HashDataType {
             },
             "SalesRepresentative": {
                 "type": StringOrNothingType,
-                "display_name": "Sales Representative",
+                "display_name": "Sales representative",
                 "short_desc": "Sales rep",
                 "desc": "The sales representative for this sale",
             },
@@ -266,7 +266,7 @@ public class Cin7CoreUpdateSaleRequestDataType inherits HashDataType {
             },
             "AdditionalCharges": {
                 "type": new ListDataType("AdditionalCharges", new Cin7CoreAdditionalChargeDataType(), True),
-                "display_name": "Additional Charges",
+                "display_name": "Additional charges",
                 "short_desc": "Additional charges",
                 "desc": "Additional charges for this sale",
             },

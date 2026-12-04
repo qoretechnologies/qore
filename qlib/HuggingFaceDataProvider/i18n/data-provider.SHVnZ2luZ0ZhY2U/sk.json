@@ -376,7 +376,7 @@
           "message": "Filtrovať výsledky podľa konkrétneho autora alebo organizácie (napr. `meta-llama`)"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1tb2RlbHM.option.cGlwZWxpbmVfdGFn.display_name": {
-          "source": "Pipeline Tag",
+          "source": "Pipeline tag",
           "message": "Značka pipeline"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1tb2RlbHM.option.cGlwZWxpbmVfdGFn.short_desc": {
@@ -420,7 +420,7 @@
           "message": "Páči sa mi to"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1tb2RlbHM.option.c29ydA.allowed-value.c3RyaW5nOmxhc3RNb2RpZmllZA.display_name": {
-          "source": "Last Modified",
+          "source": "Last modified",
           "message": "Naposledy upravené"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1tb2RlbHM.option.c29ydA.allowed-value.c3RyaW5nOnRyZW5kaW5nU2NvcmU.display_name": {
@@ -428,7 +428,7 @@
           "message": "Trendy"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1tb2RlbHM.option.c29ydA.allowed-value.c3RyaW5nOmNyZWF0ZWRBdA.display_name": {
-          "source": "Created At",
+          "source": "Created at",
           "message": "Vytvorené"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1tb2RlbHM.option.ZGlyZWN0aW9u.display_name": {
@@ -464,7 +464,7 @@
           "message": "Maximálny počet vrátených výsledkov. Predvolené: `30`"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1tb2RlbHM.option.ZnVsbA.display_name": {
-          "source": "Include Full Data",
+          "source": "Include full data",
           "message": "Zahrnúť úplné údaje"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1tb2RlbHM.option.ZnVsbA.short_desc": {
@@ -476,7 +476,7 @@
           "message": "Či načítať všetky metaúdaje vrátane času poslednej zmeny, SHA, súborov a značiek"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1tb2RlbHM.option.Y29uZmln.display_name": {
-          "source": "Include Config",
+          "source": "Include config",
           "message": "Zahrnúť konfiguráciu"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1tb2RlbHM.option.Y29uZmln.short_desc": {
@@ -488,7 +488,7 @@
           "message": "Či načítať aj konfiguračné súbory modelu"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1tb2RlbHM.option.Y2FyZERhdGE.display_name": {
-          "source": "Include Card Data",
+          "source": "Include card data",
           "message": "Zahrnúť údaje karty"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1tb2RlbHM.option.Y2FyZERhdGE.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Režim obmedzenia prístupu (gating) pre repozitár"
         },
         "app.SHVnZ2luZ0ZhY2U.action.dXBkYXRlLW1vZGVs.option.Z2F0ZWQ.allowed-value.c3RyaW5nOmZhbHNl.display_name": {
-          "source": "Not Gated",
+          "source": "Not gated",
           "message": "Bez obmedzenia prístupu"
         },
         "app.SHVnZ2luZ0ZhY2U.action.dXBkYXRlLW1vZGVs.option.Z2F0ZWQ.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -640,7 +640,7 @@
           "message": "Manuálne"
         },
         "app.SHVnZ2luZ0ZhY2U.action.dXBkYXRlLW1vZGVs.option.ZGlzY3Vzc2lvbnNEaXNhYmxlZA.display_name": {
-          "source": "Disable Discussions",
+          "source": "Disable discussions",
           "message": "Zakázať diskusie"
         },
         "app.SHVnZ2luZ0ZhY2U.action.dXBkYXRlLW1vZGVs.option.ZGlzY3Vzc2lvbnNEaXNhYmxlZA.short_desc": {
@@ -744,7 +744,7 @@
           "message": "Páči sa mi to"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1kYXRhc2V0cw.option.c29ydA.allowed-value.c3RyaW5nOmxhc3RNb2RpZmllZA.display_name": {
-          "source": "Last Modified",
+          "source": "Last modified",
           "message": "Naposledy upravené"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1kYXRhc2V0cw.option.c29ydA.allowed-value.c3RyaW5nOnRyZW5kaW5nU2NvcmU.display_name": {
@@ -752,7 +752,7 @@
           "message": "Trendy"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1kYXRhc2V0cw.option.c29ydA.allowed-value.c3RyaW5nOmNyZWF0ZWRBdA.display_name": {
-          "source": "Created At",
+          "source": "Created at",
           "message": "Vytvorené"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1kYXRhc2V0cw.option.ZGlyZWN0aW9u.display_name": {
@@ -788,7 +788,7 @@
           "message": "Maximálny počet vrátených výsledkov. Predvolené: `30`"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1kYXRhc2V0cw.option.ZnVsbA.display_name": {
-          "source": "Include Full Data",
+          "source": "Include full data",
           "message": "Zahrnúť úplné údaje"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1kYXRhc2V0cw.option.ZnVsbA.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Režim obmedzenia prístupu (gating) pre repozitár"
         },
         "app.SHVnZ2luZ0ZhY2U.action.dXBkYXRlLWRhdGFzZXQ.option.Z2F0ZWQ.allowed-value.c3RyaW5nOmZhbHNl.display_name": {
-          "source": "Not Gated",
+          "source": "Not gated",
           "message": "Bez obmedzenia prístupu"
         },
         "app.SHVnZ2luZ0ZhY2U.action.dXBkYXRlLWRhdGFzZXQ.option.Z2F0ZWQ.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -940,7 +940,7 @@
           "message": "Manuálne"
         },
         "app.SHVnZ2luZ0ZhY2U.action.dXBkYXRlLWRhdGFzZXQ.option.ZGlzY3Vzc2lvbnNEaXNhYmxlZA.display_name": {
-          "source": "Disable Discussions",
+          "source": "Disable discussions",
           "message": "Zakázať diskusie"
         },
         "app.SHVnZ2luZ0ZhY2U.action.dXBkYXRlLWRhdGFzZXQ.option.ZGlzY3Vzc2lvbnNEaXNhYmxlZA.short_desc": {
@@ -1040,7 +1040,7 @@
           "message": "Páči sa mi to"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1zcGFjZXM.option.c29ydA.allowed-value.c3RyaW5nOmxhc3RNb2RpZmllZA.display_name": {
-          "source": "Last Modified",
+          "source": "Last modified",
           "message": "Naposledy upravené"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1zcGFjZXM.option.c29ydA.allowed-value.c3RyaW5nOnRyZW5kaW5nU2NvcmU.display_name": {
@@ -1048,7 +1048,7 @@
           "message": "Trendy"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1zcGFjZXM.option.c29ydA.allowed-value.c3RyaW5nOmNyZWF0ZWRBdA.display_name": {
-          "source": "Created At",
+          "source": "Created at",
           "message": "Vytvorené"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1zcGFjZXM.option.ZGlyZWN0aW9u.display_name": {
@@ -1084,7 +1084,7 @@
           "message": "Maximálny počet vrátených výsledkov. Predvolené: `30`"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1zcGFjZXM.option.ZnVsbA.display_name": {
-          "source": "Include Full Data",
+          "source": "Include full data",
           "message": "Zahrnúť úplné údaje"
         },
         "app.SHVnZ2luZ0ZhY2U.action.bGlzdC1zcGFjZXM.option.ZnVsbA.short_desc": {
@@ -1204,11 +1204,11 @@
           "message": "ZeroGPU A10G"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y3JlYXRlLXNwYWNl.option.c3BhY2VfaGFyZHdhcmU.allowed-value.c3RyaW5nOnQ0LXNtYWxs.display_name": {
-          "source": "T4 Small",
+          "source": "T4 small",
           "message": "T4 Small"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y3JlYXRlLXNwYWNl.option.c3BhY2VfaGFyZHdhcmU.allowed-value.c3RyaW5nOnQ0LW1lZGl1bQ.display_name": {
-          "source": "T4 Medium",
+          "source": "T4 medium",
           "message": "T4 Medium"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y3JlYXRlLXNwYWNl.option.c3BhY2VfaGFyZHdhcmU.allowed-value.c3RyaW5nOmw0eDE.display_name": {
@@ -1232,7 +1232,7 @@
           "message": "L40S x8"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y3JlYXRlLXNwYWNl.option.c3BhY2VfaGFyZHdhcmU.allowed-value.c3RyaW5nOmExMGctc21hbGw.display_name": {
-          "source": "A10G Small",
+          "source": "A10G small",
           "message": "A10G Small"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y3JlYXRlLXNwYWNl.option.c3BhY2VfaGFyZHdhcmU.allowed-value.c3RyaW5nOmExMGctbGFyZ2U.display_name": {
@@ -1360,7 +1360,7 @@
           "message": "Režim obmedzenia prístupu (gating) pre Space"
         },
         "app.SHVnZ2luZ0ZhY2U.action.dXBkYXRlLXNwYWNl.option.Z2F0ZWQ.allowed-value.c3RyaW5nOmZhbHNl.display_name": {
-          "source": "Not Gated",
+          "source": "Not gated",
           "message": "Bez obmedzenia prístupu"
         },
         "app.SHVnZ2luZ0ZhY2U.action.dXBkYXRlLXNwYWNl.option.Z2F0ZWQ.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -1372,7 +1372,7 @@
           "message": "Manuálne"
         },
         "app.SHVnZ2luZ0ZhY2U.action.dXBkYXRlLXNwYWNl.option.ZGlzY3Vzc2lvbnNEaXNhYmxlZA.display_name": {
-          "source": "Disable Discussions",
+          "source": "Disable discussions",
           "message": "Zakázať diskusie"
         },
         "app.SHVnZ2luZ0ZhY2U.action.dXBkYXRlLXNwYWNl.option.ZGlzY3Vzc2lvbnNEaXNhYmxlZA.short_desc": {
@@ -1504,7 +1504,7 @@
           "message": "Teplota vzorkovania medzi `0.0` a `2.0`. Vyššie hodnoty spôsobujú väčšiu náhodnosť výstupu, nižšie hodnoty ho robia deterministickejším"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y2hhdC1jb21wbGV0aW9ucw.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "Penalizácia frekvencie"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y2hhdC1jb21wbGV0aW9ucw.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "Penalizuje nové tokeny na základe ich doterajšej frekvencie v texte. Hodnoty medzi `-2.0` a `2.0`; kladné hodnoty znižujú pravdepodobnosť opakovaných tokenov"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y2hhdC1jb21wbGV0aW9ucw.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "Penalizácia prítomnosti"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y2hhdC1jb21wbGV0aW9ucw.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -1556,7 +1556,7 @@
           "message": "Text"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y2hhdC1jb21wbGV0aW9ucw.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "Objekt JSON"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y2hhdC1jb21wbGV0aW9ucw.option.dG9wX3A.display_name": {
@@ -1584,7 +1584,7 @@
           "message": "Ak je zadané, systém sa pokúsi o deterministické vzorkovanie, takže opakované požiadavky s rovnakým seed-om a parametrami vrátia rovnaký výsledok"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y2hhdC1jb21wbGV0aW9ucw.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Sekvencie zastavenia"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y2hhdC1jb21wbGV0aW9ucw.option.c3RvcA.short_desc": {
@@ -1596,7 +1596,7 @@
           "message": "Až 4 sekvencie, pri ktorých model prestane generovať ďalšie tokeny"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y2hhdC1jb21wbGV0aW9ucw.option.bG9ncHJvYnM.display_name": {
-          "source": "Log Probabilities",
+          "source": "Log probabilities",
           "message": "Logaritmické pravdepodobnosti"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y2hhdC1jb21wbGV0aW9ucw.option.bG9ncHJvYnM.short_desc": {
@@ -1608,7 +1608,7 @@
           "message": "Určuje, či sa majú vrátiť logaritmické pravdepodobnosti výstupných tokenov. Ak `True`, vráti logaritmické pravdepodobnosti každého výstupného tokenu v odpovedi `choices`"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y2hhdC1jb21wbGV0aW9ucw.option.dG9wX2xvZ3Byb2Jz.display_name": {
-          "source": "Top Log Probabilities",
+          "source": "Top log probabilities",
           "message": "Najvyššie logaritmické pravdepodobnosti"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y2hhdC1jb21wbGV0aW9ucw.option.dG9wX2xvZ3Byb2Jz.short_desc": {

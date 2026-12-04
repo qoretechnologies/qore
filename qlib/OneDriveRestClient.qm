@@ -396,15 +396,15 @@ public class OneDriveRestConnection inherits RestClient::RestConnection {
                     "allowed_values": (
                         <AllowedValueInfo>{
                             "value": "common",
-                            "display_name": "Common (All Account Types)",
+                            "display_name": "Common (all account types)",
                         },
                         <AllowedValueInfo>{
                             "value": "organizations",
-                            "display_name": "Organizations (Work/School Only)",
+                            "display_name": "Organizations (work/school only)",
                         },
                         <AllowedValueInfo>{
                             "value": "consumers",
-                            "display_name": "Consumers (Personal Only)",
+                            "display_name": "Consumers (personal only)",
                         },
                     ),
                 },

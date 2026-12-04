@@ -536,8 +536,8 @@
           "message": "The name of the tax applied"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.display_name": {
-          "source": "Tax Percentage",
-          "message": "Tax Percentage"
+          "source": "Tax percentage",
+          "message": "Tax percentage"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.short_desc": {
           "source": "Tax rate percentage",
@@ -652,8 +652,8 @@
           "message": "Whether to apply discount before calculating tax"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
-          "message": "Payment Terms"
+          "source": "Payment terms",
+          "message": "Payment terms"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.short_desc": {
           "source": "Payment terms in days",
@@ -676,8 +676,8 @@
           "message": "Notes to display on the invoice"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
-          "message": "Terms & Conditions"
+          "source": "Terms & conditions",
+          "message": "Terms & conditions"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.dGVybXM.short_desc": {
           "source": "Terms and conditions",
@@ -688,8 +688,8 @@
           "message": "Terms and conditions to display on the invoice"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.display_name": {
-          "source": "Shipping Charge",
-          "message": "Shipping Charge"
+          "source": "Shipping charge",
+          "message": "Shipping charge"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.short_desc": {
           "source": "Shipping charges",
@@ -1008,8 +1008,8 @@
           "message": "The name of the tax applied"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.display_name": {
-          "source": "Tax Percentage",
-          "message": "Tax Percentage"
+          "source": "Tax percentage",
+          "message": "Tax percentage"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.short_desc": {
           "source": "Tax rate percentage",
@@ -1076,8 +1076,8 @@
           "message": "Whether to apply discount before calculating tax"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
-          "message": "Payment Terms"
+          "source": "Payment terms",
+          "message": "Payment terms"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.short_desc": {
           "source": "Payment terms in days",
@@ -1100,8 +1100,8 @@
           "message": "Notes to display on the invoice"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
-          "message": "Terms & Conditions"
+          "source": "Terms & conditions",
+          "message": "Terms & conditions"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.dGVybXM.short_desc": {
           "source": "Terms and conditions",
@@ -1112,8 +1112,8 @@
           "message": "Terms and conditions to display on the invoice"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.display_name": {
-          "source": "Shipping Charge",
-          "message": "Shipping Charge"
+          "source": "Shipping charge",
+          "message": "Shipping charge"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.short_desc": {
           "source": "Shipping charges",
@@ -1376,8 +1376,8 @@
           "message": "The vendor for the bill"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.YmlsbF9udW1iZXI.display_name": {
-          "source": "Bill Number",
-          "message": "Bill Number"
+          "source": "Bill number",
+          "message": "Bill number"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.YmlsbF9udW1iZXI.short_desc": {
           "source": "Unique bill identifier",
@@ -1388,8 +1388,8 @@
           "message": "A unique sequential identifier for the bill"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.ZGF0ZQ.display_name": {
-          "source": "Bill Date",
-          "message": "Bill Date"
+          "source": "Bill date",
+          "message": "Bill date"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.ZGF0ZQ.short_desc": {
           "source": "Bill issue date",
@@ -1488,16 +1488,16 @@
           "message": "The vendor for the bill"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.YmlsbF9udW1iZXI.display_name": {
-          "source": "Bill Number",
-          "message": "Bill Number"
+          "source": "Bill number",
+          "message": "Bill number"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.YmlsbF9udW1iZXI.short_desc": {
           "source": "Unique bill identifier",
           "message": "Unique bill identifier"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.ZGF0ZQ.display_name": {
-          "source": "Bill Date",
-          "message": "Bill Date"
+          "source": "Bill date",
+          "message": "Bill date"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.ZGF0ZQ.short_desc": {
           "source": "Bill issue date",
@@ -1784,8 +1784,8 @@
           "message": "List of invoices with fields: `invoice_id`, `amount_applied`"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.YWNjb3VudF9pZA.display_name": {
-          "source": "Deposit Account",
-          "message": "Deposit Account"
+          "source": "Deposit account",
+          "message": "Deposit account"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.YWNjb3VudF9pZA.short_desc": {
           "source": "Account to deposit payment",
@@ -2000,8 +2000,8 @@
           "message": "Legal name of the company (max 200 characters)"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.display_name": {
-          "source": "Contact Persons",
-          "message": "Contact Persons"
+          "source": "Contact persons",
+          "message": "Contact persons"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.short_desc": {
           "source": "List of contact persons",
@@ -2044,8 +2044,8 @@
           "message": "Shipping address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
-          "message": "Payment Terms"
+          "source": "Payment terms",
+          "message": "Payment terms"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.short_desc": {
           "source": "Payment terms in days",
@@ -2136,8 +2136,8 @@
           "message": "Legal company name"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.display_name": {
-          "source": "Contact Persons",
-          "message": "Contact Persons"
+          "source": "Contact persons",
+          "message": "Contact persons"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.short_desc": {
           "source": "List of contact persons",
@@ -2180,8 +2180,8 @@
           "message": "Shipping address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
-          "message": "Payment Terms"
+          "source": "Payment terms",
+          "message": "Payment terms"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.short_desc": {
           "source": "Payment terms in days",

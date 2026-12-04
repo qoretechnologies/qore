@@ -103,7 +103,7 @@ public class UnleashedCompleteSalesOrderRequestDataType inherits HashDataType {
         const Fields = {
             "guid": {
                 "type": StringType,
-                "display_name": "Sales Order GUID",
+                "display_name": "Sales order GUID",
                 "short_desc": "The sales order GUID",
                 "desc": "The unique identifier (GUID) of the sales order to complete",
                 "required": True,

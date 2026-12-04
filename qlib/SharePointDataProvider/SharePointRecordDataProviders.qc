@@ -33,13 +33,13 @@ public const ItemMetadataFields = {
         "type": AbstractDataProviderTypeMap."*string",
     },
     "createdDateTime": {
-        "display_name": "Created Date",
+        "display_name": "Created date",
         "short_desc": "Date and time the item was created",
         "desc": "Date and time the item was created",
         "type": DateOrNothingType,
     },
     "lastModifiedDateTime": {
-        "display_name": "Last Modified Date",
+        "display_name": "Last modified date",
         "short_desc": "Date and time the item was last modified",
         "desc": "Date and time the item was last modified",
         "type": DateOrNothingType,

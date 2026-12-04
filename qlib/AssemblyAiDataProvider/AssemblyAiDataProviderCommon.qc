@@ -29,7 +29,7 @@ public class AssemblyAiDataProviderCommon inherits DataProvider::AbstractDataPro
 
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "AssemblyAI API Key",
+                "display_name": "AssemblyAI API key",
                 "short_desc": "AssemblyAI API key (sent as bare Authorization header)",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The AssemblyAI API key — sent as the bare `Authorization` "

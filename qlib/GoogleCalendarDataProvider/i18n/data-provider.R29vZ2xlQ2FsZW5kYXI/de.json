@@ -364,7 +364,7 @@
           "message": "Der Kalender, zu dem der Termin hinzugefügt werden soll"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.cXVpY2stYWRkLWV2ZW50.option.dGV4dA.display_name": {
-          "source": "Event Description",
+          "source": "Event description",
           "message": "Terminbeschreibung"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.cXVpY2stYWRkLWV2ZW50.option.dGV4dA.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Der Text, der den zu erstellenden Termin beschreibt; z. B.: `Appointment at Somewhere on June 3rd 10am-10:25am`"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.cXVpY2stYWRkLWV2ZW50.option.c2VuZFVwZGF0ZXM.display_name": {
-          "source": "Send Updates",
+          "source": "Send updates",
           "message": "Aktualisierungen senden"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.cXVpY2stYWRkLWV2ZW50.option.c2VuZFVwZGF0ZXM.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Obere Grenze (exklusiv) für die Startzeit eines Termins; es werden nur Termine zurückgegeben, die vor diesem Zeitpunkt beginnen. Standardmäßig wird nicht nach Startzeit gefiltert"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Maximum Results",
+          "source": "Maximum results",
           "message": "Maximale Ergebnisse"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.bWF4UmVzdWx0cw.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Die maximale Anzahl von Terminen, die auf einer Ergebnisseite zurückgegeben werden; die Seite kann weniger Termine als diesen Wert oder gar keine enthalten, auch wenn weitere Termine der Abfrage entsprechen. Unvollständige Seiten sind an einem nicht leeren Feld `nextPageToken` in der Antwort erkennbar. Der Standardwert ist `250`; die Seitengröße kann nie größer als `2500` sein"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2luZ2xlRXZlbnRz.display_name": {
-          "source": "Expand Recurring Events",
+          "source": "Expand recurring events",
           "message": "Wiederkehrende Termine auflösen"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2luZ2xlRXZlbnRz.short_desc": {
@@ -564,7 +564,7 @@
           "message": "Nach dem Zeitpunkt der letzten Änderung sortieren (aufsteigend)"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cQ.display_name": {
-          "source": "Search Terms",
+          "source": "Search terms",
           "message": "Suchbegriffe"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cQ.short_desc": {
@@ -648,7 +648,7 @@
           "message": "Die Kalender in der Kalenderliste des authentifizierten Benutzers auflisten; die `id` jedes Eintrags kann als Kalender für die Terminaktionen verwendet werden"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.bWF4UmVzdWx0cw.display_name": {
-          "source": "Maximum Results",
+          "source": "Maximum results",
           "message": "Maximale Ergebnisse"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.bWF4UmVzdWx0cw.short_desc": {
@@ -672,7 +672,7 @@
           "message": "Token, das angibt, welche Ergebnisseite zurückgegeben werden soll; verwenden Sie den Wert `nextPageToken` aus der vorherigen Antwort, um die nächste Seite abzurufen"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.c2hvd0hpZGRlbg.display_name": {
-          "source": "Show Hidden",
+          "source": "Show hidden",
           "message": "Ausgeblendete anzeigen"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.c2hvd0hpZGRlbg.short_desc": {

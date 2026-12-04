@@ -376,7 +376,7 @@
           "message": "Una instrucción de texto simple para la generación de una sola ronda. El proveedor la envuelve automáticamente en el formato de mensaje `contents`. Utilice esto para solicitudes simples; utilice `contents` en su lugar para conversaciones multironda o entradas multimodales"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c3lzdGVtSW5zdHJ1Y3Rpb24.display_name": {
-          "source": "System Instruction",
+          "source": "System instruction",
           "message": "Instrucción del sistema"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c3lzdGVtSW5zdHJ1Y3Rpb24.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Lista ordenada de partes de contenido que componen este mensaje"
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pQ29udGVudFBhcnREYXRhVHlwZTpoYXNoPGF1dG8-I2JmMDU1YWY5ZTU3OGRmMjM2OTg1Y2RiMTI3ODMwYzllZDY2M2VhMGMwMWQ2ZTVmNTE0ZmFkNzU4YmZjZGJiM2Y.field.aW5saW5lX2RhdGE.display_name": {
-          "source": "Inline Data",
+          "source": "Inline data",
           "message": "Datos en línea"
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pQ29udGVudFBhcnREYXRhVHlwZTpoYXNoPGF1dG8-I2JmMDU1YWY5ZTU3OGRmMjM2OTg1Y2RiMTI3ODMwYzllZDY2M2VhMGMwMWQ2ZTVmNTE0ZmFkNzU4YmZjZGJiM2Y.field.aW5saW5lX2RhdGE.short_desc": {
@@ -488,7 +488,7 @@
           "message": "Contenido del modelo"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.display_name": {
-          "source": "Generation Config",
+          "source": "Generation config",
           "message": "Configuración de generación"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.short_desc": {
@@ -500,7 +500,7 @@
           "message": "Opciones de configuración para la generación y salidas del modelo"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.Y2FuZGlkYXRlQ291bnQ.display_name": {
-          "source": "Candidate Count",
+          "source": "Candidate count",
           "message": "Número de candidatos"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.Y2FuZGlkYXRlQ291bnQ.short_desc": {
@@ -512,7 +512,7 @@
           "message": "Número de respuestas generadas a devolver. Actualmente solo se admite 1"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.bWF4T3V0cHV0VG9rZW5z.display_name": {
-          "source": "Max Output Tokens",
+          "source": "Max output tokens",
           "message": "Tokens máximos de salida"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.bWF4T3V0cHV0VG9rZW5z.short_desc": {
@@ -536,7 +536,7 @@
           "message": "El tipo MIME del texto generado"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.cmVzcG9uc2VNaW1lVHlwZQ.allowed-value.c3RyaW5nOnRleHQvcGxhaW4.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Texto plano"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.cmVzcG9uc2VNaW1lVHlwZQ.allowed-value.c3RyaW5nOnRleHQvcGxhaW4.desc": {
@@ -572,7 +572,7 @@
           "message": "Esquema de salida para el texto candidato generado cuando `responseMimeType` es `application/json`. Usa formato de esquema OpenAPI 3.0 con nombres de tipos en mayúsculas (por ejemplo, `STRING`, `OBJECT`, `ARRAY`, `NUMBER`, `INTEGER`, `BOOLEAN`). Soporta `properties`, `items`, `required`, `enum`, `description`, `nullable` y restricciones numéricas (`minimum`, `maximum`)"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.c3RvcFNlcXVlbmNlcw.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Secuencias de parada"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.c3RvcFNlcXVlbmNlcw.short_desc": {
@@ -596,7 +596,7 @@
           "message": "Se ignora en Gemini 3.x. Para modelos anteriores: Controla la aleatoriedad de la salida. Los valores van desde `0.0` hasta `2.0`. Valores más altos producen una salida más aleatoria"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.dGhpbmtpbmdDb25maWc.display_name": {
-          "source": "Thinking Config",
+          "source": "Thinking config",
           "message": "Configuración del razonamiento"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.dGhpbmtpbmdDb25maWc.short_desc": {
@@ -608,7 +608,7 @@
           "message": "Use `thinkingLevel` para Gemini 3.x y 4.x o `thinkingBudget` para Gemini 2.5."
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.aW5jbHVkZVRob3VnaHRz.display_name": {
-          "source": "Include Thoughts",
+          "source": "Include thoughts",
           "message": "Incluir pensamientos"
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.aW5jbHVkZVRob3VnaHRz.short_desc": {
@@ -620,7 +620,7 @@
           "message": "Establezca `True` para incluir resúmenes que permitan examinar el razonamiento del modelo."
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdCdWRnZXQ.display_name": {
-          "source": "Thinking Budget",
+          "source": "Thinking budget",
           "message": "Presupuesto de razonamiento"
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdCdWRnZXQ.short_desc": {
@@ -632,7 +632,7 @@
           "message": "Presupuesto de tokens de razonamiento para Gemini 2.5. Se omite en Gemini 3.x y 4.x; use `thinkingLevel` en su lugar. Los presupuestos numéricos no tienen un nivel de razonamiento exactamente equivalente."
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdMZXZlbA.display_name": {
-          "source": "Thinking Level",
+          "source": "Thinking level",
           "message": "Nivel de razonamiento"
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdMZXZlbA.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Alto"
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdMZXZlbA.allowed-value.c3RyaW5nOlhISUdI.display_name": {
-          "source": "Extra High",
+          "source": "Extra high",
           "message": "Muy alto"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.dG9wSw.display_name": {
@@ -688,7 +688,7 @@
           "message": "Se ignora en Gemini 3.x. Para modelos anteriores: La probabilidad acumulada máxima de tokens a considerar al muestrear. Utilizado para el muestreo de núcleo"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.display_name": {
-          "source": "Safety Settings",
+          "source": "Safety settings",
           "message": "Ajustes de seguridad"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.short_desc": {
@@ -720,7 +720,7 @@
           "message": "Contenido de acoso"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfSEFURV9TUEVFQ0g.display_name": {
-          "source": "Hate Speech",
+          "source": "Hate speech",
           "message": "Discurso de odio"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfSEFURV9TUEVFQ0g.desc": {
@@ -728,7 +728,7 @@
           "message": "Contenido de discurso de odio"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfU0VYVUFMTFlfRVhQTElDSVQ.display_name": {
-          "source": "Sexually Explicit",
+          "source": "Sexually explicit",
           "message": "Explícito sexualmente"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfU0VYVUFMTFlfRVhQTElDSVQ.desc": {
@@ -736,7 +736,7 @@
           "message": "Contenido explícito sexualmente"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfREFOR0VST1VTX0NPTlRFTlQ.display_name": {
-          "source": "Dangerous Content",
+          "source": "Dangerous content",
           "message": "Contenido peligroso"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfREFOR0VST1VTX0NPTlRFTlQ.desc": {
@@ -744,7 +744,7 @@
           "message": "Contenido peligroso"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfQ0lWSUNfSU5URUdSSVRZ.display_name": {
-          "source": "Civic Integrity",
+          "source": "Civic integrity",
           "message": "Integridad cívica"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfQ0lWSUNfSU5URUdSSVRZ.desc": {
@@ -764,7 +764,7 @@
           "message": "El umbral en el que se bloquea esta categoría de seguridad"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX05PTkU.display_name": {
-          "source": "Block None",
+          "source": "Block none",
           "message": "No bloquear"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX05PTkU.desc": {
@@ -772,7 +772,7 @@
           "message": "Mostrar siempre sin importar la probabilidad de contenido inseguro"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX0xPV19BTkRfQUJPVkU.display_name": {
-          "source": "Block Low and Above",
+          "source": "Block low and above",
           "message": "Bloquear bajo y por encima"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX0xPV19BTkRfQUJPVkU.desc": {
@@ -780,7 +780,7 @@
           "message": "Bloquear cuando haya baja probabilidad de contenido inseguro o mayor"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX01FRElVTV9BTkRfQUJPVkU.display_name": {
-          "source": "Block Medium and Above",
+          "source": "Block medium and above",
           "message": "Bloquear medio y por encima"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX01FRElVTV9BTkRfQUJPVkU.desc": {
@@ -788,7 +788,7 @@
           "message": "Bloquear cuando haya probabilidad media de contenido inseguro o mayor"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX09OTFlfSElHSA.display_name": {
-          "source": "Block Only High",
+          "source": "Block only high",
           "message": "Bloquear solo alto"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX09OTFlfSElHSA.desc": {
@@ -796,7 +796,7 @@
           "message": "Bloquear cuando haya alta probabilidad de contenido inseguro"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.ZmlsZVNlYXJjaFN0b3Jl.display_name": {
-          "source": "File Search Store",
+          "source": "File search store",
           "message": "Almacén de búsqueda de archivos"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.ZmlsZVNlYXJjaFN0b3Jl.short_desc": {
@@ -856,7 +856,7 @@
           "message": "El rol del autor del mensaje (por defecto: `user`)"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGhpbmtpbmdDb25maWc.display_name": {
-          "source": "Thinking Config",
+          "source": "Thinking config",
           "message": "Configuración del razonamiento"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGhpbmtpbmdDb25maWc.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Use `thinkingLevel` para Gemini 3.x y 4.x o `thinkingBudget` para Gemini 2.5."
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGhpbmtpbmdDb25maWc.field.aW5jbHVkZVRob3VnaHRz.display_name": {
-          "source": "Include Thoughts",
+          "source": "Include thoughts",
           "message": "Incluir pensamientos"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGhpbmtpbmdDb25maWc.field.aW5jbHVkZVRob3VnaHRz.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Establezca `True` para incluir resúmenes que permitan examinar el razonamiento del modelo."
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGhpbmtpbmdDb25maWc.field.dGhpbmtpbmdCdWRnZXQ.display_name": {
-          "source": "Thinking Budget",
+          "source": "Thinking budget",
           "message": "Presupuesto de razonamiento"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGhpbmtpbmdDb25maWc.field.dGhpbmtpbmdCdWRnZXQ.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Presupuesto de tokens de razonamiento para Gemini 2.5. Se omite en Gemini 3.x y 4.x; use `thinkingLevel` en su lugar. Los presupuestos numéricos no tienen un nivel de razonamiento exactamente equivalente."
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGhpbmtpbmdDb25maWc.field.dGhpbmtpbmdMZXZlbA.display_name": {
-          "source": "Thinking Level",
+          "source": "Thinking level",
           "message": "Nivel de razonamiento"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGhpbmtpbmdDb25maWc.field.dGhpbmtpbmdMZXZlbA.short_desc": {
@@ -920,7 +920,7 @@
           "message": "Alto"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGhpbmtpbmdDb25maWc.field.dGhpbmtpbmdMZXZlbA.allowed-value.c3RyaW5nOlhISUdI.display_name": {
-          "source": "Extra High",
+          "source": "Extra high",
           "message": "Muy alto"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.dGVtcGVyYXR1cmU.display_name": {
@@ -960,7 +960,7 @@
           "message": "Se ignora en Gemini 3.x. Para modelos anteriores: El número máximo de tokens a considerar durante el muestreo"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.bWF4T3V0cHV0VG9rZW5z.display_name": {
-          "source": "Max Output Tokens",
+          "source": "Max output tokens",
           "message": "Tokens máximos de salida"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.bWF4T3V0cHV0VG9rZW5z.short_desc": {
@@ -972,7 +972,7 @@
           "message": "El número máximo de tokens a generar en la respuesta"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.c3lzdGVtSW5zdHJ1Y3Rpb24.display_name": {
-          "source": "System Instruction",
+          "source": "System instruction",
           "message": "Instrucción del sistema"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.c3lzdGVtSW5zdHJ1Y3Rpb24.short_desc": {
@@ -1020,7 +1020,7 @@
           "message": "Una instrucción de texto simple para la generación de una sola ronda. El proveedor la envuelve automáticamente en el formato de mensaje `contents`. Utilice esto para solicitudes simples; utilice `contents` en su lugar para conversaciones multironda o entradas multimodales"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c3lzdGVtSW5zdHJ1Y3Rpb24.display_name": {
-          "source": "System Instruction",
+          "source": "System instruction",
           "message": "Instrucción del sistema"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c3lzdGVtSW5zdHJ1Y3Rpb24.short_desc": {
@@ -1056,7 +1056,7 @@
           "message": "Lista ordenada de partes de contenido que componen este mensaje"
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pQ29udGVudFBhcnREYXRhVHlwZTpoYXNoPGF1dG8-I2JmMDU1YWY5ZTU3OGRmMjM2OTg1Y2RiMTI3ODMwYzllZDY2M2VhMGMwMWQ2ZTVmNTE0ZmFkNzU4YmZjZGJiM2Y.field.aW5saW5lX2RhdGE.display_name": {
-          "source": "Inline Data",
+          "source": "Inline data",
           "message": "Datos en línea"
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pQ29udGVudFBhcnREYXRhVHlwZTpoYXNoPGF1dG8-I2JmMDU1YWY5ZTU3OGRmMjM2OTg1Y2RiMTI3ODMwYzllZDY2M2VhMGMwMWQ2ZTVmNTE0ZmFkNzU4YmZjZGJiM2Y.field.aW5saW5lX2RhdGE.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "Contenido del modelo"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.display_name": {
-          "source": "Generation Config",
+          "source": "Generation config",
           "message": "Configuración de generación"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "Opciones de configuración para la generación y salidas del modelo"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.Y2FuZGlkYXRlQ291bnQ.display_name": {
-          "source": "Candidate Count",
+          "source": "Candidate count",
           "message": "Número de candidatos"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.Y2FuZGlkYXRlQ291bnQ.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Número de respuestas generadas a devolver. Actualmente solo se admite 1"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.bWF4T3V0cHV0VG9rZW5z.display_name": {
-          "source": "Max Output Tokens",
+          "source": "Max output tokens",
           "message": "Tokens máximos de salida"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.bWF4T3V0cHV0VG9rZW5z.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "El tipo MIME del texto generado"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.cmVzcG9uc2VNaW1lVHlwZQ.allowed-value.c3RyaW5nOnRleHQvcGxhaW4.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Texto plano"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.cmVzcG9uc2VNaW1lVHlwZQ.allowed-value.c3RyaW5nOnRleHQvcGxhaW4.desc": {
@@ -1216,7 +1216,7 @@
           "message": "Esquema de salida para el texto candidato generado cuando `responseMimeType` es `application/json`. Usa formato de esquema OpenAPI 3.0 con nombres de tipos en mayúsculas (por ejemplo, `STRING`, `OBJECT`, `ARRAY`, `NUMBER`, `INTEGER`, `BOOLEAN`). Soporta `properties`, `items`, `required`, `enum`, `description`, `nullable` y restricciones numéricas (`minimum`, `maximum`)"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.c3RvcFNlcXVlbmNlcw.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Secuencias de parada"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.c3RvcFNlcXVlbmNlcw.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "Se ignora en Gemini 3.x. Para modelos anteriores: Controla la aleatoriedad de la salida. Los valores van desde `0.0` hasta `2.0`. Valores más altos producen una salida más aleatoria"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.dGhpbmtpbmdDb25maWc.display_name": {
-          "source": "Thinking Config",
+          "source": "Thinking config",
           "message": "Configuración del razonamiento"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.dGhpbmtpbmdDb25maWc.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "Use `thinkingLevel` para Gemini 3.x y 4.x o `thinkingBudget` para Gemini 2.5."
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.aW5jbHVkZVRob3VnaHRz.display_name": {
-          "source": "Include Thoughts",
+          "source": "Include thoughts",
           "message": "Incluir pensamientos"
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.aW5jbHVkZVRob3VnaHRz.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Establezca `True` para incluir resúmenes que permitan examinar el razonamiento del modelo."
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdCdWRnZXQ.display_name": {
-          "source": "Thinking Budget",
+          "source": "Thinking budget",
           "message": "Presupuesto de razonamiento"
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdCdWRnZXQ.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Presupuesto de tokens de razonamiento para Gemini 2.5. Se omite en Gemini 3.x y 4.x; use `thinkingLevel` en su lugar. Los presupuestos numéricos no tienen un nivel de razonamiento exactamente equivalente."
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdMZXZlbA.display_name": {
-          "source": "Thinking Level",
+          "source": "Thinking level",
           "message": "Nivel de razonamiento"
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdMZXZlbA.short_desc": {
@@ -1304,7 +1304,7 @@
           "message": "Alto"
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pVGhpbmtpbmdDb25maWdEYXRhVHlwZTpHZW1pbmlUaGlua2luZ0NvbmZpZ0RhdGFUeXBlIzMzYTJhOWQ0OGY3OGM1YjJjNDcwOGQzOTZlNzY3ZTA2ZmFmYzEyYzRhYzQ3MDhmM2E4NzMwMjdiZThhZmVhYjg.field.dGhpbmtpbmdMZXZlbA.allowed-value.c3RyaW5nOlhISUdI.display_name": {
-          "source": "Extra High",
+          "source": "Extra high",
           "message": "Muy alto"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.dG9wSw.display_name": {
@@ -1332,7 +1332,7 @@
           "message": "Se ignora en Gemini 3.x. Para modelos anteriores: La probabilidad acumulada máxima de tokens a considerar al muestrear. Utilizado para el muestreo de núcleo"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.display_name": {
-          "source": "Safety Settings",
+          "source": "Safety settings",
           "message": "Ajustes de seguridad"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.short_desc": {
@@ -1364,7 +1364,7 @@
           "message": "Contenido de acoso"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfSEFURV9TUEVFQ0g.display_name": {
-          "source": "Hate Speech",
+          "source": "Hate speech",
           "message": "Discurso de odio"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfSEFURV9TUEVFQ0g.desc": {
@@ -1372,7 +1372,7 @@
           "message": "Contenido de discurso de odio"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfU0VYVUFMTFlfRVhQTElDSVQ.display_name": {
-          "source": "Sexually Explicit",
+          "source": "Sexually explicit",
           "message": "Explícito sexualmente"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfU0VYVUFMTFlfRVhQTElDSVQ.desc": {
@@ -1380,7 +1380,7 @@
           "message": "Contenido explícito sexualmente"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfREFOR0VST1VTX0NPTlRFTlQ.display_name": {
-          "source": "Dangerous Content",
+          "source": "Dangerous content",
           "message": "Contenido peligroso"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfREFOR0VST1VTX0NPTlRFTlQ.desc": {
@@ -1388,7 +1388,7 @@
           "message": "Contenido peligroso"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfQ0lWSUNfSU5URUdSSVRZ.display_name": {
-          "source": "Civic Integrity",
+          "source": "Civic integrity",
           "message": "Integridad cívica"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.Y2F0ZWdvcnk.allowed-value.c3RyaW5nOkhBUk1fQ0FURUdPUllfQ0lWSUNfSU5URUdSSVRZ.desc": {
@@ -1408,7 +1408,7 @@
           "message": "El umbral en el que se bloquea esta categoría de seguridad"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX05PTkU.display_name": {
-          "source": "Block None",
+          "source": "Block none",
           "message": "No bloquear"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX05PTkU.desc": {
@@ -1416,7 +1416,7 @@
           "message": "Mostrar siempre sin importar la probabilidad de contenido inseguro"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX0xPV19BTkRfQUJPVkU.display_name": {
-          "source": "Block Low and Above",
+          "source": "Block low and above",
           "message": "Bloquear bajo y por encima"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX0xPV19BTkRfQUJPVkU.desc": {
@@ -1424,7 +1424,7 @@
           "message": "Bloquear cuando haya baja probabilidad de contenido inseguro o mayor"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX01FRElVTV9BTkRfQUJPVkU.display_name": {
-          "source": "Block Medium and Above",
+          "source": "Block medium and above",
           "message": "Bloquear medio y por encima"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX01FRElVTV9BTkRfQUJPVkU.desc": {
@@ -1432,7 +1432,7 @@
           "message": "Bloquear cuando haya probabilidad media de contenido inseguro o mayor"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX09OTFlfSElHSA.display_name": {
-          "source": "Block Only High",
+          "source": "Block only high",
           "message": "Bloquear solo alto"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.c2FmZXR5U2V0dGluZ3M.field.dGhyZXNob2xk.allowed-value.c3RyaW5nOkJMT0NLX09OTFlfSElHSA.desc": {
@@ -1440,7 +1440,7 @@
           "message": "Bloquear cuando haya alta probabilidad de contenido inseguro"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.ZmlsZVNlYXJjaFN0b3Jl.display_name": {
-          "source": "File Search Store",
+          "source": "File search store",
           "message": "Almacén de búsqueda de archivos"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.ZmlsZVNlYXJjaFN0b3Jl.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "Una cadena de texto simple para la cual generar un embedding. El proveedor la envuelve automáticamente en el formato de mensaje `content`. Utilice `content` en su lugar para entradas multimodales"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.dGFza1R5cGU.display_name": {
-          "source": "Task Type",
+          "source": "Task type",
           "message": "Tipo de tarea"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.dGFza1R5cGU.short_desc": {
@@ -1500,7 +1500,7 @@
           "message": "Tipo de tarea opcional para la que se utilizarán los embeddings"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.dGFza1R5cGU.allowed-value.c3RyaW5nOlJFVFJJRVZBTF9RVUVSWQ.display_name": {
-          "source": "Retrieval Query",
+          "source": "Retrieval query",
           "message": "Consulta de recuperación"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.dGFza1R5cGU.allowed-value.c3RyaW5nOlJFVFJJRVZBTF9RVUVSWQ.desc": {
@@ -1508,7 +1508,7 @@
           "message": "Especifica que el texto proporcionado es una consulta en un contexto de búsqueda/recuperación"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.dGFza1R5cGU.allowed-value.c3RyaW5nOlJFVFJJRVZBTF9ET0NVTUVOVA.display_name": {
-          "source": "Retrieval Document",
+          "source": "Retrieval document",
           "message": "Documento de recuperación"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.dGFza1R5cGU.allowed-value.c3RyaW5nOlJFVFJJRVZBTF9ET0NVTUVOVA.desc": {
@@ -1516,7 +1516,7 @@
           "message": "Especifica que el texto proporcionado es un documento del corpus que se está buscando"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.dGFza1R5cGU.allowed-value.c3RyaW5nOlNFTUFOVElDX1NJTUlMQVJJVFk.display_name": {
-          "source": "Semantic Similarity",
+          "source": "Semantic similarity",
           "message": "Similitud semántica"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.dGFza1R5cGU.allowed-value.c3RyaW5nOlNFTUFOVElDX1NJTUlMQVJJVFk.desc": {
@@ -1552,7 +1552,7 @@
           "message": "Un título opcional para el texto. Solo aplicable cuando `taskType` es `RETRIEVAL_DOCUMENT`"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.b3V0cHV0RGltZW5zaW9uYWxpdHk.display_name": {
-          "source": "Output Dimensionality",
+          "source": "Output dimensionality",
           "message": "Dimensionalidad de salida"
         },
         "app.R2VtaW5p.action.ZW1iZWQtY29udGVudA.option.b3V0cHV0RGltZW5zaW9uYWxpdHk.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "Lista ordenada de partes de contenido que componen este mensaje"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlpXMWlaV1F0WTI5dWRHVnVkQTpHZW1pbmlDb250ZW50UGFydERhdGFUeXBlOmhhc2g8YXV0bz4jYmYwNTVhZjllNTc4ZGYyMzY5ODVjZGIxMjc4MzBjOWVkNjYzZWEwYzAxZDZlNWY1MTRmYWQ3NThiZmNkYmIzZg.field.aW5saW5lX2RhdGE.display_name": {
-          "source": "Inline Data",
+          "source": "Inline data",
           "message": "Datos en línea"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlpXMWlaV1F0WTI5dWRHVnVkQTpHZW1pbmlDb250ZW50UGFydERhdGFUeXBlOmhhc2g8YXV0bz4jYmYwNTVhZjllNTc4ZGYyMzY5ODVjZGIxMjc4MzBjOWVkNjYzZWEwYzAxZDZlNWY1MTRmYWQ3NThiZmNkYmIzZg.field.aW5saW5lX2RhdGE.short_desc": {
@@ -1724,7 +1724,7 @@
           "message": "Lista ordenada de partes de contenido que componen este mensaje"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlltRjBZMmd0WlcxaVpXUTpHZW1pbmlDb250ZW50UGFydERhdGFUeXBlOmhhc2g8YXV0bz4jYmYwNTVhZjllNTc4ZGYyMzY5ODVjZGIxMjc4MzBjOWVkNjYzZWEwYzAxZDZlNWY1MTRmYWQ3NThiZmNkYmIzZg.field.aW5saW5lX2RhdGE.display_name": {
-          "source": "Inline Data",
+          "source": "Inline data",
           "message": "Datos en línea"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlltRjBZMmd0WlcxaVpXUTpHZW1pbmlDb250ZW50UGFydERhdGFUeXBlOmhhc2g8YXV0bz4jYmYwNTVhZjllNTc4ZGYyMzY5ODVjZGIxMjc4MzBjOWVkNjYzZWEwYzAxZDZlNWY1MTRmYWQ3NThiZmNkYmIzZg.field.aW5saW5lX2RhdGE.short_desc": {
@@ -1812,7 +1812,7 @@
           "message": "El nombre del modelo a utilizar para incrustar (p. ej., `gemini-embedding-001`). Requerido para solicitudes independientes; se ignora en solicitudes por lotes donde se utiliza el modelo de nivel superior"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.b3V0cHV0RGltZW5zaW9uYWxpdHk.display_name": {
-          "source": "Output Dimensionality",
+          "source": "Output dimensionality",
           "message": "Dimensionalidad de salida"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.b3V0cHV0RGltZW5zaW9uYWxpdHk.short_desc": {
@@ -1824,7 +1824,7 @@
           "message": "Dimensión reducida opcional para la incrustación de salida. Si se establece, los valores excesivos en la incrustación de salida se truncan desde el final"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.dGFza1R5cGU.display_name": {
-          "source": "Task Type",
+          "source": "Task type",
           "message": "Tipo de tarea"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.dGFza1R5cGU.short_desc": {
@@ -1836,7 +1836,7 @@
           "message": "Tipo de tarea opcional para la que se utilizarán los embeddings"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.dGFza1R5cGU.allowed-value.c3RyaW5nOlJFVFJJRVZBTF9RVUVSWQ.display_name": {
-          "source": "Retrieval Query",
+          "source": "Retrieval query",
           "message": "Consulta de recuperación"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.dGFza1R5cGU.allowed-value.c3RyaW5nOlJFVFJJRVZBTF9RVUVSWQ.desc": {
@@ -1844,7 +1844,7 @@
           "message": "Especifica que el texto proporcionado es una consulta en un contexto de búsqueda/recuperación"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.dGFza1R5cGU.allowed-value.c3RyaW5nOlJFVFJJRVZBTF9ET0NVTUVOVA.display_name": {
-          "source": "Retrieval Document",
+          "source": "Retrieval document",
           "message": "Documento de recuperación"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.dGFza1R5cGU.allowed-value.c3RyaW5nOlJFVFJJRVZBTF9ET0NVTUVOVA.desc": {
@@ -1852,7 +1852,7 @@
           "message": "Especifica que el texto proporcionado es un documento del corpus que se está buscando"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.dGFza1R5cGU.allowed-value.c3RyaW5nOlNFTUFOVElDX1NJTUlMQVJJVFk.display_name": {
-          "source": "Semantic Similarity",
+          "source": "Semantic similarity",
           "message": "Similitud semántica"
         },
         "app.R2VtaW5p.action.YmF0Y2gtZW1iZWQ.option.cmVxdWVzdHM.field.dGFza1R5cGU.allowed-value.c3RyaW5nOlNFTUFOVElDX1NJTUlMQVJJVFk.desc": {
@@ -1960,7 +1960,7 @@
           "message": "Lista ordenada de partes de contenido que componen este mensaje"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlkyOTFiblF0ZEc5clpXNXo6R2VtaW5pQ29udGVudFBhcnREYXRhVHlwZTpoYXNoPGF1dG8-I2JmMDU1YWY5ZTU3OGRmMjM2OTg1Y2RiMTI3ODMwYzllZDY2M2VhMGMwMWQ2ZTVmNTE0ZmFkNzU4YmZjZGJiM2Y.field.aW5saW5lX2RhdGE.display_name": {
-          "source": "Inline Data",
+          "source": "Inline data",
           "message": "Datos en línea"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlkyOTFiblF0ZEc5clpXNXo6R2VtaW5pQ29udGVudFBhcnREYXRhVHlwZTpoYXNoPGF1dG8-I2JmMDU1YWY5ZTU3OGRmMjM2OTg1Y2RiMTI3ODMwYzllZDY2M2VhMGMwMWQ2ZTVmNTE0ZmFkNzU4YmZjZGJiM2Y.field.aW5saW5lX2RhdGE.short_desc": {
@@ -2060,7 +2060,7 @@
           "message": "El archivo para subir a Google Gemini para su uso con la generación de contenido multimodal"
         },
         "app.R2VtaW5p.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Datos del archivo"
         },
         "app.R2VtaW5p.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2276,7 +2276,7 @@
           "message": "Tiempo de vida (TTL) para el contenido en caché (p. ej., `3600s` para una hora)"
         },
         "app.R2VtaW5p.action.Y3JlYXRlLWNhY2hlZC1jb250ZW50.option.ZXhwaXJlVGltZQ.display_name": {
-          "source": "Expire Time",
+          "source": "Expire time",
           "message": "Hora de expiración"
         },
         "app.R2VtaW5p.action.Y3JlYXRlLWNhY2hlZC1jb250ZW50.option.ZXhwaXJlVGltZQ.short_desc": {
@@ -2288,7 +2288,7 @@
           "message": "Marca de tiempo en UTC cuando el contenido en caché debe expirar (formato RFC 3339)"
         },
         "app.R2VtaW5p.action.Y3JlYXRlLWNhY2hlZC1jb250ZW50.option.c3lzdGVtSW5zdHJ1Y3Rpb24.display_name": {
-          "source": "System Instruction",
+          "source": "System instruction",
           "message": "Instrucción del sistema"
         },
         "app.R2VtaW5p.action.Y3JlYXRlLWNhY2hlZC1jb250ZW50.option.c3lzdGVtSW5zdHJ1Y3Rpb24.short_desc": {
@@ -2324,7 +2324,7 @@
           "message": "Lista ordenada de partes de contenido que componen este mensaje"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlkzSmxZWFJsTFdOaFkyaGxaQzFqYjI1MFpXNTA6R2VtaW5pQ29udGVudFBhcnREYXRhVHlwZTpoYXNoPGF1dG8-I2JmMDU1YWY5ZTU3OGRmMjM2OTg1Y2RiMTI3ODMwYzllZDY2M2VhMGMwMWQ2ZTVmNTE0ZmFkNzU4YmZjZGJiM2Y.field.aW5saW5lX2RhdGE.display_name": {
-          "source": "Inline Data",
+          "source": "Inline data",
           "message": "Datos en línea"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlkzSmxZWFJsTFdOaFkyaGxaQzFqYjI1MFpXNTA6R2VtaW5pQ29udGVudFBhcnREYXRhVHlwZTpoYXNoPGF1dG8-I2JmMDU1YWY5ZTU3OGRmMjM2OTg1Y2RiMTI3ODMwYzllZDY2M2VhMGMwMWQ2ZTVmNTE0ZmFkNzU4YmZjZGJiM2Y.field.aW5saW5lX2RhdGE.short_desc": {
@@ -2412,7 +2412,7 @@
           "message": "Eliminar contenido en caché que ya no se necesita"
         },
         "app.R2VtaW5p.action.ZGVsZXRlLWNhY2hlZC1jb250ZW50.option.Y2FjaGVkQ29udGVudA.display_name": {
-          "source": "Cached Content",
+          "source": "Cached content",
           "message": "Contenido en caché"
         },
         "app.R2VtaW5p.action.ZGVsZXRlLWNhY2hlZC1jb250ZW50.option.Y2FjaGVkQ29udGVudA.short_desc": {
@@ -2436,7 +2436,7 @@
           "message": "Actualice la hora de expiración o el TTL del contenido en caché existente"
         },
         "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.Y2FjaGVkQ29udGVudA.display_name": {
-          "source": "Cached Content",
+          "source": "Cached content",
           "message": "Contenido en caché"
         },
         "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.Y2FjaGVkQ29udGVudA.short_desc": {
@@ -2448,7 +2448,7 @@
           "message": "El nombre de recurso del contenido en caché a actualizar"
         },
         "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.ZXhwaXJlVGltZQ.display_name": {
-          "source": "Expire Time",
+          "source": "Expire time",
           "message": "Hora de expiración"
         },
         "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.ZXhwaXJlVGltZQ.short_desc": {
@@ -2508,7 +2508,7 @@
           "message": "Eliminar un almacén de búsqueda de archivos y su contenido"
         },
         "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.ZmlsZVNlYXJjaFN0b3Jl.display_name": {
-          "source": "File Search Store",
+          "source": "File search store",
           "message": "Almacén de búsqueda de archivos"
         },
         "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.ZmlsZVNlYXJjaFN0b3Jl.short_desc": {
@@ -2532,7 +2532,7 @@
           "message": "Importe un archivo subido a un almacén de búsqueda de archivos para la generación aumentada por recuperación (RAG). Seleccione el almacén de destino y el archivo a importar desde los menús desplegables"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZVNlYXJjaFN0b3Jl.display_name": {
-          "source": "File Search Store",
+          "source": "File search store",
           "message": "Almacén de búsqueda de archivos"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZVNlYXJjaFN0b3Jl.short_desc": {
@@ -2556,7 +2556,7 @@
           "message": "Suba un archivo nuevo e impórtelo en el almacén de búsqueda en un solo paso. El proveedor sube primero el archivo y luego lo importa. Use esto o `fileName` para un archivo ya subido"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Datos del archivo"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -2676,7 +2676,7 @@
           "message": "El nombre del archivo"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZU5hbWU.display_name": {
-          "source": "Existing File",
+          "source": "Existing file",
           "message": "Archivo existente"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZU5hbWU.short_desc": {

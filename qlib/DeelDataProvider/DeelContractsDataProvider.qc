@@ -66,7 +66,7 @@ public class DeelContractsDataProvider inherits DeelDataProviderBase {
                 ),
             },
             "contract_type": <DataProviderOptionInfo>{
-                "display_name": "Contract Type",
+                "display_name": "Contract type",
                 "short_desc": "Filter by contract type",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter contracts by type (e.g., `pay_as_you_go`, `fixed_rate`, "

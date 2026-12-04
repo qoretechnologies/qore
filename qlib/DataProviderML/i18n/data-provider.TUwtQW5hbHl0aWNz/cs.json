@@ -392,7 +392,7 @@
           "message": "Předpovídá měsíční tržby, denní zatížení serveru nebo týdenní potřeby zásob rozpoznáním trendů a sezónních vzorů z historických dat. Například s `period=12` (měsíční data) zjistí, že tržby vrcholí každý prosinec a rostou o 5%% ročně, a poté předpoví hodnotu na další měsíc. Po počátečním období učení 2 x `period` záznamů vygeneruje každý nový záznam předpověď.\n\nKaždý záznam obdrží:\n- `forecast` — předpovězenou další hodnotu\n- `trend` — dlouhodobý směr\n- `seasonal` — cyklickou složku"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Názvy polí"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.ZmllbGRz.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "Odpovídá na otázku „je tento nárůst skutečným růstem, nebo jen sezónním výkyvem?“ rozložením časové řady na její jednotlivé složky. Například měsíční tržby ve výši 120 tis. $ se mohou rozložit na trend 100 tis. $ + sezónní sváteční nárůst 25 tis. $ - náhodný pokles 5 tis. $.\n\nZáznamy se pro každé pole shromažďují v okně; po jeho naplnění jsou všechny hodnoty dekomponovány. Každý záznam získá:\n- `trend` — dlouhodobý směr\n- `seasonal` — cyklický vzor (např. nákupní cykly o svátcích)\n- `residual` — náhodný šum zbývající po odstranění trendu a sezónnosti"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Názvy polí"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.ZmllbGRz.short_desc": {

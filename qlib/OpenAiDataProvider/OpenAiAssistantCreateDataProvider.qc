@@ -103,13 +103,13 @@ public class OpenAiAssistantToolDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
                 "allowed_values": (
                     <AllowedValueInfo>{
-                        "display_name": "Code Interpreter",
+                        "display_name": "Code interpreter",
                         "short_desc": "For a code interpreter tool",
                         "desc": "For a code interpreter tool",
                         "value": "code_interpreter",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "File Search",
+                        "display_name": "File search",
                         "short_desc": "For a file search tool",
                         "desc": "For a file search tool",
                         "value": "file_search",
@@ -199,14 +199,14 @@ public class OpenAiVectorStoreDataType inherits HashDataType {
         #! fields
         const Fields = {
             "vector_store_ids": {
-                "display_name": "Vector Store IDs",
+                "display_name": "Vector store IDs",
                 "short_desc": "Vector store IDs attached to this assistant",
                 "desc": "The vector store attached to this assistant. There can be a maximum of 1 vector store "
                     "attached to the assistant",
                 "type": new ListDataType("*VectorStoreIdList", AbstractDataProviderTypeMap."string", True),
             },
             "vector_stores": {
-                "display_name": "Vector Stores",
+                "display_name": "Vector stores",
                 "short_desc": "A helper to create a vector store with file_ids and attach it to this assistant",
                 "desc": "A helper to create a vector store with file_ids and attach it to this assistant. There can "
                     "be a maximum of 1 vector store attached to the assistant",
@@ -231,13 +231,13 @@ public class OpenAiToolResourcesDataType inherits HashDataType {
         #! fields
         const Fields = {
             "code_interpreter": {
-                "display_name": "Code Interpreter",
+                "display_name": "Code interpreter",
                 "short_desc": "File ID resources for code interpreters",
                 "desc": "File ID resources for code interpreters",
                 "type": new ListDataType("*CodeInterpreterList", OpenAiCodeInterpreterDataType, True),
             },
             "file_search": {
-                "display_name": "File Search",
+                "display_name": "File search",
                 "short_desc": "Vector store information attached to the assistant",
                 "desc": "Vector store information attached to the assistant",
                 "type": new ListDataType("*VectorStoreList", OpenAiVectorStoreDataType, True),
@@ -304,7 +304,7 @@ public class OpenAiAssistantCreateRequestType inherits HashDataType {
                 "type": new ListDataType("*AssistantToolList", OpenAiAssistantToolDataType, True),
             },
             "tool_resources": {
-                "display_name": "Tool Resources",
+                "display_name": "Tool resources",
                 "short_desc": "A set of resources that are used by the assistant's tools",
                 "desc": "A set of resources that are used by the assistant's tools. The resources are specific to "
                     "the type of tool. For example, the `code_interpreter` tool requires a list of file IDs, "
@@ -349,7 +349,7 @@ public class OpenAiAssistantDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "created_at": {
-                "display_name": "Creation Timestamp",
+                "display_name": "Creation timestamp",
                 "short_desc": "The date and time the assistant was created",
                 "desc": "The date and time the assistant was created",
                 "type": AbstractDataProviderTypeMap."date",

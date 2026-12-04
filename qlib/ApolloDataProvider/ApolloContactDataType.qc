@@ -52,7 +52,7 @@ public class ApolloContactDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Full Name",
+                "display_name": "Full name",
                 "short_desc": "Full name",
                 "desc": "The full name of the contact",
             },
@@ -120,7 +120,7 @@ public class ApolloContactDataType inherits HashDataType {
             },
             "present_raw_address": {
                 "type": StringOrNothingType,
-                "display_name": "Present Address",
+                "display_name": "Present address",
                 "short_desc": "Current location",
                 "desc": "The current location or address of the contact",
             },
@@ -138,7 +138,7 @@ public class ApolloContactDataType inherits HashDataType {
             },
             "contact_stage_id": {
                 "type": StringOrNothingType,
-                "display_name": "Contact Stage ID",
+                "display_name": "Contact stage ID",
                 "short_desc": "Pipeline stage ID",
                 "desc": "The unique identifier of the contact's pipeline stage",
             },

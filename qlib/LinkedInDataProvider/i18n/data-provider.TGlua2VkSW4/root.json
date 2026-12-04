@@ -400,8 +400,8 @@
           "message": "Visible to anyone on or off LinkedIn"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
-          "message": "Connections Only"
+          "source": "Connections only",
+          "message": "Connections only"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
           "source": "Visible only to the member's connections",
@@ -412,8 +412,8 @@
           "message": "Visible only to the authenticated member's connections"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
-          "message": "Feed Distribution"
+          "source": "Feed distribution",
+          "message": "Feed distribution"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
           "source": "Where the post is distributed",
@@ -424,8 +424,8 @@
           "message": "Where the post is distributed.  `NONE` creates a post that is reachable only by its URN and does not appear in any feed"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
-          "message": "Main Feed"
+          "source": "Main feed",
+          "message": "Main feed"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
           "source": "Distributed to the main LinkedIn feed",
@@ -448,8 +448,8 @@
           "message": "The post is not distributed to any feed; it is reachable only by its URN"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
-          "message": "Disable Resharing"
+          "source": "Disable resharing",
+          "message": "Disable resharing"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXRleHQtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
           "source": "Prevent others from resharing the post",
@@ -496,8 +496,8 @@
           "message": "The URL the article links to"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aXRsZQ.display_name": {
-          "source": "Article Title",
-          "message": "Article Title"
+          "source": "Article title",
+          "message": "Article title"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aXRsZQ.short_desc": {
           "source": "The title shown on the article card",
@@ -508,8 +508,8 @@
           "message": "The title shown on the article card.\n\nLinkedIn does **not** scrape the URL for a title, so an article posted without one shows a card with no heading."
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV9kZXNjcmlwdGlvbg.display_name": {
-          "source": "Article Description",
-          "message": "Article Description"
+          "source": "Article description",
+          "message": "Article description"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV9kZXNjcmlwdGlvbg.short_desc": {
           "source": "The description shown on the article card",
@@ -544,8 +544,8 @@
           "message": "Visible to anyone on or off LinkedIn"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
-          "message": "Connections Only"
+          "source": "Connections only",
+          "message": "Connections only"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
           "source": "Visible only to the member's connections",
@@ -556,8 +556,8 @@
           "message": "Visible only to the authenticated member's connections"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aHVtYm5haWw.display_name": {
-          "source": "Thumbnail Image URN",
-          "message": "Thumbnail Image URN"
+          "source": "Thumbnail image URN",
+          "message": "Thumbnail image URN"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.YXJ0aWNsZV90aHVtYm5haWw.short_desc": {
           "source": "An uploaded image URN to show as the article's thumbnail",
@@ -568,8 +568,8 @@
           "message": "An uploaded image URN (`urn:li:image:...`) to show as the article's thumbnail; upload one with the **Upload Image** action first.  LinkedIn does not scrape the URL for an image"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
-          "message": "Feed Distribution"
+          "source": "Feed distribution",
+          "message": "Feed distribution"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
           "source": "Where the post is distributed",
@@ -580,8 +580,8 @@
           "message": "Where the post is distributed.  `NONE` creates a post that is reachable only by its URN and does not appear in any feed"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
-          "message": "Main Feed"
+          "source": "Main feed",
+          "message": "Main feed"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
           "source": "Distributed to the main LinkedIn feed",
@@ -604,8 +604,8 @@
           "message": "The post is not distributed to any feed; it is reachable only by its URN"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
-          "message": "Disable Resharing"
+          "source": "Disable resharing",
+          "message": "Disable resharing"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWFydGljbGUtcG9zdA.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
           "source": "Prevent others from resharing the post",
@@ -652,8 +652,8 @@
           "message": "The image to post; LinkedIn accepts JPG, PNG and GIF with fewer than 36,152,320 pixels"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.aW1hZ2U.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.aW1hZ2U.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -808,8 +808,8 @@
           "message": "Visible to anyone on or off LinkedIn"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
-          "message": "Connections Only"
+          "source": "Connections only",
+          "message": "Connections only"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
           "source": "Visible only to the member's connections",
@@ -820,8 +820,8 @@
           "message": "Visible only to the authenticated member's connections"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dGl0bGU.display_name": {
-          "source": "Image Title",
-          "message": "Image Title"
+          "source": "Image title",
+          "message": "Image title"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.dGl0bGU.short_desc": {
           "source": "The title shown with the image",
@@ -832,8 +832,8 @@
           "message": "The title shown with the image"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
-          "message": "Feed Distribution"
+          "source": "Feed distribution",
+          "message": "Feed distribution"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
           "source": "Where the post is distributed",
@@ -844,8 +844,8 @@
           "message": "Where the post is distributed.  `NONE` creates a post that is reachable only by its URN and does not appear in any feed"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
-          "message": "Main Feed"
+          "source": "Main feed",
+          "message": "Main feed"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
           "source": "Distributed to the main LinkedIn feed",
@@ -868,8 +868,8 @@
           "message": "The post is not distributed to any feed; it is reachable only by its URN"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
-          "message": "Disable Resharing"
+          "source": "Disable resharing",
+          "message": "Disable resharing"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
           "source": "Prevent others from resharing the post",
@@ -916,8 +916,8 @@
           "message": "The video to post; LinkedIn accepts MP4 between 75 KB and 500 MB and between 3 seconds and 30 minutes long"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlkZW8.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlkZW8.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -1036,8 +1036,8 @@
           "message": "The filename"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dGl0bGU.display_name": {
-          "source": "Video Title",
-          "message": "Video Title"
+          "source": "Video title",
+          "message": "Video title"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dGl0bGU.short_desc": {
           "source": "The title shown with the video",
@@ -1072,8 +1072,8 @@
           "message": "Visible to anyone on or off LinkedIn"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
-          "message": "Connections Only"
+          "source": "Connections only",
+          "message": "Connections only"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
           "source": "Visible only to the member's connections",
@@ -1084,8 +1084,8 @@
           "message": "Visible only to the authenticated member's connections"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
-          "message": "Feed Distribution"
+          "source": "Feed distribution",
+          "message": "Feed distribution"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
           "source": "Where the post is distributed",
@@ -1096,8 +1096,8 @@
           "message": "Where the post is distributed.  `NONE` creates a post that is reachable only by its URN and does not appear in any feed"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
-          "message": "Main Feed"
+          "source": "Main feed",
+          "message": "Main feed"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
           "source": "Distributed to the main LinkedIn feed",
@@ -1120,8 +1120,8 @@
           "message": "The post is not distributed to any feed; it is reachable only by its URN"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
-          "message": "Disable Resharing"
+          "source": "Disable resharing",
+          "message": "Disable resharing"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLXZpZGVvLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
           "source": "Prevent others from resharing the post",
@@ -1168,8 +1168,8 @@
           "message": "The images to post, in the order they should appear; LinkedIn requires between 2 and 20 of them"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.aW1hZ2Vz.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.aW1hZ2Vz.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -1288,8 +1288,8 @@
           "message": "The filename"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.YWx0X3RleHRz.display_name": {
-          "source": "Alt Texts",
-          "message": "Alt Texts"
+          "source": "Alt texts",
+          "message": "Alt texts"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.YWx0X3RleHRz.short_desc": {
           "source": "Alternative text for each image, matched by position",
@@ -1324,8 +1324,8 @@
           "message": "Visible to anyone on or off LinkedIn"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
-          "message": "Connections Only"
+          "source": "Connections only",
+          "message": "Connections only"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
           "source": "Visible only to the member's connections",
@@ -1336,8 +1336,8 @@
           "message": "Visible only to the authenticated member's connections"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
-          "message": "Feed Distribution"
+          "source": "Feed distribution",
+          "message": "Feed distribution"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
           "source": "Where the post is distributed",
@@ -1348,8 +1348,8 @@
           "message": "Where the post is distributed.  `NONE` creates a post that is reachable only by its URN and does not appear in any feed"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
-          "message": "Main Feed"
+          "source": "Main feed",
+          "message": "Main feed"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
           "source": "Distributed to the main LinkedIn feed",
@@ -1372,8 +1372,8 @@
           "message": "The post is not distributed to any feed; it is reachable only by its URN"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
-          "message": "Disable Resharing"
+          "source": "Disable resharing",
+          "message": "Disable resharing"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLW11bHRpLWltYWdlLXBvc3Q.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
           "source": "Prevent others from resharing the post",
@@ -1444,8 +1444,8 @@
           "message": "Visible to anyone on or off LinkedIn"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.display_name": {
-          "source": "Connections Only",
-          "message": "Connections Only"
+          "source": "Connections only",
+          "message": "Connections only"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOkNPTk5FQ1RJT05T.short_desc": {
           "source": "Visible only to the member's connections",
@@ -1456,8 +1456,8 @@
           "message": "Visible only to the authenticated member's connections"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.display_name": {
-          "source": "Feed Distribution",
-          "message": "Feed Distribution"
+          "source": "Feed distribution",
+          "message": "Feed distribution"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.short_desc": {
           "source": "Where the post is distributed",
@@ -1468,8 +1468,8 @@
           "message": "Where the post is distributed.  `NONE` creates a post that is reachable only by its URN and does not appear in any feed"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.display_name": {
-          "source": "Main Feed",
-          "message": "Main Feed"
+          "source": "Main feed",
+          "message": "Main feed"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZmVlZF9kaXN0cmlidXRpb24.allowed-value.c3RyaW5nOk1BSU5fRkVFRA.short_desc": {
           "source": "Distributed to the main LinkedIn feed",
@@ -1492,8 +1492,8 @@
           "message": "The post is not distributed to any feed; it is reachable only by its URN"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZGlzYWJsZV9yZXNoYXJpbmc.display_name": {
-          "source": "Disable Resharing",
-          "message": "Disable Resharing"
+          "source": "Disable resharing",
+          "message": "Disable resharing"
         },
         "app.TGlua2VkSW4.action.cmVzaGFyZS1wb3N0.option.ZGlzYWJsZV9yZXNoYXJpbmc.short_desc": {
           "source": "Prevent others from resharing the post",
@@ -1588,8 +1588,8 @@
           "message": "The URN of the post to retrieve"
         },
         "app.TGlua2VkSW4.action.Z2V0LXBvc3Q.option.dmlld19jb250ZXh0.display_name": {
-          "source": "View Context",
-          "message": "View Context"
+          "source": "View context",
+          "message": "View context"
         },
         "app.TGlua2VkSW4.action.Z2V0LXBvc3Q.option.dmlld19jb250ZXh0.short_desc": {
           "source": "Whether to read the post as its author or as a reader",
@@ -1648,8 +1648,8 @@
           "message": "The image to upload; LinkedIn accepts JPG, PNG and GIF with fewer than 36,152,320 pixels"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLWltYWdl.option.aW1hZ2U.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLWltYWdl.option.aW1hZ2U.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",
@@ -1804,8 +1804,8 @@
           "message": "The video to upload; LinkedIn accepts MP4 between 75 KB and 500 MB and between 3 seconds and 30 minutes long"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLXZpZGVv.option.dmlkZW8.field.Y29udGVudA.display_name": {
-          "source": "File Data",
-          "message": "File Data"
+          "source": "File data",
+          "message": "File data"
         },
         "app.TGlua2VkSW4.action.dXBsb2FkLXZpZGVv.option.dmlkZW8.field.Y29udGVudA.short_desc": {
           "source": "Base64-encoded file data or raw data to be encoded with base64 encoding",

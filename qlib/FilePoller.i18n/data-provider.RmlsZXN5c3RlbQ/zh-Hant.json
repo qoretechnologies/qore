@@ -28,7 +28,7 @@
           "message": "處理常式必須移動、重新命名或刪除檔案，否則下次輪詢時會再次傳送該檔案。 請將檔案移出監看的目錄，或將其重新命名，使檔名不再符合比對模式。"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.display_name": {
-          "source": "Polling Mask",
+          "source": "Polling mask",
           "message": "輪詢遮罩"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.short_desc": {
@@ -52,7 +52,7 @@
           "message": "輪詢檔案的時間間隔（秒）"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVnZXg.display_name": {
-          "source": "Regular Expression Match",
+          "source": "Regular expression match",
           "message": "常規表示式匹配"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVnZXg.short_desc": {
@@ -64,7 +64,7 @@
           "message": "若為 `true`，則 `mask` 會被視為常規表示式而非 glob 模式"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVvcHQ.display_name": {
-          "source": "Regular Expression Options",
+          "source": "Regular expression options",
           "message": "常規表示式選項"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cmVvcHQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "常規表示式選項的位元欄 (`1` = 忽略大小寫，`2` = 將 EOL 視為一般字元)；若 `regex` 不是 `true` 則被忽略"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWluYWdl.display_name": {
-          "source": "Minimum Polling Age",
+          "source": "Minimum polling age",
           "message": "最小輪詢時間"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWluYWdl.short_desc": {
@@ -88,7 +88,7 @@
           "message": "指定輪詢檔案前的最小檔案存在時間（以秒為單位）的整數；這是為了避開非原子檔案傳輸作業。\n\n如果需要此選項，請將其設定為大於傳輸檔案所需最長時間的值"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.c29ydF9kZXNj.display_name": {
-          "source": "Sort Descending",
+          "source": "Sort descending",
           "message": "遞減排序"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.c29ydF9kZXNj.short_desc": {

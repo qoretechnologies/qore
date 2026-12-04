@@ -84,7 +84,7 @@ public namespace PdfCoDataProvider {
     */
     public const PdfCoBarcodeTypeAllowedValues = (
         <AllowedValueInfo>{
-            "value": "QRCode", "display_name": "QR Code",
+            "value": "QRCode", "display_name": "QR code",
             "desc": "Two-dimensional QR code",
         },
         <AllowedValueInfo>{
@@ -196,27 +196,27 @@ public namespace PdfCoDataProvider {
             "desc": "GS1-128 barcode (formerly UCC/EAN-128)",
         },
         <AllowedValueInfo>{
-            "value": "GS1DataBarOmnidirectional", "display_name": "GS1 DataBar Omnidirectional",
+            "value": "GS1DataBarOmnidirectional", "display_name": "GS1 DataBar omnidirectional",
             "desc": "GS1 DataBar omnidirectional barcode",
         },
         <AllowedValueInfo>{
-            "value": "GS1DataBarStacked", "display_name": "GS1 DataBar Stacked",
+            "value": "GS1DataBarStacked", "display_name": "GS1 DataBar stacked",
             "desc": "GS1 DataBar stacked barcode",
         },
         <AllowedValueInfo>{
-            "value": "GS1DataBarLimited", "display_name": "GS1 DataBar Limited",
+            "value": "GS1DataBarLimited", "display_name": "GS1 DataBar limited",
             "desc": "GS1 DataBar limited barcode",
         },
         <AllowedValueInfo>{
-            "value": "GS1DataBarExpanded", "display_name": "GS1 DataBar Expanded",
+            "value": "GS1DataBarExpanded", "display_name": "GS1 DataBar expanded",
             "desc": "GS1 DataBar expanded barcode",
         },
         <AllowedValueInfo>{
-            "value": "GS1DataBarExpandedStacked", "display_name": "GS1 DataBar Expanded Stacked",
+            "value": "GS1DataBarExpandedStacked", "display_name": "GS1 DataBar expanded stacked",
             "desc": "GS1 DataBar expanded stacked barcode",
         },
         <AllowedValueInfo>{
-            "value": "IntelligentMail", "display_name": "Intelligent Mail",
+            "value": "IntelligentMail", "display_name": "Intelligent mail",
             "desc": "USPS Intelligent Mail barcode (IMb)",
         },
         <AllowedValueInfo>{
@@ -224,11 +224,11 @@ public namespace PdfCoDataProvider {
             "desc": "USPS PostNet ZIP-code barcode",
         },
         <AllowedValueInfo>{
-            "value": "RoyalMail", "display_name": "Royal Mail",
+            "value": "RoyalMail", "display_name": "Royal mail",
             "desc": "Royal Mail 4-state barcode (RM4SCC)",
         },
         <AllowedValueInfo>{
-            "value": "RoyalMailKIX", "display_name": "Royal Mail KIX",
+            "value": "RoyalMailKIX", "display_name": "Royal mail KIX",
             "desc": "Royal Mail Klant Index barcode",
         },
         <AllowedValueInfo>{
@@ -249,13 +249,13 @@ public namespace PdfCoDataProvider {
     public const PdfCoRemoteSourceFields = {
         "httpusername": {
             "type": StringOrNothingType,
-            "display_name": "HTTP Username",
+            "display_name": "HTTP username",
             "short_desc": "HTTP basic-auth username for the source URL",
             "desc": "HTTP basic-auth username if the source `url` requires authentication",
         },
         "httppassword": {
             "type": StringOrNothingType,
-            "display_name": "HTTP Password",
+            "display_name": "HTTP password",
             "short_desc": "HTTP basic-auth password for the source URL",
             "desc": "HTTP basic-auth password if the source `url` requires authentication",
             "sensitive": True,

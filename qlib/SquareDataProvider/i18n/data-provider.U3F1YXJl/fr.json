@@ -600,7 +600,7 @@
           "message": "Nombre maximum de résultats à renvoyer"
         },
         "app.U3F1YXJl.action.bGlzdC1jdXN0b21lcnM.option.c29ydF9maWVsZA.display_name": {
-          "source": "Sort Field",
+          "source": "Sort field",
           "message": "Champ de tri"
         },
         "app.U3F1YXJl.action.bGlzdC1jdXN0b21lcnM.option.c29ydF9maWVsZA.short_desc": {
@@ -884,7 +884,7 @@
           "message": "Commandes préliminaires"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9zdGFydA.display_name": {
-          "source": "Created After",
+          "source": "Created after",
           "message": "Créé après le"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9zdGFydA.short_desc": {
@@ -896,7 +896,7 @@
           "message": "Renvoie les commandes créées à ou après cet horodatage (RFC 3339)"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9lbmQ.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Créé avant le"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.Y3JlYXRlZF9hdF9lbmQ.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Créé avant la date"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9zdGFydA.display_name": {
-          "source": "Updated After",
+          "source": "Updated after",
           "message": "Mis à jour après"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9zdGFydA.short_desc": {
@@ -912,7 +912,7 @@
           "message": "Mis à jour après la date"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9lbmQ.display_name": {
-          "source": "Updated Before",
+          "source": "Updated before",
           "message": "Mis à jour avant"
         },
         "app.U3F1YXJl.action.c2VhcmNoLW9yZGVycw.option.dXBkYXRlZF9hdF9lbmQ.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "Le paiement à finaliser"
         },
         "app.U3F1YXJl.action.Y29tcGxldGUtcGF5bWVudA.option.dmVyc2lvbl90b2tlbg.display_name": {
-          "source": "Version Token",
+          "source": "Version token",
           "message": "Jeton de version"
         },
         "app.U3F1YXJl.action.Y29tcGxldGUtcGF5bWVudA.option.dmVyc2lvbl90b2tlbg.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Filtrer par ID de paiement"
         },
         "app.U3F1YXJl.action.bGlzdC1wYXltZW50cw.option.YmVnaW5fdGltZQ.display_name": {
-          "source": "Begin Time",
+          "source": "Begin time",
           "message": "Heure de début"
         },
         "app.U3F1YXJl.action.bGlzdC1wYXltZW50cw.option.YmVnaW5fdGltZQ.short_desc": {
@@ -1296,7 +1296,7 @@
           "message": "Le client"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF9yZXF1ZXN0X3R5cGU.display_name": {
-          "source": "Payment Type",
+          "source": "Payment type",
           "message": "Type de paiement"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF9yZXF1ZXN0X3R5cGU.short_desc": {
@@ -1508,7 +1508,7 @@
           "message": "L'emplacement"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c3RhcnRfYXQ.display_name": {
-          "source": "Start At",
+          "source": "Start at",
           "message": "Commence à"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c3RhcnRfYXQ.short_desc": {
@@ -1520,7 +1520,7 @@
           "message": "Heure de début de la réservation (format RFC 3339)"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.dGVhbV9tZW1iZXJfaWQ.display_name": {
-          "source": "Team Member ID",
+          "source": "Team member ID",
           "message": "ID du membre de l'équipe"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.dGVhbV9tZW1iZXJfaWQ.short_desc": {
@@ -1528,7 +1528,7 @@
           "message": "Membre de l'équipe"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25faWQ.display_name": {
-          "source": "Service Variation ID",
+          "source": "Service variation ID",
           "message": "ID de la variante de service"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25faWQ.short_desc": {
@@ -1536,7 +1536,7 @@
           "message": "Variante de service"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25fdmVyc2lvbg.display_name": {
-          "source": "Service Version",
+          "source": "Service version",
           "message": "Version du service"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.c2VydmljZV92YXJpYXRpb25fdmVyc2lvbg.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "Le client"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.Y3VzdG9tZXJfbm90ZQ.display_name": {
-          "source": "Customer Note",
+          "source": "Customer note",
           "message": "Note du client"
         },
         "app.U3F1YXJl.action.Y3JlYXRlLWJvb2tpbmc.option.Y3VzdG9tZXJfbm90ZQ.short_desc": {
@@ -1580,7 +1580,7 @@
           "message": "Filtrer par emplacement"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWlu.display_name": {
-          "source": "Start At Min",
+          "source": "Start at min",
           "message": "Date de début minimale"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWlu.short_desc": {
@@ -1592,7 +1592,7 @@
           "message": "Renvoie les réservations commençant à ou après cet horodatage (RFC 3339)"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWF4.display_name": {
-          "source": "Start At Max",
+          "source": "Start at max",
           "message": "Date de début maximale"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.c3RhcnRfYXRfbWF4.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "Renvoie les réservations commençant avant cet horodatage (RFC 3339)"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.dGVhbV9tZW1iZXJfaWQ.display_name": {
-          "source": "Team Member ID",
+          "source": "Team member ID",
           "message": "ID du membre de l'équipe"
         },
         "app.U3F1YXJl.action.bGlzdC1ib29raW5ncw.option.dGVhbV9tZW1iZXJfaWQ.short_desc": {
@@ -1668,7 +1668,7 @@
           "message": "La réservation à annuler"
         },
         "app.U3F1YXJl.action.Y2FuY2VsLWJvb2tpbmc.option.Ym9va2luZ192ZXJzaW9u.display_name": {
-          "source": "Booking Version",
+          "source": "Booking version",
           "message": "Version de la réservation"
         },
         "app.U3F1YXJl.action.Y2FuY2VsLWJvb2tpbmc.option.Ym9va2luZ192ZXJzaW9u.short_desc": {
@@ -1692,7 +1692,7 @@
           "message": "Modifier les niveaux de stock dans Square (ajustement ou inventaire physique)"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2hhbmdlX3R5cGU.display_name": {
-          "source": "Change Type",
+          "source": "Change type",
           "message": "Type de modification"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2hhbmdlX3R5cGU.short_desc": {
@@ -1712,7 +1712,7 @@
           "message": "Définir le niveau de stock absolu"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2F0YWxvZ19vYmplY3RfaWQ.display_name": {
-          "source": "Catalog Object ID",
+          "source": "Catalog object ID",
           "message": "ID d'objet de catalogue"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.Y2F0YWxvZ19vYmplY3RfaWQ.short_desc": {
@@ -1744,7 +1744,7 @@
           "message": "La quantité sous forme de chaîne (par ex. '5'). Pour ADJUSTMENT : delta. Pour PHYSICAL_COUNT : nombre absolu."
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.ZnJvbV9zdGF0ZQ.display_name": {
-          "source": "From State",
+          "source": "From state",
           "message": "État d'origine"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.ZnJvbV9zdGF0ZQ.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "Perte / endommagé"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.dG9fc3RhdGU.display_name": {
-          "source": "To State",
+          "source": "To state",
           "message": "État de destination"
         },
         "app.U3F1YXJl.action.Y2hhbmdlLWludmVudG9yeQ.option.dG9fc3RhdGU.short_desc": {
@@ -1812,7 +1812,7 @@
           "message": "Obtenir les quantités en stock pour une déclinaison d'article du catalogue dans Square"
         },
         "app.U3F1YXJl.action.Z2V0LWludmVudG9yeS1jb3VudA.option.Y2F0YWxvZ19vYmplY3RfaWQ.display_name": {
-          "source": "Catalog Object ID",
+          "source": "Catalog object ID",
           "message": "ID d'objet de catalogue"
         },
         "app.U3F1YXJl.action.Z2V0LWludmVudG9yeS1jb3VudA.option.Y2F0YWxvZ19vYmplY3RfaWQ.short_desc": {
@@ -1848,7 +1848,7 @@
           "message": "Rechercher des objets du catalogue (articles, variantes, catégories, etc.) dans Square"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.b2JqZWN0X3R5cGVz.display_name": {
-          "source": "Object Types",
+          "source": "Object types",
           "message": "Types d'objets"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.b2JqZWN0X3R5cGVz.short_desc": {
@@ -1860,7 +1860,7 @@
           "message": "Filtrer par types d'objets de catalogue (ITEM, ITEM_VARIATION, CATEGORY, DISCOUNT, TAX, MODIFIER, MODIFIER_LIST, IMAGE)"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.YmVnaW5fdGltZQ.display_name": {
-          "source": "Begin Time",
+          "source": "Begin time",
           "message": "Heure de début"
         },
         "app.U3F1YXJl.action.c2VhcmNoLWNhdGFsb2c.option.YmVnaW5fdGltZQ.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "Lister les remboursements dans Square avec un filtrage facultatif"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.YmVnaW5fdGltZQ.display_name": {
-          "source": "Begin Time",
+          "source": "Begin time",
           "message": "Heure de début"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.YmVnaW5fdGltZQ.short_desc": {
@@ -2000,7 +2000,7 @@
           "message": "Remboursements échoués"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.c291cmNlX3R5cGU.display_name": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "Type de source"
         },
         "app.U3F1YXJl.action.bGlzdC1yZWZ1bmRz.option.c291cmNlX3R5cGU.short_desc": {
@@ -2216,7 +2216,7 @@
           "message": "Se déclenche lorsque de nouveaux événements sont détectés via l'API Square Events. Prend en charge le filtrage par type d'événement. Utilise l'interrogation avec une rétention des événements de 28 jours."
         },
         "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.display_name": {
-          "source": "Event Types",
+          "source": "Event types",
           "message": "Types d'événements"
         },
         "app.U3F1YXJl.action.bmV3LWV2ZW50cw.option.ZXZlbnRfdHlwZXM.short_desc": {

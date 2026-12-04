@@ -136,13 +136,13 @@ public class ZohoBooksInvoiceDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "payment_terms": {
-                "display_name": "Payment Terms",
+                "display_name": "Payment terms",
                 "short_desc": "Payment terms",
                 "desc": "The payment terms (e.g., Net 30)",
                 "type": SoftIntOrNothingType,
             },
             "payment_terms_label": {
-                "display_name": "Payment Terms Label",
+                "display_name": "Payment terms label",
                 "short_desc": "Payment terms description",
                 "desc": "The label for payment terms",
                 "type": SoftStringOrNothingType,
@@ -166,13 +166,13 @@ public class ZohoBooksInvoiceDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "terms": {
-                "display_name": "Terms & Conditions",
+                "display_name": "Terms & conditions",
                 "short_desc": "Terms and conditions",
                 "desc": "Terms and conditions to display on the invoice",
                 "type": SoftStringOrNothingType,
             },
             "shipping_charge": {
-                "display_name": "Shipping Charge",
+                "display_name": "Shipping charge",
                 "short_desc": "Shipping charges",
                 "desc": "Shipping charges on the invoice",
                 "type": SoftFloatOrNothingType,
@@ -282,7 +282,7 @@ public class ZohoBooksCreateInvoiceRequestDataType inherits HashDataType {
                 "type": SoftBoolOrNothingType,
             },
             "payment_terms": {
-                "display_name": "Payment Terms",
+                "display_name": "Payment terms",
                 "short_desc": "Payment terms in days",
                 "desc": "The payment terms in days (e.g., 30 for Net 30)",
                 "type": SoftIntOrNothingType,
@@ -294,13 +294,13 @@ public class ZohoBooksCreateInvoiceRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "terms": {
-                "display_name": "Terms & Conditions",
+                "display_name": "Terms & conditions",
                 "short_desc": "Terms and conditions",
                 "desc": "Terms and conditions to display on the invoice",
                 "type": SoftStringOrNothingType,
             },
             "shipping_charge": {
-                "display_name": "Shipping Charge",
+                "display_name": "Shipping charge",
                 "short_desc": "Shipping charges",
                 "desc": "Shipping charges on the invoice",
                 "type": SoftFloatOrNothingType,
@@ -408,7 +408,7 @@ public class ZohoBooksUpdateInvoiceRequestDataType inherits HashDataType {
                 "type": SoftBoolOrNothingType,
             },
             "payment_terms": {
-                "display_name": "Payment Terms",
+                "display_name": "Payment terms",
                 "short_desc": "Payment terms in days",
                 "desc": "The payment terms in days (e.g., 30 for Net 30)",
                 "type": SoftIntOrNothingType,
@@ -420,13 +420,13 @@ public class ZohoBooksUpdateInvoiceRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "terms": {
-                "display_name": "Terms & Conditions",
+                "display_name": "Terms & conditions",
                 "short_desc": "Terms and conditions",
                 "desc": "Terms and conditions to display on the invoice",
                 "type": SoftStringOrNothingType,
             },
             "shipping_charge": {
-                "display_name": "Shipping Charge",
+                "display_name": "Shipping charge",
                 "short_desc": "Shipping charges",
                 "desc": "Shipping charges on the invoice",
                 "type": SoftFloatOrNothingType,

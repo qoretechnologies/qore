@@ -190,12 +190,12 @@ public class LlamaParseRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softstring",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "markdown", "display_name": "Markdown"},
-                    <AllowedValueInfo>{"value": "text", "display_name": "Plain Text"},
+                    <AllowedValueInfo>{"value": "text", "display_name": "Plain text"},
                     <AllowedValueInfo>{"value": "json", "display_name": "JSON"},
                 ),
             },
             "parsing_instruction": {
-                "display_name": "Parsing Instruction",
+                "display_name": "Parsing instruction",
                 "short_desc": "Natural-language hint guiding extraction",
                 "desc": "Optional natural-language hint (e.g. \"focus on tables\").",
                 "type": AbstractDataProviderTypeMap."*softstring",
@@ -207,14 +207,14 @@ public class LlamaParseRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*softstring",
             },
             "poll_interval_ms": {
-                "display_name": "Poll Interval (ms)",
+                "display_name": "Poll interval (ms)",
                 "short_desc": "Time between job status polls",
                 "desc": "Polling interval in milliseconds while waiting for the "
                     "extraction job to complete.",
                 "type": AbstractDataProviderTypeMap."*softint",
             },
             "job_timeout": {
-                "display_name": "Job Timeout",
+                "display_name": "Job timeout",
                 "short_desc": "Overall job timeout",
                 "desc": "Overall job timeout — if extraction takes longer than this, "
                     "the call errors out.",

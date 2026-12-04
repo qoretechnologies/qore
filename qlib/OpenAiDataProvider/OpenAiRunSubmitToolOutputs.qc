@@ -110,7 +110,7 @@ public class OpenAiToolOutputDataType inherits HashDataType {
         #! fields
         const Fields = {
             "tool_call_id": {
-                "display_name": "Tool Call ID",
+                "display_name": "Tool call ID",
                 "short_desc": "The ID of the tool call in the 'required_action' object within the run object the "
                     "output is being submitted for",
                 "desc": "The ID of the tool call in the `required_action` object within the run object the output is "
@@ -141,7 +141,7 @@ public class OpenAiRunSubmitToolOutputsRequestType inherits HashDataType {
         #! fields
         const Fields = {
             "tool_outputs": {
-                "display_name": "Tool Outputs",
+                "display_name": "Tool outputs",
                 "short_desc": "A list of tools for which the outputs are being submitted",
                 "desc": "A list of tools for which the outputs are being submitted",
                 "type": new ListDataType("OpenAiToolOutputs", OpenAiToolOutputDataType),

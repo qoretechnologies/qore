@@ -69,7 +69,7 @@ public class KeapWebhookEventDataType inherits HashDataType {
             },
             "object_keys": {
                 "type": AutoListOrNothingType,
-                "display_name": "Object Keys",
+                "display_name": "Object keys",
                 "short_desc": "The affected object keys",
                 "desc": "A list of keys identifying the objects affected by this event",
             },

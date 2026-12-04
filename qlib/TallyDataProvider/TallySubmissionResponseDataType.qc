@@ -72,7 +72,7 @@ public class TallySubmissionResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderType::get(AbstractDataProviderType::anyType),
             },
             "formattedAnswer": {
-                "display_name": "Formatted Answer",
+                "display_name": "Formatted answer",
                 "short_desc": "Human-readable formatted answer",
                 "desc": "The human-readable formatted representation of the answer",
                 "type": AbstractDataProviderTypeMap."*string",

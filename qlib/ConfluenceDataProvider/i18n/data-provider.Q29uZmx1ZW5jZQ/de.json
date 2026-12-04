@@ -640,7 +640,7 @@
           "message": "Wiki"
         },
         "app.Q29uZmx1ZW5jZQ.action.Y3JlYXRlUGFnZQ.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Page",
+          "source": "Parent page",
           "message": "Übergeordnete Seite"
         },
         "app.Q29uZmx1ZW5jZQ.action.Y3JlYXRlUGFnZQ.option.cGFyZW50SWQ.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "ID des übergeordneten Bereichs.\n\nDies **unterstützt derzeit nicht das Verschieben der Seite in einen anderen Bereich**."
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlUGFnZQ.option.cGFyZW50SWQ.display_name": {
-          "source": "Parent Page",
+          "source": "Parent page",
           "message": "Übergeordnete Seite"
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlUGFnZQ.option.cGFyZW50SWQ.short_desc": {
@@ -1680,7 +1680,7 @@
           "message": "Der Paginierungs-Cursor: Nehmen Sie das Abfrageargument `cursor` aus der URL `_links.next` in der vorherigen Antwort und übergeben Sie es hier.\n\nEr ist opak und darf nicht manuell erstellt werden."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3Rz.option.aWQ.display_name": {
-          "source": "Blog Posts",
+          "source": "Blog posts",
           "message": "Blogbeiträge"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3Rz.option.aWQ.short_desc": {
@@ -1880,7 +1880,7 @@
           "message": "Ruft einen Blogbeitrag ab. Wie bei einer Seite werden der Textkörper und die `include-*`-Zusätze nur zurückgegeben, wenn sie angefordert werden."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3RCeUlk.option.aWQ.display_name": {
-          "source": "Blog Post",
+          "source": "Blog post",
           "message": "Blogbeitrag"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0QmxvZ1Bvc3RCeUlk.option.aWQ.short_desc": {
@@ -2088,7 +2088,7 @@
           "message": "Aktualisiert einen Blogbeitrag.\n\nWie bei einer Seite handelt es sich hierbei um einen Read-Modify-Write-Vorgang: `version.number` muss um eins höher sein als die aktuelle Version, und `title`, `body` sowie `status` sind auch dann erforderlich, wenn sie unverändert bleiben."
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlQmxvZ1Bvc3Q.option.aWQ.display_name": {
-          "source": "Blog Post",
+          "source": "Blog post",
           "message": "Blogbeitrag"
         },
         "app.Q29uZmx1ZW5jZQ.action.dXBkYXRlQmxvZ1Bvc3Q.option.aWQ.short_desc": {
@@ -2300,7 +2300,7 @@
           "message": "Löscht einen Blogbeitrag. Wie bei einer Seite wird er in den Papierkorb verschoben, sofern `purge` nicht festgelegt ist."
         },
         "app.Q29uZmx1ZW5jZQ.action.ZGVsZXRlQmxvZ1Bvc3Q.option.aWQ.display_name": {
-          "source": "Blog Post",
+          "source": "Blog post",
           "message": "Blogbeitrag"
         },
         "app.Q29uZmx1ZW5jZQ.action.ZGVsZXRlQmxvZ1Bvc3Q.option.aWQ.short_desc": {
@@ -2724,7 +2724,7 @@
           "message": "Der Paginierungs-Cursor: Nehmen Sie das Abfrageargument `cursor` aus der URL `_links.next` in der vorherigen Antwort und übergeben Sie es hier.\n\nEr ist opak und darf nicht manuell erstellt werden."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.aWRz.display_name": {
-          "source": "Ids",
+          "source": "IDs",
           "message": "IDs"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.aWRz.short_desc": {

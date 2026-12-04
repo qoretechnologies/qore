@@ -412,11 +412,11 @@
           "message": "Інструкції, що керують відповіддю."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.display_name": {
-          "source": "Maximum Output Tokens",
+          "source": "Maximum output tokens",
           "message": "Максимальна кількість токенів виводу"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.short_desc": {
-          "source": "Maximum Output Tokens",
+          "source": "Maximum output tokens",
           "message": "Максимальна кількість токенів виводу"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.bWF4X291dHB1dF90b2tlbnM.desc": {
@@ -460,11 +460,11 @@
           "message": "Функції, вбудовані браузер або інструменти коду, та зовнішні сервери MCP. Дивіться [довідник відповідей](https://console.groq.com/docs/responses-api)."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.YWxsb3dlZF90b29scw.display_name": {
-          "source": "Allowed Tools",
+          "source": "Allowed tools",
           "message": "Дозволені інструменти"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.YWxsb3dlZF90b29scw.short_desc": {
-          "source": "Allowed Tools",
+          "source": "Allowed tools",
           "message": "Дозволені інструменти"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.YWxsb3dlZF90b29scw.desc": {
@@ -512,11 +512,11 @@
           "message": "Поясніть, коли використовувати функцію."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.aGVhZGVycw.display_name": {
-          "source": "Server Headers",
+          "source": "Server headers",
           "message": "Заголовки сервера"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.aGVhZGVycw.short_desc": {
-          "source": "Server Headers",
+          "source": "Server headers",
           "message": "Заголовки сервера"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.aGVhZGVycw.desc": {
@@ -524,11 +524,11 @@
           "message": "Аутентифікація та інші HTTP-заголовки, що надсилаються Groq серверу MCP."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.bmFtZQ.display_name": {
-          "source": "Function Name",
+          "source": "Function name",
           "message": "Назва функції"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.bmFtZQ.short_desc": {
-          "source": "Function Name",
+          "source": "Function name",
           "message": "Назва функції"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.bmFtZQ.desc": {
@@ -548,11 +548,11 @@
           "message": "Схема JSON, що описує аргументи функції."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.cmVxdWlyZV9hcHByb3ZhbA.display_name": {
-          "source": "Require Approval",
+          "source": "Require approval",
           "message": "Вимагає підтвердження"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.cmVxdWlyZV9hcHByb3ZhbA.short_desc": {
-          "source": "Require Approval",
+          "source": "Require approval",
           "message": "Вимагає підтвердження"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.cmVxdWlyZV9hcHByb3ZhbA.desc": {
@@ -568,11 +568,11 @@
           "message": "Завжди"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2Rlc2NyaXB0aW9u.display_name": {
-          "source": "Server Description",
+          "source": "Server description",
           "message": "Опис сервера"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2Rlc2NyaXB0aW9u.short_desc": {
-          "source": "Server Description",
+          "source": "Server description",
           "message": "Опис сервера"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2Rlc2NyaXB0aW9u.desc": {
@@ -580,11 +580,11 @@
           "message": "Допоможіть моделі вирішити, коли викликати цей сервер MCP."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2xhYmVs.display_name": {
-          "source": "Server Label",
+          "source": "Server label",
           "message": "Мітка сервера"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2xhYmVs.short_desc": {
-          "source": "Server Label",
+          "source": "Server label",
           "message": "Мітка сервера"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.c2VydmVyX2xhYmVs.desc": {
@@ -632,11 +632,11 @@
           "message": "Функція"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmJyb3dzZXJfc2VhcmNo.display_name": {
-          "source": "Browser Search",
+          "source": "Browser search",
           "message": "Пошук у браузері"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmNvZGVfaW50ZXJwcmV0ZXI.display_name": {
-          "source": "Code Execution",
+          "source": "Code execution",
           "message": "Виконання коду"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOm1jcA.display_name": {
@@ -644,11 +644,11 @@
           "message": "Віддалений сервер MCP"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Вибір інструменту"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.short_desc": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Вибір інструменту"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbF9jaG9pY2U.desc": {
@@ -668,11 +668,11 @@
           "message": "Обов’язково"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "Паралельні виклики інструментів"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "Паралельні виклики інструментів"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.cGFyYWxsZWxfdG9vbF9jYWxscw.desc": {
@@ -744,11 +744,11 @@
           "message": "Налаштуйте вихід тексту або структурованого JSON."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Назва схеми"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.bmFtZQ.short_desc": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Назва схеми"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.bmFtZQ.desc": {
@@ -796,7 +796,7 @@
           "message": "Текст"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "Об’єкт JSON"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FSZXNwb25zZUZvcm1hdERhdGFUeXBlOipoYXNoPGF1dG8-I2ZmNGZmZGIxZjc2YjJhMWQwNTkzOTMzZjZhODUzYjBjYjlkNDViZjcxZGExNDgyODQwYWIwMzY2M2QxNWM0YzM.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fc2NoZW1h.display_name": {
@@ -816,11 +816,11 @@
           "message": "До шістнадцяти пар метаданих."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Рівень сервісу"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.short_desc": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Рівень сервісу"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VydmljZV90aWVy.desc": {
@@ -864,7 +864,7 @@
           "message": "Groq наразі підтримує лише `False`."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.c3RvcmU.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
-          "source": "Do Not Store",
+          "source": "Do not store",
           "message": "Не зберігати"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.display_name": {
@@ -892,7 +892,7 @@
           "message": "Названий файл із `name`, необробленим бінарним або base64 `content` та необов’язковим `mime_type`."
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1060,11 +1060,11 @@
           "message": "Повернути JSON, детальний JSON із таймстампами або простий текст."
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOmpzb24.display_name": {
-          "source": "Json",
+          "source": "JSON",
           "message": "JSON"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnZlcmJvc2VfanNvbg.display_name": {
-          "source": "Verbose Json",
+          "source": "Verbose JSON",
           "message": "Детальний JSON"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
@@ -1096,11 +1096,11 @@
           "message": "Код мови ISO 639-1; пропустіть, щоб визначити автоматично."
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.display_name": {
-          "source": "Timestamp Granularities",
+          "source": "Timestamp granularities",
           "message": "Гранулярність таймстампів"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.short_desc": {
-          "source": "Timestamp Granularities",
+          "source": "Timestamp granularities",
           "message": "Гранулярність таймстампів"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.desc": {
@@ -1140,7 +1140,7 @@
           "message": "Названий файл із `name`, необробленими бінарними даними або base64 `content`, та необов’язковим `mime_type`."
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1308,11 +1308,11 @@
           "message": "Повернення JSON, деталізованого JSON із часовими мітками або простого тексту."
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOmpzb24.display_name": {
-          "source": "Json",
+          "source": "JSON",
           "message": "Json"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnZlcmJvc2VfanNvbg.display_name": {
-          "source": "Verbose Json",
+          "source": "Verbose JSON",
           "message": "Деталізований Json"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnRleHQ.display_name": {
@@ -1380,11 +1380,11 @@
           "message": "Голос для вибраної моделі. Вибір голосів Orpheus відповідає опублікованому довіднику моделі."
         },
         "app.R3JvcQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Audio Format",
+          "source": "Audio format",
           "message": "Формат аудіо"
         },
         "app.R3JvcQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
-          "source": "Audio Format",
+          "source": "Audio format",
           "message": "Формат аудіо"
         },
         "app.R3JvcQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.desc": {
@@ -1488,7 +1488,7 @@
           "message": "Названий файл із `name`, сировим бінарним або base64 `content` та необов’язковим `mime_type`."
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -1620,11 +1620,11 @@
           "message": "Завантажте `batch` JSONL вхідні дані або `fine_tuning` ZIP-архів із попередньо навченим адаптером LoRA. **Для LoRA потрібен доступ на рівні підприємства.**"
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmJhdGNo.display_name": {
-          "source": "Batch Input",
+          "source": "Batch input",
           "message": "Пакетні вхідні дані"
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmZpbmVfdHVuaW5n.display_name": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "Адаптер LoRA"
         },
         "app.R3JvcQ.action.bGlzdC1maWxlcw.display_name": {
@@ -1724,11 +1724,11 @@
           "message": "Надіслати файл запитів для обробки в пакеті.\n\nПовертає пакет відразу. Використовуйте `Get Batch` пізніше для перевірки прогресу та завантаження його `output_file_id` за допомогою `Download File`. Вартість обробки визначається Groq."
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.aW5wdXRfZmlsZV9pZA.display_name": {
-          "source": "Input File",
+          "source": "Input file",
           "message": "Вхідний файл"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.aW5wdXRfZmlsZV9pZA.short_desc": {
-          "source": "Input File",
+          "source": "Input file",
           "message": "Вхідний файл"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.aW5wdXRfZmlsZV9pZA.desc": {
@@ -1748,15 +1748,15 @@
           "message": "Операція інференції, яка використовується кожним запитом у пакеті."
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9jaGF0L2NvbXBsZXRpb25z.display_name": {
-          "source": "Chat Completions",
+          "source": "Chat completions",
           "message": "Завершення чату"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9hdWRpby90cmFuc2NyaXB0aW9ucw.display_name": {
-          "source": "Audio Transcriptions",
+          "source": "Audio transcriptions",
           "message": "Транскрипція аудіо"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9hdWRpby90cmFuc2xhdGlvbnM.display_name": {
-          "source": "Audio Translations",
+          "source": "Audio translations",
           "message": "Переклад аудіо"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.Y29tcGxldGlvbl93aW5kb3c.display_name": {
@@ -1856,11 +1856,11 @@
           "message": "Реєстрація попередньо навченого адаптера для спеціалізованого виводу.\n\n**Необхідний доступ до Enterprise.** Завантажте зовнішньо навчений адаптер LoRA з `purpose` встановленим у `fine_tuning`. Groq надає хостинг адаптерів, але не навчає моделі. Дивіться [довідник з LoRA](https://console.groq.com/docs/lora)."
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.aW5wdXRfZmlsZV9pZA.display_name": {
-          "source": "Adapter File",
+          "source": "Adapter file",
           "message": "Файл адаптера"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.aW5wdXRfZmlsZV9pZA.short_desc": {
-          "source": "Adapter File",
+          "source": "Adapter file",
           "message": "Файл адаптера"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.aW5wdXRfZmlsZV9pZA.desc": {
@@ -1892,11 +1892,11 @@
           "message": "Точна версія базової моделі Groq, використана під час зовнішнього навчання адаптера."
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.dHlwZQ.display_name": {
-          "source": "Adapter Type",
+          "source": "Adapter type",
           "message": "Тип адаптера"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.dHlwZQ.short_desc": {
-          "source": "Adapter Type",
+          "source": "Adapter type",
           "message": "Тип адаптера"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.dHlwZQ.desc": {
@@ -1932,11 +1932,11 @@
           "message": "Переглянути зареєстрований адаптер та його ідентифікатор моделі.\n\n**Необхідний доступ до Enterprise.** Завантажте зовнішньо навчений адаптер LoRA з `purpose` встановленим у `fine_tuning`. Groq надає хостинг адаптерів, але не навчає моделі. Дивіться [довідник з LoRA](https://console.groq.com/docs/lora)."
         },
         "app.R3JvcQ.action.Z2V0LWZpbmUtdHVuaW5n.option.aWQ.display_name": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "Адаптер LoRA"
         },
         "app.R3JvcQ.action.Z2V0LWZpbmUtdHVuaW5n.option.aWQ.short_desc": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "Адаптер LoRA"
         },
         "app.R3JvcQ.action.Z2V0LWZpbmUtdHVuaW5n.option.aWQ.desc": {
@@ -1956,11 +1956,11 @@
           "message": "Видалити зареєстрований адаптер з вашої організації.\n\n**Необхідний доступ до Enterprise.** Завантажте зовнішній адаптер LoRA з `purpose` встановленим у `fine_tuning`. Groq відповідає за розміщення адаптерів, але не тренує моделі. Дивіться [довідник з LoRA](https://console.groq.com/docs/lora)."
         },
         "app.R3JvcQ.action.ZGVsZXRlLWZpbmUtdHVuaW5n.option.aWQ.display_name": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "Адаптер LoRA"
         },
         "app.R3JvcQ.action.ZGVsZXRlLWZpbmUtdHVuaW5n.option.aWQ.short_desc": {
-          "source": "LoRA Adapter",
+          "source": "LoRA adapter",
           "message": "Адаптер LoRA"
         },
         "app.R3JvcQ.action.ZGVsZXRlLWZpbmUtdHVuaW5n.option.aWQ.desc": {
@@ -2044,7 +2044,7 @@
           "message": "Інструмент — результат виклику інструменту"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "ID виклику інструменту"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxsX2lk.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "Необхідно, коли `role` — `tool` — визначає, до якого з попередніх повідомлень асистента з `tool_calls` це повідомлення повертає результат."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.display_name": {
-          "source": "Tool Calls",
+          "source": "Tool calls",
           "message": "Виклики інструментів"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.dG9vbF9jYWxscw.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "Список викликів інструментів, згенерованих асистентом. Наявний лише у повідомленнях асистента, які вибрали виклик інструменту."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDaGF0VG9vbENhbGxEYXRhVHlwZTpoYXNoPGF1dG8-IzM2YmM3ZGE0NWE3NDlmZWIwNzVjYmEyYzFlYTBmZjM0YWFlNjA4NWJkMGY4YTA0Y2RkOTJiZGJjMmY2MTAwYTM.field.ZnVuY3Rpb24.display_name": {
-          "source": "Function Call",
+          "source": "Function call",
           "message": "Виклик функції"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDaGF0VG9vbENhbGxEYXRhVHlwZTpoYXNoPGF1dG8-IzM2YmM3ZGE0NWE3NDlmZWIwNzVjYmEyYzFlYTBmZjM0YWFlNjA4NWJkMGY4YTA0Y2RkOTJiZGJjMmY2MTAwYTM.field.ZnVuY3Rpb24.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "Хеш з `name` (рядок) та `arguments` (рядок у форматі JSON), що описує функцію, яку модель хоче викликати."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDaGF0VG9vbENhbGxEYXRhVHlwZTpoYXNoPGF1dG8-IzM2YmM3ZGE0NWE3NDlmZWIwNzVjYmEyYzFlYTBmZjM0YWFlNjA4NWJkMGY4YTA0Y2RkOTJiZGJjMmY2MTAwYTM.field.aWQ.display_name": {
-          "source": "Tool Call ID",
+          "source": "Tool call ID",
           "message": "ID виклику інструменту"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDaGF0VG9vbENhbGxEYXRhVHlwZTpoYXNoPGF1dG8-IzM2YmM3ZGE0NWE3NDlmZWIwNzVjYmEyYzFlYTBmZjM0YWFlNjA4NWJkMGY4YTA0Y2RkOTJiZGJjMmY2MTAwYTM.field.aWQ.short_desc": {
@@ -2132,11 +2132,11 @@
           "message": "Керує випадковістю виводу. Діапазон від `0.0` до `2.0`. За замовчуванням `1.0`."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.display_name": {
-          "source": "Maximum Completion Tokens",
+          "source": "Maximum completion tokens",
           "message": "Максимальна кількість токенів завершення"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.short_desc": {
-          "source": "Maximum Completion Tokens",
+          "source": "Maximum completion tokens",
           "message": "Максимальна кількість токенів завершення"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X2NvbXBsZXRpb25fdG9rZW5z.desc": {
@@ -2144,11 +2144,11 @@
           "message": "Верхній ліміт токенів, включаючи міркування та видимий вихід."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cGFyYWxsZWxfdG9vbF9jYWxscw.display_name": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "Паралельні виклики інструментів"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cGFyYWxsZWxfdG9vbF9jYWxscw.short_desc": {
-          "source": "Parallel Tool Calls",
+          "source": "Parallel tool calls",
           "message": "Паралельні виклики інструментів"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cGFyYWxsZWxfdG9vbF9jYWxscw.desc": {
@@ -2156,11 +2156,11 @@
           "message": "Дозволити кілька викликів інструментів у одному відповіді."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZGlzYWJsZV90b29sX3ZhbGlkYXRpb24.display_name": {
-          "source": "Disable Tool Validation",
+          "source": "Disable tool validation",
           "message": "Вимкнути перевірку інструментів"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZGlzYWJsZV90b29sX3ZhbGlkYXRpb24.short_desc": {
-          "source": "Disable Tool Validation",
+          "source": "Disable tool validation",
           "message": "Вимкнути перевірку інструментів"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZGlzYWJsZV90b29sX3ZhbGlkYXRpb24.desc": {
@@ -2168,11 +2168,11 @@
           "message": "Дозволити виклики інструментів, які відсутні в `tools`; корисно для зовнішнього розподілу інструментів."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.aW5jbHVkZV9yZWFzb25pbmc.display_name": {
-          "source": "Include Reasoning",
+          "source": "Include reasoning",
           "message": "Включити міркування"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.aW5jbHVkZV9yZWFzb25pbmc.short_desc": {
-          "source": "Include Reasoning",
+          "source": "Include reasoning",
           "message": "Включити міркування"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.aW5jbHVkZV9yZWFzb25pbmc.desc": {
@@ -2180,11 +2180,11 @@
           "message": "Включити міркування у відповіді; взаємовиключне з `reasoning_format`."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "Рівень міркування"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "Рівень міркування"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.desc": {
@@ -2224,11 +2224,11 @@
           "message": "Максимальний"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2Zvcm1hdA.display_name": {
-          "source": "Reasoning Format",
+          "source": "Reasoning format",
           "message": "Формат міркування"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2Zvcm1hdA.short_desc": {
-          "source": "Reasoning Format",
+          "source": "Reasoning format",
           "message": "Формат міркувань"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2Zvcm1hdA.desc": {
@@ -2248,11 +2248,11 @@
           "message": "Розібраний"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.display_name": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Рівень сервісу"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.short_desc": {
-          "source": "Service Tier",
+          "source": "Service tier",
           "message": "Рівень сервісу"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.desc": {
@@ -2264,7 +2264,7 @@
           "message": "Автоматично"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOm9uX2RlbWFuZA.display_name": {
-          "source": "On Demand",
+          "source": "On demand",
           "message": "За потреби"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOmZsZXg.display_name": {
@@ -2276,11 +2276,11 @@
           "message": "Продуктивність"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y29tcG91bmRfY3VzdG9t.display_name": {
-          "source": "Compound Configuration",
+          "source": "Compound configuration",
           "message": "Конфігурація складного"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y29tcG91bmRfY3VzdG9t.short_desc": {
-          "source": "Compound Configuration",
+          "source": "Compound configuration",
           "message": "Конфігурація з'єднання"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y29tcG91bmRfY3VzdG9t.desc": {
@@ -2300,11 +2300,11 @@
           "message": "Виберіть моделі для відповідей та міркувань."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.YW5zd2VyaW5nX21vZGVs.display_name": {
-          "source": "Answering Model",
+          "source": "Answering model",
           "message": "Модель відповіді"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.YW5zd2VyaW5nX21vZGVs.short_desc": {
-          "source": "Answering Model",
+          "source": "Answering model",
           "message": "Модель відповіді"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.YW5zd2VyaW5nX21vZGVs.desc": {
@@ -2312,11 +2312,11 @@
           "message": "Виберіть модель для цієї ролі в складному виводі."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.cmVhc29uaW5nX21vZGVs.display_name": {
-          "source": "Reasoning Model",
+          "source": "Reasoning model",
           "message": "Модель міркування"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.cmVhc29uaW5nX21vZGVs.short_desc": {
-          "source": "Reasoning Model",
+          "source": "Reasoning model",
           "message": "Модель міркування"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZE1vZGVsc0RhdGFUeXBlOipoYXNoPGF1dG8-IzA1ZjkzMDFjOTczY2ViMDVhOGQ3ZThhOTc4ZDQxZWM0NjViNzMzODI4ZmJiZTBmMWM4N2YzYzIwYzQwZjIyNzQ.field.cmVhc29uaW5nX21vZGVs.desc": {
@@ -2336,11 +2336,11 @@
           "message": "Виберіть інструменти, доступні для складного виведення."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.display_name": {
-          "source": "Enabled Tools",
+          "source": "Enabled tools",
           "message": "Увімкнені інструменти"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.short_desc": {
-          "source": "Enabled Tools",
+          "source": "Enabled tools",
           "message": "Увімкнені інструменти"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.desc": {
@@ -2348,15 +2348,15 @@
           "message": "Обмежте інструменти, які може виконувати Compound. `visit_website` та `wolfram_alpha` вимагають версії Compound `latest`; встановіть `Groq-Model-Version` у заголовках з’єднання."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.element-allowed-value.c3RyaW5nOndlYl9zZWFyY2g.display_name": {
-          "source": "Web Search",
+          "source": "Web search",
           "message": "Вебпошук"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.element-allowed-value.c3RyaW5nOnZpc2l0X3dlYnNpdGU.display_name": {
-          "source": "Visit Website",
+          "source": "Visit website",
           "message": "Перейти на сайт"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.element-allowed-value.c3RyaW5nOmNvZGVfaW50ZXJwcmV0ZXI.display_name": {
-          "source": "Code Execution",
+          "source": "Code execution",
           "message": "Виконання коду"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.ZW5hYmxlZF90b29scw.element-allowed-value.c3RyaW5nOndvbGZyYW1fYWxwaGE.display_name": {
@@ -2364,11 +2364,11 @@
           "message": "Wolfram Alpha"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.d29sZnJhbV9zZXR0aW5ncw.display_name": {
-          "source": "Wolfram Settings",
+          "source": "Wolfram settings",
           "message": "Налаштування Wolfram"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.d29sZnJhbV9zZXR0aW5ncw.short_desc": {
-          "source": "Wolfram Settings",
+          "source": "Wolfram settings",
           "message": "Налаштування Wolfram"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDb21wb3VuZFRvb2xzRGF0YVR5cGU6Kmhhc2g8YXV0bz4jNTI0MGI3MDBiM2I1YmFjMWVkODRmZDhhZTQwMDA2NTBiYzZhNzNhZDEzNzlhZWE2NWU3MGIyZTI1NmJmOGRlOA.field.d29sZnJhbV9zZXR0aW5ncw.desc": {
@@ -2376,11 +2376,11 @@
           "message": "Дані доступу для інструменту Wolfram Alpha."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FXb2xmcmFtU2V0dGluZ3NEYXRhVHlwZToqaGFzaDxhdXRvPiNjNGRmNDhkMDJjYWE1OTExNzU2YWJkODA4ZTM4NTQ0ODFhZmIxOWU1ZjUyYTAyMjZhZGEzOWEwODAxYWY4ZmI5.field.YXV0aG9yaXphdGlvbg.display_name": {
-          "source": "Wolfram Authorization",
+          "source": "Wolfram authorization",
           "message": "Авторизація Wolfram"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FXb2xmcmFtU2V0dGluZ3NEYXRhVHlwZToqaGFzaDxhdXRvPiNjNGRmNDhkMDJjYWE1OTExNzU2YWJkODA4ZTM4NTQ0ODFhZmIxOWU1ZjUyYTAyMjZhZGEzOWEwODAxYWY4ZmI5.field.YXV0aG9yaXphdGlvbg.short_desc": {
-          "source": "Wolfram Authorization",
+          "source": "Wolfram authorization",
           "message": "Авторизація Wolfram"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FXb2xmcmFtU2V0dGluZ3NEYXRhVHlwZToqaGFzaDxhdXRvPiNjNGRmNDhkMDJjYWE1OTExNzU2YWJkODA4ZTM4NTQ0ODFhZmIxOWU1ZjUyYTAyMjZhZGEzOWEwODAxYWY4ZmI5.field.YXV0aG9yaXphdGlvbg.desc": {
@@ -2436,11 +2436,11 @@
           "message": "Вміст документа, що використовується для підґрунтування відповіді."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FUZXh0RG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzNiOWE4ZTEyNmEyMDhjNTY4NTBlZDkxOGIzNGI3MTRiYTdkNzQ5ZjRiZjEyNjMzOTkwODM0YzAyMGI4N2ZiYWQ.field.dHlwZQ.display_name": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "Тип джерела"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FUZXh0RG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzNiOWE4ZTEyNmEyMDhjNTY4NTBlZDkxOGIzNGI3MTRiYTdkNzQ5ZjRiZjEyNjMzOTkwODM0YzAyMGI4N2ZiYWQ.field.dHlwZQ.short_desc": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "Тип джерела"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FUZXh0RG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzNiOWE4ZTEyNmEyMDhjNTY4NTBlZDkxOGIzNGI3MTRiYTdkNzQ5ZjRiZjEyNjMzOTkwODM0YzAyMGI4N2ZiYWQ.field.dHlwZQ.desc": {
@@ -2464,11 +2464,11 @@
           "message": "Структурований вміст документа."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uRG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzE1NTExNWViMWRkYWQ2ZjUzNTc2ZjRlMDQ5ZWMyZGU3MDQ0Nzc4OGE4NGU3ZGQ5MjYwZWQxMDA3ZjE4NTg1N2I.field.dHlwZQ.display_name": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "Тип джерела"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uRG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzE1NTExNWViMWRkYWQ2ZjUzNTc2ZjRlMDQ5ZWMyZGU3MDQ0Nzc4OGE4NGU3ZGQ5MjYwZWQxMDA3ZjE4NTg1N2I.field.dHlwZQ.short_desc": {
-          "source": "Source Type",
+          "source": "Source type",
           "message": "Тип джерела"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uRG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzE1NTExNWViMWRkYWQ2ZjUzNTc2ZjRlMDQ5ZWMyZGU3MDQ0Nzc4OGE4NGU3ZGQ5MjYwZWQxMDA3ZjE4NTg1N2I.field.dHlwZQ.desc": {
@@ -2476,15 +2476,15 @@
           "message": "Вбудований документ JSON."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uRG9jdW1lbnRTb3VyY2VEYXRhVHlwZTpoYXNoPGF1dG8-IzE1NTExNWViMWRkYWQ2ZjUzNTc2ZjRlMDQ5ZWMyZGU3MDQ0Nzc4OGE4NGU3ZGQ5MjYwZWQxMDA3ZjE4NTg1N2I.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb24.display_name": {
-          "source": "Json",
+          "source": "JSON",
           "message": "JSON"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.display_name": {
-          "source": "Search Settings",
+          "source": "Search settings",
           "message": "Налаштування пошуку"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.short_desc": {
-          "source": "Search Settings",
+          "source": "Search settings",
           "message": "Налаштування пошуку"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.desc": {
@@ -2504,11 +2504,11 @@
           "message": "Код країни для локалізованих результатів веб-пошуку."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.ZXhjbHVkZV9kb21haW5z.display_name": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "Виключити домени"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.ZXhjbHVkZV9kb21haW5z.short_desc": {
-          "source": "Exclude Domains",
+          "source": "Exclude domains",
           "message": "Виключити домени"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.ZXhjbHVkZV9kb21haW5z.desc": {
@@ -2516,11 +2516,11 @@
           "message": "Виключити ці домени з веб-результатів."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9kb21haW5z.display_name": {
-          "source": "Include Domains",
+          "source": "Include domains",
           "message": "Включити домени"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9kb21haW5z.short_desc": {
-          "source": "Include Domains",
+          "source": "Include domains",
           "message": "Включити домени"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9kb21haW5z.desc": {
@@ -2528,11 +2528,11 @@
           "message": "Обмежити веб-результати цими доменами."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9pbWFnZXM.display_name": {
-          "source": "Include Images",
+          "source": "Include images",
           "message": "Включити зображення"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9pbWFnZXM.short_desc": {
-          "source": "Include Images",
+          "source": "Include images",
           "message": "Включити зображення"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2VhcmNoX3NldHRpbmdz.field.aW5jbHVkZV9pbWFnZXM.desc": {
@@ -2540,11 +2540,11 @@
           "message": "Включити URL-адреси зображень у результатах пошуку."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y2l0YXRpb25fb3B0aW9ucw.display_name": {
-          "source": "Citation Options",
+          "source": "Citation options",
           "message": "Параметри цитування"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y2l0YXRpb25fb3B0aW9ucw.short_desc": {
-          "source": "Citation Options",
+          "source": "Citation options",
           "message": "Параметри цитування"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y2l0YXRpb25fb3B0aW9ucw.desc": {
@@ -2584,7 +2584,7 @@
           "message": "Поріг вибірки за ядром (nucleus sampling). Діапазон від `0.0` до `1.0`. Зазвичай залишається зі значенням `1.0`."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Послідовності зупинки"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.c3RvcA.short_desc": {
@@ -2632,11 +2632,11 @@
           "message": "Поясніть, коли модель має використовувати цю функцію."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FGdW5jdGlvbkRlZmluaXRpb25EYXRhVHlwZToqaGFzaDxhdXRvPiM4NDgxN2JiNjg5MmI2NDI2M2U5YzNmZmY1Y2IxZmE4YmMwZTY2ZjQ5MTllNzM4ZDMwNDIxYmQwODk0Mjc3YzM2.field.bmFtZQ.display_name": {
-          "source": "Function Name",
+          "source": "Function name",
           "message": "Назва функції"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FGdW5jdGlvbkRlZmluaXRpb25EYXRhVHlwZToqaGFzaDxhdXRvPiM4NDgxN2JiNjg5MmI2NDI2M2U5YzNmZmY1Y2IxZmE4YmMwZTY2ZjQ5MTllNzM4ZDMwNDIxYmQwODk0Mjc3YzM2.field.bmFtZQ.short_desc": {
-          "source": "Function Name",
+          "source": "Function name",
           "message": "Назва функції"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FGdW5jdGlvbkRlZmluaXRpb25EYXRhVHlwZToqaGFzaDxhdXRvPiM4NDgxN2JiNjg5MmI2NDI2M2U5YzNmZmY1Y2IxZmE4YmMwZTY2ZjQ5MTllNzM4ZDMwNDIxYmQwODk0Mjc3YzM2.field.bmFtZQ.desc": {
@@ -2684,15 +2684,15 @@
           "message": "Функція"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmJyb3dzZXJfc2VhcmNo.display_name": {
-          "source": "Browser Search",
+          "source": "Browser search",
           "message": "Пошук у браузері"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbHM.field.dHlwZQ.allowed-value.c3RyaW5nOmNvZGVfaW50ZXJwcmV0ZXI.display_name": {
-          "source": "Code Interpreter",
+          "source": "Code interpreter",
           "message": "Інтерпретатор коду"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "Вибір інструмента"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -2752,11 +2752,11 @@
           "message": "Поясніть бажаний структурований відповідь."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uU2NoZW1hRGF0YVR5cGU6Kmhhc2g8YXV0bz4jZGE4M2Q4YWVlYjBmMWNmZmMzNjIzNWVmN2EyZTllY2IxNGIzYzk0ZjMyN2ZlZjhhOGNiNjc0NjE1YjYzYTc0MA.field.bmFtZQ.display_name": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Назва схеми"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uU2NoZW1hRGF0YVR5cGU6Kmhhc2g8YXV0bz4jZGE4M2Q4YWVlYjBmMWNmZmMzNjIzNWVmN2EyZTllY2IxNGIzYzk0ZjMyN2ZlZjhhOGNiNjc0NjE1YjYzYTc0MA.field.bmFtZQ.short_desc": {
-          "source": "Schema Name",
+          "source": "Schema name",
           "message": "Назва схеми"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FKc29uU2NoZW1hRGF0YVR5cGU6Kmhhc2g8YXV0bz4jZGE4M2Q4YWVlYjBmMWNmZmMzNjIzNWVmN2EyZTllY2IxNGIzYzk0ZjMyN2ZlZjhhOGNiNjc0NjE1YjYzYTc0MA.field.bmFtZQ.desc": {
@@ -2804,7 +2804,7 @@
           "message": "Текст"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fb2JqZWN0.display_name": {
-          "source": "JSON Object",
+          "source": "JSON object",
           "message": "Об’єкт JSON"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.field.dHlwZQ.allowed-value.c3RyaW5nOmpzb25fc2NoZW1h.display_name": {

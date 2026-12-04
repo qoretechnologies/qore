@@ -352,7 +352,7 @@
           "message": "Перелічує файли та папки в папці.\n\nРезультати розбиваються на сторінки; коли повертається `has_more`, передайте отриманий `cursor` назад у `cursor`, щоб отримати наступну сторінку. Курсор уже містить інформацію про папку та прапорець рекурсії, тому інші параметри ігноруються, якщо його вказано."
         },
         "app.RHJvcGJveA.action.bGlzdC1mb2xkZXI.option.cGF0aA.display_name": {
-          "source": "Folder Path",
+          "source": "Folder path",
           "message": "Шлях до папки"
         },
         "app.RHJvcGJveA.action.bGlzdC1mb2xkZXI.option.cGF0aA.short_desc": {
@@ -424,7 +424,7 @@
           "message": "Текст для пошуку в назвах файлів та, для підтримуваних типів файлів, у вмісті"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.cGF0aA.display_name": {
-          "source": "Folder Path",
+          "source": "Folder path",
           "message": "Шлях до папки"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.cGF0aA.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Шукати лише в цій папці та її підпапках; порожній рядок виконує пошук по всьому обліковому запису"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.display_name": {
-          "source": "Maximum Results",
+          "source": "Maximum results",
           "message": "Максимальна кількість результатів"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.bWF4X3Jlc3VsdHM.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Спочатку найвідповідніші"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.display_name": {
-          "source": "Last Modified",
+          "source": "Last modified",
           "message": "Востаннє змінено"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Значення `cursor`, повернуте попереднім пошуком, яке використовується для отримання наступної сторінки.\n\nКурсор уже містить пошуковий запит і всі параметри, з якими його було створено, тому якщо його вказано, інші параметри ігноруються"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZW5hbWVfb25seQ.display_name": {
-          "source": "File Name Only",
+          "source": "File name only",
           "message": "Лише назва файлу"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZW5hbWVfb25seQ.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Шукати лише за назвою файлу, а не за вмістом файлу"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9leHRlbnNpb25z.display_name": {
-          "source": "File Extensions",
+          "source": "File extensions",
           "message": "Розширення файлів"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9leHRlbnNpb25z.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Файл для завантаження, включно з його назвою та вмістом"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -748,7 +748,7 @@
           "message": "Ім’я файлу"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.cGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "Шлях призначення"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.cGF0aA.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Повний шлях для збереження файлу, включно з назвою файлу; якщо не вказано, використовується власна назва файлу і файл зберігається в корені облікового запису"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bW9kZQ.display_name": {
-          "source": "Write Mode",
+          "source": "Write mode",
           "message": "Режим запису"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bW9kZQ.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Замінити будь-який наявний файл за цим шляхом; **попередній вміст можна відновити лише через історію версій файлу**"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "Автоперейменування"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -808,7 +808,7 @@
           "message": "Вибрати ім'я без конфліктів замість помилки, якщо файл уже існує в місці призначення"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bXV0ZQ.display_name": {
-          "source": "Mute Notification",
+          "source": "Mute notification",
           "message": "Вимкнути сповіщення"
         },
         "app.RHJvcGJveA.action.dXBsb2FkLWZpbGU.option.bXV0ZQ.short_desc": {
@@ -832,7 +832,7 @@
           "message": "Створює файл безпосередньо з текстового вмісту без потреби у наявному файлі.\n\nКорисно для запису згенерованих звітів, маніфестів і нотаток."
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.cGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "Шлях призначення"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.cGF0aA.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Текстовий вміст для нового файлу"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bW9kZQ.display_name": {
-          "source": "Write Mode",
+          "source": "Write mode",
           "message": "Режим запису"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bW9kZQ.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Замінити будь-який наявний файл за цим шляхом; **попередній вміст можна відновити лише через історію версій файлу**"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "Автоперейменування"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Вибрати ім'я без конфліктів замість помилки, якщо файл уже існує в місці призначення"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bXV0ZQ.display_name": {
-          "source": "Mute Notification",
+          "source": "Mute notification",
           "message": "Вимкнути сповіщення"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bXV0ZQ.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Створює папку, створюючи всі батьківські папки, яких ще немає."
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.cGF0aA.display_name": {
-          "source": "Folder Path",
+          "source": "Folder path",
           "message": "Шлях до папки"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.cGF0aA.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Повний шлях до створюваної папки; батьківські папки створюються за потреби"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "Автоперейменування"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLWZvbGRlcg.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Копіює файл або папку за новим шляхом; копіювання папки копіює весь її вміст."
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.ZnJvbV9wYXRo.display_name": {
-          "source": "Source Path",
+          "source": "Source path",
           "message": "Вихідний шлях"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.ZnJvbV9wYXRo.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Шлях до файлу або папки для копіювання"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.dG9fcGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "Шлях призначення"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.dG9fcGF0aA.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "Повний шлях для копіювання, включно з новою назвою"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "Автоперейменування"
         },
         "app.RHJvcGJveA.action.Y29weS1maWxl.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "Переміщує наявний файл або папку Dropbox із вихідного шляху до шляху призначення без завантаження нового вмісту файлу. Шлях призначення з іншою назвою в тій самій папці перейменовує наявний об'єкт."
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.ZnJvbV9wYXRo.display_name": {
-          "source": "Source Path",
+          "source": "Source path",
           "message": "Вихідний шлях"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.ZnJvbV9wYXRo.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "Шлях до файлу або папки для переміщення"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.dG9fcGF0aA.display_name": {
-          "source": "Destination Path",
+          "source": "Destination path",
           "message": "Шлях призначення"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.dG9fcGF0aA.short_desc": {
@@ -1084,7 +1084,7 @@
           "message": "Повний шлях для переміщення, включно з новою назвою; переміщення під іншою назвою в тій самій папці перейменовує файл"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "Автоперейменування"
         },
         "app.RHJvcGJveA.action.bW92ZS1maWxl.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "Спосіб ідентифікації файлу: за тим, що зараз знаходиться за шляхом, або за самим файлом"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOnBhdGg.display_name": {
-          "source": "By Path",
+          "source": "By path",
           "message": "За шляхом"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOnBhdGg.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "Повертати версії будь-якого файлу, який зараз знаходиться за цим шляхом; якщо файл було видалено та створено інший з такою ж назвою, повертаються версії нового файлу"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOmlk.display_name": {
-          "source": "By File ID",
+          "source": "By file ID",
           "message": "За ідентифікатором файлу"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.bW9kZQ.allowed-value.c3RyaW5nOmlk.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "Будь-хто з посиланням може переглядати файл без входу; **це робить файл загальнодоступним**"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnRlYW1fb25seQ.display_name": {
-          "source": "Team Only",
+          "source": "Team only",
           "message": "Лише для команди"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnRlYW1fb25seQ.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Лише учасники тієї самої команди Dropbox можуть переглядати файл; потрібен обліковий запис Dropbox Business"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnBhc3N3b3Jk.display_name": {
-          "source": "Password Protected",
+          "source": "Password protected",
           "message": "Захищено паролем"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cmVxdWVzdGVkX3Zpc2liaWxpdHk.allowed-value.c3RyaW5nOnBhc3N3b3Jk.short_desc": {
@@ -1276,7 +1276,7 @@
           "message": "Будь-хто з посиланням і паролем може переглядати файл; потрібен платний обліковий запис Dropbox, а пароль має бути встановлено в `link_password`"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.bGlua19wYXNzd29yZA.display_name": {
-          "source": "Link Password",
+          "source": "Link password",
           "message": "Пароль посилання"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.bGlua19wYXNzd29yZA.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "Перелічувати посилання лише на цей файл або папку; якщо не встановлено, повертаються всі посилання облікового запису"
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.ZGlyZWN0X29ubHk.display_name": {
-          "source": "Direct Links Only",
+          "source": "Direct links only",
           "message": "Лише прямі посилання"
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.ZGlyZWN0X29ubHk.short_desc": {
@@ -1468,7 +1468,7 @@
           "message": "Файл, що завантажується за URL за допомогою `save-url`"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmRlbGV0ZV9iYXRjaA.display_name": {
-          "source": "Batch Delete",
+          "source": "Batch delete",
           "message": "Пакетне видалення"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmRlbGV0ZV9iYXRjaA.short_desc": {
@@ -1480,7 +1480,7 @@
           "message": "Пакетне видалення, запущене `delete-batch`"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOm1vdmVfYmF0Y2g.display_name": {
-          "source": "Batch Move",
+          "source": "Batch move",
           "message": "Пакетне переміщення"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOm1vdmVfYmF0Y2g.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "Пакетне переміщення, запущене `move-batch`"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmNvcHlfYmF0Y2g.display_name": {
-          "source": "Batch Copy",
+          "source": "Batch copy",
           "message": "Пакетне копіювання"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.allowed-value.c3RyaW5nOmNvcHlfYmF0Y2g.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "Операції для виконання у вигляді списку хешів, кожен з яких містить `from_path` та `to_path`.\n\n**Приклад**:\n```\n[{\"from_path\": \"/in/a.csv\", \"to_path\": \"/done/a.csv\"}]\n```"
         },
         "app.RHJvcGJveA.action.bW92ZS1iYXRjaA.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "Автоперейменування"
         },
         "app.RHJvcGJveA.action.bW92ZS1iYXRjaA.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "Операції для виконання у вигляді списку хешів, кожен з яких містить `from_path` та `to_path`.\n\n**Приклад**:\n```\n[{\"from_path\": \"/in/a.csv\", \"to_path\": \"/done/a.csv\"}]\n```"
         },
         "app.RHJvcGJveA.action.Y29weS1iYXRjaA.option.YXV0b3JlbmFtZQ.display_name": {
-          "source": "Auto-Rename",
+          "source": "Auto-rename",
           "message": "Автоперейменування"
         },
         "app.RHJvcGJveA.action.Y29weS1iYXRjaA.option.YXV0b3JlbmFtZQ.short_desc": {
@@ -1852,7 +1852,7 @@
           "message": "Файл, яким потрібно поділитися, у вигляді ідентифікатора файлу Dropbox (`id:...`) або шляху"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.ZW1haWxz.display_name": {
-          "source": "Email Addresses",
+          "source": "Email addresses",
           "message": "Адреси електронної пошти"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.ZW1haWxz.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "Електронні адреси користувачів, яким надається доступ"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.YWNjZXNzX2xldmVs.display_name": {
-          "source": "Access Level",
+          "source": "Access level",
           "message": "Рівень доступу"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.option.YWNjZXNzX2xldmVs.short_desc": {
@@ -2092,7 +2092,7 @@
           "message": "Лише файли, які було видалено і які все ще можна відновити"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZW5hbWVfb25seQ.display_name": {
-          "source": "Filename Only",
+          "source": "Filename only",
           "message": "Лише назва файлу"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZW5hbWVfb25seQ.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "Спочатку найвідповідніші"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.display_name": {
-          "source": "Last Modified",
+          "source": "Last modified",
           "message": "Востаннє змінено"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOmxhc3RfbW9kaWZpZWRfdGltZQ.short_desc": {
@@ -2140,7 +2140,7 @@
           "message": "Спочатку нещодавно змінені"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9leHRlbnNpb25z.display_name": {
-          "source": "File Extensions",
+          "source": "File extensions",
           "message": "Розширення файлів"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9leHRlbnNpb25z.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "Відстежувати вміст підпапок, а також самої папки.\n\nЦе розширює як обсяг звітів, так і індекс, який ведеться для розрізнення нових і змінених файлів, тому вимкніть цей параметр, якщо потрібна лише одна папка"
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.bWF4X3RyYWNrZWRfZW50cmllcw.display_name": {
-          "source": "Maximum Tracked Entries",
+          "source": "Maximum tracked entries",
           "message": "Максимум відстежуваних записів"
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.bWF4X3RyYWNrZWRfZW50cmllcw.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "Відстежувати вміст підпапок, а також самої папки.\n\nЦе розширює як обсяг звітів, так і індекс, який ведеться для розрізнення нових і змінених файлів, тому вимкніть цей параметр, якщо потрібна лише одна папка"
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.bWF4X3RyYWNrZWRfZW50cmllcw.display_name": {
-          "source": "Maximum Tracked Entries",
+          "source": "Maximum tracked entries",
           "message": "Максимум відстежуваних записів"
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.bWF4X3RyYWNrZWRfZW50cmllcw.short_desc": {
@@ -2332,7 +2332,7 @@
           "message": "Відстежувати вміст підпапок, а також самої папки.\n\nЦе розширює як обсяг звітів, так і індекс, який ведеться для розрізнення нових і змінених файлів, тому вимкніть цей параметр, якщо потрібна лише одна папка"
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.bWF4X3RyYWNrZWRfZW50cmllcw.display_name": {
-          "source": "Maximum Tracked Entries",
+          "source": "Maximum tracked entries",
           "message": "Максимум відстежуваних записів"
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.bWF4X3RyYWNrZWRfZW50cmllcw.short_desc": {

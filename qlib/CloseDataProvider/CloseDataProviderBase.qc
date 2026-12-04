@@ -39,14 +39,14 @@ public class CloseDataProviderBase inherits DataProvider::AbstractDataProvider {
         #! Base constructor options for Close data providers
         const BaseConstructorOptions = {
             "closerestclient": <DataProviderOptionInfo>{
-                "display_name": "Close REST Client",
+                "display_name": "Close REST client",
                 "short_desc": "The CloseRestClientIo object",
                 "type": AbstractDataProviderType::get(
                     new Type("CloseRestClient::CloseRestClientIo")),
                 "desc": "The `CloseRestClientIo` object to use for API calls",
             },
             "closerestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Close REST Client Options",
+                "display_name": "Close REST client options",
                 "short_desc": "Options for creating a CloseRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `CloseRestClientIo` object if one is not provided "

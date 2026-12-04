@@ -30,7 +30,7 @@ public class ClickFunnelsFulfillmentLineItemDataType inherits HashDataType {
         const Fields = {
             "invoices_line_item_id": {
                 "type": SoftIntType,
-                "display_name": "Invoice Line Item ID",
+                "display_name": "Invoice line item ID",
                 "short_desc": "The invoice line item to fulfill",
                 "desc": "The ID of the orders invoice line item to fulfill",
                 "required": True,
@@ -61,8 +61,8 @@ public class ClickFunnelsFulfillmentsDataProvider inherits ClickFunnelsDataProvi
         const SearchOptions = ClickFunnelsDataProviderBase::WorkspaceIdSearchOption + {
             "fulfillment_id": <DataProviderOptionInfo>{ "display_name": "Fulfillment ID", "short_desc": "Get a specific fulfillment", "type": AbstractDataProviderType::get(SoftStringOrNothingType), "desc": "Filter by fulfillment ID for single record lookup" },
             "contact_id": <DataProviderOptionInfo>{ "display_name": "Contact ID", "short_desc": "Filter by contact", "type": AbstractDataProviderType::get(SoftStringOrNothingType), "desc": "Filter fulfillments by contact ID", "ref_data": "contacts" },
-            "after": <DataProviderOptionInfo>{ "display_name": "After Cursor", "short_desc": "Pagination cursor", "type": AbstractDataProviderType::get(SoftStringOrNothingType), "desc": "The cursor value for fetching the next page of results" },
-            "sort_order": <DataProviderOptionInfo>{ "display_name": "Sort Order", "short_desc": "Sort order", "type": AbstractDataProviderType::get(SoftStringOrNothingType), "desc": "Sort order for results", "allowed_values": (<AllowedValueInfo>{"value": "asc", "display_name": "Ascending"}, <AllowedValueInfo>{"value": "desc", "display_name": "Descending"}) },
+            "after": <DataProviderOptionInfo>{ "display_name": "After cursor", "short_desc": "Pagination cursor", "type": AbstractDataProviderType::get(SoftStringOrNothingType), "desc": "The cursor value for fetching the next page of results" },
+            "sort_order": <DataProviderOptionInfo>{ "display_name": "Sort order", "short_desc": "Sort order", "type": AbstractDataProviderType::get(SoftStringOrNothingType), "desc": "Sort order for results", "allowed_values": (<AllowedValueInfo>{"value": "asc", "display_name": "Ascending"}, <AllowedValueInfo>{"value": "desc", "display_name": "Descending"}) },
             "limit": <DataProviderOptionInfo>{ "display_name": "Limit", "short_desc": "Maximum number of results", "type": AbstractDataProviderType::get(SoftIntOrNothingType), "desc": "Maximum number of results to return" },
         };
         const ChildMap = {
@@ -104,7 +104,7 @@ public class ClickFunnelsCreateFulfillmentRequestDataType inherits HashDataType 
             "included_orders_invoices_line_items_attributes": {
                 "type": new ListDataType("included_orders_invoices_line_items_attributes",
                     new ClickFunnelsFulfillmentLineItemDataType(), False),
-                "display_name": "Line Items to Fulfill",
+                "display_name": "Line items to fulfill",
                 "short_desc": "Invoice line items to fulfill",
                 "desc": "A list of invoice line items to fulfill. Each item requires "
                     "`invoices_line_item_id` and `quantity`",
@@ -112,9 +112,9 @@ public class ClickFunnelsCreateFulfillmentRequestDataType inherits HashDataType 
             },
             "tracking_code": { "type": StringOrNothingType, "display_name": "Tracking code", "short_desc": "The tracking code", "desc": "The shipment tracking code" },
             "tracking_url": { "type": StringOrNothingType, "display_name": "Tracking URL", "short_desc": "The tracking URL", "desc": "The shipment tracking URL" },
-            "shipping_provider": { "type": StringOrNothingType, "display_name": "Shipping Provider", "short_desc": "The shipping provider", "desc": "The shipping provider for this fulfillment" },
+            "shipping_provider": { "type": StringOrNothingType, "display_name": "Shipping provider", "short_desc": "The shipping provider", "desc": "The shipping provider for this fulfillment" },
             "notify_customer": { "type": SoftBoolOrNothingType, "display_name": "Notify customer", "short_desc": "Send email notification", "desc": "Whether to send an email notification to the customer about the fulfillment" },
-            "ignore_out_of_stock": { "type": SoftBoolOrNothingType, "display_name": "Ignore Out of Stock", "short_desc": "Override inventory checks", "desc": "Whether to ignore out-of-stock inventory checks when creating the fulfillment" },
+            "ignore_out_of_stock": { "type": SoftBoolOrNothingType, "display_name": "Ignore out of stock", "short_desc": "Override inventory checks", "desc": "Whether to ignore out-of-stock inventory checks when creating the fulfillment" },
         };
     }
     constructor() { addQoreFields(Fields); }
@@ -146,7 +146,7 @@ public class ClickFunnelsUpdateFulfillmentRequestDataType inherits HashDataType 
             "fulfillment_id": { "type": StringType, "display_name": "Fulfillment ID", "short_desc": "The fulfillment to update", "desc": "The unique identifier of the fulfillment to update", "required": True, "ref_data": "fulfillments" },
             "tracking_code": { "type": StringOrNothingType, "display_name": "Tracking code", "short_desc": "The tracking code", "desc": "The new tracking code" },
             "tracking_url": { "type": StringOrNothingType, "display_name": "Tracking URL", "short_desc": "The tracking URL", "desc": "The new tracking URL" },
-            "shipping_provider": { "type": StringOrNothingType, "display_name": "Shipping Provider", "short_desc": "The shipping provider", "desc": "The new shipping provider" },
+            "shipping_provider": { "type": StringOrNothingType, "display_name": "Shipping provider", "short_desc": "The shipping provider", "desc": "The new shipping provider" },
             "notify_customer": { "type": SoftBoolOrNothingType, "display_name": "Notify customer", "short_desc": "Send email notification", "desc": "Whether to send an email notification to the customer about the fulfillment update" },
         };
     }

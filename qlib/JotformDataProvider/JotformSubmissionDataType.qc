@@ -46,7 +46,7 @@ public class JotformSubmissionDataType inherits HashDataType {
             },
             "ip": {
                 "type": StringOrNothingType,
-                "display_name": "IP Address",
+                "display_name": "IP address",
                 "short_desc": "The submitter's IP address",
                 "desc": "The IP address of the user who submitted the form",
                 "example_value": "192.168.1.100",
@@ -129,7 +129,7 @@ public class JotformSubmissionCreateDataType inherits HashDataType {
             # Note: submission is optional because dynamic fields may be at top level
             "submission": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Submission Data",
+                "display_name": "Submission data",
                 "short_desc": "The submission field data (legacy format)",
                 "desc": "The form field data as a hash. This is the legacy format - when a form is selected, "
                     "individual form fields appear at the top level instead.\n"
@@ -164,7 +164,7 @@ public class JotformSubmissionUpdateDataType inherits HashDataType {
             # Note: submission is optional because dynamic fields may be at top level
             "submission": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Updated Data",
+                "display_name": "Updated data",
                 "short_desc": "The updated field data (legacy format)",
                 "desc": "The form field data to update. This is the legacy format - when a form is selected, "
                     "individual form fields appear at the top level instead.\n"

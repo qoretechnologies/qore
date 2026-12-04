@@ -40,7 +40,7 @@ public class QoreSeasonalityDetectionProcessor inherits AbstractAnalyticsProcess
         #! Constructor options
         const ConstructorOptions = AbstractAnalyticsProcessor::BaseConstructorOptions + {
             "max_period": <DataProviderOptionInfo>{
-                "display_name": "Maximum Period",
+                "display_name": "Maximum period",
                 "short_desc": "Maximum seasonal period to search for",
                 "desc": "The maximum period (in records) to search for; set to `0` to "
                     "use `window_size / 3` automatically; the window size should be at least "
@@ -49,7 +49,7 @@ public class QoreSeasonalityDetectionProcessor inherits AbstractAnalyticsProcess
                 "example_value": 0,
             },
             "min_correlation": <DataProviderOptionInfo>{
-                "display_name": "Minimum Correlation",
+                "display_name": "Minimum correlation",
                 "short_desc": "Minimum autocorrelation to report as significant",
                 "desc": "The minimum strength of a repeating pattern (measured as "
                     "autocorrelation, `0`\u2013`1`) for it to be reported; autocorrelation "

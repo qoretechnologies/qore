@@ -352,7 +352,7 @@
           "message": "從 Mews 檢索訂單項目資訊"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjU3RhcnQ.display_name": {
-          "source": "Closed Date Start",
+          "source": "Closed date start",
           "message": "關閉日期開始"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjU3RhcnQ.short_desc": {
@@ -364,7 +364,7 @@
           "message": "關閉日期的最早日期和時間；即 `ClosedUtc` >= <this date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjRW5k.display_name": {
-          "source": "Closed Date End",
+          "source": "Closed date end",
           "message": "關閉日期結束"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2xvc2VkVXRjRW5k.short_desc": {
@@ -376,7 +376,7 @@
           "message": "關閉日期（及時間）範圍的上限；即 `ClosedUtc` < <this date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Created Date Start",
+          "source": "Created date start",
           "message": "建立日期開始"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -388,7 +388,7 @@
           "message": "更新日期的最早日期和時間；即 `CreatedUtc` >= <this date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "更新日期結束"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
@@ -400,7 +400,7 @@
           "message": "建立日期（及時間）範圍的上限；即 `CreatedUtc` < <this date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Updated Date Start",
+          "source": "Updated date start",
           "message": "更新日期開始"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -412,7 +412,7 @@
           "message": "更新日期的最早日期和時間；即 `UpdatedUtc` >= <this date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "更新日期結束"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VXBkYXRlZFV0Y0VuZA.short_desc": {
@@ -424,7 +424,7 @@
           "message": "更新日期（及時間）範圍的上限；即 `UpdatedUtc` < <this date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.display_name": {
-          "source": "Charged Date Start",
+          "source": "Charged date start",
           "message": "扣款日期開始"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y1N0YXJ0.short_desc": {
@@ -436,7 +436,7 @@
           "message": "扣款日期的最早日期和時間；即 `ChargedUtc` >= <this date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.display_name": {
-          "source": "Charged Date End",
+          "source": "Charged date end",
           "message": "扣款日期結束"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2hhcmdlZFV0Y0VuZA.short_desc": {
@@ -448,7 +448,7 @@
           "message": "扣款日期（及時間）範圍的上限；即 `ChargedUtc` < <this date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNTdGFydA.display_name": {
-          "source": "Consumed Date Start",
+          "source": "Consumed date start",
           "message": "已消費日期開始"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNTdGFydA.short_desc": {
@@ -460,7 +460,7 @@
           "message": "已消費日期的最早日期和時間；即 `ConsumedUtc` >= <this date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "更新日期結束"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q29uc3VtZWRVdGNFbmQ.short_desc": {
@@ -472,7 +472,7 @@
           "message": "已消費日期（及時間）範圍的上限；即 `UpdatedUtc` < <this date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNTdGFydA.display_name": {
-          "source": "Canceled Date Start",
+          "source": "Canceled date start",
           "message": "已取消日期開始"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNTdGFydA.short_desc": {
@@ -484,7 +484,7 @@
           "message": "已取消日期的最早日期和時間；即 `CanceledUtc` >= <this date>"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNFbmQ.display_name": {
-          "source": "Canceled Date End",
+          "source": "Canceled date end",
           "message": "已取消日期結束"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.Q2FuY2VsZWRVdGNFbmQ.short_desc": {
@@ -520,7 +520,7 @@
           "message": "用於搜尋的訂單項目 ID"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.U2VydmljZU9yZGVySWQ.display_name": {
-          "source": "Service Order ID",
+          "source": "Service order ID",
           "message": "服務訂單 ID"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.U2VydmljZU9yZGVySWQ.short_desc": {
@@ -556,7 +556,7 @@
           "message": "用於搜尋的帳單 ID"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.QWNjb3VudGluZ1N0YXRl.display_name": {
-          "source": "Accounting State",
+          "source": "Accounting state",
           "message": "會計狀態"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.QWNjb3VudGluZ1N0YXRl.short_desc": {
@@ -568,7 +568,7 @@
           "message": "用於搜尋的會計狀態；`Open`、`Closed`、`Inactive` 或 `Canceled`"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VHlwZQ.display_name": {
-          "source": "Order Item Type",
+          "source": "Order item type",
           "message": "訂單項目類型"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.VHlwZQ.short_desc": {
@@ -592,7 +592,7 @@
           "message": "報告金額所使用的貨幣代碼"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.bGltaXQ.display_name": {
-          "source": "Record Limit",
+          "source": "Record limit",
           "message": "記錄限制"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.bGltaXQ.short_desc": {
@@ -616,7 +616,7 @@
           "message": "從 Mews 檢索付款資訊"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjU3RhcnQ.display_name": {
-          "source": "Closed Date Start",
+          "source": "Closed date start",
           "message": "關閉日期開始"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjU3RhcnQ.short_desc": {
@@ -628,7 +628,7 @@
           "message": "關閉日期的最早日期和時間；即 `ClosedUtc` >= <this date>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjRW5k.display_name": {
-          "source": "Closed Date End",
+          "source": "Closed date end",
           "message": "關閉日期結束"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2xvc2VkVXRjRW5k.short_desc": {
@@ -640,7 +640,7 @@
           "message": "關閉日期（及時間）範圍的上限；即 `ClosedUtc` < <this date>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Created Date Start",
+          "source": "Created date start",
           "message": "建立日期開始"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -652,7 +652,7 @@
           "message": "更新日期的最早日期和時間；即 `CreatedUtc` >= <this date>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "更新日期結束"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q3JlYXRlZFV0Y0VuZA.short_desc": {
@@ -664,7 +664,7 @@
           "message": "建立日期（及時間）範圍的上限；即 `CreatedUtc` < <this date>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y1N0YXJ0.display_name": {
-          "source": "Updated Date Start",
+          "source": "Updated date start",
           "message": "更新日期開始"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y1N0YXJ0.short_desc": {
@@ -676,7 +676,7 @@
           "message": "更新日期的最早日期和時間；即 `UpdatedUtc` >= <this date>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y0VuZA.display_name": {
-          "source": "Updated Date End",
+          "source": "Updated date end",
           "message": "更新日期結束"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VXBkYXRlZFV0Y0VuZA.short_desc": {
@@ -688,7 +688,7 @@
           "message": "更新日期（及時間）範圍的上限；即 `UpdatedUtc` < <this date>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y1N0YXJ0.display_name": {
-          "source": "Charged Date Start",
+          "source": "Charged date start",
           "message": "扣款日期開始"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y1N0YXJ0.short_desc": {
@@ -700,7 +700,7 @@
           "message": "扣款日期的最早日期和時間；即 `ChargedUtc` >= <this date>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y0VuZA.display_name": {
-          "source": "Charged Date End",
+          "source": "Charged date end",
           "message": "扣款日期結束"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.Q2hhcmdlZFV0Y0VuZA.short_desc": {
@@ -712,7 +712,7 @@
           "message": "扣款日期（及時間）範圍的上限；即 `ChargedUtc` < <this date>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y1N0YXJ0.display_name": {
-          "source": "Settlement Date Start",
+          "source": "Settlement date start",
           "message": "結算開始日期"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y1N0YXJ0.short_desc": {
@@ -724,7 +724,7 @@
           "message": "結算日期的最早日期與時間；即 `SettlementUtc` >= <此日期>"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y0VuZA.display_name": {
-          "source": "Settlement Date End",
+          "source": "Settlement date end",
           "message": "結算結束日期"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U2V0dGxlbWVudFV0Y0VuZA.short_desc": {
@@ -772,7 +772,7 @@
           "message": "用於搜尋的帳單 ID"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.QWNjb3VudGluZ1N0YXRl.display_name": {
-          "source": "Accounting State",
+          "source": "Accounting state",
           "message": "會計狀態"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.QWNjb3VudGluZ1N0YXRl.short_desc": {
@@ -784,7 +784,7 @@
           "message": "用於搜尋的會計狀態；`Open`、`Closed`、`Inactive` 或 `Canceled`"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U3RhdGU.display_name": {
-          "source": "Payment State",
+          "source": "Payment state",
           "message": "付款狀態"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.U3RhdGU.short_desc": {
@@ -808,7 +808,7 @@
           "message": "報告金額所使用的貨幣代碼"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.display_name": {
-          "source": "Payment Type",
+          "source": "Payment type",
           "message": "付款類型"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.VHlwZQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "用於搜尋的付款類型"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.bGltaXQ.display_name": {
-          "source": "Record Limit",
+          "source": "Record limit",
           "message": "記錄限制"
         },
         "app.TWV3cw.action.Z2V0LXBheW1lbnRz.option.bGltaXQ.short_desc": {
@@ -868,7 +868,7 @@
           "message": "將搜尋限制於指定的連鎖店 ID"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.RW1haWw.display_name": {
-          "source": "EMail Address",
+          "source": "EMail address",
           "message": "電子郵件地址"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.RW1haWw.short_desc": {
@@ -904,7 +904,7 @@
           "message": "搜尋具有指定姓氏的客戶"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.TG95YWx0eUNvZGU.display_name": {
-          "source": "Loyalty Code",
+          "source": "Loyalty code",
           "message": "忠誠會員代碼"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.TG95YWx0eUNvZGU.short_desc": {
@@ -916,7 +916,7 @@
           "message": "搜尋具有指定忠誠會員代碼的客戶"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.QWN0aXZpdHlTdGF0ZQ.display_name": {
-          "source": "Activity State",
+          "source": "Activity state",
           "message": "活動狀態"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.QWN0aXZpdHlTdGF0ZQ.short_desc": {

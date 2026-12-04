@@ -412,7 +412,7 @@
           "message": "Audio"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.Zm9ybWF0cw.allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "Suivi des modifications"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.Zm9ybWF0cw.allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -420,7 +420,7 @@
           "message": "Branding"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "Contenu principal uniquement"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.b25seU1haW5Db250ZW50.short_desc": {
@@ -432,7 +432,7 @@
           "message": "Si `True`, seul le contenu principal de la page est renvoyé, à l'exclusion des en-têtes, de la navigation, des pieds de page, etc. La valeur par défaut est `True`"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "Contenu nettoyé uniquement"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -456,7 +456,7 @@
           "message": "Liste des balises HTML à inclure dans la sortie (par ex., `article`, `main`). Seul le contenu situé à l'intérieur de ces balises est retourné"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "Exclure les balises"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -468,7 +468,7 @@
           "message": "Liste des balises HTML à exclure de la sortie (par ex., `nav`, `footer`)"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "Attendre"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.d2FpdEZvcg.short_desc": {
@@ -576,7 +576,7 @@
           "message": "Liste des actions de navigateur à effectuer avant le scraping. Chaque action est un hash avec une clé `type` et des paramètres spécifiques à l'action.\n\n**Actions disponibles** :\n- `wait` — attendre une durée (`milliseconds`) ou un élément (`selector`)\n- `click` — cliquer sur un élément (`selector`, `all`)\n- `write` — saisir du texte dans l'élément actif (`text`)\n- `press` — appuyer sur une touche du clavier (`key`)\n- `scroll` — faire défiler la page (`direction` : `up`/`down` ; optionnel `selector`)\n- `screenshot` — prendre une capture d'écran (`fullPage`, `quality`, `viewport`)\n- `scrape` — capturer le contenu de la page dans son état actuel\n- `executeJavascript` — exécuter du code JavaScript (`script`)\n- `pdf` — générer un PDF (`format`, `landscape`, `scale`)"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.YWxs.display_name": {
-          "source": "All Matches",
+          "source": "All matches",
           "message": "Toutes les correspondances"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.YWxs.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Ledger"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.ZnVsbFBhZ2U.display_name": {
-          "source": "Full Page",
+          "source": "Full page",
           "message": "Page entière"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.ZnVsbFBhZ2U.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Texte à taper dans l'élément actuellement focalisé. Utilisé par l'action `write`"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.display_name": {
-          "source": "Action Type",
+          "source": "Action type",
           "message": "Type d'action"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Écrire"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.allowed-value.c3RyaW5nOnByZXNz.display_name": {
-          "source": "Press Key",
+          "source": "Press key",
           "message": "Touche à appuyer"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.allowed-value.c3RyaW5nOnNjcm9sbA.display_name": {
@@ -868,7 +868,7 @@
           "message": "En-têtes HTTP personnalisés à envoyer avec la requête de scraping"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Supprimer les images en base64"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Si `True`, les images encodées en base64 sont supprimées de la sortie"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "Ignorer la vérification TLS"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Si `True`, la vérification du certificat TLS est ignorée"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Bloquer les publicités"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.YmxvY2tBZHM.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Si `True`, les publicités sont bloquées pendant le scraping"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "Âge maximal"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.bWF4QWdl.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Âge maximal en millisecondes pour le contenu en cache. Si une version en cache de la page existe et est plus récente que cette valeur, elle est retournée au lieu de relancer un scraping. Par défaut : `172800000` (48 heures)"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "Âge minimal"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.bWluQWdl.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Liste des configurations d'analyseur pour le traitement PDF. Chaque entrée spécifie un type d'analyseur et des options de traitement"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cGFyc2Vycw.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "Nombre maximal de pages"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cGFyc2Vycw.field.bWF4UGFnZXM.short_desc": {
@@ -992,7 +992,7 @@
           "message": "PDF"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "Stocker dans le cache"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.c3RvcmVJbkNhY2hl.short_desc": {
@@ -1004,7 +1004,7 @@
           "message": "Si `True`, le contenu scrapé est stocké dans le cache de Firecrawl afin que les scrapings ultérieurs dans la limite de `maxAge` puissent le réutiliser. Par défaut : `True`"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Zéro rétention de données"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -1028,7 +1028,7 @@
           "message": "Profil de navigateur nommé pour réutiliser l'état de session (cookies, stockage local) entre les requêtes de scraping. Définissez `saveChanges` sur `True` pour conserver les modifications dans le profil"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cHJvZmlsZQ.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "Nom du profil"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cHJvZmlsZQ.field.bmFtZQ.short_desc": {
@@ -1040,7 +1040,7 @@
           "message": "Nom du profil navigateur à utiliser. La première extraction avec un nom donné crée le profil ; les extractions ultérieures réutilisent son état de session"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cHJvZmlsZQ.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "Enregistrer les modifications"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.cHJvZmlsZQ.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "Audio"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.Zm9ybWF0cw.allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "Suivi des modifications"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.Zm9ybWF0cw.allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -1132,7 +1132,7 @@
           "message": "Branding"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "Contenu principal uniquement"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.b25seU1haW5Db250ZW50.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "Si `True`, seul le contenu principal de chaque page est retourné"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "Contenu nettoyé uniquement"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Liste des balises HTML à inclure dans la sortie (par ex., `article`, `main`). Seul le contenu situé à l'intérieur de ces balises est retourné"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "Exclure les balises"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Liste des balises HTML à exclure de la sortie (par ex., `nav`, `footer`)"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "Attendre"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.d2FpdEZvcg.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Liste des actions de navigateur à effectuer avant de scraper chaque page. Chaque action est un hachage avec une clé `type` et des paramètres spécifiques à l'action.\n\n**Actions disponibles** :\n- `wait` — attendre une durée (`milliseconds`) ou un élément (`selector`)\n- `click` — cliquer sur un élément (`selector`, `all`)\n- `write` — saisir du texte dans l'élément ciblé (`text`)\n- `press` — appuyer sur une touche du clavier (`key`)\n- `scroll` — faire défiler la page (`direction` : `up`/`down` ; `selector` optionnel)\n- `screenshot` — prendre une capture d'écran (`fullPage`, `quality`, `viewport`)\n- `scrape` — capturer le contenu de la page dans son état actuel\n- `executeJavascript` — exécuter du code JavaScript (`script`)\n- `pdf` — générer un PDF (`format`, `landscape`, `scale`)"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.YWxs.display_name": {
-          "source": "All Matches",
+          "source": "All matches",
           "message": "Toutes les correspondances"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.YWxs.short_desc": {
@@ -1388,7 +1388,7 @@
           "message": "Ledger"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.ZnVsbFBhZ2U.display_name": {
-          "source": "Full Page",
+          "source": "Full page",
           "message": "Page entière"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.ZnVsbFBhZ2U.short_desc": {
@@ -1496,7 +1496,7 @@
           "message": "Texte à taper dans l'élément actuellement focalisé. Utilisé par l'action `write`"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.display_name": {
-          "source": "Action Type",
+          "source": "Action type",
           "message": "Type d'action"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.short_desc": {
@@ -1520,7 +1520,7 @@
           "message": "Écrire"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.allowed-value.c3RyaW5nOnByZXNz.display_name": {
-          "source": "Press Key",
+          "source": "Press key",
           "message": "Touche à appuyer"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YWN0aW9ucw.field.dHlwZQ.allowed-value.c3RyaW5nOnNjcm9sbA.display_name": {
@@ -1580,7 +1580,7 @@
           "message": "Largeur de la vue en pixels"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Supprimer les images en base64"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -1592,7 +1592,7 @@
           "message": "Si `True`, les images encodées en base64 sont supprimées de la sortie"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "Ignorer la vérification TLS"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -1604,7 +1604,7 @@
           "message": "Si `True`, la vérification du certificat TLS est ignorée"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Bloquer les publicités"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.YmxvY2tBZHM.short_desc": {
@@ -1616,7 +1616,7 @@
           "message": "Si `True`, les publicités sont bloquées pendant le scraping"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "Âge maximal"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWF4QWdl.short_desc": {
@@ -1628,7 +1628,7 @@
           "message": "Âge maximal en millisecondes pour le contenu en cache. Si une version en cache de la page existe et est plus récente que cette valeur, elle est retournée au lieu de relancer un scraping. Par défaut : `172800000` (48 heures)"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "Âge minimal"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWluQWdl.short_desc": {
@@ -1640,7 +1640,7 @@
           "message": "Âge minimal en millisecondes pour une recherche uniquement dans le cache. S'il est défini, seul le contenu en cache plus ancien que cette valeur est retourné ; aucun nouveau scraping n'est déclenché si aucune entrée n'existe dans le cache"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWF4Q29uY3VycmVuY3k.display_name": {
-          "source": "Max Concurrency",
+          "source": "Max concurrency",
           "message": "Simultanéité maximale"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.bWF4Q29uY3VycmVuY3k.short_desc": {
@@ -1652,7 +1652,7 @@
           "message": "Nombre maximal de requêtes de scraping simultanées"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.aWdub3JlSW52YWxpZFVSTHM.display_name": {
-          "source": "Ignore Invalid URLs",
+          "source": "Ignore invalid URLs",
           "message": "Ignorer les URL non valides"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.aWdub3JlSW52YWxpZFVSTHM.short_desc": {
@@ -1752,7 +1752,7 @@
           "message": "Liste des configurations d'analyseur pour le traitement PDF. Chaque entrée spécifie un type d'analyseur et des options de traitement"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cGFyc2Vycw.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "Nombre maximal de pages"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cGFyc2Vycw.field.bWF4UGFnZXM.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "PDF"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "Stocker dans le cache"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.c3RvcmVJbkNhY2hl.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "Si `True`, le contenu scrapé est stocké dans le cache de Firecrawl afin que les scrapings ultérieurs dans la limite de `maxAge` puissent le réutiliser. Par défaut : `True`"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Zéro rétention de données"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "Profil de navigateur nommé pour réutiliser l'état de session (cookies, stockage local) entre les requêtes de scraping. Définissez `saveChanges` sur `True` pour conserver les modifications dans le profil"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cHJvZmlsZQ.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "Nom du profil"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cHJvZmlsZQ.field.bmFtZQ.short_desc": {
@@ -1852,7 +1852,7 @@
           "message": "Nom du profil navigateur à utiliser. La première extraction avec un nom donné crée le profil ; les extractions ultérieures réutilisent son état de session"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cHJvZmlsZQ.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "Enregistrer les modifications"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.cHJvZmlsZQ.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -1948,7 +1948,7 @@
           "message": "Nombre maximal de pages à explorer. Valeur par défaut : `10000`"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.ZXhjbHVkZVBhdGhz.display_name": {
-          "source": "Exclude Paths",
+          "source": "Exclude paths",
           "message": "Exclure des chemins"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.ZXhjbHVkZVBhdGhz.short_desc": {
@@ -1960,7 +1960,7 @@
           "message": "Liste de modèles regex de chemin d'URL ; les URL correspondantes sont exclues du crawl (ex. : `^/admin/.*`, `\\.pdf$`)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.aW5jbHVkZVBhdGhz.display_name": {
-          "source": "Include Paths",
+          "source": "Include paths",
           "message": "Inclure des chemins"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.aW5jbHVkZVBhdGhz.short_desc": {
@@ -1984,7 +1984,7 @@
           "message": "Un prompt d'IA optionnel pour filtrer ou traiter les résultats d'exploration"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.bWF4RGlzY292ZXJ5RGVwdGg.display_name": {
-          "source": "Max Discovery Depth",
+          "source": "Max discovery depth",
           "message": "Profondeur max de découverte"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.bWF4RGlzY292ZXJ5RGVwdGg.short_desc": {
@@ -2020,7 +2020,7 @@
           "message": "Uniquement"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.aWdub3JlUXVlcnlQYXJhbWV0ZXJz.display_name": {
-          "source": "Ignore Query Parameters",
+          "source": "Ignore query parameters",
           "message": "Ignorer les paramètres de requête"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.aWdub3JlUXVlcnlQYXJhbWV0ZXJz.short_desc": {
@@ -2032,7 +2032,7 @@
           "message": "Si `True`, les URL avec des paramètres de requête différents sont traitées comme la même page"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.ZGVkdXBsaWNhdGVTaW1pbGFyVVJMcw.display_name": {
-          "source": "Deduplicate Similar URLs",
+          "source": "Deduplicate similar URLs",
           "message": "Dédupliquer les URL similaires"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.ZGVkdXBsaWNhdGVTaW1pbGFyVVJMcw.short_desc": {
@@ -2044,7 +2044,7 @@
           "message": "Si `True`, les variantes d'URL (`www.`/non-`www.`, `http`/`https`, barres obliques finales, `index.html`) sont normalisées et traitées comme des doublons. Valeur par défaut : `True`"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.Y3Jhd2xFbnRpcmVEb21haW4.display_name": {
-          "source": "Crawl Entire Domain",
+          "source": "Crawl entire domain",
           "message": "Explorer tout le domaine"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.Y3Jhd2xFbnRpcmVEb21haW4.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "Si `True`, l'ensemble du domaine est exploré, y compris tous les sous-domaines"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.YWxsb3dFeHRlcm5hbExpbmtz.display_name": {
-          "source": "Allow External Links",
+          "source": "Allow external links",
           "message": "Autoriser les liens externes"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.YWxsb3dFeHRlcm5hbExpbmtz.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "Si `True`, les liens vers des domaines externes sont suivis"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.YWxsb3dTdWJkb21haW5z.display_name": {
-          "source": "Allow Subdomains",
+          "source": "Allow subdomains",
           "message": "Autoriser les sous-domaines"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.YWxsb3dTdWJkb21haW5z.short_desc": {
@@ -2092,7 +2092,7 @@
           "message": "Délai en secondes entre chaque requête pendant l'exploration"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.bWF4Q29uY3VycmVuY3k.display_name": {
-          "source": "Max Concurrency",
+          "source": "Max concurrency",
           "message": "Simultanéité maximale"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.bWF4Q29uY3VycmVuY3k.short_desc": {
@@ -2180,7 +2180,7 @@
           "message": "L'URL à laquelle envoyer les notifications webhook. Reçoit les événements du cycle de vie de l'opération (démarré, page extraite, terminé, échoué)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.cmVnZXhPbkZ1bGxVUkw.display_name": {
-          "source": "Regex on Full URL",
+          "source": "Regex on full URL",
           "message": "Regex sur l'URL complète"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.cmVnZXhPbkZ1bGxVUkw.short_desc": {
@@ -2192,7 +2192,7 @@
           "message": "Si `True`, les motifs `includePaths` et `excludePaths` sont comparés à l'URL complète, y compris les paramètres de requête. Si `False` (par défaut), les motifs sont comparés uniquement au chemin d'accès"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.display_name": {
-          "source": "Scrape Options",
+          "source": "Scrape options",
           "message": "Options de scraping"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "Options appliquées lors du scraping de chaque page explorée, telles que `formats`, `onlyMainContent`, `includeTags`, `excludeTags`"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Bloquer les publicités"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.short_desc": {
@@ -2216,7 +2216,7 @@
           "message": "Si `True`, les publicités sont bloquées pendant le scraping"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "Exclure les balises"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -2276,7 +2276,7 @@
           "message": "Audio"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "Suivi des modifications"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -2308,7 +2308,7 @@
           "message": "Liste des balises HTML à inclure dans la sortie (par exemple, `article`, `main`)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "Âge maximal"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.short_desc": {
@@ -2320,7 +2320,7 @@
           "message": "Âge maximal en millisecondes du contenu mis en cache. Valeur par défaut : `172800000` (48 heures)"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "Âge minimal"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.short_desc": {
@@ -2344,7 +2344,7 @@
           "message": "Si `True`, les pages sont scrapées à l'aide d'un user-agent mobile"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "Contenu nettoyé uniquement"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -2356,7 +2356,7 @@
           "message": "Si `True`, une étape de nettoyage basée sur un LLM est appliquée à chaque page pour supprimer la navigation, les publicités et le texte récurrent. Par défaut : `False`"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "Contenu principal uniquement"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.short_desc": {
@@ -2380,7 +2380,7 @@
           "message": "Liste des configurations d'analyseur pour le traitement PDF. Chaque entrée spécifie un type d'analyseur et des options de traitement"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUGFyc2Vyc0RhdGFUeXBlOipoYXNoPGF1dG8-IzhmMGQzMzAzYzY3ZDk1NjdjMmUwODFlZTRjZGZhNTIzODVjMzk2ZDYwYjJjMTgyMWEwZjBhY2U4NWJjYmE0ZDM.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "Nombre maximal de pages"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUGFyc2Vyc0RhdGFUeXBlOipoYXNoPGF1dG8-IzhmMGQzMzAzYzY3ZDk1NjdjMmUwODFlZTRjZGZhNTIzODVjMzk2ZDYwYjJjMTgyMWEwZjBhY2U4NWJjYmE0ZDM.field.bWF4UGFnZXM.short_desc": {
@@ -2444,7 +2444,7 @@
           "message": "Profil navigateur nommé pour réutiliser l'état de session (cookies, stockage local) entre les requêtes d'extraction"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "Nom du profil"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.bmFtZQ.short_desc": {
@@ -2456,7 +2456,7 @@
           "message": "Nom du profil navigateur à utiliser. La première extraction avec un nom donné crée le profil ; les extractions ultérieures réutilisent son état de session"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "Enregistrer les modifications"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlkzSmhkMnc6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -2492,7 +2492,7 @@
           "message": "Auto"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Supprimer les images en base64"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -2504,7 +2504,7 @@
           "message": "Si `True`, les images encodées en base64 sont supprimées de la sortie"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "Ignorer la vérification TLS"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -2516,7 +2516,7 @@
           "message": "Si `True`, la vérification du certificat TLS est ignorée"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "Stocker dans le cache"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.short_desc": {
@@ -2540,7 +2540,7 @@
           "message": "Temps maximal en millisecondes à attendre pour que chaque scrape se termine. Plage : `1000`-`300000`"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "Attendre"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.short_desc": {
@@ -2552,7 +2552,7 @@
           "message": "Temps d'attente en millisecondes pour chaque page avant le scraping"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Zéro rétention de données"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -2576,7 +2576,7 @@
           "message": "Si `True`, l'exploration ignore les directives `robots.txt`. Fonctionnalité Entreprise — contactez le support Firecrawl pour l'activer"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.cm9ib3RzVXNlckFnZW50.display_name": {
-          "source": "robots.txt User Agent",
+          "source": "robots.txt user agent",
           "message": "User Agent robots.txt"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.cm9ib3RzVXNlckFnZW50.short_desc": {
@@ -2588,7 +2588,7 @@
           "message": "Chaîne User-agent utilisée lors de l'évaluation des règles `robots.txt`. Fonctionnalité Enterprise — contactez le support Firecrawl pour l'activer"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Zéro rétention de données"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -2696,7 +2696,7 @@
           "message": "Nombre maximal de liens à renvoyer. La valeur par défaut est `5000`"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aW5jbHVkZVN1YmRvbWFpbnM.display_name": {
-          "source": "Include Subdomains",
+          "source": "Include subdomains",
           "message": "Inclure les sous-domaines"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aW5jbHVkZVN1YmRvbWFpbnM.short_desc": {
@@ -2732,7 +2732,7 @@
           "message": "Uniquement"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aWdub3JlUXVlcnlQYXJhbWV0ZXJz.display_name": {
-          "source": "Ignore Query Parameters",
+          "source": "Ignore query parameters",
           "message": "Ignorer les paramètres de requête"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aWdub3JlUXVlcnlQYXJhbWV0ZXJz.short_desc": {
@@ -2744,7 +2744,7 @@
           "message": "Si `True`, les URL avec des paramètres de requête différents sont traitées comme la même page"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aWdub3JlQ2FjaGU.display_name": {
-          "source": "Ignore Cache",
+          "source": "Ignore cache",
           "message": "Ignorer le cache"
         },
         "app.RmlyZWNyYXds.action.bWFw.option.aWdub3JlQ2FjaGU.short_desc": {
@@ -2840,7 +2840,7 @@
           "message": "Nombre maximal de résultats à renvoyer. Par défaut `5`, maximum `100`"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.dGJz.display_name": {
-          "source": "Time Filter",
+          "source": "Time filter",
           "message": "Filtre temporel"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.dGJz.short_desc": {
@@ -2888,7 +2888,7 @@
           "message": "Délai maximal en millisecondes à attendre pour que la recherche se termine"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.aWdub3JlSW52YWxpZFVSTHM.display_name": {
-          "source": "Ignore Invalid URLs",
+          "source": "Ignore invalid URLs",
           "message": "Ignorer les URL non valides"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.aWdub3JlSW52YWxpZFVSTHM.short_desc": {
@@ -2948,7 +2948,7 @@
           "message": "PDF"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.display_name": {
-          "source": "Scrape Options",
+          "source": "Scrape options",
           "message": "Options de scraping"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.short_desc": {
@@ -2960,7 +2960,7 @@
           "message": "Options appliquées lors du scraping de chaque page de résultat de recherche, telles que `formats`, `onlyMainContent`, `includeTags`, `excludeTags`"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Bloquer les publicités"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.short_desc": {
@@ -2972,7 +2972,7 @@
           "message": "Si `True`, les publicités sont bloquées pendant le scraping"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "Exclure les balises"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -3032,7 +3032,7 @@
           "message": "Audio"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "Suivi des modifications"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -3064,7 +3064,7 @@
           "message": "Liste des balises HTML à inclure dans la sortie (par exemple, `article`, `main`)"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "Âge maximal"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.short_desc": {
@@ -3076,7 +3076,7 @@
           "message": "Âge maximal en millisecondes du contenu mis en cache. Valeur par défaut : `172800000` (48 heures)"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "Âge minimal"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.short_desc": {
@@ -3100,7 +3100,7 @@
           "message": "Si `True`, les pages sont scrapées à l'aide d'un user-agent mobile"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "Contenu nettoyé uniquement"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -3112,7 +3112,7 @@
           "message": "Si `True`, une étape de nettoyage basée sur un LLM est appliquée à chaque page pour supprimer la navigation, les publicités et le texte récurrent. Par défaut : `False`"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "Contenu principal uniquement"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.short_desc": {
@@ -3136,7 +3136,7 @@
           "message": "Liste des configurations d'analyseur pour le traitement PDF. Chaque entrée spécifie un type d'analyseur et des options de traitement"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFBhcnNlcnNEYXRhVHlwZToqaGFzaDxhdXRvPiM4ZjBkMzMwM2M2N2Q5NTY3YzJlMDgxZWU0Y2RmYTUyMzg1YzM5NmQ2MGIyYzE4MjFhMGYwYWNlODViY2JhNGQz.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "Nombre maximal de pages"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFBhcnNlcnNEYXRhVHlwZToqaGFzaDxhdXRvPiM4ZjBkMzMwM2M2N2Q5NTY3YzJlMDgxZWU0Y2RmYTUyMzg1YzM5NmQ2MGIyYzE4MjFhMGYwYWNlODViY2JhNGQz.field.bWF4UGFnZXM.short_desc": {
@@ -3200,7 +3200,7 @@
           "message": "Profil navigateur nommé pour réutiliser l'état de session (cookies, stockage local) entre les requêtes d'extraction"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFByb2ZpbGVEYXRhVHlwZToqaGFzaDxhdXRvPiM2NDBkZWNiYWQ4MTYyMDgwYzkxMGYzNzMyOWU4MDkxMDgwZTRjODcyZDMyOWFlZDJkMjczYjZhMTQzZjQ2NjVm.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "Nom du profil"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFByb2ZpbGVEYXRhVHlwZToqaGFzaDxhdXRvPiM2NDBkZWNiYWQ4MTYyMDgwYzkxMGYzNzMyOWU4MDkxMDgwZTRjODcyZDMyOWFlZDJkMjczYjZhMTQzZjQ2NjVm.field.bmFtZQ.short_desc": {
@@ -3212,7 +3212,7 @@
           "message": "Nom du profil navigateur à utiliser. La première extraction avec un nom donné crée le profil ; les extractions ultérieures réutilisent son état de session"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFByb2ZpbGVEYXRhVHlwZToqaGFzaDxhdXRvPiM2NDBkZWNiYWQ4MTYyMDgwYzkxMGYzNzMyOWU4MDkxMDgwZTRjODcyZDMyOWFlZDJkMjczYjZhMTQzZjQ2NjVm.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "Enregistrer les modifications"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOmMyVmhjbU5vOkZpcmVjcmF3bFByb2ZpbGVEYXRhVHlwZToqaGFzaDxhdXRvPiM2NDBkZWNiYWQ4MTYyMDgwYzkxMGYzNzMyOWU4MDkxMDgwZTRjODcyZDMyOWFlZDJkMjczYjZhMTQzZjQ2NjVm.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -3248,7 +3248,7 @@
           "message": "Auto"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Supprimer les images en base64"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -3260,7 +3260,7 @@
           "message": "Si `True`, les images encodées en base64 sont supprimées de la sortie"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "Ignorer la vérification TLS"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -3272,7 +3272,7 @@
           "message": "Si `True`, la vérification du certificat TLS est ignorée"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "Stocker dans le cache"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.short_desc": {
@@ -3296,7 +3296,7 @@
           "message": "Temps maximal en millisecondes à attendre pour que chaque scrape se termine. Plage : `1000`-`300000`"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "Attendre"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.short_desc": {
@@ -3308,7 +3308,7 @@
           "message": "Temps d'attente en millisecondes pour chaque page avant le scraping"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Zéro rétention de données"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -3332,11 +3332,11 @@
           "message": "Options de recherche Enterprise pour Zero Data Retention (ZDR). Doit être activé pour votre équipe"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.ZW50ZXJwcmlzZQ.allowed-value.c3RyaW5nOnpkcg.display_name": {
-          "source": "End-to-End Zero Data Retention",
+          "source": "End-to-end zero data retention",
           "message": "Zero Data Retention de bout en bout"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.ZW50ZXJwcmlzZQ.allowed-value.c3RyaW5nOmFub24.display_name": {
-          "source": "Anonymized Zero Data Retention",
+          "source": "Anonymized zero data retention",
           "message": "Zero Data Retention anonymisé"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.display_name": {
@@ -3388,7 +3388,7 @@
           "message": "Un objet JSON Schema définissant la structure des données à extraire. Utilisé pour guider l'extraction et valider le format de sortie.\n\n**Exemple** : `{\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\"}, \"price\": {\"type\": \"number\"}}}`"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.ZW5hYmxlV2ViU2VhcmNo.display_name": {
-          "source": "Enable Web Search",
+          "source": "Enable web search",
           "message": "Activer la recherche web"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.ZW5hYmxlV2ViU2VhcmNo.short_desc": {
@@ -3400,7 +3400,7 @@
           "message": "Si `True`, la recherche web est activée pour compléter l'extraction avec des données supplémentaires issues des résultats de recherche"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aWdub3JlU2l0ZW1hcA.display_name": {
-          "source": "Ignore Sitemap",
+          "source": "Ignore sitemap",
           "message": "Ignorer le sitemap"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aWdub3JlU2l0ZW1hcA.short_desc": {
@@ -3412,7 +3412,7 @@
           "message": "Si `True`, le sitemap est ignoré lors de la découverte des pages d'où extraire les données"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aW5jbHVkZVN1YmRvbWFpbnM.display_name": {
-          "source": "Include Subdomains",
+          "source": "Include subdomains",
           "message": "Inclure les sous-domaines"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aW5jbHVkZVN1YmRvbWFpbnM.short_desc": {
@@ -3424,7 +3424,7 @@
           "message": "Si `True`, les URL des sous-domaines sont incluses dans l'extraction"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2hvd1NvdXJjZXM.display_name": {
-          "source": "Show Sources",
+          "source": "Show sources",
           "message": "Afficher les sources"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2hvd1NvdXJjZXM.short_desc": {
@@ -3436,7 +3436,7 @@
           "message": "Si `True`, les URL sources utilisées pour l'extraction sont incluses dans la réponse"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aWdub3JlSW52YWxpZFVSTHM.display_name": {
-          "source": "Ignore Invalid URLs",
+          "source": "Ignore invalid URLs",
           "message": "Ignorer les URL non valides"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.aWdub3JlSW52YWxpZFVSTHM.short_desc": {
@@ -3448,7 +3448,7 @@
           "message": "Si `True`, les URL non valides de la liste sont ignorées au lieu de provoquer une erreur"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.display_name": {
-          "source": "Scrape Options",
+          "source": "Scrape options",
           "message": "Options de scraping"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.short_desc": {
@@ -3460,7 +3460,7 @@
           "message": "Options appliquées lors du scraping de chaque page pendant l'extraction, telles que `formats`, `onlyMainContent`, `includeTags`, `excludeTags`"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Bloquer les publicités"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.YmxvY2tBZHM.short_desc": {
@@ -3472,7 +3472,7 @@
           "message": "Si `True`, les publicités sont bloquées pendant le scraping"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "Exclure les balises"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -3532,7 +3532,7 @@
           "message": "Audio"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmNoYW5nZVRyYWNraW5n.display_name": {
-          "source": "Change Tracking",
+          "source": "Change tracking",
           "message": "Suivi des modifications"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.Zm9ybWF0cw.element-allowed-value.c3RyaW5nOmJyYW5kaW5n.display_name": {
@@ -3564,7 +3564,7 @@
           "message": "Liste des balises HTML à inclure dans la sortie (par exemple, `article`, `main`)"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.display_name": {
-          "source": "Max Age",
+          "source": "Max age",
           "message": "Âge maximal"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.bWF4QWdl.short_desc": {
@@ -3576,7 +3576,7 @@
           "message": "Âge maximal en millisecondes du contenu mis en cache. Valeur par défaut : `172800000` (48 heures)"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.display_name": {
-          "source": "Min Age",
+          "source": "Min age",
           "message": "Âge minimal"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.bWluQWdl.short_desc": {
@@ -3600,7 +3600,7 @@
           "message": "Si `True`, les pages sont scrapées à l'aide d'un user-agent mobile"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.display_name": {
-          "source": "Only Clean Content",
+          "source": "Only clean content",
           "message": "Contenu nettoyé uniquement"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.b25seUNsZWFuQ29udGVudA.short_desc": {
@@ -3612,7 +3612,7 @@
           "message": "Si `True`, une étape de nettoyage basée sur un LLM est appliquée à chaque page pour supprimer la navigation, les publicités et le texte récurrent. Par défaut : `False`"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "Contenu principal uniquement"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.b25seU1haW5Db250ZW50.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "Liste des configurations d'analyseur pour le traitement PDF. Chaque entrée spécifie un type d'analyseur et des options de traitement"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUGFyc2Vyc0RhdGFUeXBlOipoYXNoPGF1dG8-IzhmMGQzMzAzYzY3ZDk1NjdjMmUwODFlZTRjZGZhNTIzODVjMzk2ZDYwYjJjMTgyMWEwZjBhY2U4NWJjYmE0ZDM.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "Nombre maximal de pages"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUGFyc2Vyc0RhdGFUeXBlOipoYXNoPGF1dG8-IzhmMGQzMzAzYzY3ZDk1NjdjMmUwODFlZTRjZGZhNTIzODVjMzk2ZDYwYjJjMTgyMWEwZjBhY2U4NWJjYmE0ZDM.field.bWF4UGFnZXM.short_desc": {
@@ -3700,7 +3700,7 @@
           "message": "Profil navigateur nommé pour réutiliser l'état de session (cookies, stockage local) entre les requêtes d'extraction"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.bmFtZQ.display_name": {
-          "source": "Profile Name",
+          "source": "Profile name",
           "message": "Nom du profil"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.bmFtZQ.short_desc": {
@@ -3712,7 +3712,7 @@
           "message": "Nom du profil navigateur à utiliser. La première extraction avec un nom donné crée le profil ; les extractions ultérieures réutilisent son état de session"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.c2F2ZUNoYW5nZXM.display_name": {
-          "source": "Save Changes",
+          "source": "Save changes",
           "message": "Enregistrer les modifications"
         },
         "app.RmlyZWNyYXds.type.YWN0aW9uOlpYaDBjbUZqZEE6RmlyZWNyYXdsUHJvZmlsZURhdGFUeXBlOipoYXNoPGF1dG8-IzY0MGRlY2JhZDgxNjIwODBjOTEwZjM3MzI5ZTgwOTEwODBlNGM4NzJkMzI5YWVkMmQyNzNiNmExNDNmNDY2NWY.field.c2F2ZUNoYW5nZXM.short_desc": {
@@ -3748,7 +3748,7 @@
           "message": "Auto"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Supprimer les images en base64"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -3760,7 +3760,7 @@
           "message": "Si `True`, les images encodées en base64 sont supprimées de la sortie"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "Ignorer la vérification TLS"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -3772,7 +3772,7 @@
           "message": "Si `True`, la vérification du certificat TLS est ignorée"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.display_name": {
-          "source": "Store In Cache",
+          "source": "Store in cache",
           "message": "Stocker dans le cache"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.c3RvcmVJbkNhY2hl.short_desc": {
@@ -3796,7 +3796,7 @@
           "message": "Temps maximal en millisecondes à attendre pour que chaque scrape se termine. Plage : `1000`-`300000`"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.display_name": {
-          "source": "Wait For",
+          "source": "Wait for",
           "message": "Attendre"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.d2FpdEZvcg.short_desc": {
@@ -3808,7 +3808,7 @@
           "message": "Temps d'attente en millisecondes pour chaque page avant le scraping"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Zéro rétention de données"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.emVyb0RhdGFSZXRlbnRpb24.short_desc": {
@@ -3892,7 +3892,7 @@
           "message": "Un objet JSON Schema définissant la structure des données de sortie. Utilisé pour guider l'agent et valider le format de sortie.\n\n**Exemple** : `{\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\"}, \"price\": {\"type\": \"number\"}}}`"
         },
         "app.RmlyZWNyYXds.action.YWdlbnQ.option.bWF4Q3JlZGl0cw.display_name": {
-          "source": "Max Credits",
+          "source": "Max credits",
           "message": "Crédits max"
         },
         "app.RmlyZWNyYXds.action.YWdlbnQ.option.bWF4Q3JlZGl0cw.short_desc": {
@@ -3904,7 +3904,7 @@
           "message": "Nombre maximal de crédits API à utiliser pour cette tâche d'agent. Valeur par défaut : `2500`"
         },
         "app.RmlyZWNyYXds.action.YWdlbnQ.option.c3RyaWN0Q29uc3RyYWluVG9VUkxz.display_name": {
-          "source": "Strict Constrain to URLs",
+          "source": "Strict constrain to URLs",
           "message": "Contrainte stricte aux URL"
         },
         "app.RmlyZWNyYXds.action.YWdlbnQ.option.c3RyaWN0Q29uc3RyYWluVG9VUkxz.short_desc": {
@@ -4008,7 +4008,7 @@
           "message": "Le document à téléverser et à analyser. Types de fichiers pris en charge : `.html`, `.htm`, `.pdf`, `.docx`, `.doc`, `.odt`, `.rtf`, `.xlsx`, `.xls`. Taille maximale : 50 Mo"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Données du fichier"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -4168,7 +4168,7 @@
           "message": "JSON"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.b25seU1haW5Db250ZW50.display_name": {
-          "source": "Only Main Content",
+          "source": "Only main content",
           "message": "Contenu principal uniquement"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.b25seU1haW5Db250ZW50.short_desc": {
@@ -4192,7 +4192,7 @@
           "message": "Liste des balises HTML à inclure dans la sortie (par ex., `article`, `main`). Seul le contenu situé à l'intérieur de ces balises est retourné"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZXhjbHVkZVRhZ3M.display_name": {
-          "source": "Exclude Tags",
+          "source": "Exclude tags",
           "message": "Exclure les balises"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZXhjbHVkZVRhZ3M.short_desc": {
@@ -4240,7 +4240,7 @@
           "message": "Liste des configurations d'analyseur pour le traitement PDF. Chaque entrée spécifie un type d'analyseur et des options de traitement"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.cGFyc2Vycw.field.bWF4UGFnZXM.display_name": {
-          "source": "Max Pages",
+          "source": "Max pages",
           "message": "Nombre maximal de pages"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.cGFyc2Vycw.field.bWF4UGFnZXM.short_desc": {
@@ -4292,7 +4292,7 @@
           "message": "PDF"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.display_name": {
-          "source": "Skip TLS Verification",
+          "source": "Skip TLS verification",
           "message": "Ignorer la vérification TLS"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.c2tpcFRsc1ZlcmlmaWNhdGlvbg.short_desc": {
@@ -4304,7 +4304,7 @@
           "message": "Si `True`, la vérification des certificats TLS est ignorée pour toutes les récupérations de ressources intégrées effectuées pendant l'analyse. Par défaut `True`"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.display_name": {
-          "source": "Remove Base64 Images",
+          "source": "Remove Base64 images",
           "message": "Supprimer les images en base64"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.cmVtb3ZlQmFzZTY0SW1hZ2Vz.short_desc": {
@@ -4316,7 +4316,7 @@
           "message": "Si `True`, les images encodées en base64 sont supprimées de la sortie (le texte alternatif est conservé). Par défaut `True`"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.YmxvY2tBZHM.display_name": {
-          "source": "Block Ads",
+          "source": "Block ads",
           "message": "Bloquer les publicités"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.YmxvY2tBZHM.short_desc": {
@@ -4348,7 +4348,7 @@
           "message": "Auto"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.emVyb0RhdGFSZXRlbnRpb24.display_name": {
-          "source": "Zero Data Retention",
+          "source": "Zero data retention",
           "message": "Zéro rétention de données"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.emVyb0RhdGFSZXRlbnRpb24.short_desc": {

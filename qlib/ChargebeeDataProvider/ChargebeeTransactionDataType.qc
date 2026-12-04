@@ -53,7 +53,7 @@ public class ChargebeeTransactionDataType inherits HashDataType {
             },
             "gateway_account_id": {
                 "type": StringOrNothingType,
-                "display_name": "Gateway Account ID",
+                "display_name": "Gateway account ID",
                 "short_desc": "Payment gateway account identifier",
                 "desc": "The identifier of the payment gateway account used for the transaction",
             },
@@ -86,7 +86,7 @@ public class ChargebeeTransactionDataType inherits HashDataType {
                     },
                     <AllowedValueInfo>{
                         "value": "bank_transfer",
-                        "display_name": "Bank Transfer",
+                        "display_name": "Bank transfer",
                         "desc": "Payment made via bank transfer",
                     },
                     <AllowedValueInfo>{
@@ -119,7 +119,7 @@ public class ChargebeeTransactionDataType inherits HashDataType {
                     },
                     <AllowedValueInfo>{
                         "value": "payment_reversal",
-                        "display_name": "Payment Reversal",
+                        "display_name": "Payment reversal",
                         "desc": "A reversal of a previous payment",
                     },
                 ),
@@ -138,7 +138,7 @@ public class ChargebeeTransactionDataType inherits HashDataType {
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "in_progress",
-                        "display_name": "In Progress",
+                        "display_name": "In progress",
                         "desc": "Transaction is currently being processed",
                     },
                     <AllowedValueInfo>{
@@ -163,7 +163,7 @@ public class ChargebeeTransactionDataType inherits HashDataType {
                     },
                     <AllowedValueInfo>{
                         "value": "needs_attention",
-                        "display_name": "Needs Attention",
+                        "display_name": "Needs attention",
                         "desc": "Transaction requires manual attention",
                     },
                 ),
@@ -188,7 +188,7 @@ public class ChargebeeTransactionDataType inherits HashDataType {
             },
             "id_at_gateway": {
                 "type": StringOrNothingType,
-                "display_name": "ID at Gateway",
+                "display_name": "ID at gateway",
                 "short_desc": "Gateway transaction identifier",
                 "desc": "The identifier of this transaction at the payment gateway",
             },
@@ -212,13 +212,13 @@ public class ChargebeeTransactionDataType inherits HashDataType {
             },
             "linked_invoices": {
                 "type": new ListDataType("LinkedInvoices", AutoHashType, True),
-                "display_name": "Linked Invoices",
+                "display_name": "Linked invoices",
                 "short_desc": "Invoices linked to this transaction",
                 "desc": "The list of invoices linked to this transaction",
             },
             "linked_refunds": {
                 "type": new ListDataType("LinkedRefunds", AutoHashType, True),
-                "display_name": "Linked Refunds",
+                "display_name": "Linked refunds",
                 "short_desc": "Refunds linked to this transaction",
                 "desc": "The list of refunds linked to this transaction",
             },

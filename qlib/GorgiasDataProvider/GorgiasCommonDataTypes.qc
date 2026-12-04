@@ -157,7 +157,7 @@ public class GorgiasTagRefDataType inherits HashDataType {
         const Fields = {
             "name": {
                 "type": StringType,
-                "display_name": "Tag Name",
+                "display_name": "Tag name",
                 "short_desc": "The tag name",
                 "desc": "The name of the tag to apply to the ticket",
                 "required": True,
@@ -193,8 +193,8 @@ public class GorgiasRoleDataType inherits HashDataType {
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "admin", "display_name": "Admin"},
                     <AllowedValueInfo>{"value": "agent", "display_name": "Agent"},
-                    <AllowedValueInfo>{"value": "basic-agent", "display_name": "Basic Agent"},
-                    <AllowedValueInfo>{"value": "lite-agent", "display_name": "Lite Agent"},
+                    <AllowedValueInfo>{"value": "basic-agent", "display_name": "Basic agent"},
+                    <AllowedValueInfo>{"value": "lite-agent", "display_name": "Lite agent"},
                     <AllowedValueInfo>{"value": "observer", "display_name": "Observer"},
                 ),
             },
@@ -339,20 +339,20 @@ public class GorgiasSatisfactionSurveyDataType inherits HashDataType {
             },
             "sent_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Sent At",
+                "display_name": "Sent at",
                 "short_desc": "Sent timestamp",
                 "desc": "The ISO 8601 timestamp when the survey was sent. "
                     "`NOTHING` if not yet sent",
             },
             "scored_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Scored At",
+                "display_name": "Scored at",
                 "short_desc": "Scored timestamp",
                 "desc": "The ISO 8601 timestamp when the survey was filled by the customer",
             },
             "should_send_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Should Send At",
+                "display_name": "Should send at",
                 "short_desc": "Scheduled send time",
                 "desc": "The ISO 8601 timestamp when the survey should be sent. "
                     "`NOTHING` if it won't be sent by Gorgias",

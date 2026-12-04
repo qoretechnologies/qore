@@ -39,7 +39,7 @@ public class InstantlyPatchBlockListRequestDataType inherits HashDataType {
             },
             "bl_value": {
                 "type": StringOrNothingType,
-                "display_name": "Block List Value",
+                "display_name": "Block list value",
                 "short_desc": "Updated blocked email/domain",
                 "desc": "The updated email address or domain for the block list entry",
             },

@@ -84,7 +84,7 @@ public const PostVisibilityValues = (
     },
     <AllowedValueInfo>{
         "value": "CONNECTIONS",
-        "display_name": "Connections Only",
+        "display_name": "Connections only",
         "short_desc": "Visible only to the member's connections",
         "desc": "Visible only to the authenticated member's connections",
     },
@@ -94,7 +94,7 @@ public const PostVisibilityValues = (
 public const FeedDistributionValues = (
     <AllowedValueInfo>{
         "value": "MAIN_FEED",
-        "display_name": "Main Feed",
+        "display_name": "Main feed",
         "short_desc": "Distributed to the main LinkedIn feed",
         "desc": "The post is distributed to the main LinkedIn feed",
     },

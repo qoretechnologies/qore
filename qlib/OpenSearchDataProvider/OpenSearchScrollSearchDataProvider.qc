@@ -191,7 +191,7 @@ public class OpenSearchScrollSearchRequestDataType inherits DataProvider::HashDa
             },
             "scroll": {
                 "type": StringOrNothingType,
-                "display_name": "Scroll Timeout",
+                "display_name": "Scroll timeout",
                 "short_desc": "Scroll context lifetime",
                 "desc": "How long to keep the scroll context alive (e.g., '1m' for 1 minute, '5m' for 5 minutes). "
                     "Default: '1m'",
@@ -215,7 +215,7 @@ public class OpenSearchScrollSearchRequestDataType inherits DataProvider::HashDa
             },
             "clear": {
                 "type": SoftBoolStringType,
-                "display_name": "Clear Scroll?",
+                "display_name": "Clear scroll?",
                 "short_desc": "Clear scroll context",
                 "desc": "If true, clears the scroll context (requires scroll_id). Use this when done scrolling "
                     "to free up resources.",
@@ -244,7 +244,7 @@ public class OpenSearchScrollSearchRequestDataType inherits DataProvider::HashDa
             },
             "request_cache": {
                 "type": SoftBoolStringType,
-                "display_name": "Request Cache?",
+                "display_name": "Request cache?",
                 "short_desc": "Cache the request",
                 "desc": "Whether to cache the request (for initial scroll only)",
                 "example_value": True,
@@ -264,28 +264,28 @@ public class OpenSearchScrollSearchShardsDataType inherits DataProvider::HashDat
         const Fields = {
             "total": {
                 "type": IntType,
-                "display_name": "Total Shards",
+                "display_name": "Total shards",
                 "short_desc": "Total number of shards",
                 "desc": "Total number of shards",
                 "example_value": 5,
             },
             "successful": {
                 "type": IntType,
-                "display_name": "Successful Shards",
+                "display_name": "Successful shards",
                 "short_desc": "Shards that succeeded",
                 "desc": "Number of successful shards",
                 "example_value": 5,
             },
             "skipped": {
                 "type": IntOrNothingType,
-                "display_name": "Skipped Shards",
+                "display_name": "Skipped shards",
                 "short_desc": "Shards that were skipped",
                 "desc": "Number of skipped shards",
                 "example_value": 0,
             },
             "failed": {
                 "type": IntType,
-                "display_name": "Failed Shards",
+                "display_name": "Failed shards",
                 "short_desc": "Shards that failed",
                 "desc": "Number of failed shards",
                 "example_value": 0,
@@ -311,14 +311,14 @@ public class OpenSearchScrollSearchResponseDataType inherits DataProvider::HashD
             },
             "took": {
                 "type": IntOrNothingType,
-                "display_name": "Time Taken",
+                "display_name": "Time taken",
                 "short_desc": "Request duration in ms",
                 "desc": "How long the request took in milliseconds",
                 "example_value": 15,
             },
             "timed_out": {
                 "type": BoolOrNothingType,
-                "display_name": "Timed Out?",
+                "display_name": "Timed out?",
                 "short_desc": "Whether request timed out",
                 "desc": "Whether the request timed out",
                 "example_value": False,

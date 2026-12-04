@@ -488,7 +488,7 @@
           "message": "排程"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfcGlubmVk.display_name": {
-          "source": "Is Pinned",
+          "source": "Is pinned",
           "message": "已釘選"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfcGlubmVk.short_desc": {
@@ -500,7 +500,7 @@
           "message": "是否將貼文釘選至所屬空間頂端"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfY29tbWVudHNfZW5hYmxlZA.display_name": {
-          "source": "Comments Enabled",
+          "source": "Comments enabled",
           "message": "啟用留言"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfY29tbWVudHNfZW5hYmxlZA.short_desc": {
@@ -512,7 +512,7 @@
           "message": "是否在此貼文啟用留言。預設值：`True`"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfbGlraW5nX2VuYWJsZWQ.display_name": {
-          "source": "Liking Enabled",
+          "source": "Liking enabled",
           "message": "啟用按讚"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.aXNfbGlraW5nX2VuYWJsZWQ.short_desc": {
@@ -536,7 +536,7 @@
           "message": "以 ISO 8601 格式發布貼文的日期與時間。與設定為 `scheduled` 的 `status` 搭配使用，以排程未來發布貼文。範例：`2026-04-15T10:00:00Z`"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.c2tpcF9ub3RpZmljYXRpb25z.display_name": {
-          "source": "Skip Notifications",
+          "source": "Skip notifications",
           "message": "略過通知"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.c2tpcF9ub3RpZmljYXRpb25z.short_desc": {
@@ -620,7 +620,7 @@
           "message": "排程"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfcGlubmVk.display_name": {
-          "source": "Is Pinned",
+          "source": "Is pinned",
           "message": "已釘選"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfcGlubmVk.short_desc": {
@@ -632,7 +632,7 @@
           "message": "是否將貼文釘選至所屬空間頂端"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfY29tbWVudHNfZW5hYmxlZA.display_name": {
-          "source": "Comments Enabled",
+          "source": "Comments enabled",
           "message": "啟用留言"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfY29tbWVudHNfZW5hYmxlZA.short_desc": {
@@ -644,7 +644,7 @@
           "message": "是否啟用貼文留言功能"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfY29tbWVudHNfY2xvc2Vk.display_name": {
-          "source": "Comments Closed",
+          "source": "Comments closed",
           "message": "留言已關閉"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfY29tbWVudHNfY2xvc2Vk.short_desc": {
@@ -656,7 +656,7 @@
           "message": "是否關閉貼文留言功能"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfbGlraW5nX2VuYWJsZWQ.display_name": {
-          "source": "Liking Enabled",
+          "source": "Liking enabled",
           "message": "啟用按讚"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.aXNfbGlraW5nX2VuYWJsZWQ.short_desc": {
@@ -680,7 +680,7 @@
           "message": "發布貼文的日期與時間（採 ISO 8601 格式）。範例：`2026-04-15T10:00:00Z`"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.c2tpcF9ub3RpZmljYXRpb25z.display_name": {
-          "source": "Skip Notifications",
+          "source": "Skip notifications",
           "message": "略過通知"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.c2tpcF9ub3RpZmljYXRpb25z.short_desc": {
@@ -932,7 +932,7 @@
           "message": "成員個人檔案的標題或簡介標語"
         },
         "app.Q2lyY2xl.action.aW52aXRlLW1lbWJlcg.option.c2tpcF9pbnZpdGF0aW9u.display_name": {
-          "source": "Skip Invitation",
+          "source": "Skip invitation",
           "message": "略過邀請"
         },
         "app.Q2lyY2xl.action.aW52aXRlLW1lbWJlcg.option.c2tpcF9pbnZpdGF0aW9u.short_desc": {
@@ -1092,7 +1092,7 @@
           "message": "按字母順序"
         },
         "app.Q2lyY2xl.action.bGlzdC1zcGFjZXM.option.c29ydA.allowed-value.c3RyaW5nOmxhdGVzdF91cGRhdGVk.display_name": {
-          "source": "Latest Updated",
+          "source": "Latest updated",
           "message": "最新更新"
         },
         "app.Q2lyY2xl.action.bGlzdC1zcGFjZXM.option.bGltaXQ.display_name": {
@@ -1148,7 +1148,7 @@
           "message": "空間名稱"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfcHJpdmF0ZQ.display_name": {
-          "source": "Is Private",
+          "source": "Is private",
           "message": "是否為私人"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfcHJpdmF0ZQ.short_desc": {
@@ -1160,7 +1160,7 @@
           "message": "空間是否應設為私人。預設值：`False`"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfaGlkZGVuX2Zyb21fbm9uX21lbWJlcnM.display_name": {
-          "source": "Hidden from Non-Members",
+          "source": "Hidden from non-members",
           "message": "對非成員隱藏"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfaGlkZGVuX2Zyb21fbm9uX21lbWJlcnM.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "空間是否對非成員使用者隱藏"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfaGlkZGVu.display_name": {
-          "source": "Is Hidden",
+          "source": "Is hidden",
           "message": "是否隱藏"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfaGlkZGVu.short_desc": {
@@ -1196,7 +1196,7 @@
           "message": "用作空間圖示的表情符號"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.c3BhY2VfdHlwZQ.display_name": {
-          "source": "Space Type",
+          "source": "Space type",
           "message": "專區類型"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.c3BhY2VfdHlwZQ.short_desc": {
@@ -1232,7 +1232,7 @@
           "message": "影像"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfcG9zdF9kaXNhYmxlZA.display_name": {
-          "source": "Posts Disabled",
+          "source": "Posts disabled",
           "message": "已停用發文"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXNwYWNl.option.aXNfcG9zdF9kaXNhYmxlZA.short_desc": {
@@ -1280,7 +1280,7 @@
           "message": "空間名稱"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfcHJpdmF0ZQ.display_name": {
-          "source": "Is Private",
+          "source": "Is private",
           "message": "是否為私人"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfcHJpdmF0ZQ.short_desc": {
@@ -1292,7 +1292,7 @@
           "message": "該空間是否應為私人"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfaGlkZGVuX2Zyb21fbm9uX21lbWJlcnM.display_name": {
-          "source": "Hidden from Non-Members",
+          "source": "Hidden from non-members",
           "message": "對非成員隱藏"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfaGlkZGVuX2Zyb21fbm9uX21lbWJlcnM.short_desc": {
@@ -1304,7 +1304,7 @@
           "message": "空間是否對非成員使用者隱藏"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfaGlkZGVu.display_name": {
-          "source": "Is Hidden",
+          "source": "Is hidden",
           "message": "是否隱藏"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfaGlkZGVu.short_desc": {
@@ -1328,7 +1328,7 @@
           "message": "用作空間圖示的表情符號"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfcG9zdF9kaXNhYmxlZA.display_name": {
-          "source": "Posts Disabled",
+          "source": "Posts disabled",
           "message": "已停用發文"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aXNfcG9zdF9kaXNhYmxlZA.short_desc": {
@@ -1340,7 +1340,7 @@
           "message": "此空間中是否停用成員發文"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aGlkZV9wb3N0X3NldHRpbmdz.display_name": {
-          "source": "Hide Post Settings",
+          "source": "Hide post settings",
           "message": "隱藏貼文設定"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aGlkZV9wb3N0X3NldHRpbmdz.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "是否在此空間中隱藏貼文設定"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aGlkZV9mcm9tX2ZlYXR1cmVkX2FyZWFz.display_name": {
-          "source": "Hide from Featured Areas",
+          "source": "Hide from featured areas",
           "message": "從精選區域隱藏"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXNwYWNl.option.aGlkZV9mcm9tX2ZlYXR1cmVkX2FyZWFz.short_desc": {
@@ -1472,7 +1472,7 @@
           "message": "將成員新增至 Circle 中的特定空間群組"
         },
         "app.Q2lyY2xl.action.YWRkLW1lbWJlci10by1zcGFjZS1ncm91cA.option.c3BhY2VfZ3JvdXBfaWQ.display_name": {
-          "source": "Space Group ID",
+          "source": "Space group ID",
           "message": "空間群組 ID"
         },
         "app.Q2lyY2xl.action.YWRkLW1lbWJlci10by1zcGFjZS1ncm91cA.option.c3BhY2VfZ3JvdXBfaWQ.short_desc": {
@@ -1508,7 +1508,7 @@
           "message": "從 Circle 中的空間群組移除成員"
         },
         "app.Q2lyY2xl.action.cmVtb3ZlLW1lbWJlci1mcm9tLXNwYWNlLWdyb3Vw.option.c3BhY2VfZ3JvdXBfaWQ.display_name": {
-          "source": "Space Group ID",
+          "source": "Space group ID",
           "message": "空間群組 ID"
         },
         "app.Q2lyY2xl.action.cmVtb3ZlLW1lbWJlci1mcm9tLXNwYWNlLWdyb3Vw.option.c3BhY2VfZ3JvdXBfaWQ.short_desc": {

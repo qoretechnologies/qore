@@ -43,7 +43,7 @@ public class RestClientCallRequestDataType inherits HashDataType {
                 "default_value": "/",
             },
             "query_args": {
-                "display_name": "Query Arguments",
+                "display_name": "Query arguments",
                 "type": AutoHashOrNothingType,
                 "short_desc": "Any query to include in the request",
                 "desc": "Any query to include in the request; these will be added to the URI path in the request",

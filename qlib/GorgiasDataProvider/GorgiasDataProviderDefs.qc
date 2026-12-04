@@ -68,15 +68,15 @@ public namespace GorgiasDataProvider {
         <AllowedValueInfo>{"value": "email", "display_name": "Email"},
         <AllowedValueInfo>{"value": "chat", "display_name": "Chat"},
         <AllowedValueInfo>{"value": "api", "display_name": "API"},
-        <AllowedValueInfo>{"value": "internal-note", "display_name": "Internal Note"},
+        <AllowedValueInfo>{"value": "internal-note", "display_name": "Internal note"},
         <AllowedValueInfo>{"value": "phone", "display_name": "Phone"},
         <AllowedValueInfo>{"value": "sms", "display_name": "SMS"},
         <AllowedValueInfo>{"value": "facebook", "display_name": "Facebook"},
         <AllowedValueInfo>{"value": "instagram", "display_name": "Instagram"},
         <AllowedValueInfo>{"value": "twitter", "display_name": "Twitter"},
         <AllowedValueInfo>{"value": "whatsapp", "display_name": "WhatsApp"},
-        <AllowedValueInfo>{"value": "contact_form", "display_name": "Contact Form"},
-        <AllowedValueInfo>{"value": "help-center", "display_name": "Help Center"},
+        <AllowedValueInfo>{"value": "contact_form", "display_name": "Contact form"},
+        <AllowedValueInfo>{"value": "help-center", "display_name": "Help center"},
     );
 
     #! Allowed values for ticket/message routing (via) fields
@@ -91,8 +91,8 @@ public namespace GorgiasDataProvider {
         <AllowedValueInfo>{"value": "instagram", "display_name": "Instagram"},
         <AllowedValueInfo>{"value": "twitter", "display_name": "Twitter"},
         <AllowedValueInfo>{"value": "whatsapp", "display_name": "WhatsApp"},
-        <AllowedValueInfo>{"value": "contact_form", "display_name": "Contact Form"},
-        <AllowedValueInfo>{"value": "help-center", "display_name": "Help Center"},
+        <AllowedValueInfo>{"value": "contact_form", "display_name": "Contact form"},
+        <AllowedValueInfo>{"value": "help-center", "display_name": "Help center"},
     );
 
     # --- Event name constants (used in triggers) ---

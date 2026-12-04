@@ -376,7 +376,7 @@
           "message": "Gemini の会話履歴。各エントリは `role` (`user` / `model`) および `parts` (`{text: \"...\"}`、`{inlineData: {mimeType, data}}`、または `{functionCall: ...}` / `{functionResponse: ...}` パートのリスト) を持つハッシュです"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c3lzdGVtSW5zdHJ1Y3Rpb24.display_name": {
-          "source": "System Instruction",
+          "source": "System instruction",
           "message": "システム指示"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c3lzdGVtSW5zdHJ1Y3Rpb24.short_desc": {
@@ -388,7 +388,7 @@
           "message": "オプションのシステムインストラクションブロック: `{parts: ({text: \"...\"},)}`"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.display_name": {
-          "source": "Generation Config",
+          "source": "Generation config",
           "message": "生成構成"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.short_desc": {
@@ -412,7 +412,7 @@
           "message": "関数呼び出しツール: `{functionDeclarations: ({name, description, parameters},)}` のリスト"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.dG9vbENvbmZpZw.display_name": {
-          "source": "Tool Config",
+          "source": "Tool config",
           "message": "ツール設定"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.dG9vbENvbmZpZw.short_desc": {
@@ -424,7 +424,7 @@
           "message": "ツール選択ポリシー: `{functionCallingConfig: {mode: \"AUTO\"|\"ANY\"|\"NONE\"}}`"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.display_name": {
-          "source": "Safety Settings",
+          "source": "Safety settings",
           "message": "セーフティ設定"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.c2FmZXR5U2V0dGluZ3M.short_desc": {
@@ -436,7 +436,7 @@
           "message": "カテゴリごとのセーフティフィルター閾値。`{category: HARM_CATEGORY_*, threshold: BLOCK_*}` のリスト"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Y2FjaGVkQ29udGVudA.display_name": {
-          "source": "Cached Content",
+          "source": "Cached content",
           "message": "キャッシュ済みコンテンツ"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Y2FjaGVkQ29udGVudA.short_desc": {

@@ -171,14 +171,14 @@ public class ShippoValidateAddressRequestDataType inherits HashDataType {
             },
             "state": {
                 "type": StringType,
-                "display_name": "State/Province",
+                "display_name": "State/province",
                 "short_desc": "State or province code",
                 "desc": "State, province, or region code (e.g., CA for California)",
                 "required": True,
             },
             "zip": {
                 "type": StringType,
-                "display_name": "ZIP/Postal Code",
+                "display_name": "ZIP/postal code",
                 "short_desc": "Postal code",
                 "desc": "ZIP or postal code",
                 "required": True,
@@ -236,13 +236,13 @@ public class ShippoAddressValidationResponseDataType inherits HashDataType {
             },
             "is_complete": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Complete",
+                "display_name": "Is complete",
                 "short_desc": "Address is complete",
                 "desc": "Indicates if the address has all required fields and is deliverable",
             },
             "validation_results": {
                 "type": new ShippoValidationResultsDataType(AutoHashOrNothingType),
-                "display_name": "Validation Results",
+                "display_name": "Validation results",
                 "short_desc": "Address validation results",
                 "desc": "Detailed validation results including `is_valid` flag and `messages` "
                     "array with correction details",
@@ -279,13 +279,13 @@ public class ShippoAddressValidationResponseDataType inherits HashDataType {
             },
             "state": {
                 "type": SoftStringOrNothingType,
-                "display_name": "State/Province",
+                "display_name": "State/province",
                 "short_desc": "State or province code",
                 "desc": "State, province, or region code (possibly corrected)",
             },
             "zip": {
                 "type": SoftStringOrNothingType,
-                "display_name": "ZIP/Postal Code",
+                "display_name": "ZIP/postal code",
                 "short_desc": "Postal code",
                 "desc": "ZIP or postal code (possibly corrected/extended)",
             },

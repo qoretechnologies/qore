@@ -448,7 +448,7 @@
           "message": "Telefónne číslo vrátane kódu krajiny"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19mcm9t.field.c3RhdGU.display_name": {
-          "source": "State/Province",
+          "source": "State/province",
           "message": "Štát/Provincia"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19mcm9t.field.c3RhdGU.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Nastavte na `True` automatické overenie adresy"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19mcm9t.field.emlw.display_name": {
-          "source": "ZIP/Postal Code",
+          "source": "ZIP/postal code",
           "message": "PSČ"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19mcm9t.field.emlw.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Telefónne číslo vrátane kódu krajiny"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc190bw.field.c3RhdGU.display_name": {
-          "source": "State/Province",
+          "source": "State/province",
           "message": "Štát/Provincia"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc190bw.field.c3RhdGU.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Nastavte na `True` automatické overenie adresy"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc190bw.field.emlw.display_name": {
-          "source": "ZIP/Postal Code",
+          "source": "ZIP/postal code",
           "message": "PSČ"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc190bw.field.emlw.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Pole objektov balíkov popisujúcich balíky na odoslanie"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.cGFyY2Vscw.field.ZGlzdGFuY2VfdW5pdA.display_name": {
-          "source": "Distance Unit",
+          "source": "Distance unit",
           "message": "Jednotka vzdialenosti"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.cGFyY2Vscw.field.ZGlzdGFuY2VfdW5pdA.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Dĺžka balíka (v jednotkách určených v distance_unit)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.cGFyY2Vscw.field.bWFzc191bml0.display_name": {
-          "source": "Mass Unit",
+          "source": "Mass unit",
           "message": "Hmotnostná jednotka"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.cGFyY2Vscw.field.bWFzc191bml0.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "Telefónne číslo vrátane kódu krajiny"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19yZXR1cm4.field.c3RhdGU.display_name": {
-          "source": "State/Province",
+          "source": "State/province",
           "message": "Štát/Provincia"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19yZXR1cm4.field.c3RhdGU.short_desc": {
@@ -1160,7 +1160,7 @@
           "message": "Nastavte na `True` automatické overenie adresy"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19yZXR1cm4.field.emlw.display_name": {
-          "source": "ZIP/Postal Code",
+          "source": "ZIP/postal code",
           "message": "PSČ"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.YWRkcmVzc19yZXR1cm4.field.emlw.short_desc": {
@@ -1184,7 +1184,7 @@
           "message": "Dátum odoslania zásielky. Predvolený je aktuálny dátum."
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.display_name": {
-          "source": "Extra Options",
+          "source": "Extra options",
           "message": "Dodatočné možnosti"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.short_desc": {
@@ -1220,7 +1220,7 @@
           "message": "Podrobnosti o doručení alkoholu (len FedEx a UPS)"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0FsY29ob2xEYXRhVHlwZTpTaGlwcG9BbGNvaG9sRGF0YVR5cGUjNzRlNmVhYmI5ZmEwN2EwMTI3M2JhMzQ0MTAxYTBiMmJkOGQ2N2M2YzIzZGM0MzFlMzBiY2I4Y2NiNTlkMDgwZA.field.Y29udGFpbnNfYWxjb2hvbA.display_name": {
-          "source": "Contains Alcohol",
+          "source": "Contains alcohol",
           "message": "Obsahuje alkohol"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0FsY29ob2xEYXRhVHlwZTpTaGlwcG9BbGNvaG9sRGF0YVR5cGUjNzRlNmVhYmI5ZmEwN2EwMTI3M2JhMzQ0MTAxYTBiMmJkOGQ2N2M2YzIzZGM0MzFlMzBiY2I4Y2NiNTlkMDgwZA.field.Y29udGFpbnNfYWxjb2hvbA.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "Prijímateľ spotrebiteľa"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.YXV0aG9yaXR5X3RvX2xlYXZl.display_name": {
-          "source": "Authority to Leave",
+          "source": "Authority to leave",
           "message": "Povolenie na odchod"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.YXV0aG9yaXR5X3RvX2xlYXZl.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Dvojznakový kód krajiny účtovného účtu, ktorý má byť účtovaný (vyžadované iba pre tretiu stranu UPS)"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0JpbGxpbmdEYXRhVHlwZTpTaGlwcG9CaWxsaW5nRGF0YVR5cGUjOTMxNzZkNDMzYTM2OTBkMTYzZWU5OWU5Mzg2NTQyZWM2ZWYwODFmMDI4NmZkYzU3N2Y3ZTg0ZWE0ZTE2MmNmMQ.field.cGFydGljaXBhdGlvbl9jb2Rl.display_name": {
-          "source": "Participation Code",
+          "source": "Participation code",
           "message": "Kód účasti"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0JpbGxpbmdEYXRhVHlwZTpTaGlwcG9CaWxsaW5nRGF0YVR5cGUjOTMxNzZkNDMzYTM2OTBkMTYzZWU5OWU5Mzg2NTQyZWM2ZWYwODFmMDI4NmZkYzU3N2Y3ZTg0ZWE0ZTE2MmNmMQ.field.cGFydGljaXBhdGlvbl9jb2Rl.short_desc": {
@@ -1344,7 +1344,7 @@
           "message": "Zbierka na doručenie"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.YnlwYXNzX2FkZHJlc3NfdmFsaWRhdGlvbg.display_name": {
-          "source": "Bypass Address Validation",
+          "source": "Bypass address validation",
           "message": "Prejsť overenie adresy"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.YnlwYXNzX2FkZHJlc3NfdmFsaWRhdGlvbg.short_desc": {
@@ -1356,7 +1356,7 @@
           "message": "Prejsť overenie adresy (iba USPS, UPS a LaserShip)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.Y2FyYm9uX25ldXRyYWw.display_name": {
-          "source": "Carbon Neutral",
+          "source": "Carbon neutral",
           "message": "Uhladnený uhladnený"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.Y2FyYm9uX25ldXRyYWw.short_desc": {
@@ -1428,7 +1428,7 @@
           "message": "Referenčný text na štítku pre doručenie. Maximálne 40 znakov"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.ZGFuZ2Vyb3VzX2dvb2RzX2NvZGU.display_name": {
-          "source": "Dangerous Goods Code",
+          "source": "Dangerous goods code",
           "message": "Kód nebezpečných tovarov"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.ZGFuZ2Vyb3VzX2dvb2RzX2NvZGU.short_desc": {
@@ -1476,7 +1476,7 @@
           "message": "Kategória 09"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.ZGVsaXZlcnlfaW5zdHJ1Y3Rpb25z.display_name": {
-          "source": "Delivery Instructions",
+          "source": "Delivery instructions",
           "message": "Inštrukcie pre doručenie"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.ZGVsaXZlcnlfaW5zdHJ1Y3Rpb25z.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "Inštrukcie pre doručenie (až 500 znakov, iba FedEx a OnTrac)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.ZGVwdF9udW1iZXI.display_name": {
-          "source": "Department Number",
+          "source": "Department number",
           "message": "Číslo oddelenia"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.ZGVwdF9udW1iZXI.short_desc": {
@@ -1500,7 +1500,7 @@
           "message": "Pole čísla oddelenia na štítku (iba FedEx a UPS). Obsahuje kľúče `prefix`, `value` a `ref_sort`"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.ZHJ5X2ljZQ.display_name": {
-          "source": "Dry Ice",
+          "source": "Dry ice",
           "message": "Suchý ľad"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.ZHJ5X2ljZQ.short_desc": {
@@ -1512,7 +1512,7 @@
           "message": "Podrobnosti o suchom ľade (iba FedEx, Veho a UPS)"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0RyeUljZURhdGFUeXBlOlNoaXBwb0RyeUljZURhdGFUeXBlIzIzMDg5NWNkMjI2MGRhYThmOTM1MzBhMDViZjlhMDAyOGM2YmNkN2QwNTUzNzUzZjQ4YmFjMGJjMmQ4OTFlZmI.field.Y29udGFpbnNfZHJ5X2ljZQ.display_name": {
-          "source": "Contains Dry Ice",
+          "source": "Contains dry ice",
           "message": "Obsahuje suchý ľad"
         },
         "app.U2hpcHBv.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOlNoaXBwb0RyeUljZURhdGFUeXBlOlNoaXBwb0RyeUljZURhdGFUeXBlIzIzMDg5NWNkMjI2MGRhYThmOTM1MzBhMDViZjlhMDAyOGM2YmNkN2QwNTUzNzUzZjQ4YmFjMGJjMmQ4OTFlZmI.field.Y29udGFpbnNfZHJ5X2ljZQ.short_desc": {
@@ -1584,7 +1584,7 @@
           "message": "Pole čísla nákupnej objednávky na štítku (iba FedEx a UPS). Obsahuje kľúče `prefix`, `value` a `ref_sort`"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.cXJfY29kZV9yZXF1ZXN0ZWQ.display_name": {
-          "source": "QR Code Requested",
+          "source": "QR code requested",
           "message": "Požadovaný QR kód"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.cXJfY29kZV9yZXF1ZXN0ZWQ.short_desc": {
@@ -1620,7 +1620,7 @@
           "message": "Voliteľný text (až 50 znakov) tlačený na doručovacej štítky, ak je podporovaný dopravcom. Pre DHL eCommerce sa môže použiť ako referenčný údaj pre faktúru"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.cmVxdWVzdF9yZXRhaWxfcmF0ZXM.display_name": {
-          "source": "Request Retail Rates",
+          "source": "Request retail rates",
           "message": "Požiadať o maloobchodné sadzby"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.cmVxdWVzdF9yZXRhaWxfcmF0ZXM.short_desc": {
@@ -1632,7 +1632,7 @@
           "message": "Vrátiť maloobchodné sadzby namiesto sadzieb z účtu (iba UPS a FedEx)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.cm1hX251bWJlcg.display_name": {
-          "source": "RMA Number",
+          "source": "RMA number",
           "message": "Číslo RMA"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.cm1hX251bWJlcg.short_desc": {
@@ -1656,7 +1656,7 @@
           "message": "Označí zásilku ako doručiť v sobotu"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.c2lnbmF0dXJlX2NvbmZpcm1hdGlvbg.display_name": {
-          "source": "Signature Confirmation",
+          "source": "Signature confirmation",
           "message": "Potvrdenie podpisu"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.ZXh0cmE.field.c2lnbmF0dXJlX2NvbmZpcm1hdGlvbg.short_desc": {
@@ -1688,7 +1688,7 @@
           "message": "Potvrdenie dopravcu (iba Deutsche Post)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19kZWNsYXJhdGlvbg.display_name": {
-          "source": "Customs Declaration",
+          "source": "Customs declaration",
           "message": "Colné vyhlásenie"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19kZWNsYXJhdGlvbg.short_desc": {
@@ -1896,7 +1896,7 @@
           "message": "Získať zoznam prepravných štítkov (transakcií) zo služby Shippo s voliteľným filtrovaním podľa dátumu vytvorenia, stavu alebo stavu sledovania."
         },
         "app.U2hpcHBv.action.c2VhcmNoLXNoaXBwaW5nLWxhYmVscw.option.b2JqZWN0X3N0YXR1cw.display_name": {
-          "source": "Label Status",
+          "source": "Label status",
           "message": "Stav štítku"
         },
         "app.U2hpcHBv.action.c2VhcmNoLXNoaXBwaW5nLWxhYmVscw.option.b2JqZWN0X3N0YXR1cw.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "Platba za štítok bola vrátená"
         },
         "app.U2hpcHBv.action.c2VhcmNoLXNoaXBwaW5nLWxhYmVscw.option.dHJhY2tpbmdfc3RhdHVz.display_name": {
-          "source": "Tracking Status",
+          "source": "Tracking status",
           "message": "Stav sledovania"
         },
         "app.U2hpcHBv.action.c2VhcmNoLXNoaXBwaW5nLWxhYmVscw.option.dHJhY2tpbmdfc3RhdHVz.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "Telefónne číslo vrátane kódu krajiny"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.c3RhdGU.display_name": {
-          "source": "State/Province",
+          "source": "State/province",
           "message": "Štát/Provincia"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.c3RhdGU.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "Nastavte na `True` automatické overenie adresy"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP/Postal Code",
+          "source": "ZIP/postal code",
           "message": "PSČ"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.emlw.short_desc": {
@@ -2236,7 +2236,7 @@
           "message": "Telefónne číslo vrátane kódu krajiny"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.c3RhdGU.display_name": {
-          "source": "State/Province",
+          "source": "State/province",
           "message": "Štát/Provincia"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.c3RhdGU.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "Nastavte na `True` automatické overenie adresy"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.emlw.display_name": {
-          "source": "ZIP/Postal Code",
+          "source": "ZIP/postal code",
           "message": "PSČ"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.emlw.short_desc": {
@@ -2356,7 +2356,7 @@
           "message": "Objednávka bola vrátená"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.cGxhY2VkX2F0.display_name": {
-          "source": "Placed At",
+          "source": "Placed at",
           "message": "Čas vytvorenia"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.cGxhY2VkX2F0.short_desc": {
@@ -2392,7 +2392,7 @@
           "message": "Trojpísmenový ISO kód meny"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.bWFudWZhY3R1cmVfY291bnRyeQ.display_name": {
-          "source": "Country of Manufacture",
+          "source": "Country of manufacture",
           "message": "Krajina výroby"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.bWFudWZhY3R1cmVfY291bnRyeQ.short_desc": {
@@ -2452,7 +2452,7 @@
           "message": "Názov alebo názov produktu"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.dG90YWxfcHJpY2U.display_name": {
-          "source": "Total Price",
+          "source": "Total price",
           "message": "Celková cena"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.dG90YWxfcHJpY2U.short_desc": {
@@ -2464,7 +2464,7 @@
           "message": "Celková cena za tento riadok"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.dmFyaWFudF90aXRsZQ.display_name": {
-          "source": "Variant Title",
+          "source": "Variant title",
           "message": "Názov variantu"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.dmFyaWFudF90aXRsZQ.short_desc": {
@@ -2500,7 +2500,7 @@
           "message": "Jednotka merania hmotnosti"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfY29zdA.display_name": {
-          "source": "Shipping Cost",
+          "source": "Shipping cost",
           "message": "Cena dopravy"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfY29zdA.short_desc": {
@@ -2512,7 +2512,7 @@
           "message": "Náklady na dopravu účtované zákazníkovi"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfY29zdF9jdXJyZW5jeQ.display_name": {
-          "source": "Shipping Cost Currency",
+          "source": "Shipping cost currency",
           "message": "Mena nákladov na dopravu"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfY29zdF9jdXJyZW5jeQ.short_desc": {
@@ -2524,7 +2524,7 @@
           "message": "Trojpísmenový ISO kód meny pre náklady na dopravu"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfbWV0aG9k.display_name": {
-          "source": "Shipping Method",
+          "source": "Shipping method",
           "message": "Spôsob dopravy"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfbWV0aG9k.short_desc": {
@@ -2548,7 +2548,7 @@
           "message": "Medzisúčet ceny objednávky (pred dopravou a daňou)"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG90YWxfcHJpY2U.display_name": {
-          "source": "Total Price",
+          "source": "Total price",
           "message": "Celková cena"
         },
         "app.U2hpcHBv.action.Y3JlYXRlLW9yZGVy.option.dG90YWxfcHJpY2U.short_desc": {
@@ -2784,7 +2784,7 @@
           "message": "Názov mesta"
         },
         "app.U2hpcHBv.action.dmFsaWRhdGUtYWRkcmVzcw.option.c3RhdGU.display_name": {
-          "source": "State/Province",
+          "source": "State/province",
           "message": "Štát/Provincia"
         },
         "app.U2hpcHBv.action.dmFsaWRhdGUtYWRkcmVzcw.option.c3RhdGU.short_desc": {
@@ -2796,7 +2796,7 @@
           "message": "Kód štátu, provincie alebo regiónu (napr. CA pre Kaliforniu)"
         },
         "app.U2hpcHBv.action.dmFsaWRhdGUtYWRkcmVzcw.option.emlw.display_name": {
-          "source": "ZIP/Postal Code",
+          "source": "ZIP/postal code",
           "message": "PSČ"
         },
         "app.U2hpcHBv.action.dmFsaWRhdGUtYWRkcmVzcw.option.emlw.short_desc": {

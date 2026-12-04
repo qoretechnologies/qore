@@ -40,7 +40,7 @@ public class QoreTrendAnalysisProcessor inherits AbstractAnalyticsProcessor {
         #! Constructor options
         const ConstructorOptions = AbstractAnalyticsProcessor::BaseConstructorOptions + {
             "direction_threshold": <DataProviderOptionInfo>{
-                "display_name": "Direction Threshold",
+                "display_name": "Direction threshold",
                 "short_desc": "Minimum absolute slope to classify as rising or falling",
                 "desc": "The minimum slope magnitude for the trend to be classified as "
                     "`rising` or `falling`; slopes below this threshold are classified as "

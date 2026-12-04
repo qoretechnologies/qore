@@ -43,7 +43,7 @@ public class SuperSoftStringDataType inherits AbstractDataProviderType {
         @since DataProvider 3.0
     */
     string getDisplayName() {
-        return "Super Soft String";
+        return "Super soft string";
     }
 
     #! Returns the type's short description

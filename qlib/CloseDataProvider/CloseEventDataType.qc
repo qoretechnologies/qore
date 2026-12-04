@@ -86,14 +86,14 @@ public class CloseEventDataType inherits HashDataType {
             },
             "previous_data": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Previous Data",
+                "display_name": "Previous data",
                 "short_desc": "The previous state (for updates)",
                 "desc": "The previous state of the object before the event (populated for update "
                     "actions)",
             },
             "changed_fields": {
                 "type": AutoListOrNothingType,
-                "display_name": "Changed Fields",
+                "display_name": "Changed fields",
                 "short_desc": "List of fields that changed",
                 "desc": "A list of field names that were changed by this event",
             },

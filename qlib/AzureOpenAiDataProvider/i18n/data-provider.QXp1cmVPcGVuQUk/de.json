@@ -352,7 +352,7 @@
           "message": "Generiert Text-zu-Sprache-Audio aus dem Eingabetext. Diese Operation verwendet die Azure v1 Preview-API und erfordert eine aktivierte Bereitstellung für die Generierung."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXNwZWVjaA.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Modellbereitstellung"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXNwZWVjaA.option.bW9kZWw.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "Werkzeugaufruf, auf den diese Nachricht antwortet."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2hhdC1jb21wbGV0aW9u.option.ZGVwbG95bWVudA.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Modellbereitstellung"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2hhdC1jb21wbGV0aW9u.option.ZGVwbG95bWVudA.short_desc": {
@@ -2148,7 +2148,7 @@
           "message": "Completion erstellen."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbXBsZXRpb24.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Modellbereitstellung"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbXBsZXRpb24.option.bW9kZWw.short_desc": {
@@ -2464,7 +2464,7 @@
           "message": "Name des zu erstellenden Containers."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lcg.option.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "Datei-IDs"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lcg.option.ZmlsZV9pZHM.short_desc": {
@@ -2944,7 +2944,7 @@
           "message": "Das Dateiobjekt (nicht der Dateiname) zum Hochladen."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.ZmlsZQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dateidaten"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.ZmlsZQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -5592,7 +5592,7 @@
           "message": "Der Code-Interpreter-Container. Kann eine Container-ID oder ein Objekt sein, das hochgeladene Datei-IDs angibt, die Ihrem Code zur Verfügung gestellt werden, zusammen mit einer optionalen `memory_limit`-Einstellung."
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BSS5BdXRvQ29kZUludGVycHJldGVyVG9vbFBhcmFtIzU0NGM3OGQ5MTNkYWIwYTE0NjY2MjdmZTcxOTRlZThiNjBiZjc3NjE3YjNlYzExNDZjMzUxMTUwNGVkNjU5MDc.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "Datei-IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BSS5BdXRvQ29kZUludGVycHJldGVyVG9vbFBhcmFtIzU0NGM3OGQ5MTNkYWIwYTE0NjY2MjdmZTcxOTRlZThiNjBiZjc3NjE3YjNlYzExNDZjMzUxMTUwNGVkNjU5MDc.field.ZmlsZV9pZHM.short_desc": {
@@ -5960,7 +5960,7 @@
           "message": "datei_suche"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BSS5GaWxlU2VhcmNoVG9vbCM1YTZiOTE1NmI4NmRlZTZlOTJiOTI4OTk5MTk3NmE4NWEyMGEyZjg1MWZmNmMwYzYwZDIyNjlkMGFjODcwYTM1.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
+          "source": "Vector store IDs",
           "message": "Vektor-Speicher-IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOk9wZW5BSS5GaWxlU2VhcmNoVG9vbCM1YTZiOTE1NmI4NmRlZTZlOTJiOTI4OTk5MTk3NmE4NWEyMGEyZjg1MWZmNmMwYzYwZDIyNjlkMGFjODcwYTM1.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -6628,7 +6628,7 @@
           "message": "container_referenz"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOipPcGVuQUkuQ29udGFpbmVyQXV0b1BhcmFtIzM4ZWZiMWVmMzI5Mzg2MTAyYzVlMDFiMTNiMTY4ZWJjZGIxZTY4ZmQwMzVlMWVjZjEwMzg1MzRiYzZmNDNlZGQ.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "Datei-IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOipPcGVuQUkuQ29udGFpbmVyQXV0b1BhcmFtIzM4ZWZiMWVmMzI5Mzg2MTAyYzVlMDFiMTNiMTY4ZWJjZGIxZTY4ZmQwMzVlMWVjZjEwMzg1MzRiYzZmNDNlZGQ.field.ZmlsZV9pZHM.short_desc": {
@@ -11172,7 +11172,7 @@
           "message": "Der Code-Interpreter-Container. Kann eine Container-ID oder ein Objekt sein, das hochgeladene Datei-IDs angibt, die Ihrem Code zur Verfügung gestellt werden, zusammen mit einer optionalen `memory_limit`-Einstellung."
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFJLkF1dG9Db2RlSW50ZXJwcmV0ZXJUb29sUGFyYW0jNTQ0Yzc4ZDkxM2RhYjBhMTQ2NjYyN2ZlNzE5NGVlOGI2MGJmNzc2MTdiM2VjMTE0NmMzNTExNTA0ZWQ2NTkwNw.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "Datei-IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFJLkF1dG9Db2RlSW50ZXJwcmV0ZXJUb29sUGFyYW0jNTQ0Yzc4ZDkxM2RhYjBhMTQ2NjYyN2ZlNzE5NGVlOGI2MGJmNzc2MTdiM2VjMTE0NmMzNTExNTA0ZWQ2NTkwNw.field.ZmlsZV9pZHM.short_desc": {
@@ -11540,7 +11540,7 @@
           "message": "datei_suche"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
+          "source": "Vector store IDs",
           "message": "Vektor-Speicher-IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -12208,7 +12208,7 @@
           "message": "container_referenz"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6Kk9wZW5BSS5Db250YWluZXJBdXRvUGFyYW0jMzhlZmIxZWYzMjkzODYxMDJjNWUwMWIxM2IxNjhlYmNkYjFlNjhmZDAzNWUxZWNmMTAzODUzNGJjNmY0M2VkZA.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "Datei-IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6Kk9wZW5BSS5Db250YWluZXJBdXRvUGFyYW0jMzhlZmIxZWYzMjkzODYxMDJjNWUwMWIxM2IxNjhlYmNkYjFlNjhmZDAzNWUxZWNmMTAzODUzNGJjNmY0M2VkZA.field.ZmlsZV9pZHM.short_desc": {
@@ -14368,7 +14368,7 @@
           "message": "Eingabetext zum Einbetten, kodiert als String oder Token-Array. Um mehrere Eingaben in einer einzigen Anfrage einzubetten, übergeben Sie ein Array von Strings oder ein Array von Token-Arrays. Die Eingabe darf die maximale Eingabetokenanzahl des Modells nicht überschreiten (8192 Token für alle Einbettungsmodelle), darf kein leerer String sein, und jedes Array darf höchstens 2048 Dimensionen haben. [Beispiel-Python-Code](https://cookbook.openai.com/examples/how_to_count_tokens_with_tiktoken) zum Zählen von Tokens. Zusätzlich zur Tokenbegrenzung pro Eingabe gilt für alle Einbettungsmodelle eine maximale Summe von 300.000 Tokens über alle Eingaben in einer einzelnen Anfrage."
         },
         "app.QXp1cmVPcGVuQUk.action.ZW1iZWRkaW5n.option.ZGVwbG95bWVudA.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Modellbereitstellung"
         },
         "app.QXp1cmVPcGVuQUk.action.ZW1iZWRkaW5n.option.ZGVwbG95bWVudA.short_desc": {
@@ -16760,7 +16760,7 @@
           "message": "Der Code-Interpreter-Container. Kann eine Container-ID oder ein Objekt sein, das hochgeladene Datei-IDs angibt, die Ihrem Code zur Verfügung gestellt werden, zusammen mit einer optionalen `memory_limit`-Einstellung."
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6T3BlbkFJLkF1dG9Db2RlSW50ZXJwcmV0ZXJUb29sUGFyYW0jNTQ0Yzc4ZDkxM2RhYjBhMTQ2NjYyN2ZlNzE5NGVlOGI2MGJmNzc2MTdiM2VjMTE0NmMzNTExNTA0ZWQ2NTkwNw.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "Datei-IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6T3BlbkFJLkF1dG9Db2RlSW50ZXJwcmV0ZXJUb29sUGFyYW0jNTQ0Yzc4ZDkxM2RhYjBhMTQ2NjYyN2ZlNzE5NGVlOGI2MGJmNzc2MTdiM2VjMTE0NmMzNTExNTA0ZWQ2NTkwNw.field.ZmlsZV9pZHM.short_desc": {
@@ -17128,7 +17128,7 @@
           "message": "datei_suche"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
+          "source": "Vector store IDs",
           "message": "Vektor-Speicher-IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -17796,7 +17796,7 @@
           "message": "container_referenz"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6Kk9wZW5BSS5Db250YWluZXJBdXRvUGFyYW0jMzhlZmIxZWYzMjkzODYxMDJjNWUwMWIxM2IxNjhlYmNkYjFlNjhmZDAzNWUxZWNmMTAzODUzNGJjNmY0M2VkZA.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "Datei-IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGNuVnU6Kk9wZW5BSS5Db250YWluZXJBdXRvUGFyYW0jMzhlZmIxZWYzMjkzODYxMDJjNWUwMWIxM2IxNjhlYmNkYjFlNjhmZDAzNWUxZWNmMTAzODUzNGJjNmY0M2VkZA.field.ZmlsZV9pZHM.short_desc": {
@@ -18652,7 +18652,7 @@
           "message": "Das Dateiobjekt (nicht der Dateiname) zum Hochladen."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dateidaten"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -21148,7 +21148,7 @@
           "message": "Die ID des feinabgestimmten Modell-Checkpoints, für den eine Berechtigung erstellt werden soll."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.cHJvamVjdF9pZHM.display_name": {
-          "source": "Project ids",
+          "source": "Project IDs",
           "message": "Projekt-IDs"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.cHJvamVjdF9pZHM.short_desc": {
@@ -22544,7 +22544,7 @@
           "message": "vorschau"
         },
         "app.QXp1cmVPcGVuQUk.action.Y29weS1maW5lLXR1bmluZy1jaGVja3BvaW50.option.Y2hlY2twb2ludF9jb3B5X3ZlcnNpb24.display_name": {
-          "source": "Checkpoint Copy API",
+          "source": "Checkpoint copy API",
           "message": "Checkpoint-Kopier-API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y29weS1maW5lLXR1bmluZy1jaGVja3BvaW50.option.Y2hlY2twb2ludF9jb3B5X3ZlcnNpb24.short_desc": {
@@ -22600,7 +22600,7 @@
           "message": "vorschau"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtY29weQ.option.Y2hlY2twb2ludF9jb3B5X3ZlcnNpb24.display_name": {
-          "source": "Checkpoint Copy API",
+          "source": "Checkpoint copy API",
           "message": "Checkpoint-Kopier-API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtY29weQ.option.Y2hlY2twb2ludF9jb3B5X3ZlcnNpb24.short_desc": {
@@ -22784,7 +22784,7 @@
           "message": "Bildbearbeitung erstellen. Dieser Vorgang verwendet die Azure v1 Preview-API und erfordert eine aktivierte Bereitstellung für die Generierung."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.display_name": {
-          "source": "Images to Edit",
+          "source": "Images to edit",
           "message": "Zu bearbeitende Bilder"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.short_desc": {
@@ -22796,7 +22796,7 @@
           "message": "Eine benannte Bilddatei oder eine Liste benannter Bilddateien. Verwenden Sie PNG-, JPEG- oder WebP-Bilder, die von Ihrer Bereitstellung unterstützt werden."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dateidaten"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -22916,7 +22916,7 @@
           "message": "Der Dateiname"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnNvZnRiaW5hcnl8bGlzdDxhdXRvPiNmMGE0MjM4ZTlmOWI0ZTQyYTk5NGU4OWZkNDhkZTExNzI0N2U4YzRkNGFlYWQ5ZjZmN2NjZDU3YTI1OWI1Nzdh.union.TGlzdERhdGFUeXBlOmxpc3Q8YXV0bz4jMGZiZTU2YTAzMzdhM2Y4MDY2ODViM2I5ZGJlMmI4NWE0YmZlZGI3MDdiYWM3NWM1ZjYwNjU3ZGE5YjI2MzNhNA.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dateidaten"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnNvZnRiaW5hcnl8bGlzdDxhdXRvPiNmMGE0MjM4ZTlmOWI0ZTQyYTk5NGU4OWZkNDhkZTExNzI0N2U4YzRkNGFlYWQ5ZjZmN2NjZDU3YTI1OWI1Nzdh.union.TGlzdERhdGFUeXBlOmxpc3Q8YXV0bz4jMGZiZTU2YTAzMzdhM2Y4MDY2ODViM2I5ZGJlMmI4NWE0YmZlZGI3MDdiYWM3NWM1ZjYwNjU3ZGE5YjI2MzNhNA.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -23060,7 +23060,7 @@
           "message": "Ein zusätzliches Bild, dessen vollständig transparente Bereiche (z. B. wo Alpha null ist) anzeigen, wo `image` bearbeitet werden soll. Wenn mehrere Bilder bereitgestellt werden, wird die Maske auf das erste Bild angewendet. Muss eine gültige PNG-Datei sein, weniger als 4 MB groß und die gleichen Abmessungen wie `image` haben."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bWFzaw.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dateidaten"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bWFzaw.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -23204,7 +23204,7 @@
           "message": "auto"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Modellbereitstellung"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bW9kZWw.short_desc": {
@@ -23228,7 +23228,7 @@
           "message": "Die Anzahl der zu generierenden Bilder. Muss zwischen 1 und 10 liegen."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.c2l6ZQ.display_name": {
-          "source": "Image Size",
+          "source": "Image size",
           "message": "Bildgröße"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.c2l6ZQ.short_desc": {
@@ -23412,7 +23412,7 @@
           "message": "Eine textuelle Beschreibung des gewünschten Bildes/der gewünschten Bilder. Die maximale Länge beträgt 32000 Zeichen für die GPT-Bildmodelle, 1000 Zeichen für `dall-e-2` und 4000 Zeichen für `dall-e-3`."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Modellbereitstellung"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.bW9kZWw.short_desc": {
@@ -23484,7 +23484,7 @@
           "message": "Der Komprimierungsgrad (0-100%) für die generierten Bilder. Dieser Parameter wird nur für die GPT-Bildmodelle mit den Ausgabeformaten `webp` oder `jpeg` unterstützt und ist standardmäßig auf 100 eingestellt."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.c2l6ZQ.display_name": {
-          "source": "Image Size",
+          "source": "Image size",
           "message": "Bildgröße"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.c2l6ZQ.short_desc": {
@@ -23632,7 +23632,7 @@
           "message": "Modellinformationen anhand der Katalog-ID abrufen. Dies ruft keine Bereitstellungskonfiguration ab."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LW1vZGVs.option.bW9kZWw.display_name": {
-          "source": "Catalog Model",
+          "source": "Catalog model",
           "message": "Katalogmodell"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LW1vZGVs.option.bW9kZWw.short_desc": {
@@ -23676,7 +23676,7 @@
           "message": "Löscht eine Modellinstanz."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLW1vZGVs.option.bW9kZWw.display_name": {
-          "source": "Catalog Model",
+          "source": "Catalog model",
           "message": "Katalogmodell"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLW1vZGVs.option.bW9kZWw.short_desc": {
@@ -24608,7 +24608,7 @@
           "message": "Die Menge der Modalitäten, mit denen das Modell antworten kann. Standardmäßig ist `[\"audio\"]` eingestellt, was bedeutet, dass das Modell mit Audio plus Transkript antwortet. `[\"text\"]` kann verwendet werden, um das Modell nur mit Text antworten zu lassen. Es ist nicht möglich, gleichzeitig `text` und `audio` anzufordern."
         },
         "app.QXp1cmVPcGVuQUk.action.YWNjZXB0LXJlYWx0aW1lLWNhbGw.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Modellbereitstellung"
         },
         "app.QXp1cmVPcGVuQUk.action.YWNjZXB0LXJlYWx0aW1lLWNhbGw.option.bW9kZWw.short_desc": {
@@ -25920,7 +25920,7 @@
           "message": "Version"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXNlc3Npb24.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Modellbereitstellung"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXNlc3Npb24.option.bW9kZWw.short_desc": {
@@ -26248,7 +26248,7 @@
           "message": "Vorherige Antwort-ID"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Modellbereitstellung"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.bW9kZWw.short_desc": {
@@ -26448,7 +26448,7 @@
           "message": "Der Code-Interpreter-Container. Kann eine Container-ID oder ein Objekt sein, das hochgeladene Datei-IDs angibt, die Ihrem Code zur Verfügung gestellt werden, zusammen mit einer optionalen `memory_limit`-Einstellung."
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BSS5BdXRvQ29kZUludGVycHJldGVyVG9vbFBhcmFtIzU0NGM3OGQ5MTNkYWIwYTE0NjY2MjdmZTcxOTRlZThiNjBiZjc3NjE3YjNlYzExNDZjMzUxMTUwNGVkNjU5MDc.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "Datei-IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BSS5BdXRvQ29kZUludGVycHJldGVyVG9vbFBhcmFtIzU0NGM3OGQ5MTNkYWIwYTE0NjY2MjdmZTcxOTRlZThiNjBiZjc3NjE3YjNlYzExNDZjMzUxMTUwNGVkNjU5MDc.field.ZmlsZV9pZHM.short_desc": {
@@ -26816,7 +26816,7 @@
           "message": "datei_suche"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.union.T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
+          "source": "Vector store IDs",
           "message": "Vektor-Speicher-IDs"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.union.T3BlbkFJLkZpbGVTZWFyY2hUb29sIzVhNmI5MTU2Yjg2ZGVlNmU5MmI5Mjg5OTkxOTc2YTg1YTIwYTJmODUxZmY2YzBjNjBkMjI2OWQwYWM4NzBhMzU.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -27484,7 +27484,7 @@
           "message": "container_referenz"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOipPcGVuQUkuQ29udGFpbmVyQXV0b1BhcmFtIzM4ZWZiMWVmMzI5Mzg2MTAyYzVlMDFiMTNiMTY4ZWJjZGIxZTY4ZmQwMzVlMWVjZjEwMzg1MzRiYzZmNDNlZGQ.field.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "Datei-IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOipPcGVuQUkuQ29udGFpbmVyQXV0b1BhcmFtIzM4ZWZiMWVmMzI5Mzg2MTAyYzVlMDFiMTNiMTY4ZWJjZGIxZTY4ZmQwMzVlMWVjZjEwMzg1MzRiYzZmNDNlZGQ.field.ZmlsZV9pZHM.short_desc": {
@@ -30736,7 +30736,7 @@
           "message": "datei_suche"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BSS5GaWxlU2VhcmNoVG9vbCM1YTZiOTE1NmI4NmRlZTZlOTJiOTI4OTk5MTk3NmE4NWEyMGEyZjg1MWZmNmMwYzYwZDIyNjlkMGFjODcwYTM1.field.dmVjdG9yX3N0b3JlX2lkcw.display_name": {
-          "source": "Vector store ids",
+          "source": "Vector store IDs",
           "message": "Vektor-Speicher-IDs"
         },
         "app.QXp1cmVPcGVuQUk.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BSS5GaWxlU2VhcmNoVG9vbCM1YTZiOTE1NmI4NmRlZTZlOTJiOTI4OTk5MTk3NmE4NWEyMGEyZjg1MWZmNmMwYzYwZDIyNjlkMGFjODcwYTM1.field.dmVjdG9yX3N0b3JlX2lkcw.short_desc": {
@@ -33428,7 +33428,7 @@
           "message": "Erstellen Sie eine durchsuchbare Sammlung hochgeladener Dateien. Eine Ablaufrichtlinie kann begrenzen, wie lange ungenutzte Daten gespeichert bleiben."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZQ.option.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "Datei-IDs"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZQ.option.ZmlsZV9pZHM.short_desc": {
@@ -33768,7 +33768,7 @@
           "message": "Die ID des Vektorspeichers, für den eine Datei-Batch erstellt werden soll."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.ZmlsZV9pZHM.display_name": {
-          "source": "File ids",
+          "source": "File IDs",
           "message": "Datei-IDs"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.ZmlsZV9pZHM.short_desc": {
@@ -35012,7 +35012,7 @@
           "message": "Video erstellen. Dieser Vorgang verwendet die Azure v1 Preview-API und erfordert eine aktivierte Bereitstellung für die Generierung."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Modellbereitstellung"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.bW9kZWw.short_desc": {
@@ -35072,7 +35072,7 @@
           "message": "Optionale Bildreferenz, die die Generierung leitet."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.aW5wdXRfcmVmZXJlbmNl.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dateidaten"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.aW5wdXRfcmVmZXJlbmNl.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -35448,7 +35448,7 @@
           "message": "Wandeln Sie eine Aufnahme in durchsuchbaren Text in der Originalsprache um. Verwenden Sie eine Whisper-Bereitstellung für Untertitel oder Wort- und Segmentzeitstempel. GPT-Transkriptionsbereitstellungen unterstützen `json`-Ausgabe. Wählen Sie `verbose_json`, wenn Zeitstempel angefordert werden."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Modellbereitstellung"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.bW9kZWw.short_desc": {
@@ -35460,7 +35460,7 @@
           "message": "Name einer Modellbereitstellung in dieser Azure-Ressource. Öffnen Sie im Azure Foundry-Portal Modelle und Endpunkte und kopieren Sie den Bereitstellungsnamen. Er kann sich von der Modell-ID unterscheiden."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.display_name": {
-          "source": "Audio File",
+          "source": "Audio file",
           "message": "Audiodatei"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.short_desc": {
@@ -35472,7 +35472,7 @@
           "message": "Audio zum Transkribieren oder Übersetzen. Geben Sie eine benannte Datei an, wobei eine Erweiterung wie `.wav` oder `.mp3` beibehalten wird."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dateidaten"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -35660,7 +35660,7 @@
           "message": "Die Sprache des Eingabeaudios. Die Angabe der Eingabesprache im ISO-639-1-Format verbessert Genauigkeit und Latenz."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.display_name": {
-          "source": "Timestamp Granularities",
+          "source": "Timestamp granularities",
           "message": "Zeitstempel-Größen"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.short_desc": {
@@ -35696,7 +35696,7 @@
           "message": "Übersetzen Sie eine gesprochene Aufnahme in englischen Text oder Untertitel. Wählen Sie eine Whisper-Bereitstellung und behalten Sie die Dateinamenerweiterung beim Hochladen des Audios bei. Verwenden Sie `json` für Text in einem Objekt, `text` für Klartext oder `srt` und `vtt` für Untertitel."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.bW9kZWw.display_name": {
-          "source": "Model Deployment",
+          "source": "Model deployment",
           "message": "Modellbereitstellung"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.bW9kZWw.short_desc": {
@@ -35708,7 +35708,7 @@
           "message": "Name einer Modellbereitstellung in dieser Azure-Ressource. Öffnen Sie im Azure Foundry-Portal Modelle und Endpunkte und kopieren Sie den Bereitstellungsnamen. Er kann sich von der Modell-ID unterscheiden."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.display_name": {
-          "source": "Audio File",
+          "source": "Audio file",
           "message": "Audiodatei"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.short_desc": {
@@ -35720,7 +35720,7 @@
           "message": "Audio zum Transkribieren oder Übersetzen. Geben Sie eine benannte Datei an, wobei eine Erweiterung wie `.wav` oder `.mp3` beibehalten wird."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dateidaten"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {

@@ -376,11 +376,11 @@
           "message": "새 프로젝트의 이름입니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXByb2plY3Q.option.bWF4X3BvZHM.display_name": {
-          "source": "Max Pods",
+          "source": "Max pods",
           "message": "최대 포드"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXByb2plY3Q.option.bWF4X3BvZHM.short_desc": {
-          "source": "Max Pods",
+          "source": "Max pods",
           "message": "최대 포드"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXByb2plY3Q.option.bWF4X3BvZHM.desc": {
@@ -388,11 +388,11 @@
           "message": "프로젝트에서 생성할 수 있는 최대 Pod 수입니다. 기본값은 `0`(서버리스에만 해당)입니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXByb2plY3Q.option.Zm9yY2VfZW5jcnlwdGlvbl93aXRoX2NtZWs.display_name": {
-          "source": "Force Encryption With CMEK",
+          "source": "Force encryption with CMEK",
           "message": "CMEK를 사용한 강제 암호화"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXByb2plY3Q.option.Zm9yY2VfZW5jcnlwdGlvbl93aXRoX2NtZWs.short_desc": {
-          "source": "Force Encryption With CMEK",
+          "source": "Force encryption with CMEK",
           "message": "CMEK를 사용한 강제 암호화"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXByb2plY3Q.option.Zm9yY2VfZW5jcnlwdGlvbl93aXRoX2NtZWs.desc": {
@@ -496,11 +496,11 @@
           "message": "새 프로젝트의 이름입니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXByb2plY3Q.option.bWF4X3BvZHM.display_name": {
-          "source": "Max Pods",
+          "source": "Max pods",
           "message": "최대 포드"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXByb2plY3Q.option.bWF4X3BvZHM.short_desc": {
-          "source": "Max Pods",
+          "source": "Max pods",
           "message": "최대 포드"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXByb2plY3Q.option.bWF4X3BvZHM.desc": {
@@ -508,11 +508,11 @@
           "message": "프로젝트에서 생성할 수 있는 최대 Pod 수입니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXByb2plY3Q.option.Zm9yY2VfZW5jcnlwdGlvbl93aXRoX2NtZWs.display_name": {
-          "source": "Force Encryption With CMEK",
+          "source": "Force encryption with CMEK",
           "message": "CMEK를 사용한 강제 암호화"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXByb2plY3Q.option.Zm9yY2VfZW5jcnlwdGlvbl93aXRoX2NtZWs.short_desc": {
-          "source": "Force Encryption With CMEK",
+          "source": "Force encryption with CMEK",
           "message": "CMEK를 사용한 강제 암호화"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLXByb2plY3Q.option.Zm9yY2VfZW5jcnlwdGlvbl93aXRoX2NtZWs.desc": {
@@ -676,27 +676,27 @@
           "message": "API 키를 생성하는 데 사용할 역할입니다. 기본값은 `[\"ProjectEditor\"]`입니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOlByb2plY3RFZGl0b3I.display_name": {
-          "source": "Project Editor",
+          "source": "Project editor",
           "message": "프로젝트 편집자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOlByb2plY3RWaWV3ZXI.display_name": {
-          "source": "Project Viewer",
+          "source": "Project viewer",
           "message": "프로젝트 뷰어"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZUVkaXRvcg.display_name": {
-          "source": "Control Plane Editor",
+          "source": "Control plane editor",
           "message": "컨트롤 플레인 편집기"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZVZpZXdlcg.display_name": {
-          "source": "Control Plane Viewer",
+          "source": "Control plane viewer",
           "message": "컨트롤 플레인 뷰어"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOkRhdGFQbGFuZUVkaXRvcg.display_name": {
-          "source": "Data Plane Editor",
+          "source": "Data plane editor",
           "message": "데이터 플레인 편집기"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOkRhdGFQbGFuZVZpZXdlcg.display_name": {
-          "source": "Data Plane Viewer",
+          "source": "Data plane viewer",
           "message": "데이터 플레인 뷰어"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LWFwaS1rZXk.display_name": {
@@ -796,27 +796,27 @@
           "message": "API 키에 대한 새로운 역할 세트입니다. 포함되지 않은 경우 기존 역할은 제거됩니다.\n이 필드를 생략하면 역할이 업데이트되지 않습니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOlByb2plY3RFZGl0b3I.display_name": {
-          "source": "Project Editor",
+          "source": "Project editor",
           "message": "프로젝트 편집자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOlByb2plY3RWaWV3ZXI.display_name": {
-          "source": "Project Viewer",
+          "source": "Project viewer",
           "message": "프로젝트 뷰어"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZUVkaXRvcg.display_name": {
-          "source": "Control Plane Editor",
+          "source": "Control plane editor",
           "message": "컨트롤 플레인 편집기"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZVZpZXdlcg.display_name": {
-          "source": "Control Plane Viewer",
+          "source": "Control plane viewer",
           "message": "컨트롤 플레인 뷰어"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOkRhdGFQbGFuZUVkaXRvcg.display_name": {
-          "source": "Data Plane Editor",
+          "source": "Data plane editor",
           "message": "데이터 플레인 편집기"
         },
         "app.UGluZWNvbmVBZG1pbg.action.dXBkYXRlLWFwaS1rZXk.option.cm9sZXM.allowed-value.c3RyaW5nOkRhdGFQbGFuZVZpZXdlcg.display_name": {
-          "source": "Data Plane Viewer",
+          "source": "Data plane viewer",
           "message": "데이터 플레인 뷰어"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC11c2Vycw.display_name": {
@@ -856,11 +856,11 @@
           "message": "페이지당 반환할 결과 수입니다. 생략하면 서버의 기본값은 100입니다. 범위를 벗어난 값은 `400 OUT_OF_RANGE`을 반환합니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC11c2Vycw.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "페이지네이션 토큰"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC11c2Vycw.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "페이지네이션 토큰"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC11c2Vycw.option.cGFnaW5hdGlvblRva2Vu.desc": {
@@ -940,11 +940,11 @@
           "message": "페이지당 반환할 결과 수입니다. 생략하면 서버의 기본값은 100입니다. 범위를 벗어난 값은 `400 OUT_OF_RANGE`을 반환합니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1pbnZpdGVz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "페이지네이션 토큰"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1pbnZpdGVz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "페이지네이션 토큰"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1pbnZpdGVz.option.cGFnaW5hdGlvblRva2Vu.desc": {
@@ -976,11 +976,11 @@
           "message": "초대할 이메일 주소입니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.display_name": {
-          "source": "Role Bindings",
+          "source": "Role bindings",
           "message": "역할 바인딩"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.short_desc": {
-          "source": "Role Bindings",
+          "source": "Role bindings",
           "message": "역할 바인딩"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.desc": {
@@ -1032,55 +1032,55 @@
           "message": "리소스 범위에서 주 구성원에게 할당된 역할입니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOk9yZ093bmVy.display_name": {
-          "source": "Organization Owner",
+          "source": "Organization owner",
           "message": "조직 소유자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOk9yZ01hbmFnZXI.display_name": {
-          "source": "Organization Manager",
+          "source": "Organization manager",
           "message": "조직 관리자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOk9yZ01lbWJlcg.display_name": {
-          "source": "Organization Member",
+          "source": "Organization member",
           "message": "조직 구성원"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOk9yZ0JpbGxpbmdBZG1pbg.display_name": {
-          "source": "Organization Billing Admin",
+          "source": "Organization billing admin",
           "message": "조직 청구 관리자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RPd25lcg.display_name": {
-          "source": "Project Owner",
+          "source": "Project owner",
           "message": "프로젝트 소유자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RNYW5hZ2Vy.display_name": {
-          "source": "Project Manager",
+          "source": "Project manager",
           "message": "프로젝트 관리자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RNZW1iZXI.display_name": {
-          "source": "Project Member",
+          "source": "Project member",
           "message": "프로젝트 구성원"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RFZGl0b3I.display_name": {
-          "source": "Project Editor",
+          "source": "Project editor",
           "message": "프로젝트 편집자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RWaWV3ZXI.display_name": {
-          "source": "Project Viewer",
+          "source": "Project viewer",
           "message": "프로젝트 뷰어"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZUVkaXRvcg.display_name": {
-          "source": "Control Plane Editor",
+          "source": "Control plane editor",
           "message": "컨트롤 플레인 편집기"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZVZpZXdlcg.display_name": {
-          "source": "Control Plane Viewer",
+          "source": "Control plane viewer",
           "message": "컨트롤 플레인 뷰어"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOkRhdGFQbGFuZUVkaXRvcg.display_name": {
-          "source": "Data Plane Editor",
+          "source": "Data plane editor",
           "message": "데이터 플레인 편집기"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLWludml0ZQ.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOkRhdGFQbGFuZVZpZXdlcg.display_name": {
-          "source": "Data Plane Viewer",
+          "source": "Data plane viewer",
           "message": "데이터 플레인 뷰어"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LWludml0ZQ.display_name": {
@@ -1180,11 +1180,11 @@
           "message": "페이지당 반환할 결과 수입니다. 생략하면 서버의 기본값은 100입니다. 범위를 벗어난 값은 `400 OUT_OF_RANGE`을 반환합니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1zZXJ2aWNlLWFjY291bnRz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "페이지네이션 토큰"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1zZXJ2aWNlLWFjY291bnRz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "페이지네이션 토큰"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1zZXJ2aWNlLWFjY291bnRz.option.cGFnaW5hdGlvblRva2Vu.desc": {
@@ -1216,11 +1216,11 @@
           "message": "사람이 읽을 수 있는 서비스 계정 이름입니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.display_name": {
-          "source": "Role Bindings",
+          "source": "Role bindings",
           "message": "역할 바인딩"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.short_desc": {
-          "source": "Role Bindings",
+          "source": "Role bindings",
           "message": "역할 바인딩"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.desc": {
@@ -1272,55 +1272,55 @@
           "message": "리소스 범위에서 주 구성원에게 할당된 역할입니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOk9yZ093bmVy.display_name": {
-          "source": "Organization Owner",
+          "source": "Organization owner",
           "message": "조직 소유자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOk9yZ01hbmFnZXI.display_name": {
-          "source": "Organization Manager",
+          "source": "Organization manager",
           "message": "조직 관리자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOk9yZ01lbWJlcg.display_name": {
-          "source": "Organization Member",
+          "source": "Organization member",
           "message": "조직 구성원"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOk9yZ0JpbGxpbmdBZG1pbg.display_name": {
-          "source": "Organization Billing Admin",
+          "source": "Organization billing admin",
           "message": "조직 청구 관리자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RPd25lcg.display_name": {
-          "source": "Project Owner",
+          "source": "Project owner",
           "message": "프로젝트 소유자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RNYW5hZ2Vy.display_name": {
-          "source": "Project Manager",
+          "source": "Project manager",
           "message": "프로젝트 관리자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RNZW1iZXI.display_name": {
-          "source": "Project Member",
+          "source": "Project member",
           "message": "프로젝트 구성원"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RFZGl0b3I.display_name": {
-          "source": "Project Editor",
+          "source": "Project editor",
           "message": "프로젝트 편집자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RWaWV3ZXI.display_name": {
-          "source": "Project Viewer",
+          "source": "Project viewer",
           "message": "프로젝트 뷰어"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZUVkaXRvcg.display_name": {
-          "source": "Control Plane Editor",
+          "source": "Control plane editor",
           "message": "컨트롤 플레인 편집기"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZVZpZXdlcg.display_name": {
-          "source": "Control Plane Viewer",
+          "source": "Control plane viewer",
           "message": "컨트롤 플레인 뷰어"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOkRhdGFQbGFuZUVkaXRvcg.display_name": {
-          "source": "Data Plane Editor",
+          "source": "Data plane editor",
           "message": "데이터 플레인 편집기"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXNlcnZpY2UtYWNjb3VudA.option.cm9sZV9iaW5kaW5ncw.field.cm9sZQ.allowed-value.c3RyaW5nOkRhdGFQbGFuZVZpZXdlcg.display_name": {
-          "source": "Data Plane Viewer",
+          "source": "Data plane viewer",
           "message": "데이터 플레인 뷰어"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LXNlcnZpY2UtYWNjb3VudA.display_name": {
@@ -1444,11 +1444,11 @@
           "message": "선택적으로 주체, 리소스, 역할별로 필터링하여 호출자 조직의 역할 결합을 나열합니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cHJpbmNpcGFsX3R5cGU.display_name": {
-          "source": "Principal Type",
+          "source": "Principal type",
           "message": "주체 유형"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cHJpbmNpcGFsX3R5cGU.short_desc": {
-          "source": "Principal Type",
+          "source": "Principal type",
           "message": "주체 유형"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cHJpbmNpcGFsX3R5cGU.desc": {
@@ -1460,7 +1460,7 @@
           "message": "사용자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cHJpbmNpcGFsX3R5cGU.allowed-value.c3RyaW5nOnNlcnZpY2VfYWNjb3VudA.display_name": {
-          "source": "Service Account",
+          "source": "Service account",
           "message": "서비스 계정"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cHJpbmNpcGFsX3R5cGU.allowed-value.c3RyaW5nOmFwaV9rZXk.display_name": {
@@ -1528,55 +1528,55 @@
           "message": "역할별로 필터링합니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOk9yZ093bmVy.display_name": {
-          "source": "Organization Owner",
+          "source": "Organization owner",
           "message": "조직 소유자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOk9yZ01hbmFnZXI.display_name": {
-          "source": "Organization Manager",
+          "source": "Organization manager",
           "message": "조직 관리자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOk9yZ01lbWJlcg.display_name": {
-          "source": "Organization Member",
+          "source": "Organization member",
           "message": "조직 구성원"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOk9yZ0JpbGxpbmdBZG1pbg.display_name": {
-          "source": "Organization Billing Admin",
+          "source": "Organization billing admin",
           "message": "조직 청구 관리자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RPd25lcg.display_name": {
-          "source": "Project Owner",
+          "source": "Project owner",
           "message": "프로젝트 소유자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RNYW5hZ2Vy.display_name": {
-          "source": "Project Manager",
+          "source": "Project manager",
           "message": "프로젝트 관리자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RNZW1iZXI.display_name": {
-          "source": "Project Member",
+          "source": "Project member",
           "message": "프로젝트 구성원"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RFZGl0b3I.display_name": {
-          "source": "Project Editor",
+          "source": "Project editor",
           "message": "프로젝트 편집자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RWaWV3ZXI.display_name": {
-          "source": "Project Viewer",
+          "source": "Project viewer",
           "message": "프로젝트 뷰어"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZUVkaXRvcg.display_name": {
-          "source": "Control Plane Editor",
+          "source": "Control plane editor",
           "message": "컨트롤 플레인 편집기"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZVZpZXdlcg.display_name": {
-          "source": "Control Plane Viewer",
+          "source": "Control plane viewer",
           "message": "컨트롤 플레인 뷰어"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOkRhdGFQbGFuZUVkaXRvcg.display_name": {
-          "source": "Data Plane Editor",
+          "source": "Data plane editor",
           "message": "데이터 플레인 편집기"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cm9sZQ.allowed-value.c3RyaW5nOkRhdGFQbGFuZVZpZXdlcg.display_name": {
-          "source": "Data Plane Viewer",
+          "source": "Data plane viewer",
           "message": "데이터 플레인 뷰어"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.bGltaXQ.display_name": {
@@ -1592,11 +1592,11 @@
           "message": "페이지당 반환할 결과 수입니다. 생략하면 서버의 기본값은 100입니다. 범위를 벗어난 값은 `400 OUT_OF_RANGE`을 반환합니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cGFnaW5hdGlvblRva2Vu.display_name": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "페이지네이션 토큰"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cGFnaW5hdGlvblRva2Vu.short_desc": {
-          "source": "Pagination Token",
+          "source": "Pagination token",
           "message": "페이지네이션 토큰"
         },
         "app.UGluZWNvbmVBZG1pbg.action.bGlzdC1yb2xlLWJpbmRpbmdz.option.cGFnaW5hdGlvblRva2Vu.desc": {
@@ -1616,11 +1616,11 @@
           "message": "사용자 또는 서비스 계정에 조직 또는 프로젝트 범위에 필요한 역할을 부여합니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cHJpbmNpcGFsX3R5cGU.display_name": {
-          "source": "Principal Type",
+          "source": "Principal type",
           "message": "주체 유형"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cHJpbmNpcGFsX3R5cGU.short_desc": {
-          "source": "Principal Type",
+          "source": "Principal type",
           "message": "주체 유형"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cHJpbmNpcGFsX3R5cGU.desc": {
@@ -1632,7 +1632,7 @@
           "message": "사용자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cHJpbmNpcGFsX3R5cGU.allowed-value.c3RyaW5nOnNlcnZpY2VfYWNjb3VudA.display_name": {
-          "source": "Service Account",
+          "source": "Service account",
           "message": "서비스 계정"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cHJpbmNpcGFsX3R5cGU.allowed-value.c3RyaW5nOmFwaV9rZXk.display_name": {
@@ -1700,55 +1700,55 @@
           "message": "리소스 범위에서 주 구성원에게 할당된 역할입니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOk9yZ093bmVy.display_name": {
-          "source": "Organization Owner",
+          "source": "Organization owner",
           "message": "조직 소유자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOk9yZ01hbmFnZXI.display_name": {
-          "source": "Organization Manager",
+          "source": "Organization manager",
           "message": "조직 관리자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOk9yZ01lbWJlcg.display_name": {
-          "source": "Organization Member",
+          "source": "Organization member",
           "message": "조직 구성원"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOk9yZ0JpbGxpbmdBZG1pbg.display_name": {
-          "source": "Organization Billing Admin",
+          "source": "Organization billing admin",
           "message": "조직 청구 관리자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RPd25lcg.display_name": {
-          "source": "Project Owner",
+          "source": "Project owner",
           "message": "프로젝트 소유자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RNYW5hZ2Vy.display_name": {
-          "source": "Project Manager",
+          "source": "Project manager",
           "message": "프로젝트 관리자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RNZW1iZXI.display_name": {
-          "source": "Project Member",
+          "source": "Project member",
           "message": "프로젝트 구성원"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RFZGl0b3I.display_name": {
-          "source": "Project Editor",
+          "source": "Project editor",
           "message": "프로젝트 편집자"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOlByb2plY3RWaWV3ZXI.display_name": {
-          "source": "Project Viewer",
+          "source": "Project viewer",
           "message": "프로젝트 뷰어"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZUVkaXRvcg.display_name": {
-          "source": "Control Plane Editor",
+          "source": "Control plane editor",
           "message": "컨트롤 플레인 편집기"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOkNvbnRyb2xQbGFuZVZpZXdlcg.display_name": {
-          "source": "Control Plane Viewer",
+          "source": "Control plane viewer",
           "message": "컨트롤 플레인 뷰어"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOkRhdGFQbGFuZUVkaXRvcg.display_name": {
-          "source": "Data Plane Editor",
+          "source": "Data plane editor",
           "message": "데이터 플레인 편집기"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Y3JlYXRlLXJvbGUtYmluZGluZw.option.cm9sZQ.allowed-value.c3RyaW5nOkRhdGFQbGFuZVZpZXdlcg.display_name": {
-          "source": "Data Plane Viewer",
+          "source": "Data plane viewer",
           "message": "데이터 플레인 뷰어"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LXJvbGUtYmluZGluZw.display_name": {
@@ -1764,11 +1764,11 @@
           "message": "선택한 리소스에 액세스할 수 있는 보안 주체를 확인하려면 역할 할당을 읽어보세요."
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LXJvbGUtYmluZGluZw.option.cm9sZV9iaW5kaW5nX2lk.display_name": {
-          "source": "Role Binding ID",
+          "source": "Role binding ID",
           "message": "역할 바인딩 ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LXJvbGUtYmluZGluZw.option.cm9sZV9iaW5kaW5nX2lk.short_desc": {
-          "source": "Role Binding ID",
+          "source": "Role binding ID",
           "message": "역할 바인딩 ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.Z2V0LXJvbGUtYmluZGluZw.option.cm9sZV9iaW5kaW5nX2lk.desc": {
@@ -1788,11 +1788,11 @@
           "message": "액세스가 더 이상 필요하지 않으면 역할 할당을 제거합니다. 삭제가 완료되면 권한이 취소됩니다."
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLXJvbGUtYmluZGluZw.option.cm9sZV9iaW5kaW5nX2lk.display_name": {
-          "source": "Role Binding ID",
+          "source": "Role binding ID",
           "message": "역할 바인딩 ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLXJvbGUtYmluZGluZw.option.cm9sZV9iaW5kaW5nX2lk.short_desc": {
-          "source": "Role Binding ID",
+          "source": "Role binding ID",
           "message": "역할 바인딩 ID"
         },
         "app.UGluZWNvbmVBZG1pbg.action.ZGVsZXRlLXJvbGUtYmluZGluZw.option.cm9sZV9iaW5kaW5nX2lk.desc": {

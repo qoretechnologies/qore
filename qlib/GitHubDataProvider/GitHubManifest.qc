@@ -277,7 +277,7 @@ public class GitHubManifest {
 
         #! Overlay for the pull request an action works on
         const PullOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Pull Request",
+            "display_name": "Pull request",
             "short_desc": "The pull request number within the repository",
             "desc": "The pull request **number** shown in the UI and the URL, not the internal `id`.\n\n"
                 "GitHub numbers issues and pull requests in one sequence, so a pull request number is never "
@@ -385,7 +385,7 @@ public class GitHubManifest {
                     "default_branch", "archived"),
                 "fields": RepoScopeOverlay + {
                     "default_branch": BranchOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Default Branch",
+                        "display_name": "Default branch",
                         "short_desc": "The branch to make the default",
                         "preselected": False,
                     },
@@ -587,7 +587,7 @@ public class GitHubManifest {
                         "preselected": True,
                     },
                     "message": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Commit Message",
+                        "display_name": "Commit message",
                         "preselected": True,
                     },
                     "content": <RestSchemaFieldOverlayInfo>{
@@ -624,7 +624,7 @@ public class GitHubManifest {
                         "preselected": True,
                     },
                     "message": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Commit Message",
+                        "display_name": "Commit message",
                         "preselected": True,
                     },
                     "sha": <RestSchemaFieldOverlayInfo>{
@@ -833,7 +833,7 @@ public class GitHubManifest {
                     "page"),
                 "fields": RepoScopeOverlay + PagingOverlay + {
                     "base": BranchOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Base Branch",
+                        "display_name": "Base branch",
                         "short_desc": "Return only pull requests targeting this branch",
                         "preselected": False,
                     },
@@ -879,11 +879,11 @@ public class GitHubManifest {
                         "preselected": True,
                     },
                     "head": BranchOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Head Branch",
+                        "display_name": "Head branch",
                         "short_desc": "The branch the changes are on; \"owner:branch\" from a fork",
                     },
                     "base": BranchOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Base Branch",
+                        "display_name": "Base branch",
                         "short_desc": "The branch the changes are for",
                     },
                     "body": <RestSchemaFieldOverlayInfo>{
@@ -910,7 +910,7 @@ public class GitHubManifest {
                 "fields": RepoScopeOverlay + {
                     "pull_number": PullOverlay,
                     "base": BranchOverlay + <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Base Branch",
+                        "display_name": "Base branch",
                         "short_desc": "Retarget the pull request at this branch",
                         "preselected": False,
                     },
@@ -954,7 +954,7 @@ public class GitHubManifest {
                         "preselected": True,
                     },
                     "team_reviewers": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Team Reviewers",
+                        "display_name": "Team reviewers",
                         "short_desc": "The slugs of the teams to ask",
                     },
                 },
@@ -980,7 +980,7 @@ public class GitHubManifest {
                         "preselected": True,
                     },
                     "team_reviewers": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Team Reviewers",
+                        "display_name": "Team reviewers",
                         "short_desc": "The slugs of the teams whose request is withdrawn",
                     },
                 },
@@ -1059,7 +1059,7 @@ public class GitHubManifest {
                     "per_page", "page"),
                 "fields": RepoScopeOverlay + PagingOverlay + {
                     "sha": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Branch or Commit",
+                        "display_name": "Branch or commit",
                         "short_desc": "The branch, tag or commit to list from; the default branch if unset",
                         "ref_data": RefBranch,
                         "supports_custom_values": True,
@@ -1110,7 +1110,7 @@ public class GitHubManifest {
                         "preselected": True,
                     },
                     "body": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Release Notes",
+                        "display_name": "Release notes",
                         "short_desc": "The release notes, in GitHub-flavoured Markdown",
                         "preselected": True,
                     },
@@ -1253,7 +1253,7 @@ public class GitHubManifest {
                 "field_order": ("owner", "repo", "secret_name"),
                 "fields": RepoScopeOverlay + {
                     "secret_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Secret Name",
+                        "display_name": "Secret name",
                         "preselected": True,
                     },
                 },
@@ -1274,11 +1274,11 @@ public class GitHubManifest {
                 "field_order": ("owner", "repo", "secret_name", "encrypted_value", "key_id"),
                 "fields": RepoScopeOverlay + {
                     "secret_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Secret Name",
+                        "display_name": "Secret name",
                         "preselected": True,
                     },
                     "encrypted_value": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Encrypted Value",
+                        "display_name": "Encrypted value",
                         "short_desc": "The secret sealed with the repository's public key, Base64-encoded",
                         "sensitive": True,
                         "preselected": True,
@@ -1302,7 +1302,7 @@ public class GitHubManifest {
                 "field_order": ("owner", "repo", "secret_name"),
                 "fields": RepoScopeOverlay + {
                     "secret_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Secret Name",
+                        "display_name": "Secret name",
                         "preselected": True,
                     },
                 },

@@ -460,7 +460,7 @@
           "message": "Información de antecedentes sobre el contacto"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.REFURV9PRl9CSVJUSA.display_name": {
-          "source": "Date of Birth",
+          "source": "Date of birth",
           "message": "Fecha de nacimiento"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.REFURV9PRl9CSVJUSA.short_desc": {
@@ -516,7 +516,7 @@
           "message": "Visible para todos"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.display_name": {
-          "source": "Owner Only",
+          "source": "Owner only",
           "message": "Solo el propietario"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.desc": {
@@ -532,7 +532,7 @@
           "message": "Visible para el equipo del propietario"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.VklTSUJMRV9URUFNX0lE.display_name": {
-          "source": "Visible Team ID",
+          "source": "Visible team ID",
           "message": "ID del equipo visible"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.VklTSUJMRV9URUFNX0lE.short_desc": {
@@ -708,7 +708,7 @@
           "message": "La dirección de calle"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.Q09OVEFDVElORk9T.display_name": {
-          "source": "Contact Infos",
+          "source": "Contact infos",
           "message": "Información de contacto"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.Q09OVEFDVElORk9T.short_desc": {
@@ -944,7 +944,7 @@
           "message": "El identificador único de la entrada de fecha"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.REFURVM.field.T0NDQVNJT05fREFURQ.display_name": {
-          "source": "Occasion Date",
+          "source": "Occasion date",
           "message": "Fecha de ocasión"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.REFURVM.field.T0NDQVNJT05fREFURQ.short_desc": {
@@ -956,7 +956,7 @@
           "message": "La fecha del evento"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.REFURVM.field.T0NDQVNJT05fTkFNRQ.display_name": {
-          "source": "Occasion Name",
+          "source": "Occasion name",
           "message": "Nombre de ocasión"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.REFURVM.field.T0NDQVNJT05fTkFNRQ.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "Información de antecedentes sobre el contacto"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.REFURV9PRl9CSVJUSA.display_name": {
-          "source": "Date of Birth",
+          "source": "Date of birth",
           "message": "Fecha de nacimiento"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.REFURV9PRl9CSVJUSA.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Visible para todos"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.display_name": {
-          "source": "Owner Only",
+          "source": "Owner only",
           "message": "Solo el propietario"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.desc": {
@@ -1172,7 +1172,7 @@
           "message": "Visible para el equipo del propietario"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.VklTSUJMRV9URUFNX0lE.display_name": {
-          "source": "Visible Team ID",
+          "source": "Visible team ID",
           "message": "ID del equipo visible"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.VklTSUJMRV9URUFNX0lE.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "La dirección de calle"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.Q09OVEFDVElORk9T.display_name": {
-          "source": "Contact Infos",
+          "source": "Contact infos",
           "message": "Información de contacto"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.Q09OVEFDVElORk9T.short_desc": {
@@ -1584,7 +1584,7 @@
           "message": "El identificador único de la entrada de fecha"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.REFURVM.field.T0NDQVNJT05fREFURQ.display_name": {
-          "source": "Occasion Date",
+          "source": "Occasion date",
           "message": "Fecha de ocasión"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.REFURVM.field.T0NDQVNJT05fREFURQ.short_desc": {
@@ -1596,7 +1596,7 @@
           "message": "La fecha del evento"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.REFURVM.field.T0NDQVNJT05fTkFNRQ.display_name": {
-          "source": "Occasion Name",
+          "source": "Occasion name",
           "message": "Nombre de ocasión"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.REFURVM.field.T0NDQVNJT05fTkFNRQ.short_desc": {
@@ -1700,7 +1700,7 @@
           "message": "Si es `True`, devuelve el número total de registros coincidentes en un encabezado de respuesta `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated After (UTC)",
+          "source": "Updated after (UTC)",
           "message": "Actualizado después de (UTC)"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
@@ -1768,7 +1768,7 @@
           "message": "Crear una nueva organización en Insightly CRM"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.T1JHQU5JU0FUSU9OX05BTUU.display_name": {
-          "source": "Organisation Name",
+          "source": "Organisation name",
           "message": "Nombre de la organización"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.T1JHQU5JU0FUSU9OX05BTUU.short_desc": {
@@ -1824,7 +1824,7 @@
           "message": "Visible para todos"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.display_name": {
-          "source": "Owner Only",
+          "source": "Owner only",
           "message": "Solo el propietario"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.desc": {
@@ -1840,7 +1840,7 @@
           "message": "Visible para el equipo del propietario"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.VklTSUJMRV9URUFNX0lE.display_name": {
-          "source": "Visible Team ID",
+          "source": "Visible team ID",
           "message": "ID del equipo visible"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.VklTSUJMRV9URUFNX0lE.short_desc": {
@@ -2016,7 +2016,7 @@
           "message": "La dirección de calle"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.Q09OVEFDVElORk9T.display_name": {
-          "source": "Contact Infos",
+          "source": "Contact infos",
           "message": "Información de contacto"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.Q09OVEFDVElORk9T.short_desc": {
@@ -2252,7 +2252,7 @@
           "message": "El identificador único de la entrada de fecha"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.REFURVM.field.T0NDQVNJT05fREFURQ.display_name": {
-          "source": "Occasion Date",
+          "source": "Occasion date",
           "message": "Fecha de ocasión"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.REFURVM.field.T0NDQVNJT05fREFURQ.short_desc": {
@@ -2264,7 +2264,7 @@
           "message": "La fecha del evento"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.REFURVM.field.T0NDQVNJT05fTkFNRQ.display_name": {
-          "source": "Occasion Name",
+          "source": "Occasion name",
           "message": "Nombre de ocasión"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.REFURVM.field.T0NDQVNJT05fTkFNRQ.short_desc": {
@@ -2300,7 +2300,7 @@
           "message": "El identificador único de la organización a actualizar"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.T1JHQU5JU0FUSU9OX05BTUU.display_name": {
-          "source": "Organisation Name",
+          "source": "Organisation name",
           "message": "Nombre de la organización"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.T1JHQU5JU0FUSU9OX05BTUU.short_desc": {
@@ -2356,7 +2356,7 @@
           "message": "Visible para todos"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.display_name": {
-          "source": "Owner Only",
+          "source": "Owner only",
           "message": "Solo el propietario"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.desc": {
@@ -2372,7 +2372,7 @@
           "message": "Visible para el equipo del propietario"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.VklTSUJMRV9URUFNX0lE.display_name": {
-          "source": "Visible Team ID",
+          "source": "Visible team ID",
           "message": "ID del equipo visible"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.VklTSUJMRV9URUFNX0lE.short_desc": {
@@ -2548,7 +2548,7 @@
           "message": "La dirección de calle"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.Q09OVEFDVElORk9T.display_name": {
-          "source": "Contact Infos",
+          "source": "Contact infos",
           "message": "Información de contacto"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.Q09OVEFDVElORk9T.short_desc": {
@@ -2784,7 +2784,7 @@
           "message": "El identificador único de la entrada de fecha"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.REFURVM.field.T0NDQVNJT05fREFURQ.display_name": {
-          "source": "Occasion Date",
+          "source": "Occasion date",
           "message": "Fecha de ocasión"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.REFURVM.field.T0NDQVNJT05fREFURQ.short_desc": {
@@ -2796,7 +2796,7 @@
           "message": "La fecha del evento"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.REFURVM.field.T0NDQVNJT05fTkFNRQ.display_name": {
-          "source": "Occasion Name",
+          "source": "Occasion name",
           "message": "Nombre de ocasión"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.REFURVM.field.T0NDQVNJT05fTkFNRQ.short_desc": {
@@ -2900,7 +2900,7 @@
           "message": "Si es `True`, devuelve el número total de registros coincidentes en un encabezado de respuesta `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated After (UTC)",
+          "source": "Updated after (UTC)",
           "message": "Actualizado después de (UTC)"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
@@ -3064,7 +3064,7 @@
           "message": "El número de fax del cliente potencial"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEVBRF9TT1VSQ0VfSUQ.display_name": {
-          "source": "Lead Source ID",
+          "source": "Lead source ID",
           "message": "ID de la fuente del cliente potencial"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEVBRF9TT1VSQ0VfSUQ.short_desc": {
@@ -3076,7 +3076,7 @@
           "message": "El ID de la fuente del cliente potencial"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEVBRF9TVEFUVVNfSUQ.display_name": {
-          "source": "Lead Status ID",
+          "source": "Lead status ID",
           "message": "ID del estado del cliente potencial"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEVBRF9TVEFUVVNfSUQ.short_desc": {
@@ -3100,7 +3100,7 @@
           "message": "El sector industrial del cliente potencial"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.RU1QTE9ZRUVfQ09VTlQ.display_name": {
-          "source": "Employee Count",
+          "source": "Employee count",
           "message": "Número de empleados"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.RU1QTE9ZRUVfQ09VTlQ.short_desc": {
@@ -3112,7 +3112,7 @@
           "message": "El número de empleados de la empresa del cliente potencial"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.display_name": {
-          "source": "Lead Rating",
+          "source": "Lead rating",
           "message": "Calificación del cliente potencial"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.short_desc": {
@@ -3124,7 +3124,7 @@
           "message": "La calificación del cliente potencial en una escala del `1` al `5`"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjE.display_name": {
-          "source": "1 - Lowest",
+          "source": "1 - lowest",
           "message": "1 - Más bajo"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjE.desc": {
@@ -3132,7 +3132,7 @@
           "message": "Calificación 1 (más baja)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjI.display_name": {
-          "source": "2 - Low",
+          "source": "2 - low",
           "message": "2 - Bajo"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjI.desc": {
@@ -3140,7 +3140,7 @@
           "message": "Calificación 2"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjM.display_name": {
-          "source": "3 - Medium",
+          "source": "3 - medium",
           "message": "3 - Medio"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjM.desc": {
@@ -3148,7 +3148,7 @@
           "message": "Calificación 3"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjQ.display_name": {
-          "source": "4 - High",
+          "source": "4 - high",
           "message": "4 - Alto"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjQ.desc": {
@@ -3156,7 +3156,7 @@
           "message": "Calificación 4"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjU.display_name": {
-          "source": "5 - Highest",
+          "source": "5 - highest",
           "message": "5 - Más alto"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjU.desc": {
@@ -3164,7 +3164,7 @@
           "message": "Calificación 5 (más alta)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.T1JHQU5JU0FUSU9OX05BTUU.display_name": {
-          "source": "Organisation Name",
+          "source": "Organisation name",
           "message": "Nombre de la organización"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.T1JHQU5JU0FUSU9OX05BTUU.short_desc": {
@@ -3188,7 +3188,7 @@
           "message": "La URL del sitio web del cliente potencial"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEVBRF9ERVNDUklQVElPTg.display_name": {
-          "source": "Lead Description",
+          "source": "Lead description",
           "message": "Descripción del cliente potencial"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEVBRF9ERVNDUklQVElPTg.short_desc": {
@@ -3200,7 +3200,7 @@
           "message": "Una descripción o notas sobre el cliente potencial"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.UkVTUE9OU0lCTEVfVVNFUl9JRA.display_name": {
-          "source": "Responsible User ID",
+          "source": "Responsible user ID",
           "message": "ID de usuario responsable"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.UkVTUE9OU0lCTEVfVVNFUl9JRA.short_desc": {
@@ -3244,7 +3244,7 @@
           "message": "Visible para todos"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.display_name": {
-          "source": "Owner Only",
+          "source": "Owner only",
           "message": "Solo el propietario"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.desc": {
@@ -3568,7 +3568,7 @@
           "message": "El número de fax del cliente potencial"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEVBRF9TT1VSQ0VfSUQ.display_name": {
-          "source": "Lead Source ID",
+          "source": "Lead source ID",
           "message": "ID de la fuente del cliente potencial"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEVBRF9TT1VSQ0VfSUQ.short_desc": {
@@ -3580,7 +3580,7 @@
           "message": "El ID de la fuente del cliente potencial"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEVBRF9TVEFUVVNfSUQ.display_name": {
-          "source": "Lead Status ID",
+          "source": "Lead status ID",
           "message": "ID del estado del cliente potencial"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEVBRF9TVEFUVVNfSUQ.short_desc": {
@@ -3604,7 +3604,7 @@
           "message": "El sector industrial del cliente potencial"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.RU1QTE9ZRUVfQ09VTlQ.display_name": {
-          "source": "Employee Count",
+          "source": "Employee count",
           "message": "Número de empleados"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.RU1QTE9ZRUVfQ09VTlQ.short_desc": {
@@ -3616,7 +3616,7 @@
           "message": "El número de empleados de la empresa del cliente potencial"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.display_name": {
-          "source": "Lead Rating",
+          "source": "Lead rating",
           "message": "Calificación del cliente potencial"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.short_desc": {
@@ -3628,7 +3628,7 @@
           "message": "La calificación del cliente potencial en una escala del `1` al `5`"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjE.display_name": {
-          "source": "1 - Lowest",
+          "source": "1 - lowest",
           "message": "1 - Más bajo"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjE.desc": {
@@ -3636,7 +3636,7 @@
           "message": "Calificación 1 (más baja)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjI.display_name": {
-          "source": "2 - Low",
+          "source": "2 - low",
           "message": "2 - Bajo"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjI.desc": {
@@ -3644,7 +3644,7 @@
           "message": "Calificación 2"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjM.display_name": {
-          "source": "3 - Medium",
+          "source": "3 - medium",
           "message": "3 - Medio"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjM.desc": {
@@ -3652,7 +3652,7 @@
           "message": "Calificación 3"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjQ.display_name": {
-          "source": "4 - High",
+          "source": "4 - high",
           "message": "4 - Alto"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjQ.desc": {
@@ -3660,7 +3660,7 @@
           "message": "Calificación 4"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjU.display_name": {
-          "source": "5 - Highest",
+          "source": "5 - highest",
           "message": "5 - Más alto"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEVBRF9SQVRJTkc.allowed-value.aW50OjU.desc": {
@@ -3668,7 +3668,7 @@
           "message": "Calificación 5 (más alta)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.T1JHQU5JU0FUSU9OX05BTUU.display_name": {
-          "source": "Organisation Name",
+          "source": "Organisation name",
           "message": "Nombre de la organización"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.T1JHQU5JU0FUSU9OX05BTUU.short_desc": {
@@ -3692,7 +3692,7 @@
           "message": "La URL del sitio web del cliente potencial"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEVBRF9ERVNDUklQVElPTg.display_name": {
-          "source": "Lead Description",
+          "source": "Lead description",
           "message": "Descripción del cliente potencial"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEVBRF9ERVNDUklQVElPTg.short_desc": {
@@ -3704,7 +3704,7 @@
           "message": "Una descripción o notas sobre el cliente potencial"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.UkVTUE9OU0lCTEVfVVNFUl9JRA.display_name": {
-          "source": "Responsible User ID",
+          "source": "Responsible user ID",
           "message": "ID de usuario responsable"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.UkVTUE9OU0lCTEVfVVNFUl9JRA.short_desc": {
@@ -3748,7 +3748,7 @@
           "message": "Visible para todos"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.display_name": {
-          "source": "Owner Only",
+          "source": "Owner only",
           "message": "Solo el propietario"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.desc": {
@@ -4044,7 +4044,7 @@
           "message": "Si es `True`, devuelve el número total de registros coincidentes en un encabezado de respuesta `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated After (UTC)",
+          "source": "Updated after (UTC)",
           "message": "Actualizado después de (UTC)"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
@@ -4112,7 +4112,7 @@
           "message": "Crear una nueva oportunidad en Insightly CRM"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.T1BQT1JUVU5JVFlfTkFNRQ.display_name": {
-          "source": "Opportunity Name",
+          "source": "Opportunity name",
           "message": "Nombre de la oportunidad"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.T1BQT1JUVU5JVFlfTkFNRQ.short_desc": {
@@ -4124,7 +4124,7 @@
           "message": "El nombre de la oportunidad (obligatorio)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.T1BQT1JUVU5JVFlfREVUQUlMUw.display_name": {
-          "source": "Opportunity Details",
+          "source": "Opportunity details",
           "message": "Detalles de la oportunidad"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.T1BQT1JUVU5JVFlfREVUQUlMUw.short_desc": {
@@ -4148,7 +4148,7 @@
           "message": "La probabilidad de ganar la oportunidad (0-100)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.QklEX0NVUlJFTkNZ.display_name": {
-          "source": "Bid Currency",
+          "source": "Bid currency",
           "message": "Moneda de la oferta"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.QklEX0NVUlJFTkNZ.short_desc": {
@@ -4160,7 +4160,7 @@
           "message": "El código de moneda ISO 4217 para el importe de la oferta (p. ej., `USD`)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.QklEX0FNT1VOVA.display_name": {
-          "source": "Bid Amount",
+          "source": "Bid amount",
           "message": "Importe de la oferta"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.QklEX0FNT1VOVA.short_desc": {
@@ -4172,7 +4172,7 @@
           "message": "El valor monetario de la oportunidad"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.QklEX1RZUEU.display_name": {
-          "source": "Bid Type",
+          "source": "Bid type",
           "message": "Tipo de oferta"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.QklEX1RZUEU.short_desc": {
@@ -4184,7 +4184,7 @@
           "message": "El tipo de oferta"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.QklEX0RVUkFUSU9O.display_name": {
-          "source": "Bid Duration",
+          "source": "Bid duration",
           "message": "Duración de la oferta"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.QklEX0RVUkFUSU9O.short_desc": {
@@ -4196,7 +4196,7 @@
           "message": "La duración de la oferta"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Rk9SRUNBU1RfQ0xPU0VfREFURQ.display_name": {
-          "source": "Forecast Close Date",
+          "source": "Forecast close date",
           "message": "Fecha de cierre prevista"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Rk9SRUNBU1RfQ0xPU0VfREFURQ.short_desc": {
@@ -4208,7 +4208,7 @@
           "message": "La fecha prevista en la que se cerrará la oportunidad"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.T1BQT1JUVU5JVFlfU1RBVEU.display_name": {
-          "source": "Opportunity State",
+          "source": "Opportunity state",
           "message": "Estado de la oportunidad"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.T1BQT1JUVU5JVFlfU1RBVEU.short_desc": {
@@ -4260,7 +4260,7 @@
           "message": "La oportunidad se ganó"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.T1BQT1JUVU5JVFlfU1RBVEVfUkVBU09OX0lE.display_name": {
-          "source": "State Reason ID",
+          "source": "State reason ID",
           "message": "ID del motivo del estado"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.T1BQT1JUVU5JVFlfU1RBVEVfUkVBU09OX0lE.short_desc": {
@@ -4308,7 +4308,7 @@
           "message": "El ID de la etapa del pipeline"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.UkVTUE9OU0lCTEVfVVNFUl9JRA.display_name": {
-          "source": "Responsible User ID",
+          "source": "Responsible user ID",
           "message": "ID de usuario responsable"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.UkVTUE9OU0lCTEVfVVNFUl9JRA.short_desc": {
@@ -4352,7 +4352,7 @@
           "message": "Visible para todos"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.display_name": {
-          "source": "Owner Only",
+          "source": "Owner only",
           "message": "Solo el propietario"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.desc": {
@@ -4560,7 +4560,7 @@
           "message": "El identificador único de la oportunidad a actualizar"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.T1BQT1JUVU5JVFlfTkFNRQ.display_name": {
-          "source": "Opportunity Name",
+          "source": "Opportunity name",
           "message": "Nombre de la oportunidad"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.T1BQT1JUVU5JVFlfTkFNRQ.short_desc": {
@@ -4572,7 +4572,7 @@
           "message": "El nombre de la oportunidad (obligatorio)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.T1BQT1JUVU5JVFlfREVUQUlMUw.display_name": {
-          "source": "Opportunity Details",
+          "source": "Opportunity details",
           "message": "Detalles de la oportunidad"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.T1BQT1JUVU5JVFlfREVUQUlMUw.short_desc": {
@@ -4596,7 +4596,7 @@
           "message": "La probabilidad de ganar la oportunidad (0-100)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.QklEX0NVUlJFTkNZ.display_name": {
-          "source": "Bid Currency",
+          "source": "Bid currency",
           "message": "Moneda de la oferta"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.QklEX0NVUlJFTkNZ.short_desc": {
@@ -4608,7 +4608,7 @@
           "message": "El código de moneda ISO 4217 para el importe de la oferta (p. ej., `USD`)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.QklEX0FNT1VOVA.display_name": {
-          "source": "Bid Amount",
+          "source": "Bid amount",
           "message": "Importe de la oferta"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.QklEX0FNT1VOVA.short_desc": {
@@ -4620,7 +4620,7 @@
           "message": "El valor monetario de la oportunidad"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.QklEX1RZUEU.display_name": {
-          "source": "Bid Type",
+          "source": "Bid type",
           "message": "Tipo de oferta"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.QklEX1RZUEU.short_desc": {
@@ -4632,7 +4632,7 @@
           "message": "El tipo de oferta"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.QklEX0RVUkFUSU9O.display_name": {
-          "source": "Bid Duration",
+          "source": "Bid duration",
           "message": "Duración de la oferta"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.QklEX0RVUkFUSU9O.short_desc": {
@@ -4644,7 +4644,7 @@
           "message": "La duración de la oferta"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.Rk9SRUNBU1RfQ0xPU0VfREFURQ.display_name": {
-          "source": "Forecast Close Date",
+          "source": "Forecast close date",
           "message": "Fecha de cierre prevista"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.Rk9SRUNBU1RfQ0xPU0VfREFURQ.short_desc": {
@@ -4656,7 +4656,7 @@
           "message": "La fecha prevista en la que se cerrará la oportunidad"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.T1BQT1JUVU5JVFlfU1RBVEU.display_name": {
-          "source": "Opportunity State",
+          "source": "Opportunity state",
           "message": "Estado de la oportunidad"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.T1BQT1JUVU5JVFlfU1RBVEU.short_desc": {
@@ -4708,7 +4708,7 @@
           "message": "La oportunidad se ganó"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.T1BQT1JUVU5JVFlfU1RBVEVfUkVBU09OX0lE.display_name": {
-          "source": "State Reason ID",
+          "source": "State reason ID",
           "message": "ID del motivo del estado"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.T1BQT1JUVU5JVFlfU1RBVEVfUkVBU09OX0lE.short_desc": {
@@ -4756,7 +4756,7 @@
           "message": "El ID de la etapa del pipeline"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.UkVTUE9OU0lCTEVfVVNFUl9JRA.display_name": {
-          "source": "Responsible User ID",
+          "source": "Responsible user ID",
           "message": "ID de usuario responsable"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.UkVTUE9OU0lCTEVfVVNFUl9JRA.short_desc": {
@@ -4800,7 +4800,7 @@
           "message": "Visible para todos"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.display_name": {
-          "source": "Owner Only",
+          "source": "Owner only",
           "message": "Solo el propietario"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.desc": {
@@ -5076,7 +5076,7 @@
           "message": "Si es `True`, devuelve el número total de registros coincidentes en un encabezado de respuesta `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated After (UTC)",
+          "source": "Updated after (UTC)",
           "message": "Actualizado después de (UTC)"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
@@ -5156,7 +5156,7 @@
           "message": "El nombre del proyecto (obligatorio)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.UFJPSkVDVF9ERVRBSUxT.display_name": {
-          "source": "Project Details",
+          "source": "Project details",
           "message": "Detalles del proyecto"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.UFJPSkVDVF9ERVRBSUxT.short_desc": {
@@ -5180,7 +5180,7 @@
           "message": "El estado actual del proyecto"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.U1RBVFVT.allowed-value.c3RyaW5nOk5vdCBTdGFydGVk.display_name": {
-          "source": "Not Started",
+          "source": "Not started",
           "message": "No iniciado"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.U1RBVFVT.allowed-value.c3RyaW5nOk5vdCBTdGFydGVk.desc": {
@@ -5188,7 +5188,7 @@
           "message": "Aún no iniciado"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.U1RBVFVT.allowed-value.c3RyaW5nOkluIFByb2dyZXNz.display_name": {
-          "source": "In Progress",
+          "source": "In progress",
           "message": "En progreso"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.U1RBVFVT.allowed-value.c3RyaW5nOkluIFByb2dyZXNz.desc": {
@@ -5280,7 +5280,7 @@
           "message": "El ID de la etapa del pipeline"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.UkVTUE9OU0lCTEVfVVNFUl9JRA.display_name": {
-          "source": "Responsible User ID",
+          "source": "Responsible user ID",
           "message": "ID de usuario responsable"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.UkVTUE9OU0lCTEVfVVNFUl9JRA.short_desc": {
@@ -5324,7 +5324,7 @@
           "message": "Visible para todos"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.display_name": {
-          "source": "Owner Only",
+          "source": "Owner only",
           "message": "Solo el propietario"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.desc": {
@@ -5544,7 +5544,7 @@
           "message": "El nombre del proyecto (obligatorio)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.UFJPSkVDVF9ERVRBSUxT.display_name": {
-          "source": "Project Details",
+          "source": "Project details",
           "message": "Detalles del proyecto"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.UFJPSkVDVF9ERVRBSUxT.short_desc": {
@@ -5568,7 +5568,7 @@
           "message": "El estado actual del proyecto"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.U1RBVFVT.allowed-value.c3RyaW5nOk5vdCBTdGFydGVk.display_name": {
-          "source": "Not Started",
+          "source": "Not started",
           "message": "No iniciado"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.U1RBVFVT.allowed-value.c3RyaW5nOk5vdCBTdGFydGVk.desc": {
@@ -5576,7 +5576,7 @@
           "message": "Aún no iniciado"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.U1RBVFVT.allowed-value.c3RyaW5nOkluIFByb2dyZXNz.display_name": {
-          "source": "In Progress",
+          "source": "In progress",
           "message": "En progreso"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.U1RBVFVT.allowed-value.c3RyaW5nOkluIFByb2dyZXNz.desc": {
@@ -5668,7 +5668,7 @@
           "message": "El ID de la etapa del pipeline"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.UkVTUE9OU0lCTEVfVVNFUl9JRA.display_name": {
-          "source": "Responsible User ID",
+          "source": "Responsible user ID",
           "message": "ID de usuario responsable"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.UkVTUE9OU0lCTEVfVVNFUl9JRA.short_desc": {
@@ -5712,7 +5712,7 @@
           "message": "Visible para todos"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.display_name": {
-          "source": "Owner Only",
+          "source": "Owner only",
           "message": "Solo el propietario"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.desc": {
@@ -5988,7 +5988,7 @@
           "message": "Si es `True`, devuelve el número total de registros coincidentes en un encabezado de respuesta `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated After (UTC)",
+          "source": "Updated after (UTC)",
           "message": "Actualizado después de (UTC)"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
@@ -6116,7 +6116,7 @@
           "message": "El estado actual de la tarea"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.U1RBVFVT.allowed-value.c3RyaW5nOk5vdCBTdGFydGVk.display_name": {
-          "source": "Not Started",
+          "source": "Not started",
           "message": "No iniciado"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.U1RBVFVT.allowed-value.c3RyaW5nOk5vdCBTdGFydGVk.desc": {
@@ -6124,7 +6124,7 @@
           "message": "Aún no iniciado"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.U1RBVFVT.allowed-value.c3RyaW5nOkluIFByb2dyZXNz.display_name": {
-          "source": "In Progress",
+          "source": "In progress",
           "message": "En progreso"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.U1RBVFVT.allowed-value.c3RyaW5nOkluIFByb2dyZXNz.desc": {
@@ -6156,7 +6156,7 @@
           "message": "En espera de algo"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UEVSQ0VOVF9DT01QTEVURQ.display_name": {
-          "source": "Percent Complete",
+          "source": "Percent complete",
           "message": "Porcentaje completado"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UEVSQ0VOVF9DT01QTEVURQ.short_desc": {
@@ -6236,7 +6236,7 @@
           "message": "Si es `True`, la tarea se ha completado"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVTUE9OU0lCTEVfVVNFUl9JRA.display_name": {
-          "source": "Responsible User ID",
+          "source": "Responsible user ID",
           "message": "ID de usuario responsable"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVTUE9OU0lCTEVfVVNFUl9JRA.short_desc": {
@@ -6260,7 +6260,7 @@
           "message": "El ID del usuario propietario de esta tarea"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.QVNTSUdORURfVEVBTV9JRA.display_name": {
-          "source": "Assigned Team ID",
+          "source": "Assigned team ID",
           "message": "ID del equipo asignado"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.QVNTSUdORURfVEVBTV9JRA.short_desc": {
@@ -6272,7 +6272,7 @@
           "message": "El ID del equipo asignado a esta tarea"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UFVCTElDTFlfVklTSUJMRQ.display_name": {
-          "source": "Publicly Visible",
+          "source": "Publicly visible",
           "message": "Visible públicamente"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UFVCTElDTFlfVklTSUJMRQ.short_desc": {
@@ -6284,7 +6284,7 @@
           "message": "Si es `True`, la tarea es visible para todos los usuarios"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.display_name": {
-          "source": "Reminder Date",
+          "source": "Reminder date",
           "message": "Fecha de recordatorio"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
@@ -6308,7 +6308,7 @@
           "message": "El patrón de recurrencia para la tarea"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.VEFTS0xJTktT.display_name": {
-          "source": "Task Links",
+          "source": "Task links",
           "message": "Enlaces de tareas"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.VEFTS0xJTktT.short_desc": {
@@ -6392,7 +6392,7 @@
           "message": "El rol que describe la relación"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.VEFTS0xJTktT.field.VEFTS19MSU5LX0lE.display_name": {
-          "source": "Task Link ID",
+          "source": "Task link ID",
           "message": "ID del enlace de tarea"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.VEFTS0xJTktT.field.VEFTS19MSU5LX0lE.short_desc": {
@@ -6488,7 +6488,7 @@
           "message": "El estado actual de la tarea"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.U1RBVFVT.allowed-value.c3RyaW5nOk5vdCBTdGFydGVk.display_name": {
-          "source": "Not Started",
+          "source": "Not started",
           "message": "No iniciado"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.U1RBVFVT.allowed-value.c3RyaW5nOk5vdCBTdGFydGVk.desc": {
@@ -6496,7 +6496,7 @@
           "message": "Aún no iniciado"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.U1RBVFVT.allowed-value.c3RyaW5nOkluIFByb2dyZXNz.display_name": {
-          "source": "In Progress",
+          "source": "In progress",
           "message": "En progreso"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.U1RBVFVT.allowed-value.c3RyaW5nOkluIFByb2dyZXNz.desc": {
@@ -6528,7 +6528,7 @@
           "message": "En espera de algo"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UEVSQ0VOVF9DT01QTEVURQ.display_name": {
-          "source": "Percent Complete",
+          "source": "Percent complete",
           "message": "Porcentaje completado"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UEVSQ0VOVF9DT01QTEVURQ.short_desc": {
@@ -6608,7 +6608,7 @@
           "message": "Si es `True`, la tarea se ha completado"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVTUE9OU0lCTEVfVVNFUl9JRA.display_name": {
-          "source": "Responsible User ID",
+          "source": "Responsible user ID",
           "message": "ID de usuario responsable"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVTUE9OU0lCTEVfVVNFUl9JRA.short_desc": {
@@ -6632,7 +6632,7 @@
           "message": "El ID del usuario propietario de esta tarea"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.QVNTSUdORURfVEVBTV9JRA.display_name": {
-          "source": "Assigned Team ID",
+          "source": "Assigned team ID",
           "message": "ID del equipo asignado"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.QVNTSUdORURfVEVBTV9JRA.short_desc": {
@@ -6644,7 +6644,7 @@
           "message": "El ID del equipo asignado a esta tarea"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UFVCTElDTFlfVklTSUJMRQ.display_name": {
-          "source": "Publicly Visible",
+          "source": "Publicly visible",
           "message": "Visible públicamente"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UFVCTElDTFlfVklTSUJMRQ.short_desc": {
@@ -6656,7 +6656,7 @@
           "message": "Si es `True`, la tarea es visible para todos los usuarios"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.display_name": {
-          "source": "Reminder Date",
+          "source": "Reminder date",
           "message": "Fecha de recordatorio"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
@@ -6680,7 +6680,7 @@
           "message": "El patrón de recurrencia para la tarea"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.VEFTS0xJTktT.display_name": {
-          "source": "Task Links",
+          "source": "Task links",
           "message": "Enlaces de tareas"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.VEFTS0xJTktT.short_desc": {
@@ -6764,7 +6764,7 @@
           "message": "El rol que describe la relación"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.VEFTS0xJTktT.field.VEFTS19MSU5LX0lE.display_name": {
-          "source": "Task Link ID",
+          "source": "Task link ID",
           "message": "ID del enlace de tarea"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.VEFTS0xJTktT.field.VEFTS19MSU5LX0lE.short_desc": {
@@ -6868,7 +6868,7 @@
           "message": "Si es `True`, devuelve el número total de registros coincidentes en un encabezado de respuesta `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated After (UTC)",
+          "source": "Updated after (UTC)",
           "message": "Actualizado después de (UTC)"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
@@ -6936,7 +6936,7 @@
           "message": "Crear una nueva nota en Insightly CRM"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW5vdGU.option.UEFSRU5UX1RZUEU.display_name": {
-          "source": "Parent Type",
+          "source": "Parent type",
           "message": "Tipo superior"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW5vdGU.option.UEFSRU5UX1RZUEU.short_desc": {
@@ -7036,7 +7036,7 @@
           "message": "Visible para todos"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW5vdGU.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.display_name": {
-          "source": "Owner Only",
+          "source": "Owner only",
           "message": "Solo el propietario"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW5vdGU.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.desc": {
@@ -7176,7 +7176,7 @@
           "message": "Visible para todos"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW5vdGU.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.display_name": {
-          "source": "Owner Only",
+          "source": "Owner only",
           "message": "Solo el propietario"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW5vdGU.option.VklTSUJMRV9UTw.allowed-value.c3RyaW5nOk9XTkVS.desc": {
@@ -7284,7 +7284,7 @@
           "message": "Si es `True`, devuelve el número total de registros coincidentes en un encabezado de respuesta `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated After (UTC)",
+          "source": "Updated after (UTC)",
           "message": "Actualizado después de (UTC)"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
@@ -7412,7 +7412,7 @@
           "message": "La fecha y hora de finalización UTC del evento (obligatorio)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.QUxMX0RBWQ.display_name": {
-          "source": "All Day",
+          "source": "All day",
           "message": "Todo el día"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.QUxMX0RBWQ.short_desc": {
@@ -7424,7 +7424,7 @@
           "message": "Si es `True`, el evento dura todo el día"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.UFVCTElDTFlfVklTSUJMRQ.display_name": {
-          "source": "Publicly Visible",
+          "source": "Publicly visible",
           "message": "Visible públicamente"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.UFVCTElDTFlfVklTSUJMRQ.short_desc": {
@@ -7436,7 +7436,7 @@
           "message": "Si es `True`, el evento es visible para todos los usuarios"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.display_name": {
-          "source": "Reminder Date",
+          "source": "Reminder date",
           "message": "Fecha de recordatorio"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
@@ -7544,7 +7544,7 @@
           "message": "La fecha y hora de finalización UTC del evento (obligatorio)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.QUxMX0RBWQ.display_name": {
-          "source": "All Day",
+          "source": "All day",
           "message": "Todo el día"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.QUxMX0RBWQ.short_desc": {
@@ -7556,7 +7556,7 @@
           "message": "Si es `True`, el evento dura todo el día"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.UFVCTElDTFlfVklTSUJMRQ.display_name": {
-          "source": "Publicly Visible",
+          "source": "Publicly visible",
           "message": "Visible públicamente"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.UFVCTElDTFlfVklTSUJMRQ.short_desc": {
@@ -7568,7 +7568,7 @@
           "message": "Si es `True`, el evento es visible para todos los usuarios"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.display_name": {
-          "source": "Reminder Date",
+          "source": "Reminder date",
           "message": "Fecha de recordatorio"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.UkVNSU5ERVJfREFURV9VVEM.short_desc": {
@@ -7684,7 +7684,7 @@
           "message": "Si es `True`, devuelve el número total de registros coincidentes en un encabezado de respuesta `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated After (UTC)",
+          "source": "Updated after (UTC)",
           "message": "Actualizado después de (UTC)"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
@@ -7800,7 +7800,7 @@
           "message": "Una descripción del producto"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9GQU1JTFk.display_name": {
-          "source": "Product Family",
+          "source": "Product family",
           "message": "Familia de productos"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9GQU1JTFk.short_desc": {
@@ -7824,7 +7824,7 @@
           "message": "El código de divisa ISO 4217 (p. ej., `USD`)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.REVGQVVMVF9QUklDRQ.display_name": {
-          "source": "Default Price",
+          "source": "Default price",
           "message": "Precio predeterminado"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.REVGQVVMVF9QUklDRQ.short_desc": {
@@ -7836,7 +7836,7 @@
           "message": "El precio predeterminado del producto"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9QUklDRUJPT0tT.display_name": {
-          "source": "Product Pricebooks",
+          "source": "Product pricebooks",
           "message": "Catálogos de precios del producto"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9QUklDRUJPT0tT.short_desc": {
@@ -8016,7 +8016,7 @@
           "message": "Una descripción del producto"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9GQU1JTFk.display_name": {
-          "source": "Product Family",
+          "source": "Product family",
           "message": "Familia de productos"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9GQU1JTFk.short_desc": {
@@ -8040,7 +8040,7 @@
           "message": "El código de divisa ISO 4217 (p. ej., `USD`)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.REVGQVVMVF9QUklDRQ.display_name": {
-          "source": "Default Price",
+          "source": "Default price",
           "message": "Precio predeterminado"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.REVGQVVMVF9QUklDRQ.short_desc": {
@@ -8052,7 +8052,7 @@
           "message": "El precio predeterminado del producto"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9QUklDRUJPT0tT.display_name": {
-          "source": "Product Pricebooks",
+          "source": "Product pricebooks",
           "message": "Catálogos de precios del producto"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9QUklDRUJPT0tT.short_desc": {
@@ -8252,7 +8252,7 @@
           "message": "Si es `True`, devuelve el número total de registros coincidentes en un encabezado de respuesta `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated After (UTC)",
+          "source": "Updated after (UTC)",
           "message": "Actualizado después de (UTC)"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {
@@ -8400,7 +8400,7 @@
           "message": "Si es `True`, devuelve el número total de registros coincidentes en un encabezado de respuesta `X-Total-Count`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.dXBkYXRlZF9hZnRlcl91dGM.display_name": {
-          "source": "Updated After (UTC)",
+          "source": "Updated after (UTC)",
           "message": "Actualizado después de (UTC)"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.dXBkYXRlZF9hZnRlcl91dGM.short_desc": {

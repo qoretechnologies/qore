@@ -992,7 +992,7 @@
           "message": "Максимальна кількість токенів для генерації."
         },
         "app.Q29oZXJl.action.Y2hhdA.option.c3RvcF9zZXF1ZW5jZXM.display_name": {
-          "source": "Stop Sequences",
+          "source": "Stop sequences",
           "message": "Послідовності зупинки"
         },
         "app.Q29oZXJl.action.Y2hhdA.option.c3RvcF9zZXF1ZW5jZXM.short_desc": {
@@ -1236,11 +1236,11 @@
           "message": "Визначає тип вхідних даних, що передаються в модель. Необхідний для генерації ембедингів моделей v3 і вище.\n\n- `\"search_document\"`: використовується для генерації ембедингів, що зберігається у векторній базі даних для випадків використання пошуку.\n- `\"search_query\"`: Використовується для генерації ембедингів пошукових запитів, які виконуються у векторній БД для пошуку відповідних документів.\n- `\"classification\"`: Використовується для генерації ембедингів, що передається через текстовий класифікатор.\n- `\"clustering\"`: Використовується для виконання генерації ембедингів через алгоритм кластеризації.\n- `\"image\"`: Використовується для генерації ембедингів із введенням зображення."
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9kb2N1bWVudA.display_name": {
-          "source": "Search Document - text to be indexed",
+          "source": "Search document - text to be indexed",
           "message": "Search Document — текст для індексації"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9xdWVyeQ.display_name": {
-          "source": "Search Query - user query",
+          "source": "Search query - user query",
           "message": "Search Query — запит користувача"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOmNsYXNzaWZpY2F0aW9u.display_name": {
@@ -1364,11 +1364,11 @@
           "message": "Поплавок"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.allowed-value.c3RyaW5nOmludDg.display_name": {
-          "source": "Signed 8-Bit Integer",
+          "source": "Signed 8-bit integer",
           "message": "8-бітове ціле число зі знаком"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.allowed-value.c3RyaW5nOnVpbnQ4.display_name": {
-          "source": "Unsigned 8-Bit Integer",
+          "source": "Unsigned 8-bit integer",
           "message": "8-бітне ціле число без знаку"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
@@ -1376,7 +1376,7 @@
           "message": "Двійковий"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.allowed-value.c3RyaW5nOnViaW5hcnk.display_name": {
-          "source": "Unsigned Binary",
+          "source": "Unsigned binary",
           "message": "Unsigned Binary"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.dHJ1bmNhdGU.display_name": {
@@ -1916,7 +1916,7 @@
           "message": "Вибирає форму корисного навантаження сторінки у відповіді. За замовчуванням `\"markdown\"`.\n\n- `\"markdown\"`: each page includes markdown content. Таблиці вбудовуються як\n  HTML, and images are referenced as `![<description>](<image_id>)` with\n  відповідні записи в `page.markdown.images`.\n- `\"blocks\"`: each page includes an ordered `blocks` array of text, image,\n  and table content regions, including bounding boxes where available."
         },
         "app.Q29oZXJl.action.cGFyc2U.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOmJsb2Nrcw.display_name": {
-          "source": "Structured Blocks",
+          "source": "Structured blocks",
           "message": "Структуровані блоки"
         },
         "app.Q29oZXJl.action.cGFyc2U.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOm1hcmtkb3du.display_name": {
@@ -2052,7 +2052,7 @@
           "message": "Об’єкт аудіофайлу для транскрибування. Supported file extensions are flac, mp3, mpeg, mpga, ogg, and wav."
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.Y29udGVudA.short_desc": {
@@ -2196,7 +2196,7 @@
           "message": "Файл для завантаження"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.ZGF0YQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.ZGF0YQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -2328,7 +2328,7 @@
           "message": "Додатковий файл оцінки для завантаження"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.ZXZhbF9kYXRh.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Дані файлу"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.ZXZhbF9kYXRh.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {
@@ -2472,51 +2472,51 @@
           "message": "The dataset type, which is used to validate the data. The only valid type is `embed-input` used in conjunction with the Embed Jobs API.: The type of the dataset"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmVtYmVkLWlucHV0.display_name": {
-          "source": "Embed Input",
+          "source": "Embed input",
           "message": "Embed Input"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmVtYmVkLXJlc3VsdA.display_name": {
-          "source": "Embed Result",
+          "source": "Embed result",
           "message": "Embed Result"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmNsdXN0ZXItcmVzdWx0.display_name": {
-          "source": "Cluster Result",
+          "source": "Cluster result",
           "message": "Cluster Result"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmNsdXN0ZXItb3V0bGllcnM.display_name": {
-          "source": "Cluster Outliers",
+          "source": "Cluster outliers",
           "message": "Викиди кластерів"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOnJlcmFua2VyLWZpbmV0dW5lLWlucHV0.display_name": {
-          "source": "Reranker Finetune Input",
+          "source": "Reranker finetune input",
           "message": "Reranker Finetune Input"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOnNpbmdsZS1sYWJlbC1jbGFzc2lmaWNhdGlvbi1maW5ldHVuZS1pbnB1dA.display_name": {
-          "source": "Single Label Classification Finetune Input",
+          "source": "Single label classification finetune input",
           "message": "Введення тонкої настройки класифікації однієї мітки"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmNoYXQtZmluZXR1bmUtaW5wdXQ.display_name": {
-          "source": "Chat Finetune Input",
+          "source": "Chat finetune input",
           "message": "Chat Finetune Input"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOm11bHRpLWxhYmVsLWNsYXNzaWZpY2F0aW9uLWZpbmV0dW5lLWlucHV0.display_name": {
-          "source": "Multi Label Classification Finetune Input",
+          "source": "Multi label classification finetune input",
           "message": "Multi Label Classification Finetune Input"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmJhdGNoLWNoYXQtaW5wdXQ.display_name": {
-          "source": "Batch Chat Input",
+          "source": "Batch chat input",
           "message": "Batch Chat Input"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmJhdGNoLW9wZW5haS1jaGF0LWlucHV0.display_name": {
-          "source": "Batch OpenAI Chat Input",
+          "source": "Batch OpenAI chat input",
           "message": "Пакетне введення в чат OpenAI"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmJhdGNoLWVtYmVkLXYyLWlucHV0.display_name": {
-          "source": "Batch Embed V2 Input",
+          "source": "Batch embed V2 input",
           "message": "Пакетне введення V2"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmJhdGNoLWNoYXQtdjItaW5wdXQ.display_name": {
-          "source": "Batch Chat V2 Input",
+          "source": "Batch chat V2 input",
           "message": "Пакетний чат V2"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.a2VlcF9vcmlnaW5hbF9maWxl.display_name": {
@@ -2628,51 +2628,51 @@
           "message": "додатковий фільтр за типом набору даних"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmVtYmVkLWlucHV0.display_name": {
-          "source": "Embed Input",
+          "source": "Embed input",
           "message": "Embed Input"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmVtYmVkLXJlc3VsdA.display_name": {
-          "source": "Embed Result",
+          "source": "Embed result",
           "message": "Embed Result"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmNsdXN0ZXItcmVzdWx0.display_name": {
-          "source": "Cluster Result",
+          "source": "Cluster result",
           "message": "Cluster Result"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmNsdXN0ZXItb3V0bGllcnM.display_name": {
-          "source": "Cluster Outliers",
+          "source": "Cluster outliers",
           "message": "Викиди кластерів"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOnJlcmFua2VyLWZpbmV0dW5lLWlucHV0.display_name": {
-          "source": "Reranker Finetune Input",
+          "source": "Reranker finetune input",
           "message": "Reranker Finetune Input"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOnNpbmdsZS1sYWJlbC1jbGFzc2lmaWNhdGlvbi1maW5ldHVuZS1pbnB1dA.display_name": {
-          "source": "Single Label Classification Finetune Input",
+          "source": "Single label classification finetune input",
           "message": "Введення тонкої настройки класифікації однієї мітки"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmNoYXQtZmluZXR1bmUtaW5wdXQ.display_name": {
-          "source": "Chat Finetune Input",
+          "source": "Chat finetune input",
           "message": "Chat Finetune Input"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOm11bHRpLWxhYmVsLWNsYXNzaWZpY2F0aW9uLWZpbmV0dW5lLWlucHV0.display_name": {
-          "source": "Multi Label Classification Finetune Input",
+          "source": "Multi label classification finetune input",
           "message": "Multi Label Classification Finetune Input"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmJhdGNoLWNoYXQtaW5wdXQ.display_name": {
-          "source": "Batch Chat Input",
+          "source": "Batch chat input",
           "message": "Batch Chat Input"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmJhdGNoLW9wZW5haS1jaGF0LWlucHV0.display_name": {
-          "source": "Batch OpenAI Chat Input",
+          "source": "Batch OpenAI chat input",
           "message": "Пакетне введення в чат OpenAI"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmJhdGNoLWVtYmVkLXYyLWlucHV0.display_name": {
-          "source": "Batch Embed V2 Input",
+          "source": "Batch embed V2 input",
           "message": "Пакетне введення V2"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.ZGF0YXNldFR5cGU.allowed-value.c3RyaW5nOmJhdGNoLWNoYXQtdjItaW5wdXQ.display_name": {
-          "source": "Batch Chat V2 Input",
+          "source": "Batch chat V2 input",
           "message": "Пакетний чат V2"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.YmVmb3Jl.display_name": {
@@ -2900,11 +2900,11 @@
           "message": "Визначає тип вхідних даних, що передаються в модель. Необхідний для генерації ембедингів моделей v3 і вище.\n\n- `\"search_document\"`: використовується для генерації ембедингів, що зберігається у векторній базі даних для випадків використання пошуку.\n- `\"search_query\"`: Використовується для генерації ембедингів пошукових запитів, які виконуються у векторній БД для пошуку відповідних документів.\n- `\"classification\"`: Використовується для генерації ембедингів, що передається через текстовий класифікатор.\n- `\"clustering\"`: Використовується для виконання генерації ембедингів через алгоритм кластеризації.\n- `\"image\"`: Використовується для генерації ембедингів із введенням зображення."
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9kb2N1bWVudA.display_name": {
-          "source": "Search Document - text to be indexed",
+          "source": "Search document - text to be indexed",
           "message": "Search Document — текст для індексації"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOnNlYXJjaF9xdWVyeQ.display_name": {
-          "source": "Search Query - user query",
+          "source": "Search query - user query",
           "message": "Search Query — запит користувача"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.aW5wdXRfdHlwZQ.allowed-value.c3RyaW5nOmNsYXNzaWZpY2F0aW9u.display_name": {

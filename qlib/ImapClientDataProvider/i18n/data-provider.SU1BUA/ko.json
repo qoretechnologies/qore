@@ -40,7 +40,7 @@
           "message": "검색할 사서함입니다. 검색이 실행되기 전에 사서함이 선택됩니다"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "검색 기준"
         },
         "app.SU1BUA.action.c2VhcmNo.option.Y3JpdGVyaWE.short_desc": {
@@ -64,7 +64,7 @@
           "message": "검색 기준에 사용할 선택적 문자셋입니다. 기준에 비 ASCII 텍스트가 포함된 경우에만 필요합니다"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.display_name": {
-          "source": "Read Only?",
+          "source": "Read only?",
           "message": "읽기 전용?"
         },
         "app.SU1BUA.action.c2VhcmNo.option.cmVhZF9vbmx5.short_desc": {
@@ -112,7 +112,7 @@
           "message": "검색에서 반환된 가져올 메시지의 UID"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "읽음으로 표시하시겠습니까?"
         },
         "app.SU1BUA.action.Z2V0LW1lc3NhZ2U.option.bWFya19zZWVu.short_desc": {
@@ -160,7 +160,7 @@
           "message": "해당 파트가 포함된 메시지의 UID"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.display_name": {
-          "source": "MIME Part",
+          "source": "MIME part",
           "message": "MIME 파트"
         },
         "app.SU1BUA.action.Z2V0LWF0dGFjaG1lbnQ.option.cGFydA.short_desc": {
@@ -208,7 +208,7 @@
           "message": "참조 이름입니다. 일반적으로 비워 둡니다"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.display_name": {
-          "source": "Subscribed Only?",
+          "source": "Subscribed only?",
           "message": "구독한 사서함만?"
         },
         "app.SU1BUA.action.bGlzdC1tYWlsYm94ZXM.option.c3Vic2NyaWJlZF9vbmx5.short_desc": {
@@ -316,7 +316,7 @@
           "message": "메시지를 다른 사서함으로 이동하거나 복사합니다.\n\n처리된 메일을 보관 사서함으로 이동하면 작업 사서함의 크기를 작게 유지하고 이미 처리된 항목을 명확히 파악할 수 있습니다. `MOVE` 기능이 없는 서버는 동등한 복사 후 삭제 시퀀스로 처리됩니다"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.display_name": {
-          "source": "Source Mailbox",
+          "source": "Source mailbox",
           "message": "소스 사서함"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.bWFpbGJveA.short_desc": {
@@ -340,7 +340,7 @@
           "message": "이동할 메시지의 UID"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.display_name": {
-          "source": "Target Mailbox",
+          "source": "Target mailbox",
           "message": "대상 사서함"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.dGFyZ2V0.short_desc": {
@@ -352,7 +352,7 @@
           "message": "메시지를 이동할 사서함입니다. 이미 존재해야 합니다"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.display_name": {
-          "source": "Copy Only?",
+          "source": "Copy only?",
           "message": "복사만 수행?"
         },
         "app.SU1BUA.action.bW92ZS1tZXNzYWdlcw.option.Y29weV9vbmx5.short_desc": {
@@ -448,7 +448,7 @@
           "message": "새 메시지를 모니터링할 사서함"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "검색 기준"
         },
         "app.SU1BUA.action.d2F0Y2g.option.Y3JpdGVyaWE.short_desc": {
@@ -472,7 +472,7 @@
           "message": "새 메시지를 확인하는 주기(초 단위)입니다.\n\n`IDLE`을(를) 지원하는 서버에서는 이 설정이 다시 확인하기 전 연결 대기 시간의 상한만 지정할 뿐이며, 새 메일은 서버가 푸시하는 즉시 보고됩니다"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "읽음으로 표시하시겠습니까?"
         },
         "app.SU1BUA.action.d2F0Y2g.option.bWFya19zZWVu.short_desc": {
@@ -484,7 +484,7 @@
           "message": "보고된 각 메시지에 `\\Seen` 플래그를 설정합니다.\n\n메시지가 처리된 후 다시 고려되지 않도록 `UNSEEN` 기준과 함께 사용하면 유용합니다"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "메시지를 삭제하시겠습니까?"
         },
         "app.SU1BUA.action.d2F0Y2g.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -520,7 +520,7 @@
           "message": "새 메시지를 모니터링할 사서함"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.display_name": {
-          "source": "Search Criteria",
+          "source": "Search criteria",
           "message": "검색 기준"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.Y3JpdGVyaWE.short_desc": {
@@ -544,7 +544,7 @@
           "message": "새 메시지를 확인하는 주기(초 단위)입니다.\n\n`IDLE`을(를) 지원하는 서버에서는 이 설정이 다시 확인하기 전 연결 대기 시간의 상한만 지정할 뿐이며, 새 메일은 서버가 푸시하는 즉시 보고됩니다"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.display_name": {
-          "source": "Mark as Seen?",
+          "source": "Mark as seen?",
           "message": "읽음으로 표시하시겠습니까?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.bWFya19zZWVu.short_desc": {
@@ -556,7 +556,7 @@
           "message": "보고된 각 메시지에 `\\Seen` 플래그를 설정합니다.\n\n메시지가 처리된 후 다시 고려되지 않도록 `UNSEEN` 기준과 함께 사용하면 유용합니다"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.display_name": {
-          "source": "Delete Messages?",
+          "source": "Delete messages?",
           "message": "메시지를 삭제하시겠습니까?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.ZGVsZXRlX21lc3NhZ2Vz.short_desc": {
@@ -568,7 +568,7 @@
           "message": "보고된 각 메시지에 `\\Deleted` 플래그를 지정하고 해당 이벤트가 발생하면 영구 삭제(expunge)합니다.\n\n**이렇게 하면 서버에서 메일이 영구적으로 제거됩니다.** 사서함이 비워지도록 설계된 대기열이 아니라면 `mark_seen` 또는 다른 사서함으로의 이동을 사용하는 것이 좋습니다.\n\n메시지는 이벤트가 **발생**하는 즉시 영구 삭제되며, 이는 소비자가 메시지를 **처리**한 것과는 다릅니다. 이벤트 발생 시 예외가 발생하면 다음 검사를 위해 메시지가 그대로 유지되지만, 이벤트를 수신한 후 실패하거나 시간 초과되거나 처리 도중 재시작된 소비자는 이미 유일한 사본을 잃어버린 상태입니다. 원본 메시지를 잃어버려서는 안 되는 워크로드의 경우 이 옵션을 설정하지 않고 처리가 성공한 후 소비자에서 작업을 수행하십시오. 모든 이벤트에는 `uid`이(가) 포함되며, `set-flags` 및 `move-messages` 액션이 이를 수신합니다"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.display_name": {
-          "source": "Attachment File Pattern",
+          "source": "Attachment file pattern",
           "message": "첨부 파일 패턴"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.YXR0YWNobWVudF9nbG9i.short_desc": {
@@ -580,7 +580,7 @@
           "message": "첨부 파일과 일치시킬 선택적 파일 이름 패턴(glob)입니다.\n\n설정하지 않으면 모든 첨부 파일이 보고됩니다. 설정하면 파일 이름이 일치하는 첨부 파일만 보고되므로 다양한 콘텐츠가 포함된 사서함에서 관심 있는 파일만 좁힐 수 있습니다(예: `*.csv`)"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.display_name": {
-          "source": "Ignore Pattern Case?",
+          "source": "Ignore pattern case?",
           "message": "패턴 대소문자 무시?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.aWdub3JlX2Nhc2U.short_desc": {
@@ -592,7 +592,7 @@
           "message": "파일 이름 패턴을 대소문자 구분 없이 일치시킵니다. `attachment_glob`이(가) 설정되지 않은 경우 무시됩니다"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.display_name": {
-          "source": "Retrieve Attachment Data?",
+          "source": "Retrieve attachment data?",
           "message": "첨부 파일 데이터를 가져오시겠습니까?"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cmV0cmlldmVfYXR0YWNobWVudHM.short_desc": {

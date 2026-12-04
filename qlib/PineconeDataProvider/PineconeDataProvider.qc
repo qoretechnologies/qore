@@ -65,7 +65,7 @@ public class PineconeDataProvider inherits DataProvider::AbstractDataProvider {
                 "sensitive": True,
             },
             "url": <DataProviderOptionInfo>{
-                "display_name": "Control-Plane URL",
+                "display_name": "Control-plane URL",
                 "short_desc": "The Pinecone control-plane URL",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "URL of the Pinecone control plane.  Data-plane requests are sent to the "

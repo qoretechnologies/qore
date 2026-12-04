@@ -38,7 +38,7 @@ public class OneDriveCopyItemRequestDataType inherits HashDataType {
                 "ref_data": "items",
             },
             "name": {
-                "display_name": "New Name",
+                "display_name": "New name",
                 "short_desc": "New name for the copy",
                 "desc": "The new name for the copied item. If not provided, the same name as the original "
                     "is used",
@@ -46,7 +46,7 @@ public class OneDriveCopyItemRequestDataType inherits HashDataType {
                 "example_value": "Document (copy).docx",
             },
             "parent_drive_id": {
-                "display_name": "Destination Drive ID",
+                "display_name": "Destination drive ID",
                 "short_desc": "Target drive ID for the copy",
                 "desc": "The unique identifier of the destination drive. Required when copying to a "
                     "different drive",
@@ -54,14 +54,14 @@ public class OneDriveCopyItemRequestDataType inherits HashDataType {
                 "ref_data": "drives",
             },
             "parent_id": {
-                "display_name": "Destination Folder ID",
+                "display_name": "Destination folder ID",
                 "short_desc": "Target folder ID for the copy",
                 "desc": "The ID of the destination folder. If omitted, the item is copied to the drive root",
                 "type": AbstractDataProviderTypeMap."*string",
                 "ref_data": "folders",
             },
             "conflict_behavior": {
-                "display_name": "Conflict Behavior",
+                "display_name": "Conflict behavior",
                 "short_desc": "How to handle naming conflicts",
                 "desc": "The conflict resolution behavior if an item with the same name exists in the "
                     "destination:\n"

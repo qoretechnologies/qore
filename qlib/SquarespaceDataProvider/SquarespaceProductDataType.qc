@@ -50,7 +50,7 @@ public class SquarespaceProductDataType inherits HashDataType {
             },
             "storePageId": {
                 "type": StringOrNothingType,
-                "display_name": "Store Page ID",
+                "display_name": "Store page ID",
                 "short_desc": "The store page ID",
                 "desc": "The ID of the store page the product belongs to",
             },
@@ -74,7 +74,7 @@ public class SquarespaceProductDataType inherits HashDataType {
             },
             "urlSlug": {
                 "type": StringOrNothingType,
-                "display_name": "URL Slug",
+                "display_name": "URL slug",
                 "short_desc": "The URL slug",
                 "desc": "The URL slug for the product",
             },
@@ -86,19 +86,19 @@ public class SquarespaceProductDataType inherits HashDataType {
             },
             "isVisible": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Visible",
+                "display_name": "Is visible",
                 "short_desc": "Whether the product is visible",
                 "desc": "Indicates whether the product is visible on the store",
             },
             "seoOptions": {
                 "type": new SquarespaceSeoOptionsDataType(AutoHashOrNothingType),
-                "display_name": "SEO Options",
+                "display_name": "SEO options",
                 "short_desc": "SEO configuration",
                 "desc": "The SEO options for the product (`title`, `description`)",
             },
             "variantAttributes": {
                 "type": new ListDataType("VariantAttributes", SoftStringType, True),
-                "display_name": "Variant Attributes",
+                "display_name": "Variant attributes",
                 "short_desc": "The variant attribute names",
                 "desc": "The list of attribute names used for product variants",
             },
@@ -122,19 +122,19 @@ public class SquarespaceProductDataType inherits HashDataType {
             },
             "digitalGood": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Digital Good",
+                "display_name": "Digital good",
                 "short_desc": "Digital good details",
                 "desc": "The digital good details for digital products",
             },
             "createdOn": {
                 "type": DateOrNothingType,
-                "display_name": "Created On",
+                "display_name": "Created on",
                 "short_desc": "When the product was created",
                 "desc": "The timestamp when the product was created",
             },
             "modifiedOn": {
                 "type": DateOrNothingType,
-                "display_name": "Modified On",
+                "display_name": "Modified on",
                 "short_desc": "When the product was last modified",
                 "desc": "The timestamp when the product was last modified",
             },

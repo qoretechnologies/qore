@@ -244,7 +244,7 @@
           "message": "検索条件に一致するマテリアライズドビューのレコードを検索します。\n\nマテリアライズドビューの格納済みデータは、**リフレッシュせずに**そのまま読み取られます。リフレッシュするには `refresh-materialized-view` アクションを使用します。レコードの作成、更新、削除はできません。"
         },
         "app.RGI.action.ZmluZC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "マテリアライズドビュー"
         },
         "app.RGI.action.ZmluZC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.short_desc": {
@@ -268,7 +268,7 @@
           "message": "検索条件に一致するマテリアライズドビューの単一レコードを検索します。一致するレコードが複数ある場合はエラーになります。\n\nマテリアライズドビューの格納済みデータは、**リフレッシュせずに**そのまま読み取られます。リフレッシュするには `refresh-materialized-view` アクションを使用します。レコードの作成、更新、削除はできません。"
         },
         "app.RGI.action.ZmluZC1zaW5nbGUtbWF0ZXJpYWxpemVkLXZpZXc.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "マテリアライズドビュー"
         },
         "app.RGI.action.ZmluZC1zaW5nbGUtbWF0ZXJpYWxpemVkLXZpZXc.option.dmlldw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "マテリアライズドビューの格納済みデータを、その定義クエリからリフレッシュします。\n\nオプションはデータベースによって異なります:\n- **PostgreSQL**: `concurrent` は読み取り側をブロックせずにリフレッシュします。マテリアライズドビューに一意インデックスが必要です\n- **Oracle**: `method` と `atomic_refresh`。リフレッシュは暗黙的にコミットするため、トランザクション内では実行できません\n\nPostgreSQL では、トランザクションがすでに進行中でない限り、リフレッシュはコミットされます。"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.display_name": {
-          "source": "Materialized View",
+          "source": "Materialized view",
           "message": "マテリアライズドビュー"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.dmlldw.short_desc": {
@@ -304,7 +304,7 @@
           "message": "データベースが一覧表示するとおりのマテリアライズドビューの名前"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.Y29uY3VycmVudA.display_name": {
-          "source": "Concurrent Refresh",
+          "source": "Concurrent refresh",
           "message": "同時リフレッシュ"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.Y29uY3VycmVudA.short_desc": {
@@ -316,7 +316,7 @@
           "message": "PostgreSQL のみ: `True` の場合、マテリアライズドビューは `REFRESH MATERIALIZED VIEW CONCURRENTLY` でリフレッシュされ、読み取り側をブロックしません。\n\n**要件:** マテリアライズドビューには、列名のみを使用し `WHERE` 句を持たない一意インデックスが必要で、すでにデータが格納されている必要があります。\n\n`False` (デフォルト) の場合、リフレッシュが完了するまでマテリアライズドビューは読み取りに対してロックされます。"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.bWV0aG9k.display_name": {
-          "source": "Refresh Method",
+          "source": "Refresh method",
           "message": "リフレッシュ方法"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.bWV0aG9k.short_desc": {
@@ -364,7 +364,7 @@
           "message": "前回のリフレッシュ以降にマテリアライズドビューログに記録された変更が適用されます。マテリアライズドビューは高速リフレッシュをサポートしている必要があります"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.YXRvbWljX3JlZnJlc2g.display_name": {
-          "source": "Atomic Refresh",
+          "source": "Atomic refresh",
           "message": "アトミックリフレッシュ"
         },
         "app.RGI.action.cmVmcmVzaC1tYXRlcmlhbGl6ZWQtdmlldw.option.YXRvbWljX3JlZnJlc2g.short_desc": {

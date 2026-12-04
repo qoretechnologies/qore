@@ -255,7 +255,7 @@ public class SmartSheetSheetDataProvider inherits SmartSheetDataProviderBase {
 
         record_info.record_type.rowNumber = new QoreDataField({
             "name": "rowNumber",
-            "display_name": "Row Number",
+            "display_name": "Row number",
             "type": SoftIntOrNothingType,
             "short_desc": "Row number in the sheet",
             "desc": "The row number within the sheet (1-based)",
@@ -265,7 +265,7 @@ public class SmartSheetSheetDataProvider inherits SmartSheetDataProviderBase {
 
         record_info.record_type.parentId = new QoreDataField({
             "name": "parentId",
-            "display_name": "Parent Row ID",
+            "display_name": "Parent row ID",
             "type": SoftIntOrNothingType,
             "short_desc": "Parent row ID for hierarchy",
             "desc": "The ID of the parent row (for hierarchical sheets)",
@@ -283,7 +283,7 @@ public class SmartSheetSheetDataProvider inherits SmartSheetDataProviderBase {
 
         record_info.record_type.modifiedAt = new QoreDataField({
             "name": "modifiedAt",
-            "display_name": "Modified At",
+            "display_name": "Modified at",
             "type": SoftDateOrNothingType,
             "short_desc": "Row last modified date",
             "desc": "The date and time the row was last modified",

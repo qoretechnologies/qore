@@ -88,7 +88,7 @@ public class ElevenLabsGetHistoryAudioRequestType inherits HashDataType {
     public {
         const Fields = {
             "history_item_id": {
-                "display_name": "History Item ID",
+                "display_name": "History item ID",
                 "short_desc": "The ID of the history item",
                 "desc": "The unique identifier of the history item to get audio for",
                 "type": AbstractDataProviderTypeMap."string",

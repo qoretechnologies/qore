@@ -134,7 +134,7 @@ public class QdrantClusterDeleteShardKeyRequestDataType inherits DataProvider::H
             },
             "shard_key": {
                 "type": StringType,
-                "display_name": "Shard Key",
+                "display_name": "Shard key",
                 "short_desc": "Shard key value",
                 "desc": "The shard key to delete; a string value that identifies the shard key",
                 "example_value": "my_shard_key",

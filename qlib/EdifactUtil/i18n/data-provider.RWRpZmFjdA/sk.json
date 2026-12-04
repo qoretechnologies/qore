@@ -28,7 +28,7 @@
           "message": "Čítať dáta správ EDIFACT z konkrétneho umiestnenia súboru"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Location",
+          "source": "File location",
           "message": "Umiestnenie súboru"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Absolútna alebo relatívna cesta k súboru EDIFACT. Podporuje štandardnú syntax umiestnenia súborov vrátane file://, sftp:// atď."
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Kódovanie znakov"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2Rpbmc.short_desc": {
@@ -76,7 +76,7 @@
           "message": "ISO 8859-9 (turecké)"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.display_name": {
-          "source": "Encoding Errors",
+          "source": "Encoding errors",
           "message": "Chyby kódovania"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Čo dáva vstupný text, ktorý nie je platný vo svojom kódovaní znakov: `raise` (predvolené) vyvolá chybu `INVALID-ENCODING`, `latin1` prečíta neplatný text (pri dátach čítaných po riadkoch celý riadok) ako `ISO-8859-1` a `keep` ho ponechá vo vstupnom kódovaní bez kontroly"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.display_name": {
-          "source": "Raise an Error",
+          "source": "Raise an error",
           "message": "Vyvolať chybu"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOnJhaXNl.desc": {
@@ -104,7 +104,7 @@
           "message": "Čítať neplatný text (pri dátach čítaných po riadkoch celý riadok) ako `ISO-8859-1` s jeho bajtmi"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.display_name": {
-          "source": "Keep Without a Check",
+          "source": "Keep without a check",
           "message": "Ponechať bez kontroly"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.ZW5jb2RpbmdfZXJyb3Jz.allowed-value.c3RyaW5nOmtlZXA.desc": {
@@ -112,7 +112,7 @@
           "message": "Ponechať text vo vstupnom kódovaní tak, ako bol prečítaný, bez kontroly"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.c2tpcF9zZXJ2aWNlX3NlZ21lbnRz.display_name": {
-          "source": "Skip Service Segments",
+          "source": "Skip service segments",
           "message": "Preskočiť servisné segmenty"
         },
         "app.RWRpZmFjdA.action.cmVhZA.option.c2tpcF9zZXJ2aWNlX3NlZ21lbnRz.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Absolútna alebo relatívna cesta na zápis súboru EDIFACT. Podporuje štandardnú syntax umiestnenia súborov vrátane file://, sftp:// atď."
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Character Encoding",
+          "source": "Character encoding",
           "message": "Kódovanie znakov"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.ZW5jb2Rpbmc.short_desc": {
@@ -184,7 +184,7 @@
           "message": "ISO 8859-9 (turecké)"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.d3JpdGVfdW5h.display_name": {
-          "source": "Write UNA Segment",
+          "source": "Write UNA segment",
           "message": "Zapísať segment UNA"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.d3JpdGVfdW5h.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Ak je `True`, zapísať segment UNA na začiatok výmeny údajov na explicitné definovanie oddeľovacích znakov. Odporúčané pre interoperabilitu."
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.bGluZV9icmVhaw.display_name": {
-          "source": "Add Line Breaks",
+          "source": "Add line breaks",
           "message": "Pridať zlomy riadkov"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.bGluZV9icmVhaw.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Ak je `True`, pridať znak nového riadka za každý ukončovač segmentu. Tým sa výstup stane čitateľnejším, no mierne sa zvýši veľkosť súboru."
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.c3ludGF4X2lkZW50aWZpZXI.display_name": {
-          "source": "Syntax Identifier",
+          "source": "Syntax identifier",
           "message": "Identifikátor syntaxe"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.c3ludGF4X2lkZW50aWZpZXI.short_desc": {
@@ -272,7 +272,7 @@
           "message": "Úroveň Y – UTF-8 (odporúčané pre Unicode)"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.c3ludGF4X3ZlcnNpb24.display_name": {
-          "source": "Syntax Version",
+          "source": "Syntax version",
           "message": "Verzia syntaxe"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.c3ludGF4X3ZlcnNpb24.short_desc": {
@@ -336,7 +336,7 @@
           "message": "Adresár obsahujúci ploché súbory EDMD/EDSD/EDCD/EDED/UNCL pre dané vydanie."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfZGly.display_name": {
-          "source": "Cache Directory",
+          "source": "Cache directory",
           "message": "Adresár vyrovnávacej pamäte"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfZGly.short_desc": {
@@ -348,7 +348,7 @@
           "message": "Prepíše QORE_EDIFACT_DIRCACHE pre tento proces."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c2tpcF9jYWNoZV9yZWFk.display_name": {
-          "source": "Skip Cache Read",
+          "source": "Skip cache read",
           "message": "Preskočiť čítanie vyrovnávacej pamäte"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c2tpcF9jYWNoZV9yZWFk.short_desc": {
@@ -360,7 +360,7 @@
           "message": "Ak je `True`, preskočiť čítanie z vyrovnávacej pamäte na disku."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfb25seQ.display_name": {
-          "source": "Cache Only",
+          "source": "Cache only",
           "message": "Iba vyrovnávacia pamäť"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfb25seQ.short_desc": {
@@ -372,7 +372,7 @@
           "message": "Ak je `True`, načítať iba z vyrovnávacej pamäte a pri jej absencii vyhodiť výnimku."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfZXJyb3I.display_name": {
-          "source": "Cache Error Handling",
+          "source": "Cache error handling",
           "message": "Spracovanie chýb vyrovnávacej pamäte"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.Y2FjaGVfZXJyb3I.short_desc": {
@@ -384,7 +384,7 @@
           "message": "Ako spracovávať chyby analýzy/typu vo vyrovnávacej pamäti: ignore, warn alebo error."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.display_name": {
-          "source": "Summary Only",
+          "source": "Summary only",
           "message": "Iba súhrn"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c3VtbWFyeV9vbmx5.short_desc": {
@@ -408,7 +408,7 @@
           "message": "Ak je `True`, ignorovať pamäťový register a znova načítať."
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c3RyaWN0.display_name": {
-          "source": "Strict EDMD Validation",
+          "source": "Strict EDMD validation",
           "message": "Prísna validácia EDMD"
         },
         "app.RWRpZmFjdA.action.c2NoZW1h.option.c3RyaWN0.short_desc": {
@@ -456,7 +456,7 @@
           "message": "Adresár obsahujúci ploché súbory EDMD/EDSD/EDCD/EDED/UNCL pre dané vydanie."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfZGly.display_name": {
-          "source": "Cache Directory",
+          "source": "Cache directory",
           "message": "Adresár vyrovnávacej pamäte"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfZGly.short_desc": {
@@ -468,7 +468,7 @@
           "message": "Prepíše QORE_EDIFACT_DIRCACHE pre tento proces."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c2tpcF9jYWNoZV9yZWFk.display_name": {
-          "source": "Skip Cache Read",
+          "source": "Skip cache read",
           "message": "Preskočiť čítanie vyrovnávacej pamäte"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c2tpcF9jYWNoZV9yZWFk.short_desc": {
@@ -480,7 +480,7 @@
           "message": "Ak je `True`, preskočiť čítanie z vyrovnávacej pamäte na disku."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfb25seQ.display_name": {
-          "source": "Cache Only",
+          "source": "Cache only",
           "message": "Iba vyrovnávacia pamäť"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfb25seQ.short_desc": {
@@ -492,7 +492,7 @@
           "message": "Ak je `True`, načítať iba z vyrovnávacej pamäte a pri jej absencii vyhodiť výnimku."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfZXJyb3I.display_name": {
-          "source": "Cache Error Handling",
+          "source": "Cache error handling",
           "message": "Spracovanie chýb vyrovnávacej pamäte"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.Y2FjaGVfZXJyb3I.short_desc": {
@@ -504,7 +504,7 @@
           "message": "Ako spracovávať chyby analýzy/typu vo vyrovnávacej pamäti: ignore, warn alebo error."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3VtbWFyeV9vbmx5.display_name": {
-          "source": "Summary Only",
+          "source": "Summary only",
           "message": "Iba súhrn"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3VtbWFyeV9vbmx5.short_desc": {
@@ -528,7 +528,7 @@
           "message": "Ak je `True`, ignorovať pamäťový register a znova načítať."
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3RyaWN0.display_name": {
-          "source": "Strict EDMD Validation",
+          "source": "Strict EDMD validation",
           "message": "Prísna validácia EDMD"
         },
         "app.RWRpZmFjdA.action.c2NoZW1hLXN1bW1hcnk.option.c3RyaWN0.short_desc": {

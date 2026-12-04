@@ -127,21 +127,21 @@ public const BucketAclValues = (
     },
     <AllowedValueInfo>{
         "value": "public-read",
-        "display_name": "Public Read",
+        "display_name": "Public read",
         "short_desc": "Anyone can read the bucket contents",
         "desc": "Anyone on the internet can read the bucket contents; **use with care**, as this exposes every "
             "object in the bucket",
     },
     <AllowedValueInfo>{
         "value": "public-read-write",
-        "display_name": "Public Read/Write",
+        "display_name": "Public read/write",
         "short_desc": "Anyone can read and write the bucket contents",
         "desc": "Anyone on the internet can read and write the bucket contents; **strongly discouraged**, as it "
             "allows anyone to store objects at the account owner's expense",
     },
     <AllowedValueInfo>{
         "value": "authenticated-read",
-        "display_name": "Authenticated Read",
+        "display_name": "Authenticated read",
         "short_desc": "Any authenticated AWS user can read the bucket contents",
         "desc": "Any authenticated AWS user can read the bucket contents, not only users in this account",
     },
@@ -165,7 +165,7 @@ public const PresignedMethodValues = (
     },
     <AllowedValueInfo>{
         "value": "HEAD",
-        "display_name": "Metadata Only (HEAD)",
+        "display_name": "Metadata only (HEAD)",
         "short_desc": "The holder can read the object's metadata but not its content",
         "desc": "The holder can read the object's size, type, and modification time without downloading it",
     },
@@ -184,13 +184,13 @@ public const DefaultPresignedUrlLifetime = 3600;
 public const ServerSideEncryptionValues = (
     <AllowedValueInfo>{
         "value": "AES256",
-        "display_name": "S3-Managed Keys (SSE-S3)",
+        "display_name": "S3-managed keys (SSE-S3)",
         "short_desc": "Encrypt with keys Amazon S3 manages",
         "desc": "Encrypt the object with keys Amazon S3 manages entirely; nothing further is needed",
     },
     <AllowedValueInfo>{
         "value": "aws:kms",
-        "display_name": "KMS Keys (SSE-KMS)",
+        "display_name": "KMS keys (SSE-KMS)",
         "short_desc": "Encrypt with an AWS KMS key",
         "desc": "Encrypt the object with an AWS KMS key.\n\n"
             "Name the key in `kms_key_id`; if it is left unset, the bucket's default KMS key is used.  The "
@@ -199,7 +199,7 @@ public const ServerSideEncryptionValues = (
     },
     <AllowedValueInfo>{
         "value": "aws:kms:dsse",
-        "display_name": "Dual-Layer KMS (DSSE-KMS)",
+        "display_name": "Dual-layer KMS (DSSE-KMS)",
         "short_desc": "Encrypt twice with an AWS KMS key",
         "desc": "Apply two independent layers of encryption with an AWS KMS key, for data subject to a "
             "requirement for it",

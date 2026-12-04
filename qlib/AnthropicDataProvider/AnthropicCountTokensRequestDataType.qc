@@ -46,7 +46,7 @@ public class AnthropicCountTokensRequestDataType inherits HashDataType {
                 "required": True,
             },
             "system": {
-                "display_name": "System Prompt",
+                "display_name": "System prompt",
                 "short_desc": "System prompt to include in token count",
                 "desc": "System prompt to include in the token count",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -59,7 +59,7 @@ public class AnthropicCountTokensRequestDataType inherits HashDataType {
                     new AnthropicToolDefinitionDataType(), True),
             },
             "thinking": {
-                "display_name": "Extended Thinking",
+                "display_name": "Extended thinking",
                 "short_desc": "Thinking configuration to include in token count",
                 "desc": "Extended thinking configuration to include in the token count. Same format as the "
                     "Messages API",
@@ -67,7 +67,7 @@ public class AnthropicCountTokensRequestDataType inherits HashDataType {
             },
             # Flattened action options (not sent directly to API; transformed in doRequestImpl)
             "thinking_mode": {
-                "display_name": "Thinking Mode",
+                "display_name": "Thinking mode",
                 "short_desc": "Whether extended thinking is enabled",
                 "desc": "Whether extended thinking is enabled or disabled. Extended thinking allows the model "
                     "to reason through complex problems step by step before responding",
@@ -82,7 +82,7 @@ public class AnthropicCountTokensRequestDataType inherits HashDataType {
                 ),
             },
             "thinking_budget_tokens": {
-                "display_name": "Thinking Budget Tokens",
+                "display_name": "Thinking budget tokens",
                 "short_desc": "Maximum tokens for thinking",
                 "desc": "The maximum number of tokens to use for extended thinking. Must be at least `1024` "
                     "and less than `max_tokens`. Only applicable when thinking mode is `enabled`",
@@ -105,7 +105,7 @@ public class AnthropicCountTokensResponseDataType inherits HashDataType {
     public {
         const Fields = {
             "input_tokens": {
-                "display_name": "Input Tokens",
+                "display_name": "Input tokens",
                 "short_desc": "Number of input tokens",
                 "desc": "The number of input tokens in the provided messages and system prompt",
                 "type": AbstractDataProviderTypeMap."int",

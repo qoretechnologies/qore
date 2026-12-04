@@ -114,7 +114,7 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
         #! Constructor options
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "Anthropic API Key",
+                "display_name": "Anthropic API key",
                 "short_desc": "The API key required to communicate with Anthropic servers",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The Anthropic API key used for authentication; sent as the `x-api-key` header",
@@ -146,7 +146,7 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
                 "default_value": DefaultAnthropicApiVersion,
             },
             "conversation_context_store": <DataProviderOptionInfo>{
-                "display_name": "Conversation Context Store",
+                "display_name": "Conversation context store",
                 "short_desc": "Optional store for persisting message conversation context",
                 "type": AbstractDataProviderType::get(
                     new Type("AnthropicConversationContextStore"), NOTHING, {

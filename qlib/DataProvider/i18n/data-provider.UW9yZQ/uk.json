@@ -28,7 +28,7 @@
           "message": "Фільтрація записів конвеєра за допомогою структурованого виразу `where_cond` або рядка `dpql_where`; відповідні записи пропускаються, невідповідні — відкидаються"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.d2hlcmVfY29uZA.display_name": {
-          "source": "Filter Expression",
+          "source": "Filter expression",
           "message": "Вираз фільтра"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.d2hlcmVfY29uZA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Логічний вираз для фільтрації записів; відповідні записи пропускаються, невідповідні — відкидаються"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.ZHBxbF93aGVyZQ.display_name": {
-          "source": "DPQL Filter",
+          "source": "DPQL filter",
           "message": "Фільтр DPQL"
         },
         "app.UW9yZQ.action.ZmlsdGVyLXJlY29yZHM.option.ZHBxbF93aGVyZQ.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Вибирає певні поля з кожного запису та за потреби перейменовує їх; у вихідних даних з’являються лише вибрані поля.\n\nВикористовуйте `name`, щоб залишити поле без змін, або `new_name=old_name`, щоб перейменувати його"
         },
         "app.UW9yZQ.action.c2VsZWN0LWZpZWxkcw.option.ZmllbGRz.display_name": {
-          "source": "Field List",
+          "source": "Field list",
           "message": "Список полів"
         },
         "app.UW9yZQ.action.c2VsZWN0LWZpZWxkcw.option.ZmllbGRz.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Видаляє одне або кілька полів із кожного запису, що проходить через конвеєр; поля, яких немає в списку видалення, передаються без змін"
         },
         "app.UW9yZQ.action.cmVtb3ZlLWZpZWxkcw.option.ZmllbGRz.display_name": {
-          "source": "Fields to Remove",
+          "source": "Fields to remove",
           "message": "Поля для видалення"
         },
         "app.UW9yZQ.action.cmVtb3ZlLWZpZWxkcw.option.ZmllbGRz.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Назва поля запису, до якого застосовується операція пошуку та заміни; поле має містити рядкове значення; підтримує крапкову нотацію для вкладених полів (наприклад, `address.street`)"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.c2VhcmNo.display_name": {
-          "source": "Search Pattern",
+          "source": "Search pattern",
           "message": "Шаблон пошуку"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.c2VhcmNo.short_desc": {
@@ -160,7 +160,7 @@
           "message": "Рядок пошуку або шаблон регулярного виразу для пошуку в значенні поля; коли ввімкнено режим регулярних виразів, підтримує повний синтаксис регулярних виразів Qore"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVwbGFjZQ.display_name": {
-          "source": "Replacement String",
+          "source": "Replacement string",
           "message": "Рядок заміни"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVwbGFjZQ.short_desc": {
@@ -172,7 +172,7 @@
           "message": "Рядок заміни для підстановки замість збігів"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.aXNfcmVnZXg.display_name": {
-          "source": "Use Regex",
+          "source": "Use regex",
           "message": "Використовувати Regex"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.aXNfcmVnZXg.short_desc": {
@@ -184,7 +184,7 @@
           "message": "Якщо `True`, шаблон пошуку обробляється як регулярний вираз; якщо `False`, він обробляється як точний рядок"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.display_name": {
-          "source": "Regex Options",
+          "source": "Regex options",
           "message": "Параметри регулярних виразів"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Список назв параметрів регулярних виразів для застосування під час зіставлення регулярних виразів (наприклад, `RE_Global`, `RE_Caseless`)"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvdEFsbA.display_name": {
-          "source": "Dot Matches Newline?",
+          "source": "Dot matches newline?",
           "message": "Крапка відповідає новому рядку?"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvdEFsbA.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Символ крапки `.` також відповідає символу нового рядка"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0V4dGVuZGVk.display_name": {
-          "source": "Extended Regex?",
+          "source": "Extended regex?",
           "message": "Розширений регулярний вираз?"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0V4dGVuZGVk.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Зіставлення символів відповідає повному набору символів Unicode"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0Nhc2VsZXNz.display_name": {
-          "source": "Ignore Case?",
+          "source": "Ignore case?",
           "message": "Ігнорувати регістр?"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0Nhc2VsZXNz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Обмежує кількість записів, які проходять через конвеєр; перші N записів пропускаються, а всі наступні відкидаються"
         },
         "app.UW9yZQ.action.cmVjb3JkLWxpbWl0.option.bGltaXQ.display_name": {
-          "source": "Record Limit",
+          "source": "Record limit",
           "message": "Ліміт записів"
         },
         "app.UW9yZQ.action.cmVjb3JkLWxpbWl0.option.bGltaXQ.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Обчислює поточну статистику за ковзним вікном записів для кожного налаштованого числового поля; створює одну аналітичну подію на поле, коли кожне вікно заповнене.\n\nОбчислювані статистичні показники:\n- `count`, `sum`, `avg` (середнє значення)\n- `min_val`, `max_val`\n- `stddev` (стандартне відхилення), `variance`"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Назви полів"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.ZmllbGRz.short_desc": {
@@ -340,7 +340,7 @@
           "message": "Обчислення простого ковзного середнього (`SMA`) та експоненціального ковзного середнього (`EMA`) для кожного налаштованого числового поля; генерує одну подію аналітики для кожного вхідного запису з поточними значеннями `SMA` та `EMA`"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Назви полів"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZmllbGRz.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Кількість записів для накопичення в кожному вікні аналітики; для процесорів рівня вікна подія генерується, коли вікно заповнене; для процесорів рівня записів це контролює розмір ковзного вікна.\n\n**Рекомендації щодо розміру**: використовуйте `20`–`50` для сповіщень у реальному часі, коли важлива швидка реакція, `100`–`500` для загального аналізу трендів і статистики або `1000`+ для високочастотних даних, де потрібна стабільна довгострокова статистика; вікно має бути достатньо великим, щоб охопити щонайменше один повний цикл будь-якого патерну, який ви хочете виявити"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZW1hX2FscGhh.display_name": {
-          "source": "EMA Smoothing Factor",
+          "source": "EMA smoothing factor",
           "message": "Коефіцієнт згладжування EMA"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.ZW1hX2FscGhh.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Обчислює аналіз тренду лінійної регресії (`slope`, `intercept`, `r_squared`, `direction`) за вікном записів для кожного налаштованого числового поля; створює одну аналітичну подію на поле, коли кожне вікно заповнене, з напрямком тренду (`rising`, `falling` або `flat`)"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Назви полів"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZmllbGRz.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Кількість записів для накопичення в кожному вікні аналітики; для процесорів рівня вікна подія генерується, коли вікно заповнене; для процесорів рівня записів це контролює розмір ковзного вікна.\n\n**Рекомендації щодо розміру**: використовуйте `20`–`50` для сповіщень у реальному часі, коли важлива швидка реакція, `100`–`500` для загального аналізу трендів і статистики або `1000`+ для високочастотних даних, де потрібна стабільна довгострокова статистика; вікно має бути достатньо великим, щоб охопити щонайменше один повний цикл будь-якого патерну, який ви хочете виявити"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZGlyZWN0aW9uX3RocmVzaG9sZA.display_name": {
-          "source": "Direction Threshold",
+          "source": "Direction threshold",
           "message": "Поріг напрямку"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.ZGlyZWN0aW9uX3RocmVzaG9sZA.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Виявляє аномальні значення в кожному налаштованому числовому полі за допомогою аналізу z-оцінки у ковзному вікні; генерує одну подію аналітики на вхідний запис із зазначенням того, чи перевищує значення налаштований `threshold`"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Назви полів"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.ZmllbGRz.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Кількість записів для накопичення в кожному вікні аналітики; для процесорів рівня вікна подія генерується, коли вікно заповнене; для процесорів рівня записів це контролює розмір ковзного вікна.\n\n**Рекомендації щодо розміру**: використовуйте `20`–`50` для сповіщень у реальному часі, коли важлива швидка реакція, `100`–`500` для загального аналізу трендів і статистики або `1000`+ для високочастотних даних, де потрібна стабільна довгострокова статистика; вікно має бути достатньо великим, щоб охопити щонайменше один повний цикл будь-якого патерну, який ви хочете виявити"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.dGhyZXNob2xk.display_name": {
-          "source": "Anomaly Threshold",
+          "source": "Anomaly threshold",
           "message": "Поріг аномалії"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.dGhyZXNob2xk.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Аналізує розподіл числових значень у кожному вікні шляхом обчислення процентилів (медіана, квартилі та настроювані значення), міжквартильного розмаху (`iqr`), асиметрії (чи схиляються дані вліво чи вправо) та ексцесу (чи знаходяться значення щільно, чи розсіяно).\n\nНаприклад, для сум транзакцій це може показати, що 50% становлять менше $100, 90% — менше $500, а різниця між 25-м і 75-м процентилями становить $200."
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Назви полів"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.ZmllbGRz.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Кількість записів для накопичення в кожному вікні аналітики; для процесорів рівня вікна подія генерується, коли вікно заповнене; для процесорів рівня записів це контролює розмір ковзного вікна.\n\n**Рекомендації щодо розміру**: використовуйте `20`–`50` для сповіщень у реальному часі, коли важлива швидка реакція, `100`–`500` для загального аналізу трендів і статистики або `1000`+ для високочастотних даних, де потрібна стабільна довгострокова статистика; вікно має бути достатньо великим, щоб охопити щонайменше один повний цикл будь-якого патерну, який ви хочете виявити"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.cGVyY2VudGlsZXM.display_name": {
-          "source": "Percentile Values",
+          "source": "Percentile values",
           "message": "Значення процентилів"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.cGVyY2VudGlsZXM.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Обчислює коефіцієнт кореляції Пірсона між усіма парами налаштованих числових полів для вимірювання сили їхнього взаємозв'язку. Значення варіюються від `-1.0` (ідеальний зворотний зв'язок) до `1.0` (ідеальний прямий зв'язок), де `0.0` означає відсутність лінійного зв'язку.\n\nНаприклад, це може показати, що температура та продажі морозива сильно корелюють (`0.92`), тоді як вологість і продажі мають слабку кореляцію (`-0.15`)."
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Назви полів"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.ZmllbGRz.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Обчислює взаємну кореляцію з часовим лагом між двома полями, щоб виявити, чи прогнозують зміни в одному полі зміни в іншому із затримкою.\n\nНаприклад, це може показати, що зростання витрат на маркетинг корелює зі збільшенням доходу через 3 періоди (`lag = 3`, `correlation = 0.85`).\n"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeA.display_name": {
-          "source": "First Field",
+          "source": "First field",
           "message": "Перше поле"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeA.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Перше числове поле для аналізу взаємної кореляції; підтримує крапкову нотацію для вкладених полів (наприклад, `sensor.temperature`)"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeQ.display_name": {
-          "source": "Second Field",
+          "source": "Second field",
           "message": "Друге поле"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.ZmllbGRfeQ.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Кількість записів для накопичення перед обчисленням взаємних кореляцій.\n\n**Рекомендації щодо розміру**: використовуйте щонайменше `50` для базового виявлення лагу, `200`+ для надійних результатів; вікно має бути принаймні в 4 рази більшим за максимальний очікуваний лаг"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.bWF4X2xhZw.display_name": {
-          "source": "Maximum Lag",
+          "source": "Maximum lag",
           "message": "Максимальний лаг"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.bWF4X2xhZw.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Створює частотний розподіл шляхом поділу діапазону значень на інтервали (біни) та підрахунку кількості значень у кожному з них. Підтримує розбиття `uniform` (однакова ширина) та `quantile` (однакова кількість).\n\nНаприклад, для часу відповіді можна показати, що 80% запитів виконуються за 0-100 мс, 15% за 100-200 мс і 5% перевищують 200 мс."
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Назви полів"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.ZmllbGRz.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Кількість записів для накопичення в кожному вікні аналітики; для процесорів рівня вікна подія генерується, коли вікно заповнене; для процесорів рівня записів це контролює розмір ковзного вікна.\n\n**Рекомендації щодо розміру**: використовуйте `20`–`50` для сповіщень у реальному часі, коли важлива швидка реакція, `100`–`500` для загального аналізу трендів і статистики або `1000`+ для високочастотних даних, де потрібна стабільна довгострокова статистика; вікно має бути достатньо великим, щоб охопити щонайменше один повний цикл будь-якого патерну, який ви хочете виявити"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.bl9iaW5z.display_name": {
-          "source": "Number of Bins",
+          "source": "Number of bins",
           "message": "Кількість інтервалів"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.bl9iaW5z.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Кількість інтервалів, на які ділиться діапазон значень; більша кількість інтервалів забезпечує детальнішу картину, але потребує більше даних для інформативності; за замовчуванням: `10`"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.YmluX21ldGhvZA.display_name": {
-          "source": "Binning Method",
+          "source": "Binning method",
           "message": "Метод розбиття на інтервали"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.YmluX21ldGhvZA.short_desc": {
@@ -696,7 +696,7 @@
           "message": "Обчислює `rate_of_change` (першу похідну), `acceleration` (другу похідну) та `percent_change` для кожного запису відносно його історії ковзного вікна.\n\nНаприклад, це може показати, що дохід зростає на $1,000/період і прискорюється (темп зростання сам по собі збільшується)."
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Назви полів"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.ZmllbGRz.short_desc": {
@@ -720,7 +720,7 @@
           "message": "Кількість записів для накопичення в кожному вікні аналітики; для процесорів рівня вікна подія генерується, коли вікно заповнене; для процесорів рівня записів це контролює розмір ковзного вікна.\n\n**Рекомендації щодо розміру**: використовуйте `20`–`50` для сповіщень у реальному часі, коли важлива швидка реакція, `100`–`500` для загального аналізу трендів і статистики або `1000`+ для високочастотних даних, де потрібна стабільна довгострокова статистика; вікно має бути достатньо великим, щоб охопити щонайменше один повний цикл будь-якого патерну, який ви хочете виявити"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.c21vb3RoaW5n.display_name": {
-          "source": "Apply Smoothing",
+          "source": "Apply smoothing",
           "message": "Застосувати згладжування"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.c21vb3RoaW5n.short_desc": {
@@ -744,7 +744,7 @@
           "message": "Відстежує процес за допомогою контрольної карти експоненціально зваженого ковзного середнього (EWMA), щоб виявляти відхилення значень за межі нормального робочого діапазону. EWMA згладжує шум, водночас виявляючи сталі зміщення. Кожен запис класифікується як `normal`, `upper_violation` або `lower_violation`.\n\nНаприклад, це дозволяє виявити, коли середній час відповіді сервера поступово зростає за межі його нормального діапазону."
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Назви полів"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.ZmllbGRz.short_desc": {
@@ -768,7 +768,7 @@
           "message": "Кількість записів для накопичення в кожному вікні аналітики; для процесорів рівня вікна подія генерується, коли вікно заповнене; для процесорів рівня записів це контролює розмір ковзного вікна.\n\n**Рекомендації щодо розміру**: використовуйте `20`–`50` для сповіщень у реальному часі, коли важлива швидка реакція, `100`–`500` для загального аналізу трендів і статистики або `1000`+ для високочастотних даних, де потрібна стабільна довгострокова статистика; вікно має бути достатньо великим, щоб охопити щонайменше один повний цикл будь-якого патерну, який ви хочете виявити"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.bGFtYmRh.display_name": {
-          "source": "Smoothing Factor",
+          "source": "Smoothing factor",
           "message": "Коефіцієнт згладжування"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.bGFtYmRh.short_desc": {
@@ -780,7 +780,7 @@
           "message": "Швидкість реакції EWMA на зміни; більші значення (ближчі до `1.0`) реагують швидше, але чутливіші до шуму; менші значення формують плавніші тренди.\n\n**Типові значення**: `0.1` (повільне, плавне — найкраще для виявлення невеликих стійких зміщень), `0.2` (стандартне), `0.4` (чутливе — ближче до необробленого сигналу); має бути між `0` (виключно) та `1` (включно); за замовчуванням: `0.2`"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.c2lnbWFfbXVsdGlwbGllcg.display_name": {
-          "source": "Control Limit Width",
+          "source": "Control limit width",
           "message": "Ширина контрольних меж"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.c2lnbWFfbXVsdGlwbGllcg.short_desc": {
@@ -792,7 +792,7 @@
           "message": "Ширина контрольних меж як кратне значення стандартного відхилення; більші значення означають менше хибних тривог, але повільніше виявлення реальних зміщень.\n\n**Типові значення**: `2.0` (чутливе — швидко фіксує невеликі зміщення), `3.0` (стандартне — хороший баланс чутливості та хибних тривог); за замовчуванням: `3.0`"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.dGFyZ2V0.display_name": {
-          "source": "Target Value",
+          "source": "Target value",
           "message": "Цільове значення"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.dGFyZ2V0.short_desc": {
@@ -816,7 +816,7 @@
           "message": "Виявляє повторювані циклічні патерни в даних за допомогою автокореляційного аналізу. Автоматично визначає домінантний період без необхідності попереднього вказування користувачем.\n\nНаприклад, це дозволяє виявити, що дані про продажі мають тижневий патерн (`period = 7`) з кореляцією `0.85`, або що датчик температури демонструє як добові (`period = 24`), так і річні патерни."
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.ZmllbGRz.display_name": {
-          "source": "Field Names",
+          "source": "Field names",
           "message": "Назви полів"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.ZmllbGRz.short_desc": {
@@ -840,7 +840,7 @@
           "message": "Кількість записів для накопичення в кожному вікні аналітики; для процесорів рівня вікна подія генерується, коли вікно заповнене; для процесорів рівня записів це контролює розмір ковзного вікна.\n\n**Рекомендації щодо розміру**: використовуйте `20`–`50` для сповіщень у реальному часі, коли важлива швидка реакція, `100`–`500` для загального аналізу трендів і статистики або `1000`+ для високочастотних даних, де потрібна стабільна довгострокова статистика; вікно має бути достатньо великим, щоб охопити щонайменше один повний цикл будь-якого патерну, який ви хочете виявити"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWF4X3BlcmlvZA.display_name": {
-          "source": "Maximum Period",
+          "source": "Maximum period",
           "message": "Максимальний період"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWF4X3BlcmlvZA.short_desc": {
@@ -852,7 +852,7 @@
           "message": "Максимальний період (у записах) для пошуку; встановіть `0`, щоб автоматично використовувати `window_size / 3`; розмір вікна має щонайменше втричі перевищувати очікуваний максимальний період; за замовчуванням: `0` (auto)"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWluX2NvcnJlbGF0aW9u.display_name": {
-          "source": "Minimum Correlation",
+          "source": "Minimum correlation",
           "message": "Мінімальна кореляція"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.bWluX2NvcnJlbGF0aW9u.short_desc": {
@@ -876,7 +876,7 @@
           "message": "Групує записи за значеннями одного або кількох полів і обчислює агрегатні функції для кожної групи; генерує один вихідний запис на групу під час скидання зі значеннями полів групи та обчисленими агрегатами.\n\nПідтримувані агрегатні функції: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.display_name": {
-          "source": "Aggregate Expressions",
+          "source": "Aggregate expressions",
           "message": "Агрегатні вирази"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.YWdncmVnYXRlcw.short_desc": {
@@ -888,7 +888,7 @@
           "message": "Розділені комами агрегатні вирази у форматі `name=op(field)` або `op(field)`.\n\nПідтримувані операції: `count()`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, `first(field)`, `last(field)`.\n\nНазва вихідного поля за замовчуванням: `op_field` (або `count` для `count()`). Приклад: `total=sum(amount),orders=count(),avg_price=avg(price)`"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.display_name": {
-          "source": "Group By Fields",
+          "source": "Group by fields",
           "message": "Поля групування"
         },
         "app.UW9yZQ.action.Z3JvdXAtYnk.option.Z3JvdXBfYnk.short_desc": {

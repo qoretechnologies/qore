@@ -43,7 +43,7 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
         #! Constructor options
         const hash<string, hash<DataProviderOptionInfo>> ConstructorOptions = {
             "path": <DataProviderOptionInfo>{
-                "display_name": "Input Location",
+                "display_name": "Input location",
                 "short_desc": "The location of the input file",
                 "type": AbstractDataProviderType::get(StringType, NOTHING, {
                     DTT_FromLocation: True,
@@ -55,13 +55,13 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
                     "class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)",
             },
             "stream": <DataProviderOptionInfo>{
-                "display_name": "Input Stream",
+                "display_name": "Input stream",
                 "short_desc": "An input stream object for fixed-length data",
                 "type": AbstractDataProviderType::get(new Type("InputStream")),
                 "desc": "The input stream for fixed-length data; mutually exclusive with \"path\"",
             },
             "spec": <DataProviderOptionInfo>{
-                "display_name": "Record Descriptions",
+                "display_name": "Record descriptions",
                 "short_desc": "The fixed-length record specification hash",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "The fixed-length record specification hash",
@@ -78,7 +78,7 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
                 "example_value": "DD/MM/YYYY HH:mm:SS",
             },
             "encoding": <DataProviderOptionInfo>{
-                "display_name": "Input Character Encoding",
+                "display_name": "Input character encoding",
                 "short_desc": "The Character encoding for the input file",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "Character encoding for the input file (and output data)",
@@ -86,14 +86,14 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
             },
             "encoding_errors": EncodingErrorsOptionInfo,
             "eol": <DataProviderOptionInfo>{
-                "display_name": "End Of Line Chars",
+                "display_name": "End of line chars",
                 "short_desc": "The end of line / record character(s)",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The end of line character(s); if not specified, then the end-of-line characters will be "
                     "auto detected",
             },
             "ignore_empty": <DataProviderOptionInfo>{
-                "display_name": "Ignore Empty Lines",
+                "display_name": "Ignore empty lines",
                 "short_desc": "If true, empty lines will be ignored",
                 "type": AbstractDataProviderType::get(SoftBoolType),
                 "desc": "If `true`, empty lines are skipped; if `false` (the default), an empty line is read as a "
@@ -110,7 +110,7 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
                 "example_value": ".,",
             },
             "timezone": <DataProviderOptionInfo>{
-                "display_name": "Timezone Region",
+                "display_name": "Timezone region",
                 "short_desc": "The timezone region to use when parsing dates",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The timezone region to use when parsing dates (ex: `Europe/Prague`); see "

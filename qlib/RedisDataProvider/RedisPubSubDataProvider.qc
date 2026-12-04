@@ -157,7 +157,7 @@ public class RedisPubSubResponseDataType inherits DataProvider::HashDataType {
                 "type": AutoHashOrNothingType,
             },
             "pattern_count": {
-                "display_name": "Pattern Count",
+                "display_name": "Pattern count",
                 "short_desc": "Pattern subscriptions",
                 "desc": "Number of pattern subscriptions",
                 "type": IntOrNothingType,

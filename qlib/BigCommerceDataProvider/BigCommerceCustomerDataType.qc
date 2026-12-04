@@ -71,7 +71,7 @@ public class BigCommerceCustomerDataType inherits HashDataType {
                 "desc": "Admin notes about the customer",
             },
             "tax_exempt_category": {
-                "display_name": "Tax Exempt Category",
+                "display_name": "Tax exempt category",
                 "type": SoftStringOrNothingType,
                 "desc": "Tax exempt category code",
             },
@@ -91,12 +91,12 @@ public class BigCommerceCustomerDataType inherits HashDataType {
                 "desc": "Date/time the customer was last modified",
             },
             "accepts_product_review_abandoned_cart_emails": {
-                "display_name": "Accepts Marketing Emails",
+                "display_name": "Accepts marketing emails",
                 "type": SoftBoolOrNothingType,
                 "desc": "Whether the customer accepts product review and abandoned cart emails",
             },
             "store_credit_amounts": {
-                "display_name": "Store Credit",
+                "display_name": "Store credit",
                 "type": AutoListOrNothingType,
                 "desc": "Store credit amounts by currency",
             },

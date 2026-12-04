@@ -149,7 +149,7 @@ public namespace ConvertApiDataProvider {
     public const ConvertApiOutputFields = {
         "store_file": {
             "type": SoftBoolOrNothingType,
-            "display_name": "Store File",
+            "display_name": "Store file",
             "short_desc": "Return a download URL instead of the file data",
             "desc": "Set to `True` to have ConvertAPI store the output files and return a download `Url` for "
                 "each one; the files are kept in encrypted temporary storage for up to **3 hours**.\n\n"
@@ -159,7 +159,7 @@ public namespace ConvertApiDataProvider {
         },
         "file_name": {
             "type": StringOrNothingType,
-            "display_name": "Output File Name",
+            "display_name": "Output file name",
             "short_desc": "The name of the output file without the extension",
             "desc": "The name of the output file(s); ConvertAPI appends the extension of the destination "
                 "format, and an index when the conversion creates several files.\n\n"
@@ -176,7 +176,7 @@ public namespace ConvertApiDataProvider {
         },
         "parameters": {
             "type": AutoHashOrNothingType,
-            "display_name": "Converter Parameters",
+            "display_name": "Converter parameters",
             "short_desc": "Other converter parameters by their ConvertAPI names",
             "desc": "Other parameters of the converter, as a hash of ConvertAPI parameter names to values.\n\n"
                 "The parameters of each converter are listed in the "
@@ -193,7 +193,7 @@ public namespace ConvertApiDataProvider {
     #! Request field for the \c IncludeMetadata parameter of the Word, Excel and PowerPoint converters
     public const ConvertApiIncludeMetadataField = {
         "type": SoftBoolOrNothingType,
-        "display_name": "Include Metadata",
+        "display_name": "Include metadata",
         "short_desc": "Include the document metadata",
         "desc": "Set to `False` to leave out the document metadata, such as the title, author and keywords; it is "
             "included by default",

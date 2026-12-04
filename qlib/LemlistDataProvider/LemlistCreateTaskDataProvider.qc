@@ -31,7 +31,7 @@ public class LemlistCreateTaskRequestDataType inherits HashDataType {
         const Fields = {
             "type": {
                 "type": StringType,
-                "display_name": "Task Type",
+                "display_name": "Task type",
                 "short_desc": "Type of task to create",
                 "desc": "The type of manual task to create",
                 "required": True,

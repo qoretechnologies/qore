@@ -91,7 +91,7 @@ public class ElevenLabsVoiceDesignRequestType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "voice_description": {
-                "display_name": "Voice Description",
+                "display_name": "Voice description",
                 "short_desc": "Text describing desired voice characteristics",
                 "desc": "A text description of the desired voice characteristics (e.g., `a warm friendly female "
                     "voice with a slight British accent`)",

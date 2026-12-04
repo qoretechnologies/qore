@@ -64,7 +64,7 @@ public class GitLabProjectIdByUrlResponseDataType inherits HashDataType {
             },
             "path_with_namespace": {
                 "type": StringType,
-                "display_name": "Path With Namespace",
+                "display_name": "Path with namespace",
                 "short_desc": "The project's full path, as it reads",
                 "desc": "The project's full path including its groups, as it reads (`group/project`).\n\n"
                     "This is the form every other action in this application takes: give it to a "
@@ -72,7 +72,7 @@ public class GitLabProjectIdByUrlResponseDataType inherits HashDataType {
             },
             "encoded_path_with_namespace": {
                 "type": StringType,
-                "display_name": "Encoded Path With Namespace",
+                "display_name": "Encoded path with namespace",
                 "short_desc": "The project's full path, percent-encoded",
                 "desc": "The project's full path escaped into a single path segment "
                     "(`group%2Fproject`).\n\n"

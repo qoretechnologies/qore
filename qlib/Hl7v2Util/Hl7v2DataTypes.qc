@@ -29,35 +29,35 @@ public namespace Hl7v2Util {
         private {
             const Fields = {
                 "field_separator": {
-                    "display_name": "Field Separator",
+                    "display_name": "Field separator",
                     "short_desc": "Character separating fields",
                     "desc": "The HL7 v2 field separator from `MSH-1`.",
                     "type": AbstractDataProviderTypeMap."string",
                     "example_value": "|",
                 },
                 "component_separator": {
-                    "display_name": "Component Separator",
+                    "display_name": "Component separator",
                     "short_desc": "Character separating components",
                     "desc": "The HL7 v2 component separator from `MSH-2`.",
                     "type": AbstractDataProviderTypeMap."string",
                     "example_value": "^",
                 },
                 "repetition_separator": {
-                    "display_name": "Repetition Separator",
+                    "display_name": "Repetition separator",
                     "short_desc": "Character separating repetitions",
                     "desc": "The HL7 v2 repetition separator from `MSH-2`.",
                     "type": AbstractDataProviderTypeMap."string",
                     "example_value": "~",
                 },
                 "escape_character": {
-                    "display_name": "Escape Character",
+                    "display_name": "Escape character",
                     "short_desc": "Character introducing escape sequences",
                     "desc": "The HL7 v2 escape character from `MSH-2`.",
                     "type": AbstractDataProviderTypeMap."string",
                     "example_value": "\\",
                 },
                 "subcomponent_separator": {
-                    "display_name": "Subcomponent Separator",
+                    "display_name": "Subcomponent separator",
                     "short_desc": "Character separating subcomponents",
                     "desc": "The HL7 v2 subcomponent separator from `MSH-2`.",
                     "type": AbstractDataProviderTypeMap."string",
@@ -79,7 +79,7 @@ public namespace Hl7v2Util {
         private {
             const Fields = {
                 "raw": {
-                    "display_name": "Raw Field",
+                    "display_name": "Raw field",
                     "short_desc": "Original field text",
                     "desc": "The original escaped HL7 v2 field text before component parsing.",
                     "type": AbstractDataProviderTypeMap."string",
@@ -108,14 +108,14 @@ public namespace Hl7v2Util {
         private {
             const Fields = {
                 "tag": {
-                    "display_name": "Segment Tag",
+                    "display_name": "Segment tag",
                     "short_desc": "Three-character HL7 segment tag",
                     "desc": "The three-character HL7 v2 segment tag, for example `MSH`, `PID`, or `OBX`.",
                     "type": AbstractDataProviderTypeMap."string",
                     "example_value": "PID",
                 },
                 "index": {
-                    "display_name": "Segment Index",
+                    "display_name": "Segment index",
                     "short_desc": "One-based segment position",
                     "desc": "The one-based position of the segment in the message.",
                     "type": AbstractDataProviderTypeMap."int",
@@ -128,7 +128,7 @@ public namespace Hl7v2Util {
                     "type": new ListDataType(Hl7v2FieldDataType),
                 },
                 "raw": {
-                    "display_name": "Raw Segment",
+                    "display_name": "Raw segment",
                     "short_desc": "Original segment text",
                     "desc": "The original segment text without the trailing message segment separator.",
                     "type": AbstractDataProviderTypeMap."string",
@@ -190,7 +190,7 @@ public namespace Hl7v2Util {
                     "type": new ListDataType(Hl7v2SegmentDataType),
                 },
                 "tag": {
-                    "display_name": "Segment Tag",
+                    "display_name": "Segment tag",
                     "short_desc": "Single segment tag",
                     "desc": "The three-character HL7 v2 segment tag for a single segment record.",
                     "type": AbstractDataProviderTypeMap."string",
@@ -226,13 +226,13 @@ public namespace Hl7v2Util {
                     "example_value": "/tmp/out.hl7",
                 },
                 "characters": {
-                    "display_name": "Characters Written",
+                    "display_name": "Characters written",
                     "short_desc": "Serialized character count",
                     "desc": "The number of characters written to the output file.",
                     "type": AbstractDataProviderTypeMap."int",
                 },
                 "segments": {
-                    "display_name": "Segments Written",
+                    "display_name": "Segments written",
                     "short_desc": "Serialized segment count",
                     "desc": "The number of HL7 v2 segments serialized to the output file.",
                     "type": AbstractDataProviderTypeMap."int",
@@ -253,7 +253,7 @@ public namespace Hl7v2Util {
         private {
             const Fields = {
                 "version": {
-                    "display_name": "Schema Version",
+                    "display_name": "Schema version",
                     "short_desc": "HL7 v2 schema version",
                     "desc": "The HL7 v2 version represented by the generated schema artifact.",
                     "type": AbstractDataProviderTypeMap."string",
@@ -272,13 +272,13 @@ public namespace Hl7v2Util {
                     "type": AbstractDataProviderTypeMap."hash",
                 },
                 "segment_tags": {
-                    "display_name": "Segment Tags",
+                    "display_name": "Segment tags",
                     "short_desc": "Defined segment tags",
                     "desc": "Sorted list of segment tags defined in the schema.",
                     "type": AbstractDataProviderTypeMap."list",
                 },
                 "summary_only": {
-                    "display_name": "Summary Only",
+                    "display_name": "Summary only",
                     "short_desc": "Whether full schema data is omitted",
                     "desc": "If `True`, the response omits the full schema hash from `schema`.",
                     "type": AbstractDataProviderTypeMap."bool",

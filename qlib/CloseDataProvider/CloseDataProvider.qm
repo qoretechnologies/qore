@@ -300,7 +300,7 @@ module CloseDataProvider {
                     "example_value": "VP of Sales",
                 },
                 "emails": <ActionOptionInfo>{
-                    "display_name": "Email Addresses",
+                    "display_name": "Email addresses",
                     "short_desc": "The contact email addresses",
                     "type": new SoftListDataType("Emails", new CloseEmailEntryDataType(), True),
                     "desc": "A list of email address objects, each with `type` and `email` fields",
@@ -354,7 +354,7 @@ module CloseDataProvider {
                     "preselected": True,
                 },
                 "emails": <ActionOptionInfo>{
-                    "display_name": "Email Addresses",
+                    "display_name": "Email addresses",
                     "short_desc": "The contact email addresses",
                     "type": new SoftListDataType("Emails", new CloseEmailEntryDataType(), True),
                     "desc": "The new list of email address objects",
@@ -482,7 +482,7 @@ module CloseDataProvider {
                     "preselected": True,
                 },
                 "value_period": <ActionOptionInfo>{
-                    "display_name": "Value Period",
+                    "display_name": "Value period",
                     "short_desc": "The value period",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The billing period for the opportunity value",
@@ -522,7 +522,7 @@ module CloseDataProvider {
                     "ref_data": "contacts",
                 },
                 "value_currency": <ActionOptionInfo>{
-                    "display_name": "Value Currency",
+                    "display_name": "Value currency",
                     "short_desc": "The currency code",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "ISO 4217 currency code (e.g., `USD`, `EUR`, `GBP`)",
@@ -536,13 +536,13 @@ module CloseDataProvider {
                     "ref_data": "users",
                 },
                 "date_won": <ActionOptionInfo>{
-                    "display_name": "Date Won",
+                    "display_name": "Date won",
                     "short_desc": "Date the opportunity was won",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The date won in YYYY-MM-DD format",
                 },
                 "date_lost": <ActionOptionInfo>{
-                    "display_name": "Date Lost",
+                    "display_name": "Date lost",
                     "short_desc": "Date the opportunity was lost",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The date lost in YYYY-MM-DD format",
@@ -586,7 +586,7 @@ module CloseDataProvider {
                     "preselected": True,
                 },
                 "value_period": <ActionOptionInfo>{
-                    "display_name": "Value Period",
+                    "display_name": "Value period",
                     "short_desc": "The value period",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The new billing period",
@@ -671,7 +671,7 @@ module CloseDataProvider {
                     "preselected": True,
                 },
                 "status_type": <ActionOptionInfo>{
-                    "display_name": "Status Type",
+                    "display_name": "Status type",
                     "short_desc": "Filter by status type",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter opportunities by status type",
@@ -762,7 +762,7 @@ module CloseDataProvider {
                     "ref_data": "leads",
                 },
                 "_type": <ActionOptionInfo>{
-                    "display_name": "Task Type",
+                    "display_name": "Task type",
                     "short_desc": "The task type",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -794,7 +794,7 @@ module CloseDataProvider {
                     "example_value": "2026-03-15",
                 },
                 "assigned_to": <ActionOptionInfo>{
-                    "display_name": "Assigned To",
+                    "display_name": "Assigned to",
                     "short_desc": "The user to assign the task to",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The user ID to assign this task to",
@@ -822,7 +822,7 @@ module CloseDataProvider {
                     "required": True,
                 },
                 "assigned_to": <ActionOptionInfo>{
-                    "display_name": "Assigned To",
+                    "display_name": "Assigned to",
                     "short_desc": "The user to assign the task to",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The new user ID to assign this task to",
@@ -836,7 +836,7 @@ module CloseDataProvider {
                     "desc": "The new due date in YYYY-MM-DD format",
                 },
                 "is_complete": <ActionOptionInfo>{
-                    "display_name": "Is Complete",
+                    "display_name": "Is complete",
                     "short_desc": "Whether the task is complete",
                     "type": AbstractDataProviderTypeMap."*bool",
                     "desc": "Set to `True` to mark the task as complete, or `False` for incomplete",
@@ -899,7 +899,7 @@ module CloseDataProvider {
                     "preselected": True,
                 },
                 "_type": <ActionOptionInfo>{
-                    "display_name": "Task Type",
+                    "display_name": "Task type",
                     "short_desc": "Task type filter",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter tasks by type",
@@ -915,13 +915,13 @@ module CloseDataProvider {
                     ),
                 },
                 "is_complete": <ActionOptionInfo>{
-                    "display_name": "Is Complete",
+                    "display_name": "Is complete",
                     "short_desc": "Filter by completion status",
                     "type": AbstractDataProviderTypeMap."*bool",
                     "desc": "Filter tasks by completion status",
                 },
                 "assigned_to": <ActionOptionInfo>{
-                    "display_name": "Assigned To",
+                    "display_name": "Assigned to",
                     "short_desc": "Filter by assigned user",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter tasks by the user they are assigned to",
@@ -1002,7 +1002,7 @@ module CloseDataProvider {
                     "desc": "Call duration in seconds",
                 },
                 "phone": <ActionOptionInfo>{
-                    "display_name": "Phone Number",
+                    "display_name": "Phone number",
                     "short_desc": "The phone number",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The phone number associated with this call",
@@ -1230,7 +1230,7 @@ module CloseDataProvider {
                     "preselected": True,
                 },
                 "body_text": <ActionOptionInfo>{
-                    "display_name": "Body Text",
+                    "display_name": "Body text",
                     "short_desc": "Email body as plain text",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The plain text body of the email",
@@ -1627,14 +1627,14 @@ module CloseDataProvider {
                     "ref_data": "leads",
                 },
                 "local_phone": <ActionOptionInfo>{
-                    "display_name": "Local Phone",
+                    "display_name": "Local phone",
                     "short_desc": "Local phone number",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
                     "desc": "The local phone number to send the SMS from",
                 },
                 "remote_phone": <ActionOptionInfo>{
-                    "display_name": "Remote Phone",
+                    "display_name": "Remote phone",
                     "short_desc": "Remote phone number",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The remote phone number to send the SMS to",

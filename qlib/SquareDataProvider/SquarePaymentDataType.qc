@@ -56,19 +56,19 @@ public class SquarePaymentDataType inherits HashDataType {
             },
             "tip_money": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Tip Amount",
+                "display_name": "Tip amount",
                 "short_desc": "The tip amount",
                 "desc": "The tip amount (hash with amount in cents and currency)",
             },
             "total_money": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Total Amount",
+                "display_name": "Total amount",
                 "short_desc": "The total payment amount",
                 "desc": "The total payment amount including tips (hash with amount in cents and currency)",
             },
             "app_fee_money": {
                 "type": AutoHashOrNothingType,
-                "display_name": "App Fee",
+                "display_name": "App fee",
                 "short_desc": "The application fee",
                 "desc": "The application fee amount (hash with amount in cents and currency)",
             },
@@ -88,7 +88,7 @@ public class SquarePaymentDataType inherits HashDataType {
             },
             "card_details": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Card Details",
+                "display_name": "Card details",
                 "short_desc": "Card payment details",
                 "desc": "Details about the card used for payment (hash with status, card, "
                     "entry_method, cvv_status, avs_status)",
@@ -119,7 +119,7 @@ public class SquarePaymentDataType inherits HashDataType {
             },
             "receipt_number": {
                 "type": StringOrNothingType,
-                "display_name": "Receipt Number",
+                "display_name": "Receipt number",
                 "short_desc": "The receipt number",
                 "desc": "The receipt number for the payment",
             },

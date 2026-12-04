@@ -67,13 +67,13 @@ public class SendCloudSenderAddressDataType inherits HashDataType {
             },
             "house_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "House Number",
+                "display_name": "House number",
                 "short_desc": "Street number",
                 "desc": "House number of the sender address",
             },
             "postal_box": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Postal Box",
+                "display_name": "Postal box",
                 "short_desc": "Postal box",
                 "desc": "Postal box number (if any)",
             },
@@ -97,7 +97,7 @@ public class SendCloudSenderAddressDataType inherits HashDataType {
             },
             "country_state": {
                 "type": SoftStringOrNothingType,
-                "display_name": "State / Region",
+                "display_name": "State / region",
                 "short_desc": "State or region code",
                 "desc": "State or region code of the sender address",
             },

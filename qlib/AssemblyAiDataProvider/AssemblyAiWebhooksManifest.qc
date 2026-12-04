@@ -43,8 +43,8 @@ public class AssemblyAiWebhooksManifest {
                 "desc": "Subscribe a callback URL to selected events. Omit `agent_id` to receive account-wide events. Set a signing secret so the recipient can verify requests.",
                 "groups": ("Webhooks",),
                 "fields": {
-                    "agent_id": <RestSchemaFieldOverlayInfo>{"display_name": "Voice Agent", "ref_data": "agents", "supports_custom_values": True},
-                    "secret": <RestSchemaFieldOverlayInfo>{"sensitive": True, "display_name": "Signing Secret"},
+                    "agent_id": <RestSchemaFieldOverlayInfo>{"display_name": "Voice agent", "ref_data": "agents", "supports_custom_values": True},
+                    "secret": <RestSchemaFieldOverlayInfo>{"sensitive": True, "display_name": "Signing secret"},
                 },
             },
             <RestSchemaActionInfo>{
@@ -81,7 +81,7 @@ public class AssemblyAiWebhooksManifest {
                 "groups": ("Webhooks",),
                 "fields": {
                     "subscription_id": <RestSchemaFieldOverlayInfo>{"display_name": "Subscription", "ref_data": "webhooks", "supports_custom_values": True},
-                    "secret": <RestSchemaFieldOverlayInfo>{"sensitive": True, "display_name": "Signing Secret"},
+                    "secret": <RestSchemaFieldOverlayInfo>{"sensitive": True, "display_name": "Signing secret"},
                 },
             },
             <RestSchemaActionInfo>{

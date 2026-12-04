@@ -63,7 +63,7 @@ public class FreshBooksItemDataType inherits HashDataType {
             },
             "unit_cost": {
                 "type": AutoHashType,
-                "display_name": "Unit Cost",
+                "display_name": "Unit cost",
                 "short_desc": "The unit cost",
                 "desc": "The unit cost of the item (hash with `amount` and `code` keys)",
             },
@@ -93,7 +93,7 @@ public class FreshBooksItemDataType inherits HashDataType {
             },
             "vis_state": {
                 "type": IntOrNothingType,
-                "display_name": "Visibility State",
+                "display_name": "Visibility state",
                 "short_desc": "The visibility state",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": 0, "desc": "Active"},
@@ -138,7 +138,7 @@ public class FreshBooksItemCreateDataType inherits HashDataType {
             },
             "unit_cost": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Unit Cost",
+                "display_name": "Unit cost",
                 "short_desc": "The unit cost",
                 "desc": "The unit cost of the item (hash with `amount` and `code` keys)",
             },
@@ -208,7 +208,7 @@ public class FreshBooksItemUpdateDataType inherits HashDataType {
             },
             "unit_cost": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Unit Cost",
+                "display_name": "Unit cost",
                 "short_desc": "The unit cost",
                 "desc": "The new unit cost of the item (hash with `amount` and `code` keys)",
             },
@@ -238,7 +238,7 @@ public class FreshBooksItemUpdateDataType inherits HashDataType {
             },
             "vis_state": {
                 "type": IntOrNothingType,
-                "display_name": "Visibility State",
+                "display_name": "Visibility state",
                 "short_desc": "The visibility state",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": 0, "desc": "Active"},

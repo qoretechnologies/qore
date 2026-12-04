@@ -59,19 +59,19 @@ public class SquareBookingsDataProvider inherits SquareDataProviderBase {
                 "desc": "Filter bookings by location ID",
             },
             "start_at_min": <DataProviderOptionInfo>{
-                "display_name": "Start At Min",
+                "display_name": "Start at min",
                 "short_desc": "Earliest start time",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Return bookings starting at or after this timestamp",
             },
             "start_at_max": <DataProviderOptionInfo>{
-                "display_name": "Start At Max",
+                "display_name": "Start at max",
                 "short_desc": "Latest start time",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Return bookings starting before this timestamp",
             },
             "team_member_id": <DataProviderOptionInfo>{
-                "display_name": "Team Member ID",
+                "display_name": "Team member ID",
                 "short_desc": "Filter by team member",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter bookings by team member ID",

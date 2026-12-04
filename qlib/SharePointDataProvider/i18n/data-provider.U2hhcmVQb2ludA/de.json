@@ -436,7 +436,7 @@
           "message": "Die zu adressierende SharePoint-Website. Verwenden Sie die Aktion `list-sites`, um die verfügbaren Websites zu ermitteln; die Stammwebsite des Mandanten wird immer angeboten"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWRyaXZlLWluZm8.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Dokumentbibliothek"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWRyaXZlLWluZm8.option.ZHJpdmVfaWQ.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Die zu adressierende SharePoint-Website. Verwenden Sie die Aktion `list-sites`, um die verfügbaren Websites zu ermitteln; die Stammwebsite des Mandanten wird immer angeboten"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Dokumentbibliothek"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.ZHJpdmVfaWQ.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Die ID des Ordners, aus dem Elemente aufgelistet werden sollen. Wenn weggelassen, werden Elemente aus dem Stammverzeichnis der Bibliothek aufgelistet"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Suchanfrage"
         },
         "app.U2hhcmVQb2ludA.action.c2VhcmNoLWl0ZW1z.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Die zu adressierende SharePoint-Website. Verwenden Sie die Aktion `list-sites`, um die verfügbaren Websites zu ermitteln; die Stammwebsite des Mandanten wird immer angeboten"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Dokumentbibliothek"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.ZHJpdmVfaWQ.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Die eindeutige Kennung des abzurufenden Elements. Geben Sie entweder `id` oder `path` an"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.cGF0aA.display_name": {
-          "source": "Item Path",
+          "source": "Item path",
           "message": "Elementpfad"
         },
         "app.U2hhcmVQb2ludA.action.Z2V0LWl0ZW0.option.cGF0aA.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Die zu adressierende SharePoint-Website. Verwenden Sie die Aktion `list-sites`, um die verfügbaren Websites zu ermitteln; die Stammwebsite des Mandanten wird immer angeboten"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Dokumentbibliothek"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.ZHJpdmVfaWQ.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Die zu adressierende Dokumentbibliothek. Verwenden Sie die Aktion `list-drives`, um die Bibliotheken auf einer Website aufzulisten"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.display_name": {
-          "source": "Folder Name",
+          "source": "Folder name",
           "message": "Ordnername"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.bmFtZQ.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Eine optionale Beschreibung des Ordners"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "Übergeordnete Ordner-ID"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.cGFyZW50X2lk.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Die ID des übergeordneten Ordners. Wenn weggelassen, wird der Ordner im Stammverzeichnis des Laufwerks erstellt"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "Konfliktverhalten"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWZvbGRlcg.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -724,7 +724,7 @@
           "message": "Die zu adressierende SharePoint-Website. Verwenden Sie die Aktion `list-sites`, um die verfügbaren Websites zu ermitteln; die Stammwebsite des Mandanten wird immer angeboten"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Dokumentbibliothek"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZHJpdmVfaWQ.short_desc": {
@@ -748,7 +748,7 @@
           "message": "Die zu OneDrive hochzuladende Datei, einschließlich Dateiname, Inhalt und MIME-Typ. Verwenden Sie für Dateien, die größer als 4 MB sind, stattdessen die Aktion `create-upload-session`"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "Dateidaten"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.Y29udGVudA.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Der Dateiname"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "Übergeordnete Ordner-ID"
         },
         "app.U2hhcmVQb2ludA.action.dXBsb2FkLWZpbGU.option.cGFyZW50X2lk.short_desc": {
@@ -904,7 +904,7 @@
           "message": "Die zu adressierende SharePoint-Website. Verwenden Sie die Aktion `list-sites`, um die verfügbaren Websites zu ermitteln; die Stammwebsite des Mandanten wird immer angeboten"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Dokumentbibliothek"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.ZHJpdmVfaWQ.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Der Name der hochzuladenden Datei (z. B. `large-file.zip`)"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Folder ID",
+          "source": "Parent folder ID",
           "message": "Übergeordnete Ordner-ID"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.cGFyZW50X2lk.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Die ID des übergeordneten Ordners. Wenn weggelassen, wird die Datei in das Stammverzeichnis des Laufwerks hochgeladen"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "Konfliktverhalten"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXVwbG9hZC1zZXNzaW9u.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "Die zu adressierende SharePoint-Website. Verwenden Sie die Aktion `list-sites`, um die verfügbaren Websites zu ermitteln; die Stammwebsite des Mandanten wird immer angeboten"
         },
         "app.U2hhcmVQb2ludA.action.ZG93bmxvYWQtZmlsZQ.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Dokumentbibliothek"
         },
         "app.U2hhcmVQb2ludA.action.ZG93bmxvYWQtZmlsZQ.option.ZHJpdmVfaWQ.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "Die zu adressierende SharePoint-Website. Verwenden Sie die Aktion `list-sites`, um die verfügbaren Websites zu ermitteln; die Stammwebsite des Mandanten wird immer angeboten"
         },
         "app.U2hhcmVQb2ludA.action.ZGVsZXRlLWl0ZW0.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Dokumentbibliothek"
         },
         "app.U2hhcmVQb2ludA.action.ZGVsZXRlLWl0ZW0.option.ZHJpdmVfaWQ.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "Die zu adressierende SharePoint-Website. Verwenden Sie die Aktion `list-sites`, um die verfügbaren Websites zu ermitteln; die Stammwebsite des Mandanten wird immer angeboten"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Dokumentbibliothek"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.ZHJpdmVfaWQ.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "Die eindeutige Kennung des zu aktualisierenden Elements"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "Neuer Name"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "Gibt eine für Benutzer sichtbare Beschreibung des Elements an"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.display_name": {
-          "source": "New Parent Folder ID",
+          "source": "New parent folder ID",
           "message": "Neue ID des übergeordneten Ordners"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWl0ZW0.option.cGFyZW50X2lk.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Die zu adressierende SharePoint-Website. Verwenden Sie die Aktion `list-sites`, um die verfügbaren Websites zu ermitteln; die Stammwebsite des Mandanten wird immer angeboten"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Dokumentbibliothek"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.ZHJpdmVfaWQ.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "Die eindeutige Kennung der zu kopierenden Datei oder des zu kopierenden Ordners"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.bmFtZQ.display_name": {
-          "source": "New Name",
+          "source": "New name",
           "message": "Neuer Name"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.bmFtZQ.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "Der neue Name für das kopierte Element. Wenn nicht angegeben, wird derselbe Name wie beim Original verwendet"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2lk.display_name": {
-          "source": "Destination Folder ID",
+          "source": "Destination folder ID",
           "message": "Zielordner-ID"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2lk.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "Die ID des Zielordners. Wenn weggelassen, wird das Element in das Stammverzeichnis des Laufwerks kopiert"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.display_name": {
-          "source": "Destination Drive ID",
+          "source": "Destination drive ID",
           "message": "Ziellaufwerk-ID"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.cGFyZW50X2RyaXZlX2lk.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "Die eindeutige Kennung des Ziellaufwerks. Erforderlich beim Kopieren auf ein anderes Laufwerk"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.display_name": {
-          "source": "Conflict Behavior",
+          "source": "Conflict behavior",
           "message": "Konfliktverhalten"
         },
         "app.U2hhcmVQb2ludA.action.Y29weS1pdGVt.option.Y29uZmxpY3RfYmVoYXZpb3I.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Die zu adressierende SharePoint-Website. Verwenden Sie die Aktion `list-sites`, um die verfügbaren Websites zu ermitteln; die Stammwebsite des Mandanten wird immer angeboten"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZHJpdmVfaWQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Dokumentbibliothek"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.ZHJpdmVfaWQ.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "Die eindeutige Kennung des Elements, für das ein Freigabelink erstellt werden soll"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.display_name": {
-          "source": "Link Type",
+          "source": "Link type",
           "message": "Link-Typ"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.dHlwZQ.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "Einbettbarer Link"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.display_name": {
-          "source": "Link Scope",
+          "source": "Link scope",
           "message": "Link-Bereich"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLXNoYXJpbmctbGluaw.option.c2NvcGU.short_desc": {
@@ -1436,7 +1436,7 @@
           "message": "Die zu adressierende SharePoint-Website. Verwenden Sie die Aktion `list-sites`, um die verfügbaren Websites zu ermitteln; die Stammwebsite des Mandanten wird immer angeboten"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9zeXN0ZW0.display_name": {
-          "source": "Include System Lists",
+          "source": "Include system lists",
           "message": "Systemlisten einschließen"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9zeXN0ZW0.short_desc": {
@@ -1448,7 +1448,7 @@
           "message": "Die Listen einschließen, die SharePoint für seine eigene Verwaltung führt"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9kb2N1bWVudF9saWJyYXJpZXM.display_name": {
-          "source": "Include Document Libraries",
+          "source": "Include document libraries",
           "message": "Dokumentbibliotheken einschließen"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1saXN0cw.option.aW5jbHVkZV9kb2N1bWVudF9saWJyYXJpZXM.short_desc": {
@@ -1520,7 +1520,7 @@
           "message": "Die zu adressierende SharePoint-Website. Verwenden Sie die Aktion `list-sites`, um die verfügbaren Websites zu ermitteln; die Stammwebsite des Mandanten wird immer angeboten"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "List Name",
+          "source": "List name",
           "message": "Listenname"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -1556,7 +1556,7 @@
           "message": "Die SharePoint-Vorlage, auf der die Liste basiert; `genericList` ist eine gewöhnliche Liste von Datensätzen und `documentLibrary` enthält Dateien"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmdlbmVyaWNMaXN0.display_name": {
-          "source": "Generic List",
+          "source": "Generic list",
           "message": "Generische Liste"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmdlbmVyaWNMaXN0.desc": {
@@ -1564,7 +1564,7 @@
           "message": "Eine gewöhnliche Liste von Datensätzen"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmRvY3VtZW50TGlicmFyeQ.display_name": {
-          "source": "Document Library",
+          "source": "Document library",
           "message": "Dokumentbibliothek"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3Q.option.dGVtcGxhdGU.allowed-value.c3RyaW5nOmRvY3VtZW50TGlicmFyeQ.desc": {
@@ -1672,7 +1672,7 @@
           "message": "Die zu adressierende Liste. Verwenden Sie die Aktion `list-lists`, um die Listen auf einer Website aufzulisten"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1jb2x1bW5z.option.d3JpdGFibGVfb25seQ.display_name": {
-          "source": "Writable Only",
+          "source": "Writable only",
           "message": "Nur beschreibbar"
         },
         "app.U2hhcmVQb2ludA.action.bGlzdC1jb2x1bW5z.option.d3JpdGFibGVfb25seQ.short_desc": {
@@ -1840,7 +1840,7 @@
           "message": "Die zu adressierende Liste. Verwenden Sie die Aktion `list-lists`, um die Listen auf einer Website aufzulisten"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.display_name": {
-          "source": "Column Values",
+          "source": "Column values",
           "message": "Spaltenwerte"
         },
         "app.U2hhcmVQb2ludA.action.Y3JlYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "Das zu adressierende Listenelement"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.display_name": {
-          "source": "Column Values",
+          "source": "Column values",
           "message": "Spaltenwerte"
         },
         "app.U2hhcmVQb2ludA.action.dXBkYXRlLWxpc3QtaXRlbQ.option.ZmllbGRz.short_desc": {

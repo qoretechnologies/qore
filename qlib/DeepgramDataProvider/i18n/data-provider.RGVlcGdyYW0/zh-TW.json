@@ -364,7 +364,7 @@
           "message": "要轉錄之音訊檔案的公開 URL。Deepgram 會從此 URL 擷取檔案；該 URL 必須可從公開網際網路存取。\n\n`url` 與 `audio` 必須恰好提供其中一個。"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.display_name": {
-          "source": "Audio File",
+          "source": "Audio file",
           "message": "音訊檔案"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.short_desc": {
@@ -420,7 +420,7 @@
           "message": "BCP-47 語言代碼。傳入 `multi` 以啟用 Nova-3 的多語言模式。預設值為 `en`（英語）。"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.c21hcnRfZm9ybWF0.display_name": {
-          "source": "Smart Format",
+          "source": "Smart format",
           "message": "智慧格式化"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.c21hcnRfZm9ybWF0.short_desc": {
@@ -472,7 +472,7 @@
           "message": "v2 (生成式摘要)"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.ZGV0ZWN0X2xhbmd1YWdl.display_name": {
-          "source": "Detect Language",
+          "source": "Detect language",
           "message": "偵測語言"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.ZGV0ZWN0X2xhbmd1YWdl.short_desc": {
@@ -544,7 +544,7 @@
           "message": "要合成為語音的文字。長度上限取決於模型 — 通常每次請求最多約 2000 個字元。"
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.bW9kZWw.display_name": {
-          "source": "Voice Model",
+          "source": "Voice model",
           "message": "語音模型"
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.bW9kZWw.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Deepgram TTS 語音模型 — 例如 `aura-asteria-en`（女性、英語）、`aura-luna-en`、`aura-stella-en`、`aura-athena-en`、`aura-hera-en`、`aura-orion-en`（男性）、`aura-arcas-en`、`aura-perseus-en`、`aura-angus-en`（愛爾蘭英語）、`aura-orpheus-en`、`aura-helios-en`、`aura-zeus-en`。"
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Audio Encoding",
+          "source": "Audio encoding",
           "message": "音訊編碼"
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.ZW5jb2Rpbmc.short_desc": {
@@ -644,7 +644,7 @@
           "message": "無（原始）"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.display_name": {
-          "source": "File Data",
+          "source": "File data",
           "message": "檔案資料"
         },
         "app.RGVlcGdyYW0.action.dHJhbnNjcmliZS1maWxl.option.YXVkaW8.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.Y29udGVudA.short_desc": {

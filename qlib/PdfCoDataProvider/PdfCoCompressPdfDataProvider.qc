@@ -74,7 +74,7 @@ public class PdfCoCompressPdfRequestDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Output Filename",
+                "display_name": "Output filename",
                 "short_desc": "Output filename",
                 "desc": "Output filename",
             },
@@ -100,7 +100,7 @@ public class PdfCoCompressPdfRequestDataType inherits HashDataType {
             },
             "JPEGQuality": {
                 "type": SoftIntOrNothingType,
-                "display_name": "JPEG Quality",
+                "display_name": "JPEG quality",
                 "short_desc": "JPEG quality for image compression",
                 "desc": "JPEG quality for image compression (`1`-`100`, default: `25`)",
             },

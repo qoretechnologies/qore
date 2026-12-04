@@ -58,7 +58,7 @@ public class DeelLegalEntityDataType inherits HashDataType {
             },
             "registration_number": {
                 "type": StringOrNothingType,
-                "display_name": "Registration Number",
+                "display_name": "Registration number",
                 "short_desc": "The registration number",
                 "desc": "The official registration number of the legal entity",
             },

@@ -57,7 +57,7 @@ public class PdfCoJobCheckResponseDataType inherits HashDataType {
             },
             "outputLinkValidTill": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Output Link Valid Till",
+                "display_name": "Output link valid till",
                 "short_desc": "Expiration timestamp for the output link",
                 "desc": "The expiration timestamp for the output URL; the link will not be accessible "
                     "after this time",
@@ -76,13 +76,13 @@ public class PdfCoJobCheckResponseDataType inherits HashDataType {
             },
             "remainingCredits": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Remaining Credits",
+                "display_name": "Remaining credits",
                 "short_desc": "Credits remaining in the account",
                 "desc": "The number of PDF.co credits remaining in the account after this operation",
             },
             "jobDuration": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Job Duration",
+                "display_name": "Job duration",
                 "short_desc": "Total job execution time in milliseconds",
                 "desc": "The total job execution time in milliseconds from submission to completion",
             },

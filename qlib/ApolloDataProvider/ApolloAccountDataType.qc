@@ -75,7 +75,7 @@ public class ApolloAccountDataType inherits HashDataType {
             },
             "account_stage_id": {
                 "type": StringOrNothingType,
-                "display_name": "Account Stage ID",
+                "display_name": "Account stage ID",
                 "short_desc": "Stage ID",
                 "desc": "The unique identifier of the account's stage",
             },

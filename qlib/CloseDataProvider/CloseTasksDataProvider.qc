@@ -59,7 +59,7 @@ public class CloseTasksDataProvider inherits CloseDataProviderBase {
                 "desc": "Filter tasks by the lead they are associated with",
             },
             "_type": <DataProviderOptionInfo>{
-                "display_name": "Task Type",
+                "display_name": "Task type",
                 "short_desc": "Task type filter",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter tasks by type (e.g., `lead`, `incoming_email`, `outgoing_call`)",
@@ -71,13 +71,13 @@ public class CloseTasksDataProvider inherits CloseDataProviderBase {
                         "value": "lead",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Incoming Email",
+                        "display_name": "Incoming email",
                         "short_desc": "Incoming email tasks",
                         "desc": "Filter to show only incoming email tasks",
                         "value": "incoming_email",
                     },
                     <AllowedValueInfo>{
-                        "display_name": "Outgoing Call",
+                        "display_name": "Outgoing call",
                         "short_desc": "Outgoing call tasks",
                         "desc": "Filter to show only outgoing call tasks",
                         "value": "outgoing_call",
@@ -85,7 +85,7 @@ public class CloseTasksDataProvider inherits CloseDataProviderBase {
                 ),
             },
             "is_complete": <DataProviderOptionInfo>{
-                "display_name": "Is Complete",
+                "display_name": "Is complete",
                 "short_desc": "Filter by completion status",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "Filter tasks by completion status (`True` for complete, `False` for "

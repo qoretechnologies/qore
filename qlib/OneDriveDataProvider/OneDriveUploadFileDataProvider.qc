@@ -37,7 +37,7 @@ public class OneDriveUploadFileRequestDataType inherits HashDataType {
                 "required": True,
             },
             "parent_id": {
-                "display_name": "Parent Folder ID",
+                "display_name": "Parent folder ID",
                 "short_desc": "The parent folder ID",
                 "desc": "The ID of the parent folder. If omitted, the file is uploaded to the drive root",
                 "type": AbstractDataProviderTypeMap."*string",

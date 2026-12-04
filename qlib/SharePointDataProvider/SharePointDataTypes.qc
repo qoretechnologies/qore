@@ -48,7 +48,7 @@ public const SiteIdField = {
 #! The \c drive_id field, as a required selector cascading from the site
 public const DriveIdField = {
     "drive_id": {
-        "display_name": "Document Library",
+        "display_name": "Document library",
         "short_desc": "The document library (drive)",
         "desc": "The document library to address. Use the `list-drives` action to list the libraries "
             "in a site",
@@ -126,13 +126,13 @@ public class SharePointSiteDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "createdDateTime": {
-                "display_name": "Created Date",
+                "display_name": "Created date",
                 "short_desc": "Date and time the site was created",
                 "desc": "Date and time the site was created",
                 "type": DateOrNothingType,
             },
             "lastModifiedDateTime": {
-                "display_name": "Last Modified Date",
+                "display_name": "Last modified date",
                 "short_desc": "Date and time the site was last modified",
                 "desc": "Date and time the site was last modified",
                 "type": DateOrNothingType,
@@ -171,7 +171,7 @@ public class SharePointDriveDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "driveType": {
-                "display_name": "Drive Type",
+                "display_name": "Drive type",
                 "short_desc": "The kind of drive",
                 "desc": "The kind of drive; `documentLibrary` for a SharePoint document library",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -183,13 +183,13 @@ public class SharePointDriveDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "createdDateTime": {
-                "display_name": "Created Date",
+                "display_name": "Created date",
                 "short_desc": "Date and time the library was created",
                 "desc": "Date and time the library was created",
                 "type": DateOrNothingType,
             },
             "lastModifiedDateTime": {
-                "display_name": "Last Modified Date",
+                "display_name": "Last modified date",
                 "short_desc": "Date and time the library was last modified",
                 "desc": "Date and time the library was last modified",
                 "type": DateOrNothingType,
@@ -240,20 +240,20 @@ public class SharePointListDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "list": {
-                "display_name": "List Facet",
+                "display_name": "List facet",
                 "short_desc": "List metadata",
                 "desc": "List metadata including its `template`, whether it is `hidden`, and whether "
                     "content types are enabled",
                 "type": AutoHashOrNothingType,
             },
             "createdDateTime": {
-                "display_name": "Created Date",
+                "display_name": "Created date",
                 "short_desc": "Date and time the list was created",
                 "desc": "Date and time the list was created",
                 "type": DateOrNothingType,
             },
             "lastModifiedDateTime": {
-                "display_name": "Last Modified Date",
+                "display_name": "Last modified date",
                 "short_desc": "Date and time the list was last modified",
                 "desc": "Date and time the list was last modified",
                 "type": DateOrNothingType,
@@ -292,19 +292,19 @@ public class SharePointListItemDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "createdDateTime": {
-                "display_name": "Created Date",
+                "display_name": "Created date",
                 "short_desc": "Date and time the item was created",
                 "desc": "Date and time the item was created",
                 "type": DateOrNothingType,
             },
             "lastModifiedDateTime": {
-                "display_name": "Last Modified Date",
+                "display_name": "Last modified date",
                 "short_desc": "Date and time the item was last modified",
                 "desc": "Date and time the item was last modified",
                 "type": DateOrNothingType,
             },
             "fields": {
-                "display_name": "Column Values",
+                "display_name": "Column values",
                 "short_desc": "The item's column values",
                 "desc": "The values of the item's columns, keyed by internal column name",
                 "type": AutoHashOrNothingType,
@@ -356,7 +356,7 @@ public class SharePointColumnDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "readOnly": {
-                "display_name": "Read Only",
+                "display_name": "Read only",
                 "short_desc": "Whether the column is maintained by SharePoint",
                 "desc": "Whether the column is maintained by SharePoint and cannot be written",
                 "type": AbstractDataProviderTypeMap."*bool",

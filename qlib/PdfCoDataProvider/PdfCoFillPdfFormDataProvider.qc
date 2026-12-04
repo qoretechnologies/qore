@@ -54,7 +54,7 @@ public class PdfCoFillPdfFormRequestDataType inherits HashDataType {
             },
             "fieldsString": {
                 "type": StringOrNothingType,
-                "display_name": "Fields String",
+                "display_name": "Fields string",
                 "short_desc": "Pipe-delimited field name/value pairs",
                 "desc": "Pipe-delimited field name/value pairs (alternative to `fields`).\n\n"
                     "**Format**: `page;fieldName;value` — multiple fields separated by `|`\n\n"
@@ -75,7 +75,7 @@ public class PdfCoFillPdfFormRequestDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Output Filename",
+                "display_name": "Output filename",
                 "short_desc": "Output filename",
                 "desc": "Output filename",
             },

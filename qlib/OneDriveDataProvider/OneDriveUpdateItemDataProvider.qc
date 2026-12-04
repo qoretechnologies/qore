@@ -38,7 +38,7 @@ public class OneDriveUpdateItemRequestDataType inherits HashDataType {
                 "ref_data": "items",
             },
             "name": {
-                "display_name": "New Name",
+                "display_name": "New name",
                 "short_desc": "The new name for the item",
                 "desc": "The new name for the file or folder (including extension for files)",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -51,7 +51,7 @@ public class OneDriveUpdateItemRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "parent_id": {
-                "display_name": "New Parent Folder ID",
+                "display_name": "New parent folder ID",
                 "short_desc": "The destination folder ID for moving",
                 "desc": "The ID of the destination folder to move the item to. Set this to move an item "
                     "to a different folder",

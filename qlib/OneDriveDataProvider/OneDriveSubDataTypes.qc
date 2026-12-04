@@ -90,7 +90,7 @@ public class OneDriveItemReferenceDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "driveType": {
-                "display_name": "Drive Type",
+                "display_name": "Drive type",
                 "short_desc": "The type of drive",
                 "desc": "Identifies the type of drive",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -135,26 +135,26 @@ public class OneDriveHashesDataType inherits HashDataType {
     public {
         const Fields = {
             "crc32Hash": {
-                "display_name": "CRC32 Hash",
+                "display_name": "CRC32 hash",
                 "short_desc": "CRC32 hash value in hexadecimal",
                 "desc": "The CRC32 value of the file in little endian (if available)",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "sha1Hash": {
-                "display_name": "SHA1 Hash",
+                "display_name": "SHA1 hash",
                 "short_desc": "SHA1 hash value in hexadecimal",
                 "desc": "SHA1 hash for the contents of the file (if available)",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "sha256Hash": {
-                "display_name": "SHA256 Hash",
+                "display_name": "SHA256 hash",
                 "short_desc": "SHA256 hash value in hexadecimal",
                 "desc": "SHA256 hash for the contents of the file (if available). "
                     "**Note**: this property is not supported by the Microsoft Graph API",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "quickXorHash": {
-                "display_name": "QuickXor Hash",
+                "display_name": "QuickXor hash",
                 "short_desc": "QuickXorHash value in base64",
                 "desc": "A proprietary hash of the file that can be used to determine if the contents of "
                     "the file change (if available). This is the only hash guaranteed to be available for "
@@ -193,7 +193,7 @@ public class OneDriveFolderFacetDataType inherits HashDataType {
     public {
         const Fields = {
             "childCount": {
-                "display_name": "Child Count",
+                "display_name": "Child count",
                 "short_desc": "Number of children in the folder",
                 "desc": "Number of children contained immediately within this folder",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -239,7 +239,7 @@ public class OneDriveQuotaDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "normal", "display_name": "Normal"},
-                    <AllowedValueInfo>{"value": "nearing", "display_name": "Nearing Quota"},
+                    <AllowedValueInfo>{"value": "nearing", "display_name": "Nearing quota"},
                     <AllowedValueInfo>{"value": "critical", "display_name": "Critical"},
                     <AllowedValueInfo>{"value": "exceeded", "display_name": "Exceeded"},
                 ),
@@ -260,7 +260,7 @@ public class OneDriveSharingLinkDetailDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "type": {
-                "display_name": "Link Type",
+                "display_name": "Link type",
                 "short_desc": "The type of the created link",
                 "desc": "The type of the created link",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -281,7 +281,7 @@ public class OneDriveSharingLinkDetailDataType inherits HashDataType {
                 ),
             },
             "preventsDownload": {
-                "display_name": "Prevents Download",
+                "display_name": "Prevents download",
                 "short_desc": "Whether the link blocks download",
                 "desc": "If `True`, the user can only use this link to view the item in the browser "
                     "and cannot download it",

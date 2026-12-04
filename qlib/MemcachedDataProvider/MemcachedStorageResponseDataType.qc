@@ -51,7 +51,7 @@ public class MemcachedStorageResponseDataType inherits DataProvider::HashDataTyp
             },
             "cas": {
                 "type": IntOrNothingType,
-                "display_name": "CAS Token",
+                "display_name": "CAS token",
                 "short_desc": "Compare-and-swap token",
                 "desc": "The CAS token for the stored item, can be used for subsequent CAS operations",
                 "example_value": 12345678901234,
