@@ -29,6 +29,7 @@ class YamlScalarResolutionTest inherits QUnit::Test {
         addTestCase("explicit-length tagged scalar parsing (embedded NUL and trailing bytes)",
             \testExplicitLengthTaggedScalars());
         addTestCase("bounded unknown tag and unknown anchor parse errors", \testBoundedTagAndAnchorErrors());
+        addTestCase("binary embedded NUL rejection", \testBinaryEmbeddedNul());
         set_return_value(main());
     }
 
@@ -699,5 +700,20 @@ class YamlScalarResolutionTest inherits QUnit::Test {
                     e_ex.desc, "emitter long class desc");
             }
         }
+    }
+
+    testBinaryEmbeddedNul() {
+        # !!binary must reject embedded NUL bytes anywhere in the base64 payload (qore#8446)
+        foreach string yaml in ((
+            "v: !!binary \"QUJD\\0QUJD\"\n",
+            "v: !!binary \"QUJD\\0\"\n",
+            "v: !!binary \"\\0\"\n",
+            "v: !!binary \"QU\\0JD\"\n",
+        )) {
+            assertThrows("BASE64-PARSE-ERROR", "ascii 000 is an invalid base64 character",
+                \parse_yaml(), yaml);
+        }
+        # valid !!binary still decodes normally
+        assertScalar("!!binary \"QUJD\"", binary("ABC"));
     }
 }

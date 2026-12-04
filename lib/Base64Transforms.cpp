@@ -340,13 +340,13 @@ private:
     void decode(const char* p, size_t len, ExceptionSink* xsink) {
         for (size_t i = 0; i < len && state != DONE; ++i, ++offset) {
             char c = p[i];
-            // '=' (or the end of the data in base64url) directly after the second or third character ends the data
+            // '=' directly after the second or third character ends the data
             if (state == AFTER2 || state == AFTER3) {
                 // line breaks can come before the padding as before every character (qore#8164)
                 if (c == '\n' || c == '\r') {
                     continue;
                 }
-                if (c == '=' || (url && !c)) {
+                if (c == '=') {
                     state = DONE;
                     return;
                 }
@@ -354,16 +354,6 @@ private:
             }
             if (c == '\n' || c == '\r') {
                 continue;
-            }
-            if (!c) {
-                // a NUL character is the end of the string to parse_base64_string()
-                if (state == EXPECT1) {
-                    state = DONE;
-                    return;
-                }
-                qore_base64_raise_premature_end(xsink, offset);
-                state = DONE;
-                return;
             }
             int b = value(c);
             if (b < 0) {
