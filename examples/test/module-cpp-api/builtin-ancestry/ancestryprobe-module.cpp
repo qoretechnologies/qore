@@ -3665,13 +3665,27 @@ QoreValue f_abstract_resolve_relaxed(const QoreListNode* args, RuntimeConfig&, E
 
 typedef int (*abstract_resolve_fault_t)(int);
 
+//! returns whether the class \a qc has a normal method named \a name of its own, also one that has no variant yet
+//! (QoreClass::findLocalMethod() finds only a method with variants)
+static bool has_local_method(const QoreClass& qc, const char* name) {
+    QoreMethodIterator i(qc);
+    while (i.next()) {
+        if (!strcmp(i.getMethod()->getName(), name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 //! AncestryProbe::abstractResolveFault(int step, bool own, bool retry): \c P inherits \c C (with \c m()) and \c I (with
 //! the abstract method \c m()); with \a own, \c P has an \c m(string) of its own, in which its resolution replaces the
 //! abstract variant, otherwise its resolution creates \c P::m();
 //! the resolution of \c P fails (std::bad_alloc) at its fault point \a step (libqore debug function
 //! \c qore_dbg_set_abstract_resolve_fault()); with \a retry, \c P is then resolved again and registered, otherwise it
-//! is destroyed (qore#7993); returns whether the fault point was reached, whether the resolution failed, and, with
-//! \a retry, the state of \c P and the value of \c m() for an object of \c P; nothing in a release build
+//! is destroyed (qore#7993); returns whether the fault point was reached, whether the resolution failed, whether
+//! \c P had a method \c m() of its own (with or without variants) and was abstract after the failure, and, with
+//! \a retry, the state of \c P (also whether it has a method \c m() of its own) and the value of \c m() for an object
+//! of \c P; nothing in a release build
 QoreValue f_abstract_resolve_fault(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
     abstract_resolve_fault_t set_fault = reinterpret_cast<abstract_resolve_fault_t>(dlsym(RTLD_DEFAULT,
         "qore_dbg_set_abstract_resolve_fault"));
@@ -3714,6 +3728,11 @@ QoreValue f_abstract_resolve_fault(const QoreListNode* args, RuntimeConfig&, Exc
     int reached = set_fault(0);
     rv->setKeyValue("reached", reached >= step, xsink);
     rv->setKeyValue("faulted", faulted, xsink);
+    // the state that the failure left: whether P has a method m() of its own, also one with no variant yet, and one
+    // with variants (findLocalMethod()), and whether it is still abstract
+    rv->setKeyValue("p_local_m_after_fault", has_local_method(*pc, "m"), xsink);
+    rv->setKeyValue("p_committed_m_after_fault", static_cast<bool>(pc->findLocalMethod("m")), xsink);
+    rv->setKeyValue("p_abstract_after_fault", pc->isAbstract(), xsink);
     if (!retry) {
         // destroyed with the state that the failure left
         return rv.release();
@@ -3721,6 +3740,8 @@ QoreValue f_abstract_resolve_fault(const QoreListNode* args, RuntimeConfig&, Exc
     pc->runtimeResolveAbstractMethods();
     s.add(p.release());
     rv->setKeyValue("p_abstract", pc->isAbstract(), xsink);
+    rv->setKeyValue("p_local_m", has_local_method(*pc, "m"), xsink);
+    rv->setKeyValue("p_committed_m", static_cast<bool>(pc->findLocalMethod("m")), xsink);
     if (!pc->isAbstract()) {
         rv->setKeyValue("p_m", call_on_new_object(pc, "m", nullptr), xsink);
     }

@@ -219,6 +219,9 @@ class AbstractResolveOnceTest inherits QUnit::Test {
         }
     }
 
+    #! the fault point of faultTest() after which the method that the resolution creates is in the class
+    const FaultMethodAddedStep = 5;
+
     faultTest() {
         # the class's resolution creates P::m() (own: False) or replaces the abstract variant in P's own m(string)
         # (own: True); each fault point in turn, until one is not reached
@@ -236,8 +239,25 @@ class AbstractResolveOnceTest inherits QUnit::Test {
                 }
                 ++steps;
                 assertTrue(h.faulted, label);
+                # the abstract variant is still pending after the failure
+                assertTrue(h.p_abstract_after_fault, label);
+                if (own) {
+                    # P's own m(string)
+                    assertTrue(h.p_local_m_after_fault, label);
+                    assertTrue(h.p_committed_m_after_fault, label);
+                } else {
+                    # no method half added: P::m() is added to the class only once it is complete (its inheritance
+                    # list built and the variant replaced); before the fix (qore#7993), it was added before its
+                    # inheritance list was built, and a failure left it in the class, without variants or with only
+                    # those of the parent classes
+                    bool added = step >= FaultMethodAddedStep;
+                    assertEq(added, h.p_local_m_after_fault, label);
+                    assertEq(added, h.p_committed_m_after_fault, label);
+                }
                 # resolved again: complete, as without the failure
                 assertFalse(h.p_abstract, label);
+                assertTrue(h.p_local_m, label);
+                assertTrue(h.p_committed_m, label);
                 assertEq(42, h.p_m, label);
                 # destroyed without another resolution: the references of the variant are balanced (a debug build
                 # asserts on a reference count that drops below zero; valgrind reports the double free)
@@ -246,8 +266,10 @@ class AbstractResolveOnceTest inherits QUnit::Test {
             }
             # the method created: after the variant is recorded, after the method, after its inheritance list, after
             # the replacement, after it is added; with its own method: after the variant is recorded, after the
-            # replacement
-            assertEq(own ? 2 : 5, steps, sprintf("own: %y", own));
+            # replacement.  The last point of each models a state that no failure reaches, as nothing allocates
+            # after it: the method is in the class and the variant still pending, so the resolution made again finds
+            # the method and runs replaceAbstractVariant() in it again, and the references stay balanced
+            assertEq(own ? 2 : FaultMethodAddedStep, steps, sprintf("own: %y", own));
         }
     }
 }
