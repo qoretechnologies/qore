@@ -56,7 +56,7 @@ public class AftershipReturnItemDataType inherits HashDataType {
     public {
         const Fields = {
             "external_order_item_id": {
-                "display_name": "External Order Item ID",
+                "display_name": "External order item ID",
                 "short_desc": "Item ID from e-commerce platform",
                 "desc": "ID of the item on the e-commerce platform",
                 "type": AbstractDataProviderTypeMap."string",
@@ -132,7 +132,7 @@ public class AftershipCreateReturnRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "external_order_id": {
-                "display_name": "External Order ID",
+                "display_name": "External order ID",
                 "short_desc": "Order ID from e-commerce platform",
                 "desc": "Order ID from the e-commerce platform (used as `order.external_id` in the API request)",
                 "type": AbstractDataProviderTypeMap."string",

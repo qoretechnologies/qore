@@ -8,7 +8,7 @@
           "message": "連接到本地 [Ollama](https://ollama.com) 執行環境，從本機機器提供開放權重的 LLM。\n\nOllama 預設在本機運行於 `http://localhost:11434`。本機部署無需驗證；僅在使用 Ollama Cloud 或反向代理部署時才需提供 `apikey`。\n\n此連接使用 `ollama://` 協定進行純 HTTP，以及 `ollamas://` 用於 TLS 後端伺服器。"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Ollama Local LLM Connection",
+          "source": "Ollama local LLM connection",
           "message": "Ollama 本地 LLM 連接"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

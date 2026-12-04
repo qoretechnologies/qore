@@ -13,7 +13,7 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "order_status_id": {
-                "display_name": "Order Status ID",
+                "display_name": "Order status ID",
                 "short_desc": "Initial order status identifier",
                 "type": SoftIntType,
                 "required": True,
@@ -40,7 +40,7 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "example_value": "PLN",
             },
             "payment_method": {
-                "display_name": "Payment Method",
+                "display_name": "Payment method",
                 "short_desc": "Payment method description",
                 "type": SoftStringType,
                 "required": True,
@@ -86,7 +86,7 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "delivery_method": {
-                "display_name": "Delivery Method",
+                "display_name": "Delivery method",
                 "short_desc": "Shipping method name",
                 "type": SoftStringOrNothingType,
             },
@@ -96,7 +96,7 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "delivery_fullname": {
-                "display_name": "Delivery Full Name",
+                "display_name": "Delivery full name",
                 "short_desc": "Recipient full name",
                 "type": SoftStringOrNothingType,
             },
@@ -106,7 +106,7 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "delivery_address": {
-                "display_name": "Delivery Address",
+                "display_name": "Delivery address",
                 "short_desc": "Street address",
                 "type": SoftStringOrNothingType,
             },
@@ -126,14 +126,14 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "delivery_country_code": {
-                "display_name": "Delivery Country Code",
+                "display_name": "Delivery country code",
                 "short_desc": "2-letter ISO country code",
                 "type": SoftStringOrNothingType,
                 "desc": "ISO 3166-1 alpha-2 country code (e.g. `PL`, `DE`, `US`).",
                 "example_value": "PL",
             },
             "invoice_fullname": {
-                "display_name": "Invoice Full Name",
+                "display_name": "Invoice full name",
                 "short_desc": "Billing recipient full name",
                 "type": SoftStringOrNothingType,
             },
@@ -148,7 +148,7 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "invoice_address": {
-                "display_name": "Invoice Address",
+                "display_name": "Invoice address",
                 "short_desc": "Billing street address",
                 "type": SoftStringOrNothingType,
             },
@@ -168,7 +168,7 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "invoice_country_code": {
-                "display_name": "Invoice Country Code",
+                "display_name": "Invoice country code",
                 "short_desc": "Billing 2-letter ISO country code",
                 "type": SoftStringOrNothingType,
             },
@@ -204,7 +204,7 @@ public class BaseLinkerAddOrderRequestDataType inherits HashDataType {
                 "type": SoftBoolOrNothingType,
             },
             "custom_source_id": {
-                "display_name": "Custom Source ID",
+                "display_name": "Custom source ID",
                 "short_desc": "Custom personal source ID",
                 "type": SoftIntOrNothingType,
                 "ref_data": "order_sources",

@@ -57,7 +57,7 @@ public class ZohoInventoryContactPersonsDataProvider inherits ZohoInventoryDataP
                 "required": True,
             },
             "contact_person_id": <DataProviderOptionInfo>{
-                "display_name": "Contact Person ID",
+                "display_name": "Contact person ID",
                 "short_desc": "Filter by contact person ID",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "The contact person ID for retrieving a single contact person",

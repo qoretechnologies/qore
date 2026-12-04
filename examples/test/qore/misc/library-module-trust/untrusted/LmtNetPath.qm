@@ -1,0 +1,21 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# module of library-module-trust.qtest (qore#8287): a module loaded by its path that uses the network: it is not
+# library code, so it is parsed with the restrictions of the Program loading it (qore#7860)
+
+%modern
+
+module LmtNetPath {
+    version = "1.0";
+    desc = "a module loaded by its path that uses the network";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace LmtNetPath {
+    public string sub run(*string arg) {
+        Socket s();
+        return "net ran";
+    }
+}

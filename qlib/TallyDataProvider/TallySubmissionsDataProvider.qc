@@ -58,13 +58,13 @@ public const TallySubmissionsSearchOptions = {
         ),
     },
     "startDate": <DataProviderOptionInfo>{
-        "display_name": "Start Date",
+        "display_name": "Start date",
         "short_desc": "Filter by start date",
         "type": AbstractDataProviderTypeMap."*date",
         "desc": "Filter submissions submitted on or after this date",
     },
     "endDate": <DataProviderOptionInfo>{
-        "display_name": "End Date",
+        "display_name": "End date",
         "short_desc": "Filter by end date",
         "type": AbstractDataProviderTypeMap."*date",
         "desc": "Filter submissions submitted on or before this date",

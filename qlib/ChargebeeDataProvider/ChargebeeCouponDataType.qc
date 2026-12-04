@@ -48,7 +48,7 @@ public class ChargebeeCouponDataType inherits HashDataType {
             },
             "discount_type": {
                 "type": StringOrNothingType,
-                "display_name": "Discount Type",
+                "display_name": "Discount type",
                 "short_desc": "Type of discount",
                 "desc": "The type of discount offered by this coupon",
                 "allowed_values": (
@@ -77,25 +77,25 @@ public class ChargebeeCouponDataType inherits HashDataType {
             },
             "discount_amount": {
                 "type": IntOrNothingType,
-                "display_name": "Discount Amount",
+                "display_name": "Discount amount",
                 "short_desc": "Fixed discount amount",
                 "desc": "The fixed discount amount in cents (applicable when discount_type is `fixed_amount`)",
             },
             "discount_quantity": {
                 "type": IntOrNothingType,
-                "display_name": "Discount Quantity",
+                "display_name": "Discount quantity",
                 "short_desc": "Quantity discount value",
                 "desc": "The quantity discount (applicable when discount_type is `offer_quantity`)",
             },
             "currency_code": {
                 "type": StringOrNothingType,
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Coupon currency",
                 "desc": "The ISO 4217 currency code for the coupon (for fixed_amount discounts)",
             },
             "duration_type": {
                 "type": StringOrNothingType,
-                "display_name": "Duration Type",
+                "display_name": "Duration type",
                 "short_desc": "Duration of the discount",
                 "desc": "How long the coupon discount applies",
                 "allowed_values": (
@@ -169,7 +169,7 @@ public class ChargebeeCouponDataType inherits HashDataType {
             },
             "valid_from": {
                 "type": IntOrNothingType,
-                "display_name": "Valid From",
+                "display_name": "Valid from",
                 "short_desc": "Coupon validity start",
                 "desc": "Unix timestamp (in seconds) when the coupon becomes valid",
             },
@@ -199,7 +199,7 @@ public class ChargebeeCouponDataType inherits HashDataType {
             },
             "period_unit": {
                 "type": StringOrNothingType,
-                "display_name": "Period Unit",
+                "display_name": "Period unit",
                 "short_desc": "Duration period unit",
                 "desc": "The unit of the period for limited_period duration coupons",
                 "allowed_values": (
@@ -227,13 +227,13 @@ public class ChargebeeCouponDataType inherits HashDataType {
             },
             "created_at": {
                 "type": IntOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "Unix timestamp (in seconds) when the coupon was created",
             },
             "resource_version": {
                 "type": IntOrNothingType,
-                "display_name": "Resource Version",
+                "display_name": "Resource version",
                 "short_desc": "Version number for concurrency control",
                 "desc": "An incrementing version number used for concurrency control",
             },

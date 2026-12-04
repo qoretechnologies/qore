@@ -270,7 +270,7 @@ public class GmailListWithMetadataRequestDataType inherits HashDataType {
                 "element_ref_data": GmailApiDataProviderBase::ReferenceDataLabels,
             },
             "pageToken": {
-                "display_name": "Page Token",
+                "display_name": "Page token",
                 "type": StringOrNothingType,
                 "short_desc": "Page token to retrieve a specific page of results in the list",
                 "desc": "Page token to retrieve a specific page of results in the list",

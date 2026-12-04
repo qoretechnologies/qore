@@ -8,7 +8,7 @@
           "message": "用於管理您的客戶資料平台工作區的 Twilio Segment 公共 API 連接。\n\nSegment 協助您收集、清理並控制您的客戶資料。\n\n**支援的操作：**\n- 資料來源：管理資料收集點\n- 目標：設定整合目標\n- 資料倉儲：管理資料倉儲連接\n- 追蹤計畫：定義並強制執行事件架構\n- 標籤：組織與標記資源"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Segment REST Connection",
+          "source": "Segment REST connection",
           "message": "Segment REST 連接"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

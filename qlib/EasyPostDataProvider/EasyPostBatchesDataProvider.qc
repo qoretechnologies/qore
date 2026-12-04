@@ -32,7 +32,7 @@ public class EasyPostBatchesDataProvider inherits EasyPostDataProviderBase {
                 "desc": "If supplied, retrieves the single batch with this ID.",
             },
             "sort": <DataProviderOptionInfo>{
-                "display_name": "Sort Order",
+                "display_name": "Sort order",
                 "short_desc": "Sort order for results",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Sort order: `asc` or `desc`. Defaults to `desc`.",

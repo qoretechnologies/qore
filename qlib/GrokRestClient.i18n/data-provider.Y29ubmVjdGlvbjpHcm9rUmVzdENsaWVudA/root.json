@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "xAI Grok REST Connection",
-          "message": "xAI Grok REST Connection"
+          "source": "xAI Grok REST connection",
+          "message": "xAI Grok REST connection"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the xAI Grok REST API",

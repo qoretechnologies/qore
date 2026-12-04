@@ -8,7 +8,7 @@
           "message": "Підключення до REST API BaseLinker для керування замовленнями, товарами, запасами, кур’єрами та інтеграціями ззовнішніми сховищами.\n\nBaseLinker надає RPC-інтерфейс через HTTP: кожна операція — це POST до одного ендпоїнту (`https://api.baselinker.com/connector.php`) з тілом у форматі form-encoded у вигляді `method=<name>&parameters=<URL-encoded JSON>`.\n\nАвтентифікація виконується шляхом надсилання сирового API-токену у заголовку `X-BLToken` HTTP (без префікса `Bearer`).\n\n**Щоб отримати свій API-токен:**\n1. Увійдіть у панель BaseLinker\n2. Відкрийте **Обліковий запис та інше** → **Мій обліковий запис**\n3. Відкрийте вкладку **API**\n4. Створіть новий токен і скопіюйте його значення\n\n**Примітка:** Токен надсилається на кожному запиті як заголовок `X-BLToken`."
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "BaseLinker REST Connection",
+          "source": "BaseLinker REST connection",
           "message": "Підключення до REST BaseLinker"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

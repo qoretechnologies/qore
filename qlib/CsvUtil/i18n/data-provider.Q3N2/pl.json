@@ -52,7 +52,7 @@
           "message": "jeśli `true`, obiekt sparsuje nazwy nagłówków z pierwszego wiersza nagłówka; w takim przypadku, jeśli opcja `header_lines` nie jest ustawiona jawnie, zostanie przyjęta wartość `1`"
         },
         "app.Q3N2.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Format daty"
         },
         "app.Q3N2.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -308,7 +308,7 @@
           "message": "Jeśli `true` (domyślnie), z pól bez cudzysłowów usuwane są początkowe i końcowe białe znaki; pola w cudzysłowach nigdy nie są zmieniane"
         },
         "app.Q3N2.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "Format liczb"
         },
         "app.Q3N2.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -476,7 +476,7 @@
           "message": "jeśli `true`, obiekt sparsuje nazwy nagłówków z pierwszego wiersza nagłówka; w takim przypadku, jeśli opcja `header_lines` nie jest ustawiona jawnie, zostanie przyjęta wartość `1`"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Format daty"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -732,7 +732,7 @@
           "message": "Jeśli `true` (domyślnie), z pól bez cudzysłowów usuwane są początkowe i końcowe białe znaki; pola w cudzysłowach nigdy nie są zmieniane"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "Format liczb"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "Ustawia hash mapujący rzeczywiste nazwy kluczy danych na nazwy pól wyjściowych, do użycia w przypadku, gdy nazwy pól danych różnią się; nie musi zawierać każdego klucza danych lub wyjściowego; przyjmuje się, że nieobecne klucze są mapowane 1:1"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Format daty"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "Ciąg rozdzielający pola w danych wyjściowych (domyślnie: `,`)"
         },
         "app.Q3N2.action.d3JpdGU.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "Strefa czasowa"
         },
         "app.Q3N2.action.d3JpdGU.option.dGltZXpvbmU.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "Ustawia hash mapujący rzeczywiste nazwy kluczy danych na nazwy pól wyjściowych, do użycia w przypadku, gdy nazwy pól danych różnią się; nie musi zawierać każdego klucza danych lub wyjściowego; przyjmuje się, że nieobecne klucze są mapowane 1:1"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Format daty"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "Ciąg rozdzielający pola w danych wyjściowych (domyślnie: `,`)"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "Strefa czasowa"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dGltZXpvbmU.short_desc": {

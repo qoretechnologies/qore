@@ -8,7 +8,7 @@
           "message": "Підключення до REST API [Stability AI](https://stability.ai) для генерації та редагування зображень, аудіо та 3D-моделей.\n\nВимагає ключ API для автентифікації Bearer. Отримайте свій ключ API на [панелі керування Stability AI](https://platform.stability.ai)."
         },
         "connection.U3RhYmlsaXR5QWlSZXN0Q2xpZW50.scheme.U3RhYmlsaXR5QWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Stability AI Connection",
+          "source": "Stability AI connection",
           "message": "Підключення до Stability AI"
         },
         "connection.U3RhYmlsaXR5QWlSZXN0Q2xpZW50.scheme.U3RhYmlsaXR5QWlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

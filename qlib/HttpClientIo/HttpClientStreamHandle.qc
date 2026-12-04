@@ -1883,10 +1883,10 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
     }
 
     #! Installs a WebSocket frame-state decoder for this CONNECT tunnel stream
-    /** Swaps the stream's completion action from the default ChannelAction
-        (which pushes raw response hashes into the handle's \c data_channel)
-        to a frame state that decodes WebSocket frames in pure C++ and
-        pushes typed frame hashes to @a msg_queue instead.  After this call,
+    /** Attaches a WebSocket frame decoder to the stream's ChannelAction, which
+        until then pushes raw response hashes into the handle's \c data_channel;
+        from then on, the action decodes WebSocket frames from the data in pure
+        C++ and pushes typed frame hashes to @a msg_queue instead.  After this call,
         @ref readData() is no longer valid on this handle; the caller reads
         WebSocket messages from @a msg_queue directly.
 

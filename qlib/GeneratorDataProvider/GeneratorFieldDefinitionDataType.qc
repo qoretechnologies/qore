@@ -33,7 +33,7 @@ public class GeneratorFieldDefinitionDataType inherits DataProvider::HashDataTyp
         #! Field definition fields
         const Fields = {
             "name": {
-                "display_name": "Field Name",
+                "display_name": "Field name",
                 "short_desc": "The name of the field",
                 "desc": "The name of the field in the generated record",
                 "type": AbstractDataProviderTypeMap."string",

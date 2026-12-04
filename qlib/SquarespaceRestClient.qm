@@ -246,7 +246,7 @@ public class SquarespaceRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("SquarespaceRestClient",
             "SquarespaceRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Squarespace REST Connection",
+            "display_name": "Squarespace REST connection",
             "short_desc": "A connection to the Squarespace Commerce REST API",
             "desc": "A connection to the Squarespace Commerce REST API for orders, products, "
                 "inventory, and transactions",

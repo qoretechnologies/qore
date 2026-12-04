@@ -51,7 +51,7 @@ public class ChargebeeRefundInvoiceRequestDataType inherits HashDataType {
             },
             "reason_code": {
                 "type": StringOrNothingType,
-                "display_name": "Reason Code",
+                "display_name": "Reason code",
                 "short_desc": "Reason code for the refund",
                 "desc": "A code indicating the reason for the refund",
             },

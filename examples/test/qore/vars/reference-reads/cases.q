@@ -628,8 +628,7 @@ sub global_cases() {
         out("global-weak-object-deleted", read_auto(\g_weak_object));
     }
     # a reference whose lvalue is a declaration with a constructor call evaluates the declaration (runs the
-    # constructor) at each read, as before (the variable that it assigns is not read here: an executable compiled
-    # with qcc reads it as NOTHING afterwards, before qore#8263 too)
+    # constructor) at each read, as before
     out("global-decl-new-object", read_twice_type(\our RefReadCounted g_decl_obj()));
     out("global-decl-new-object-count", g_ctor_count);
     # a plain global that holds an object is read without running code, beside a declaration whose reference is

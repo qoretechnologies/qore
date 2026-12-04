@@ -93,14 +93,14 @@ public class GoogleDocumentAiWaitOperationDataProvider inherits GoogleDocumentAi
         request.addQoreFields({
             "operation_id": {"type": AbstractDataProviderTypeMap."string", "required": True,
                 "display_name": "Operation ID", "desc": "Operation ID or full resource name returned when starting the job."},
-            "api_version": {"type": AbstractDataProviderTypeMap."*string", "display_name": "API Version",
+            "api_version": {"type": AbstractDataProviderTypeMap."*string", "display_name": "API version",
                 "desc": "Use the API version that started the operation.", "default_value": "v1", "allowed_values": (
                     <AllowedValueInfo>{"value": "v1", "display_name": "Stable (v1)"},
                     <AllowedValueInfo>{"value": "v1beta3", "display_name": "Beta (v1beta3)"})},
             "operation_timeout": {"type": AbstractDataProviderTypeMap."*timeout", "display_name": "Wait Timeout",
                 "desc": "Maximum time to wait; timeout errors retain the operation name and last observed status.",
                 "default_value": 5m},
-            "poll_interval": {"type": AbstractDataProviderTypeMap."*timeout", "display_name": "Poll Interval",
+            "poll_interval": {"type": AbstractDataProviderTypeMap."*timeout", "display_name": "Poll interval",
                 "desc": "Delay between status requests.", "default_value": 1500ms},
         });
         list<AbstractDataProviderType> outcomes = map OpenApi3::OpenApi3HashDataType::forResponse(

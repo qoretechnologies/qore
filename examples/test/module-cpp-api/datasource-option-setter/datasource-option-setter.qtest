@@ -132,6 +132,8 @@ auto sub pool_observe(DatasourcePool p, string opt) {
     private static Program getProgram(*int po, *SandboxManager sm) {
         Program p(PO_NEW_STYLE | (po ?? 0));
         if (sm) {
+            # the sandboxed code may choose its connection targets: the choosers are tested here (qore#8320)
+            sm.setRawDatasourcePolicy(True);
             p.setSandboxManager(sm);
         }
         p.parse(Source, "datasource-option-setter");

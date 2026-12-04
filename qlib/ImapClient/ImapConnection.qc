@@ -38,7 +38,7 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ImapClient",
             "ImapConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "IMAP Connection",
+            "display_name": "IMAP connection",
             "short_desc": "A connection to an IMAP server",
             "desc": "A connection to an IMAP4rev1 server for reading and managing email.\n\n"
                 "IMAP keeps messages on the server, so mail can be searched, retrieved, flagged, and "

@@ -60,8 +60,8 @@
           "message": "Use no data serialization"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.aGVhZGVycw.display_name": {
-          "source": "Request Headers",
-          "message": "Request Headers"
+          "source": "Request headers",
+          "message": "Request headers"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.aGVhZGVycw.short_desc": {
           "source": "HTTP headers to send in the request",
@@ -72,8 +72,8 @@
           "message": "HTTP headers to add in the initial connection request"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.aHR0cF92ZXJzaW9u.display_name": {
-          "source": "HTTP Version",
-          "message": "HTTP Version"
+          "source": "HTTP version",
+          "message": "HTTP version"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.aHR0cF92ZXJzaW9u.short_desc": {
           "source": "HTTP version to use",
@@ -104,8 +104,8 @@
           "message": "Require HTTP/3 (QUIC), fail if unavailable (TLS required)"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bGFzdF9ldmVudF9pZA.display_name": {
-          "source": "Last Event ID",
-          "message": "Last Event ID"
+          "source": "Last event ID",
+          "message": "Last event ID"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bGFzdF9ldmVudF9pZA.short_desc": {
           "source": "Request the server restart sending events from this ID",
@@ -188,8 +188,8 @@
           "message": "The HTTP method to use for the SSE connection request; default: GET. Use POST for APIs that require a request body (e.g., OpenAI, Anthropic streaming APIs)"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.Ym9keQ.display_name": {
-          "source": "Request Body",
-          "message": "Request Body"
+          "source": "Request body",
+          "message": "Request body"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.Ym9keQ.short_desc": {
           "source": "Request body for non-GET SSE requests",

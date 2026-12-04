@@ -8,7 +8,7 @@
           "message": "[Fireworks AI](https://fireworks.ai) REST API への接続。\n\nFireworks は、OSS のチャットモデル（Llama 3.1/3.3、Qwen、DeepSeek、Mixtral）および埋め込みモデルを OpenAI 互換 API で提供します。\n\nBearer 認証には API キーが必要です。[Fireworks ダッシュボード](https://fireworks.ai/account/api-keys) から API キーを取得してください。\n\nPing リクエストはトークンの生成なしにアカウントの一覧を取得することで認証を検証します。"
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Fireworks AI REST Connection",
+          "source": "Fireworks AI REST connection",
           "message": "Fireworks AI REST 接続"
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

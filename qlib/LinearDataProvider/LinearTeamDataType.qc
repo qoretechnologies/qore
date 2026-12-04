@@ -74,13 +74,13 @@ public class LinearTeamDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the team was created",
                 "desc": "The date and time when the team was created",
             },
             "updatedAt": {
                 "type": DateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the team was last updated",
                 "desc": "The date and time when the team was last updated",
             },

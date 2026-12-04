@@ -29,7 +29,7 @@ public class OneDriveIdentityDataType inherits HashDataType {
     public {
         const Fields = {
             "displayName": {
-                "display_name": "Display Name",
+                "display_name": "Display name",
                 "short_desc": "The display name of the identity",
                 "desc": "The display name of the identity",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -171,7 +171,7 @@ public class OneDriveFileFacetDataType inherits HashDataType {
     public {
         const Fields = {
             "mimeType": {
-                "display_name": "MIME Type",
+                "display_name": "MIME type",
                 "short_desc": "The MIME type of the file",
                 "desc": "The MIME type for the file (e.g., `application/pdf`, `image/png`)",
                 "type": AbstractDataProviderTypeMap."*string",

@@ -42,7 +42,7 @@ public class QoreKNNClassificationProcessor inherits AbstractDataProviderMLProce
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Comparison Fields",
+                "display_name": "Comparison fields",
                 "short_desc": "Which numeric fields to use when finding similar records",
                 "desc": "The numeric fields used to determine which records are most similar. "
                     "For example, to classify customers, select `age`, `income`, and "
@@ -54,7 +54,7 @@ public class QoreKNNClassificationProcessor inherits AbstractDataProviderMLProce
                 "input_field_names": True,
             },
             "target_field": <DataProviderOptionInfo>{
-                "display_name": "Category Field",
+                "display_name": "Category field",
                 "short_desc": "Which numeric field contains the category code",
                 "desc": "The field that contains a **numeric** category code for each record. "
                     "For example, `risk_level` with values `0`, `1`, `2` or `segment_id` "
@@ -67,7 +67,7 @@ public class QoreKNNClassificationProcessor inherits AbstractDataProviderMLProce
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Batch Size",
+                "display_name": "Batch size",
                 "short_desc": "How many example records to learn from",
                 "desc": "How many labeled records to collect as the reference set. New "
                     "records are compared against these examples to find the most similar "
@@ -78,7 +78,7 @@ public class QoreKNNClassificationProcessor inherits AbstractDataProviderMLProce
                 "example_value": 100,
             },
             "k": <DataProviderOptionInfo>{
-                "display_name": "Number of Neighbors",
+                "display_name": "Number of neighbors",
                 "short_desc": "How many similar records to look at",
                 "desc": "How many of the most similar records to consult when making a "
                     "prediction. For example, `5` means \"look at the 5 most similar past "
@@ -90,28 +90,28 @@ public class QoreKNNClassificationProcessor inherits AbstractDataProviderMLProce
                 "example_value": 5,
             },
             "metric": <DataProviderOptionInfo>{
-                "display_name": "Similarity Method",
+                "display_name": "Similarity method",
                 "short_desc": "How to measure how similar two records are",
                 "desc": "How to calculate the similarity between records",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "euclidean",
-                        "display_name": "Straight-Line Distance (default)",
+                        "display_name": "Straight-line distance (default)",
                         "desc": "Measures the direct distance between two records' values. "
                             "Works well when all fields are on a similar scale (e.g., all in "
                             "dollars, all in years)",
                     },
                     <AllowedValueInfo>{
                         "value": "manhattan",
-                        "display_name": "Block Distance",
+                        "display_name": "Block distance",
                         "desc": "Measures distance by adding up the differences in each "
                             "field separately. Less affected by a single field with a very "
                             "large difference",
                     },
                     <AllowedValueInfo>{
                         "value": "cosine",
-                        "display_name": "Direction Similarity",
+                        "display_name": "Direction similarity",
                         "desc": "Measures whether records point in the same direction rather "
                             "than whether they have the same magnitude. Best for comparing "
                             "proportions or patterns rather than absolute values",
@@ -119,7 +119,7 @@ public class QoreKNNClassificationProcessor inherits AbstractDataProviderMLProce
                 ),
             },
             "weight_func": <DataProviderOptionInfo>{
-                "display_name": "Neighbor Influence",
+                "display_name": "Neighbor influence",
                 "short_desc": "Should closer neighbors count more?",
                 "desc": "Whether all similar records count equally, or closer ones have "
                     "more say in the prediction",
@@ -127,13 +127,13 @@ public class QoreKNNClassificationProcessor inherits AbstractDataProviderMLProce
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "uniform",
-                        "display_name": "Equal Influence (default)",
+                        "display_name": "Equal influence (default)",
                         "desc": "All neighbors get an equal vote regardless of how close "
                             "they are",
                     },
                     <AllowedValueInfo>{
                         "value": "distance",
-                        "display_name": "Closer = More Influence",
+                        "display_name": "Closer = more influence",
                         "desc": "Neighbors that are more similar to the new record have a "
                             "bigger say in the prediction — a very similar record counts "
                             "more than a somewhat similar one",

@@ -8,7 +8,7 @@
           "message": "Підключення до REST API Deel для управління глобальною робочою силою.\n\nDeel — це глобальна HR-платформа для найму, управління та виплати заробітної плати фрілансерам та повночасним співробітникам у світі. Це інтеграція підтримує контракти, табелі обліку робочого часу, корекції рахунків, працівників, відпустки, юридичні особи, рахунки та події-тригери.\n\n**Автентифікація** виконується через OAuth2 (код авторизації з токенами оновлення) із застосунком, зареєстрованим у Developer Center Deel, або, як запасний варіант, через **API-токен**."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Deel REST Connection",
+          "source": "Deel REST connection",
           "message": "Підключення до REST API Deel"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

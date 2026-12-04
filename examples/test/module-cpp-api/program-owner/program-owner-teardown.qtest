@@ -64,7 +64,6 @@ class ProgramOwnerTeardownTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         *string exec_mode;
         #! the directory of the tdpgmowner module
@@ -81,8 +80,6 @@ class ProgramOwnerTeardownTest inherits QUnit::Test {
     constructor() : Test("ProgramOwnerTeardownTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         exec_mode = ProgramOwnerTeardownTest::getExecMode();
         owner_dir = ProgramOwnerTeardownTest::findOwnerModuleDir();
         foreach string config in (("source", "aot")) {
@@ -154,6 +151,7 @@ class ProgramOwnerTeardownTest inherits QUnit::Test {
             mkdir(dir, 0700);
             foreach string mod in (Modules) {
                 string qmod = dir + DirSep + mod + ".qmod";
+                string qcc_bin = TestInterpreter::require_qcc_compiler();
                 string out = backquote(sprintf("env LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s "
                     "QORE_MODULE_DIR=%s %s --module --strip-source -o %s %s 2>&1",
                     ProgramOwnerTeardownTest::shellQuote(libqore_dir),

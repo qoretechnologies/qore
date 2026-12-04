@@ -314,8 +314,11 @@ int QoreYamlStreamWriter::writeKey(const QoreStringNode* key, ExceptionSink* xsi
     TempEncodingHelper str(key, QCS_UTF8, xsink);
     if (*xsink) return -1;
 
+    bool quote = yaml_key_needs_quotes(str->c_str(), str->strlen(), xsink);
+    if (*xsink) return -1;
+
     if (!yaml_scalar_event_initialize(&event, nullptr, (yaml_char_t*)YAML_STR_TAG,
-        (yaml_char_t*)str->c_str(), str->strlen(), 1, 1, YAML_PLAIN_SCALAR_STYLE)) {
+        (yaml_char_t*)str->c_str(), str->strlen(), 1, 1, quote ? YAML_DOUBLE_QUOTED_SCALAR_STYLE : YAML_PLAIN_SCALAR_STYLE)) {
         xsink->raiseException(QY_STREAM_EMIT_ERR, "failed to initialize key scalar event");
         return -1;
     }
@@ -429,15 +432,17 @@ int QoreYamlStreamWriter::writeScalar(QoreValue value, const QoreStringNode* tag
     return rv;
 }
 
-int QoreYamlStreamWriter::writeAlias(const char* anchor, ExceptionSink* xsink) {
+int QoreYamlStreamWriter::writeAlias(const char* anchor, size_t len, ExceptionSink* xsink) {
     if (state != YWS_IN_DOCUMENT && state != YWS_IN_MAPPING &&
         state != YWS_IN_SEQUENCE && state != YWS_EXPECT_VALUE) {
         xsink->raiseException(QY_STREAM_EMIT_ERR, "cannot write alias in current state");
         return -1;
     }
 
-    if (anchors.find(anchor) == anchors.end()) {
-        xsink->raiseException(QY_STREAM_EMIT_ERR, "unknown anchor '%s'", anchor);
+    if (memchr(anchor, '\0', len) || anchors.find(std::string(anchor, len)) == anchors.end()) {
+        QoreString quoted(QCS_UTF8);
+        DateTime::formatErrorInput(quoted, anchor, len);
+        xsink->raiseException(QY_STREAM_EMIT_ERR, "unknown anchor %s", quoted.c_str());
         return -1;
     }
 

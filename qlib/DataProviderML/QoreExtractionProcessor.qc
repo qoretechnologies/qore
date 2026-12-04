@@ -58,7 +58,7 @@ public class QoreExtractionProcessor inherits AbstractDataProviderMLProcessor {
         #! Constructor options
         const ConstructorOptions = {
             "text_field": <DataProviderOptionInfo>{
-                "display_name": "Text Field",
+                "display_name": "Text field",
                 "short_desc": "Which text field to extract from",
                 "desc": "The name of the text field in each record to run extraction on.",
                 "type": AbstractDataProviderTypeMap."string",
@@ -66,7 +66,7 @@ public class QoreExtractionProcessor inherits AbstractDataProviderMLProcessor {
                 "input_field_names": True,
             },
             "schema_template": <DataProviderOptionInfo>{
-                "display_name": "Schema Template",
+                "display_name": "Schema template",
                 "short_desc": "Built-in extraction schema to use",
                 "desc": "A built-in schema template name. One of `schema_template` or "
                     "`custom_schema` must be provided.\n\n"
@@ -81,29 +81,29 @@ public class QoreExtractionProcessor inherits AbstractDataProviderMLProcessor {
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "ner",
-                        "display_name": "Named Entity Recognition",
+                        "display_name": "Named entity recognition",
                         "desc": "Extract entities with type, text, character offsets, "
                             "and confidence",
                     },
                     <AllowedValueInfo>{
                         "value": "invoice",
-                        "display_name": "Invoice Data",
+                        "display_name": "Invoice data",
                         "desc": "Extract invoice number, date, vendor, line items, totals",
                     },
                     <AllowedValueInfo>{
                         "value": "contact",
-                        "display_name": "Contact Information",
+                        "display_name": "Contact information",
                         "desc": "Extract name, email, phone, company, title, address",
                     },
                     <AllowedValueInfo>{
                         "value": "sentiment",
-                        "display_name": "Sentiment Analysis",
+                        "display_name": "Sentiment analysis",
                         "desc": "Extract overall sentiment, score, per-aspect breakdown",
                     },
                 ),
             },
             "custom_schema": <DataProviderOptionInfo>{
-                "display_name": "Custom Schema",
+                "display_name": "Custom schema",
                 "short_desc": "Custom extraction schema as a hash",
                 "desc": "Omit `schema_template` and set `name`, `description`, and a nonempty list of "
                     "`fields`. Each field has a unique `name`, a `description`, and a JSON type "
@@ -114,7 +114,7 @@ public class QoreExtractionProcessor inherits AbstractDataProviderMLProcessor {
                 "required": False,
             },
             "llm_mode": <DataProviderOptionInfo>{
-                "display_name": "LLM Mode",
+                "display_name": "LLM mode",
                 "short_desc": "How to connect to the LLM",
                 "desc": "The LLM backend mode:\n"
                     "- `http` — OpenAI-compatible endpoint (SGLang, vLLM, OpenAI)\n"
@@ -143,7 +143,7 @@ public class QoreExtractionProcessor inherits AbstractDataProviderMLProcessor {
                 "required": False,
             },
             "llm_model": <DataProviderOptionInfo>{
-                "display_name": "LLM Model",
+                "display_name": "LLM model",
                 "short_desc": "Model name for the LLM",
                 "desc": "Model name to pass in the LLM request (e.g., `gpt-4o`, "
                     "`claude-sonnet-4-20250514`).",
@@ -151,7 +151,7 @@ public class QoreExtractionProcessor inherits AbstractDataProviderMLProcessor {
                 "required": False,
             },
             "llm_api_key": <DataProviderOptionInfo>{
-                "display_name": "LLM API Key",
+                "display_name": "LLM API key",
                 "short_desc": "API key for LLM authentication",
                 "desc": "API key for authenticating with the LLM service.",
                 "type": AbstractDataProviderTypeMap."string",
@@ -168,7 +168,7 @@ public class QoreExtractionProcessor inherits AbstractDataProviderMLProcessor {
                 "default_value": 0.0,
             },
             "max_retries": <DataProviderOptionInfo>{
-                "display_name": "Max Retries",
+                "display_name": "Max retries",
                 "short_desc": "Maximum retry attempts on validation failure",
                 "desc": "Maximum number of retry attempts when extraction output fails "
                     "schema validation. Default is 2.",

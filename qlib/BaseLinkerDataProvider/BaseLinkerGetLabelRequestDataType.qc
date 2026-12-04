@@ -24,7 +24,7 @@ public class BaseLinkerGetLabelRequestDataType inherits HashDataType {
                 "desc": "Internal BaseLinker package ID. Supply either this or `package_number`.",
             },
             "package_number": {
-                "display_name": "Package Number",
+                "display_name": "Package number",
                 "short_desc": "Carrier-assigned tracking number (alternative to package ID)",
                 "type": SoftStringOrNothingType,
                 "desc": "Carrier-assigned tracking/package number. Supply either this or "

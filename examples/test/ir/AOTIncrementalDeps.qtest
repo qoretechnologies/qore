@@ -35,7 +35,6 @@
 class AOTIncrementalDepsTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string lib_dir;
         string tmp_dir;
@@ -45,8 +44,6 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTIncrementalDepsTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("folded namespace constant", \testNamespaceConstant());
         addTestCase("folded class constant", \testClassConstant());
@@ -116,6 +113,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
     private compileSibling(string name, string body) {
         string src = tmp_dir + "/" + name + ".qc";
         write(src, "%new-style\n" + body);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s/%s.qo %s",
             env, qcc_bin, lib_dir, lib_dir, name, src));
         assertTrue(is_file(lib_dir + "/" + name + ".qo"), "compiled sibling " + name + ": " + out);
@@ -126,6 +124,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         string src = tmp_dir + "/" + name + ".qc";
         write(src, "%new-style\n" + body);
         string dep = lib_dir + "/" + name + ".qo.d";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN --depfile=%s -o %s/%s.qo %s",
             env, qcc_bin, lib_dir, dep, lib_dir, name, src));
         assertTrue(is_file(lib_dir + "/" + name + ".qo"), "compiled target " + name + ": " + out);
@@ -193,7 +192,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
             string out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN"
                 + " --compile-contract-stamp=%s --aggregate-contract-stamp=%s.aggregate-contract.stamp"
                 + " --declaration-contract-stamp=%s -o %s %s",
-                env, qcc_bin, lib_dir, compile_stamp, prov_obj, decl_stamp, prov_obj, prov_src));
+                env, TestInterpreter::require_qcc_compiler(), lib_dir, compile_stamp, prov_obj, decl_stamp, prov_obj, prov_src));
             assertTrue(is_file(prov_obj), "compiled the constant provider: " + out);
             assertTrue(is_file(decl_stamp), "emitted the declaration contract: " + out);
         };
@@ -217,7 +216,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN --depfile=%s"
             + " --depfile-compile-contract-stamps --depfile-source-content-map=%s"
             + " -o %s/use_dc.qo %s",
-            env, qcc_bin, lib_dir, plain_dep, map_file, lib_dir, cons_src));
+            env, TestInterpreter::require_qcc_compiler(), lib_dir, plain_dep, map_file, lib_dir, cons_src));
         string plain = File::readTextFile(plain_dep);
         assertTrue(plain.find("dck.qc.sha256") != -1,
             "without the option the folded constant is a source-byte dependency: " + plain);
@@ -229,7 +228,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         string cons_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN --depfile=%s"
             + " --depfile-compile-contract-stamps --depfile-declaration-contract-stamps"
             + " --depfile-source-content-map=%s -o %s/use_dc.qo %s",
-            env, qcc_bin, lib_dir, dep_file, map_file, lib_dir, cons_src));
+            env, TestInterpreter::require_qcc_compiler(), lib_dir, dep_file, map_file, lib_dir, cons_src));
         assertTrue(is_file(lib_dir + "/use_dc.qo"), "compiled the folding consumer: " + cons_out);
         string dep = File::readTextFile(dep_file);
         assertTrue(dep.find("dck.qo.declaration-contract.stamp") != -1,
@@ -265,6 +264,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         TmpDir tmp = initDirs();
         string src = tmp_dir + "/dcreq.qc";
         write(src, "%new-style\npublic const DCREQ = 1;\n");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN --depfile=%s"
             + " --depfile-declaration-contract-stamps -o %s/dcreq.qo %s 2>&1 || true",
             env, qcc_bin, lib_dir, lib_dir + "/dcreq.qo.d", lib_dir, src));
@@ -306,6 +306,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         write(cons, "%new-style\nclass TdUser { static int f() { TdMap m = {\"a\": 1}; return m.a; } }\n");
 
         # the batch records the provider for the consumer, so the scheduler preloads it
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf(
             "%s %s -c --parse-option=PO_MODERN --batch-build-sidecars --output-dir=%s --depfile-dir=%s %s %s",
             env, qcc_bin, lib_dir, lib_dir, prov, cons));
@@ -341,6 +342,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         write(prov, "%modern\nour GThing GSM;\nint sub main() { GSM = new GThing(); return GSM.calls; }\n");
         write(cons, "%modern\nclass GCons { static int f() { return GSM.calls; } }\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string thing_out = run(sprintf("%s %s -c -L %s"
             + " --compile-contract-stamp=%s/gthing.qo.compile-contract.stamp -o %s/gthing.qo %s",
             env, qcc_bin, lib_dir, lib_dir, lib_dir, thing));
@@ -418,6 +420,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
             + "our hash<auto> BatchGlobal = {\"value\": 1};\n");
         write(b, "%new-style\nclass BatchUser { static int f() { return BatchMagic + BatchGlobal.value; } }\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf(
             "%s %s -c --parse-option=PO_MODERN --batch-build-sidecars --output-dir=%s --depfile-dir=%s %s %s",
             env, qcc_bin, lib_dir, lib_dir, a, b));
@@ -489,6 +492,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         write(body, "%new-style\nint sub scopeBodyFunc() {\n"
             + "    return ScopeCat::Info.k + ScopeNs::TopInfo.k;\n}\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -c --parse-option=PO_MODERN --batch-build-sidecars "
             "--output-dir=%s --depfile-dir=%s %s %s %s %s",
             env, qcc_bin, lib_dir, lib_dir, cat, ns, alias, body));
@@ -529,6 +533,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
 
     #! The static_var import records in \a object's symbol index, as "path flags=N provider=P" rows
     private list<string> staticVarImports(string object) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s --dump-index-json %s", env, qcc_bin, object));
         auto index = parse_json(out);
         list<string> rv = ();
@@ -571,6 +576,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         write(reader, "%new-style\npublic int sub svRead() {\n    return SvHolder::count;\n}\n");
         write(writer, "%new-style\npublic sub svWrite(int v) {\n    SvHolder::count = v;\n}\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -c --parse-option=PO_MODERN --batch-build-sidecars "
             "--output-dir=%s --depfile-dir=%s %s %s %s %s",
             env, qcc_bin, lib_dir, lib_dir, holder, folded, reader, writer));
@@ -621,6 +627,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         write(dep_source + "/Extra.qc",
             "public namespace Dep { public string sub helper() { return \"ok\"; } }\n");
         string dep_qmod = dep_artifact_dir + "/Dep.qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string dep_out = run(sprintf("%s %s -m -o %s %s",
             env, qcc_bin, dep_qmod, dep_source));
         assertTrue(is_file(dep_qmod), "compiled split dependency module: " + dep_out);
@@ -737,6 +744,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
 
     # batch-compile the fast-entry callee/caller pair into lib_dir
     private string batchCompileFastPair() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         return run(sprintf("%s %s -c --parse-option=PO_MODERN --batch-build-sidecars "
             "--output-dir=%s --depfile-dir=%s %s/fastcallee.qc %s/fastcaller.qc",
             env, qcc_bin, lib_dir, lib_dir, tmp_dir, tmp_dir));
@@ -747,6 +755,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
     private string recompileFastSource(string name) {
         string object = trim(run(sprintf("find %s -maxdepth 1 -name '*%s_qc.qo'", lib_dir, name)));
         assertTrue(is_file(object), "batch object for " + name + " exists: " + object);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         return run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s/%s.qc",
             env, qcc_bin, lib_dir, object, tmp_dir, name));
     }
@@ -754,6 +763,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
     # undefined `_fast` symbols an object requires from another object
     private string undefinedFastSymbols(string name) {
         string object = trim(run(sprintf("find %s -maxdepth 1 -name '*%s_qc.qo'", lib_dir, name)));
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string dump = run(sprintf("%s %s --dump-info --dump-symbols %s", env, qcc_bin, object));
         string rv = "";
         foreach string line in (dump.split("\n")) {
@@ -767,6 +777,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
     # link every object in lib_dir into one executable; qcc's link mode fails on
     # an undefined hidden `_fast` symbol exactly as the reported Qorus link did
     private string linkFastPair() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         return run(sprintf("%s %s -o %s/fastapp %s/*.qo", env, qcc_bin, tmp_dir, lib_dir));
     }
 
@@ -856,6 +867,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
 
     private recompileSummarySource(string name) {
         string object = objectPath(name);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN --depfile=%s.d -o %s %s/%s.qc",
             env, qcc_bin, lib_dir, object, object, tmp_dir, name));
         assertTrue(is_file(object), "recompiled summary source " + name + ": " + out);
@@ -867,6 +879,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         write(tmp_dir + "/sumcaller.qc", "%modern\nnamespace SumX {\n"
             "int sub useScale(int x) { return scale(x) + 1; }\n"
             "}\nint sub main() { printf(\"%d\\n\", SumX::useScale(10)); return 0; }\n");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -c --parse-option=PO_MODERN --batch-build-sidecars "
             "--output-dir=%s --depfile-dir=%s %s/sumcallee.qc %s/sumcaller.qc",
             env, qcc_bin, lib_dir, lib_dir, tmp_dir, tmp_dir));
@@ -912,6 +925,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         write(tmp_dir + "/middle.qc", "%modern\nnamespace SumT { int sub middle(int x) { return leaf(x) + 1; } }\n");
         write(tmp_dir + "/top.qc", "%modern\nnamespace SumT { int sub top(int x) { return middle(x) + 2; } }\n"
             "int sub main() { printf(\"%d\\n\", SumT::top(10)); return 0; }\n");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -c --parse-option=PO_MODERN --batch-build-sidecars "
             "--output-dir=%s --depfile-dir=%s %s/leaf.qc %s/middle.qc %s/top.qc",
             env, qcc_bin, lib_dir, lib_dir, tmp_dir, tmp_dir, tmp_dir));
@@ -970,6 +984,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         TmpDir tmp = initDirs();
         write(tmp_dir + "/ordinarycallee.qc", fastIneligibleCallee());
         write(tmp_dir + "/ordinarycaller.qc", fastCaller());
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -c --parse-option=PO_MODERN --batch-build-sidecars "
             "--output-dir=%s --depfile-dir=%s %s/ordinarycallee.qc %s/ordinarycaller.qc",
             env, qcc_bin, lib_dir, lib_dir, tmp_dir, tmp_dir));
@@ -990,6 +1005,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         write(src, "%modern\npublic const PARSE_VALUE = ParseProvider::value();\n"
             + "int sub main() { printf(\"%d\\n\", PARSE_VALUE); return 0; }\n");
         string object = lib_dir + "/parse_consumer.qo";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, lib_dir, object, src));
         assertTrue(is_file(object),
@@ -1040,6 +1056,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         write(src, "%new-style\npublic class CommitStore {\n"
             + "    public { const Marker = CommitRegistry::Marker; }\n"
             + "}\n");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         hash<auto> result = runStatus(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s/commit_store.qo %s",
             env, qcc_bin, partial_dir, partial_dir, src));
         assertTrue(result.out.find("AOT-SOURCE-IR-ERROR") != -1,
@@ -1095,7 +1112,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         }
         foreach string name in (("later_policy", "later_engine", "later_registry")) {
             hash<auto> result = runStatus(sprintf("%s %s -c -L %s --parse-option=PO_MODERN "
-                "--source-symbol-manifest=%s -o %s/%s.qo %s/%s.qc", env, qcc_bin, lib_dir, manifest, lib_dir, name,
+                "--source-symbol-manifest=%s -o %s/%s.qo %s/%s.qc", env, TestInterpreter::require_qcc_compiler(), lib_dir, manifest, lib_dir, name,
                 tmp_dir, name));
             assertEq(0, result.rc, "compiled " + name + " with its providers preloaded: " + result.out);
         }
@@ -1106,7 +1123,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         string copy = run(sprintf("cp %s/later_registry.qo %s/", lib_dir, partial_dir));
         assertTrue(is_file(partial_dir + "/later_registry.qo"), "copied the registry: " + copy);
         hash<auto> result = runStatus(sprintf("%s %s -c -L %s --parse-option=PO_MODERN --source-symbol-manifest=%s "
-            "-o %s/later_engine.qo %s/later_engine.qc", env, qcc_bin, partial_dir, manifest, partial_dir, tmp_dir));
+            "-o %s/later_engine.qo %s/later_engine.qc", env, TestInterpreter::require_qcc_compiler(), partial_dir, manifest, partial_dir, tmp_dir));
         assertEq(-1, result.out.find("CREATE-OBJECT-ERROR"),
             "a class linked later is not reported as missing: " + result.out);
         assertEq(0, result.rc, "the registry's initializer is deferred until the class is linked: " + result.out);
@@ -1114,7 +1131,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         # and linked with the class, the program computes the value the deferred initializer did not
         string app = tmp_dir + "/later-app";
         string link = run(sprintf("%s %s -o %s %s/later_policy.qo %s/later_engine.qo %s/later_registry.qo",
-            env, qcc_bin, app, lib_dir, partial_dir, lib_dir));
+            env, TestInterpreter::require_qcc_compiler(), app, lib_dir, partial_dir, lib_dir));
         assertTrue(is_file(app), "linked the program: " + link);
         assertEq("41", trim(run(sprintf("%s %s", env, app))), "the deferred initializer runs in the linked program");
     }
@@ -1122,6 +1139,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
     #! Compiles \a names in order against \a preload_dir with \a manifest, into \a out_dir.
     private compileWithManifest(string manifest, string preload_dir, string out_dir, list<string> names) {
         foreach string name in (names) {
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             hash<auto> result = runStatus(sprintf("%s %s -c -L %s --parse-option=PO_MODERN "
                 "--source-symbol-manifest=%s -o %s/%s.qo %s/%s.qc", env, qcc_bin, preload_dir, manifest, out_dir,
                 name, tmp_dir, name));
@@ -1133,6 +1151,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
     private string linkAndRun(string name, list<string> objects, string expr) {
         write(tmp_dir + "/" + name + "_main.qc", sprintf("%%new-style\nint sub main() {\n"
             + "    printf(\"%%s\\n\", %s);\n    return 0;\n}\n", expr));
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         hash<auto> result = runStatus(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s/%s_main.qo "
             "%s/%s_main.qc", env, qcc_bin, lib_dir, tmp_dir, name, tmp_dir, name));
         assertEq(0, result.rc, "compiled " + name + "'s main: " + result.out);
@@ -1178,6 +1197,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
             + "    public { const K = Scope::K + 1; }\n"
             + "    public static string go() { return Scope::run(\"extract\", \"fn\"); }\n"
             + "}\n}\n");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         hash<auto> result = runStatus(sprintf("%s %s -c -L %s --parse-option=PO_MODERN --source-symbol-manifest=%s "
             "-o %s/uq_core.qo %s/uq_core.qc", env, qcc_bin, stale_dir, manifest, lib_dir, tmp_dir));
         assertEq(-1, result.out.find("PARSE-TYPE-ERROR"),
@@ -1241,6 +1261,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         write(tmp_dir + "/wn_user.qc", "%new-style\npublic namespace WN {\npublic class User {\n"
             + "    public static string run() { return OMQ::MapperProgram::sanitize(\"id\") + \"|\" + Scoped::tag(); }\n"
             + "}\n}\n");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         hash<auto> result = runStatus(sprintf("%s %s -c --parse-option=PO_MODERN --source-symbol-manifest=%s "
             "-o %s/wn_user.qo %s/wn_user.qc", env, qcc_bin, manifest, lib_dir, tmp_dir));
         assertEq(0, result.rc, "compiled the consumer with its providers deferred: " + result.out);
@@ -1275,6 +1296,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
             + "int sub main() { printf(\"%y %y\\n\", UseEnum::C, UseEnum::f()); return 0; }\n");
 
         # standalone: the enum is preloaded from its .qo shell
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s/enum_prov.qo %s",
             env, qcc_bin, lib_dir, lib_dir, prov));
         assertTrue(is_file(lib_dir + "/enum_prov.qo"), "compiled the enum provider: " + out);
@@ -1320,7 +1342,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         code compileProvider = sub () {
             string out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN"
                 + " --compile-contract-stamp=%s.compile-contract.stamp --declaration-contract-stamp=%s -o %s %s",
-                env, qcc_bin, lib_dir, prov_obj, decl_stamp, prov_obj, prov_src));
+                env, TestInterpreter::require_qcc_compiler(), lib_dir, prov_obj, decl_stamp, prov_obj, prov_src));
             assertTrue(is_file(decl_stamp), "emitted the enum's declaration contract: " + out);
         };
         compileProvider();
@@ -1337,7 +1359,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         string out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN --depfile=%s"
             + " --depfile-compile-contract-stamps --depfile-declaration-contract-stamps"
             + " --depfile-source-content-map=%s -o %s/use_dce.qo %s",
-            env, qcc_bin, lib_dir, dep_file, map_file, lib_dir, cons_src));
+            env, TestInterpreter::require_qcc_compiler(), lib_dir, dep_file, map_file, lib_dir, cons_src));
         string dep = File::readTextFile(dep_file);
         assertTrue(dep.find("dce.qo.declaration-contract.stamp") != -1,
             "the folded enum member narrows to the provider's declaration contract: " + dep + out);
@@ -1372,12 +1394,12 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
             string name = basename(src);
             name =~ s/\.qc$//;
             string out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s/%s.qo %s",
-                env, qcc_bin, lib_dir, lib_dir, name, src));
+                env, TestInterpreter::require_qcc_compiler(), lib_dir, lib_dir, name, src));
             assertTrue(is_file(sprintf("%s/%s.qo", lib_dir, name)), "compiled " + name + ": " + out);
         }
         string dep = lib_dir + "/enum_ab.qo.d";
         string out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN --depfile=%s -o %s/enum_ab.qo %s",
-            env, qcc_bin, lib_dir, dep, lib_dir, cons));
+            env, TestInterpreter::require_qcc_compiler(), lib_dir, dep, lib_dir, cons));
         string standalone = File::readTextFile(dep);
         assertTrue(standalone.find("enum_a.qc") != -1,
             "the consumer depends on the source declaring the enum it folded: " + standalone + out);
@@ -1387,7 +1409,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         string batch_dir = tmp_dir + "/batch";
         mkdir(batch_dir);
         run(sprintf("%s %s -c --parse-option=PO_MODERN --batch-build-sidecars --output-dir=%s --depfile-dir=%s "
-            "%s %s %s", env, qcc_bin, batch_dir, batch_dir, pa, pb, cons));
+            "%s %s %s", env, TestInterpreter::require_qcc_compiler(), batch_dir, batch_dir, pa, pb, cons));
         string batch = run(sprintf("cat %s/*enum_ab_qc.qo.d", batch_dir));
         assertTrue(batch.find("enum_a.qc") != -1, "a batch names the folded enum's source: " + batch);
         assertEq(-1, batch.find("enum_b.qc"), "a batch does not name the same-named enum's source: " + batch);
@@ -1407,6 +1429,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
             + "    static ME::Level f(*ME::Level l) { return l ?? ME::Level::Low; }\n"
             + "}\n");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s/mode_enum.qo %s",
             env, qcc_bin, lib_dir, lib_dir, prov));
         string shell_stamp = lib_dir + "/mode_cons.decl";
@@ -1437,6 +1460,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
             + "module PreBaseMod { version = \"1.0\"; desc = \"base\"; author = \"Qore\"; license = \"MIT\"; }\n"
             + "public namespace PB { public class Base { int v() { return 1; } } }\n");
         string mod_env = env + " QORE_MODULE_DIR=" + mod_dir;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -m -o %s/PreBaseMod.qmod %s/PreBaseMod.qm", mod_env, qcc_bin, mod_dir,
             mod_dir));
         assertTrue(is_file(mod_dir + "/PreBaseMod.qmod"), "compiled the AOT module: " + out);
@@ -1493,6 +1517,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         };
         code compile = string sub (string name) {
             string out = lib_dir + "/" + name + ".qo";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             return run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN --depfile=%s.d --depfile-target=%s.stamp"
                 + " --depfile-compile-contract-stamps --depfile-declaration-contract-stamps"
                 + " --depfile-source-content-map=%s --compile-contract-stamp=%s.compile-contract.stamp"
@@ -1534,6 +1559,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
             "int sub useResource(Resource r, int x) { return r.adjust(x) + Resource::scale(x); }\n"
             "}\nint sub main() { MethodDeps::Resource r(); "
             "printf(\"%d\\n\", MethodDeps::useResource(r, 2)); return 0; }\n");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -c --batch-build-sidecars --output-dir=%y --depfile-dir=%y %y %y",
             env, qcc_bin, lib_dir, lib_dir, provider, consumer));
         string provider_qo = objectPath("methodprov");
@@ -1609,6 +1635,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         write(consumer, "%modern\nint sub useResource(DemoteDeps::Resource r) { return r.user() + 1; }\n"
             "int sub main() { DemoteDeps::Config = new DemoteHolder(); DemoteDeps::Resource r(); "
             "printf(\"%d\\n\", useResource(r)); return 0; }\n");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s -c --batch-build-sidecars --output-dir=%y --depfile-dir=%y %y %y %y",
             env, qcc_bin, lib_dir, lib_dir, provider, holder, consumer));
         string provider_qo = objectPath("demoteprov");
@@ -1686,6 +1713,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
             + "    int sub alpha(int x) { return zed(x) * 2; }\n"
             + "    int sub middle(int x) { return alpha(x) - 3; }\n"
             + "}\n");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string cmd = sprintf("%s %s -c --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, object, src);
         string first_out = run(cmd);

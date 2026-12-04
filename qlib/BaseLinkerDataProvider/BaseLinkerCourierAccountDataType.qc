@@ -14,7 +14,7 @@ public class BaseLinkerCourierAccountDataType inherits HashDataType {
                 "type": SoftIntType,
             },
             "name": {
-                "display_name": "Account Name",
+                "display_name": "Account name",
                 "short_desc": "Display name",
                 "type": SoftStringOrNothingType,
             },

@@ -53,7 +53,7 @@ public class ConstantContactSegmentsDataProvider inherits ConstantContactDataPro
                 "desc": "Filter by segment ID for single record lookup",
             },
             "sort_by": <DataProviderOptionInfo>{
-                "display_name": "Sort By",
+                "display_name": "Sort by",
                 "short_desc": "Field to sort by",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Field to sort results by",

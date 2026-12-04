@@ -72,7 +72,7 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
                     "`https://www.googleapis.com/auth/cloud-platform`",
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "Pre-built RestClientIo to use",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo"), NOTHING, {

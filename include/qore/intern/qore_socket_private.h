@@ -2025,7 +2025,7 @@ struct qore_socket_private : public QoreReferenceCounter {
     friend class PrivateQoreSocketThroughputHelper;
 
     // for client certificate capture
-    static thread_local qore_socket_private* current_socket;
+    static thread_local constinit qore_socket_private* current_socket;
 
     //! The socket's descriptor, or @ref QORE_INVALID_SOCKET if the socket is closed
     /** Read without a lock, for example by isOpen(), while another thread closes the socket, which sets it with
@@ -3916,11 +3916,14 @@ public:
             case NT_FLOAT: {
                 hdr.sprintf("%s: ", key);
                 size_t offset = hdr.size();
-                hdr.sprintf("%f\r\n", v.getAsFloat());
+                q_concat_float_printf(hdr, "%f", v.getAsFloat());
                 // issue 1556: external modules that call setlocale() can change
                 // the decimal point character used here from '.' to ','
                 // only search the double added, QoreString::sprintf() concatenates
                 q_fix_decimal(&hdr, offset);
+                // the line end follows the fixed value: the ".0" of a NaN or an infinity is part of the value
+                // (qore#8393)
+                hdr.concat("\r\n");
                 break;
             }
             case NT_NUMBER:

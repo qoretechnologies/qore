@@ -219,7 +219,7 @@ public namespace Hl7v2Util {
         private {
             const Fields = {
                 "path": {
-                    "display_name": "File Path",
+                    "display_name": "File path",
                     "short_desc": "Path written",
                     "desc": "The output file path that received the serialized HL7 v2 message.",
                     "type": AbstractDataProviderTypeMap."string",

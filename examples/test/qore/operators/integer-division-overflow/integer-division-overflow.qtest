@@ -31,7 +31,6 @@ class IntegerDivisionOverflowTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string worker;
     }
@@ -39,7 +38,6 @@ class IntegerDivisionOverflowTest inherits QUnit::Test {
     constructor() : QUnit::Test("IntegerDivisionOverflow", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         worker = get_script_dir() + DirSep + "integer-division-overflow-worker.q";
 
         addTestCase("each execution mode", \testExecModes());
@@ -58,6 +56,7 @@ class IntegerDivisionOverflowTest inherits QUnit::Test {
     testCompiledExecutable() {
         TmpDir tmp("qore-integer-division-overflow-");
         string exe = tmp.path + DirSep + "division";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, worker));
         assertTrue(is_file(exe), "compiled the executable: " + out);
         checkOutput("executable", ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe)));

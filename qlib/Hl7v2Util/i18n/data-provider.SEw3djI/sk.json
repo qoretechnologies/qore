@@ -28,7 +28,7 @@
           "message": "Prečítať dáta správy HL7 v2 zo súboru a vrátiť jeden typovaný záznam na segment."
         },
         "app.SEw3djI.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Cesta k súboru"
         },
         "app.SEw3djI.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Zapísať údaje správy HL7 v2 do súboru z analyzovaných segmentov alebo jednoduchých záznamov segmentov. Odpoveď zahŕňa výstupný `path`, počet serializovaných znakov a počet segmentov."
         },
         "app.SEw3djI.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Cesta k súboru"
         },
         "app.SEw3djI.action.d3JpdGU.option.cGF0aA.short_desc": {

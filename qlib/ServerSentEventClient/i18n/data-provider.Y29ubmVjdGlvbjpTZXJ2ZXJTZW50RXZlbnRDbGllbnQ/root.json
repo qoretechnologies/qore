@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.display_name": {
-          "source": "ServerSentEvent Connection",
-          "message": "ServerSentEvent Connection"
+          "source": "ServerSentEvent connection",
+          "message": "ServerSentEvent connection"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to a ServerSentEvent server service",

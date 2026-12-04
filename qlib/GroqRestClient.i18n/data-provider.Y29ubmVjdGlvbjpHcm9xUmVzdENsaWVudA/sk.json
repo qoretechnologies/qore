@@ -8,7 +8,7 @@
           "message": "Spojenie s REST API pre inferenciu LPU od [Groq](https://groq.com).\n\nGroq poskytuje otvorene vážené modely s výnimočnou propustnosťou na svojom vlastnom hardvéri LPU cez kompatibilný rozhranie s OpenAI; pozri dokumentáciu modelov [Groq](https://console.groq.com/docs/models) pre aktuálne dostupné modely.\n\nVyžaduje kľúč API pre overenie Bearer. Získajte svoj kľúč z [konzoly Groq](https://console.groq.com/keys)."
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Groq REST Connection",
+          "source": "Groq REST connection",
           "message": "Spojenie REST Groq"
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {

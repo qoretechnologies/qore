@@ -28,7 +28,7 @@
           "message": "ファイルからHL7 v2メッセージデータを読み取り、セグメントごとに1つの型付きレコードを返します。"
         },
         "app.SEw3djI.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "ファイルパス"
         },
         "app.SEw3djI.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -112,7 +112,7 @@
           "message": "パースされたセグメントまたはシンプルなセグメントレコードからHL7 v2メッセージデータをファイルに書き込みます。レスポンスには出力`path`、シリアライズされた文字数、セグメント数が含まれます。"
         },
         "app.SEw3djI.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "ファイルパス"
         },
         "app.SEw3djI.action.d3JpdGU.option.cGF0aA.short_desc": {

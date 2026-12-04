@@ -223,7 +223,7 @@ public class SewioRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("SewioRestClient",
             "SewioRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Sewio REST Connection",
+            "display_name": "Sewio REST connection",
             "short_desc": "A connection to the Sewio REST API",
             "desc": "A connection to the Sewio REST API",
             "cls": Class::forName("SewioRestConnection"),

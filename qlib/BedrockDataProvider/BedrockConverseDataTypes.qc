@@ -228,7 +228,7 @@ public class BedrockEmbedResponseDataType inherits HashDataType {
                     "(Cohere `embeddings.float`); each element is a `list<float>`",
             },
             "inputTextTokenCount": {
-                "display_name": "Input Text Token Count",
+                "display_name": "Input text token count",
                 "short_desc": "Token count for the input (Titan)",
                 "type": IntOrNothingType,
                 "desc": "Token count for the input text (Titan response field)",

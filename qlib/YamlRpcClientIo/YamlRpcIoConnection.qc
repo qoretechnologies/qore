@@ -46,7 +46,7 @@ public class YamlRpcIoConnection inherits ConnectionProvider::HttpBasedConnectio
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("YamlRpcClientIo",
             "YamlRpcIoConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "YAML-RPC (Async I/O) Connection",
+            "display_name": "YAML-RPC (async I/O) connection",
             "short_desc": "A connection to a YAML-RPC server using async I/O",
             "desc": "A connection to a YAML-RPC server using async I/O via HttpClientIo with automatic "
                 "protocol negotiation (HTTP/3, HTTP/2, HTTP/1.1)",

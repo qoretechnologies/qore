@@ -30,11 +30,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string root = tmp.path + "/object-member-set-get";
 mkdir(root);
@@ -234,6 +230,15 @@ string ast = run_executable(sprintf("%s %s --exec-mode=ast %s",
     env, qore_bin, source_path));
 
 string enabled_exe = root + "/enabled";
+if (ast != "7:True:True:True:1004:9:1:hash<auto>:11:13:13:8020\n") {
+    printf("interpreter output mismatch: ast=%y\n", ast);
+    test_exit(2);
+}
+
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
 string enabled_compile = backquote(sprintf("%s %s -O3 --strip-source -o %s %s 2>&1",
     env, qcc_bin, enabled_exe, source_path));
 if (!is_file(enabled_exe)) {
@@ -289,8 +294,7 @@ string direct_scalar_disabled = run_executable(sprintf(
 string disabled = run_executable(sprintf("%s %s", env, disabled_exe));
 string native_disabled = run_executable(sprintf(
     "%s %s", env, native_disabled_exe));
-if (ast != "7:True:True:True:1004:9:1:hash<auto>:11:13:13:8020\n"
-        || enabled != ast || separate_read != ast
+if (enabled != ast || separate_read != ast
         || direct_scalar_disabled != ast || disabled != ast
         || native_disabled != ast) {
     printf("execution mismatch:\nAST:\n%sEnabled:\n%s"

@@ -8,7 +8,7 @@
           "message": "Spojenie s BigCommerce REST API pre správu e-commerce vrátane zákazníkov, produktov, objednávok, košíkov, odosielok a blogových príspevkov"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "BigCommerce REST Connection",
+          "source": "BigCommerce REST connection",
           "message": "Spojenie s BigCommerce REST"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

@@ -84,7 +84,7 @@ public class OneDriveDriveItemDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "parentReference": {
-                "display_name": "Parent Reference",
+                "display_name": "Parent reference",
                 "short_desc": "Parent folder reference",
                 "desc": "Parent information, if the item has a parent",
                 "type": new OneDriveItemReferenceDataType(AutoHashOrNothingType),
@@ -102,13 +102,13 @@ public class OneDriveDriveItemDataType inherits HashDataType {
                 "type": new OneDriveFolderFacetDataType(AutoHashOrNothingType),
             },
             "createdBy": {
-                "display_name": "Created By",
+                "display_name": "Created by",
                 "short_desc": "Identity of the creator",
                 "desc": "Identity of the user, device, or application that created the item",
                 "type": new OneDriveIdentitySetDataType(AutoHashOrNothingType),
             },
             "lastModifiedBy": {
-                "display_name": "Last Modified By",
+                "display_name": "Last modified by",
                 "short_desc": "Identity of the last modifier",
                 "desc": "Identity of the user, device, or application that last modified the item",
                 "type": new OneDriveIdentitySetDataType(AutoHashOrNothingType),

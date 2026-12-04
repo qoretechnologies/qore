@@ -44,6 +44,12 @@
 - C++ code uses 4-space indentation and braces on the same line; follow nearby file style.
 - File naming is consistent by type: `.cpp`/`.h` for C++, `.q`/`.qm`/`.qc` for Qore, `.qtest` for tests.
 - No formatter is mandated; keep changes minimal and match local conventions.
+- A `thread_local` variable that other source files use (an `extern` declaration or a static data member in a header)
+  is declared and defined `constinit` when it can be: its type is trivially destructible and its initializer is a
+  constant expression (one initialized by a run-time call, even an `int`, cannot be).  Without it, code in another
+  source file reaches it through a TLS init function (`_ZTH...`) that is never defined; with x86-64 clang 21 and GNU
+  ld libqore fails to link (a hidden symbol in a PC32 relocation), while AArch64 Debian clang 21 links both forms
+  (qore#8406).
 - **Documentation tables use the Qore pipe format, never Markdown** — `|!Header|!Header` then
   `|cell|cell`, no trailing `|`, no `|---|---|` alignment row, literal pipes escaped as `\|`.
   A Markdown table renders as literal text in the generated HTML. See `design/doc-tables.md`;
@@ -169,7 +175,9 @@
   code (`qore/misc/ValgrindSuppressions-*.qtest` checks it); add a library false positive there only with such a
   reproduction.
 - Disable signal handling with `-b` (`--disable-signals`), for example
-  `QORE_PCRE2_NO_JIT=1 valgrind qore -b --exec-mode=ir --enable-debug <test>`.  Qore wakes its signal handling thread
+  `valgrind qore -b --exec-mode=ir --enable-debug <test>` (PCRE2 JIT is disabled automatically under any Valgrind tool;
+  set `QORE_PCRE2_NO_JIT=0` to force PCRE2 JIT on under Valgrind or `QORE_PCRE2_NO_JIT=1` to force the interpreter
+  explicitly).  Qore wakes its signal handling thread
   with `SIGSYS`, and valgrind treats `SIGSYS` as a fault signal: a wake-up that arrives while the signal thread is
   outside a system call is delivered with its default action, and the process dies with "Bad system call" (exit
   code 159; the valgrind log shows "Process terminating with default action of signal 31 (SIGSYS)").  This happens
@@ -189,7 +197,7 @@
   glibc uses `mprotect(PROT_NONE)` guard pages, which valgrind tracks:
   ```
   cc -O2 -o build/valgrind-noguard test/cpp/valgrind-noguard.c
-  QORE_PCRE2_NO_JIT=1 build/valgrind-noguard valgrind qore -b --exec-mode=ir --enable-debug <test>
+  build/valgrind-noguard valgrind qore -b --exec-mode=ir --enable-debug <test>
   ```
 - Run the tests and code that read or write Parquet or Arrow IPC data with the dataframe module with
   `ARROW_DEFAULT_MEMORY_POOL=system` under valgrind: the module allocates every Arrow buffer from Arrow's default
@@ -209,9 +217,9 @@
   once with `--leak-check=no` so that the children's memory errors still show (a forked child that does not exec
   stays under valgrind; only `--child-silent-after-fork=yes` hides its output):
   ```
-  QORE_PCRE2_NO_JIT=1 valgrind --leak-check=full --child-silent-after-fork=yes qore -b --exec-mode=ir \
+  valgrind --leak-check=full --child-silent-after-fork=yes qore -b --exec-mode=ir \
       --enable-debug <test>
-  QORE_PCRE2_NO_JIT=1 valgrind --leak-check=no qore -b --exec-mode=ir --enable-debug <test>
+  valgrind --leak-check=no qore -b --exec-mode=ir --enable-debug <test>
   ```
 
 ## Running Tests Under ThreadSanitizer

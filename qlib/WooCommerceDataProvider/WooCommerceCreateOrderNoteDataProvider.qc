@@ -45,7 +45,7 @@ public class WooCommerceCreateOrderNoteRequestDataType inherits HashDataType {
                 "required": True,
             },
             "customer_note": {
-                "display_name": "Customer Note",
+                "display_name": "Customer note",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, the note is visible to the customer",
                 "example_value": False,

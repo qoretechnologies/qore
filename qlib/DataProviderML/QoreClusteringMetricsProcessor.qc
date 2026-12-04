@@ -46,7 +46,7 @@ public class QoreClusteringMetricsProcessor inherits AbstractDataProviderMLProce
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Data Fields Used for Grouping",
+                "display_name": "Data fields used for grouping",
                 "short_desc": "Which numeric fields were used to create the groups",
                 "desc": "The numeric fields that were used to group the data. For example, if "
                     "customers were grouped by `age`, `income`, and `spending_score`, select "
@@ -58,7 +58,7 @@ public class QoreClusteringMetricsProcessor inherits AbstractDataProviderMLProce
                 "input_field_names": True,
             },
             "cluster_field": <DataProviderOptionInfo>{
-                "display_name": "Group Assignment Field",
+                "display_name": "Group assignment field",
                 "short_desc": "Which field says which group each record belongs to",
                 "desc": "The field in each record that says which group it was assigned to "
                     "(e.g., `cluster`, `segment`, `group_id`). This is typically a number "
@@ -67,7 +67,7 @@ public class QoreClusteringMetricsProcessor inherits AbstractDataProviderMLProce
                 "required": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Batch Size",
+                "display_name": "Batch size",
                 "short_desc": "How many records to collect before scoring",
                 "desc": "How many records to collect before computing a quality score. All "
                     "records in the batch are evaluated together. The batch must contain "

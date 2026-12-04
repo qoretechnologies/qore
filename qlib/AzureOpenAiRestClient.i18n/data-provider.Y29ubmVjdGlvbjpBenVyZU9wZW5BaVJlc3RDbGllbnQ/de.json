@@ -8,7 +8,7 @@
           "message": "Stellen Sie eine Verbindung zu einer Azure OpenAI-Ressource für Modellinferenz, Dateien, Aufträge und Abruf her. Authentifizieren Sie sich mit einem Ressourcen-API-Schlüssel oder Microsoft Entra ID. Verbindungs-Pings überprüfen die Authentifizierung, ohne Inhalt zu generieren."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Azure OpenAI Connection",
+          "source": "Azure OpenAI connection",
           "message": "Azure OpenAI-Verbindung"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.desc": {

@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitHub REST Connection",
-          "message": "GitHub REST Connection"
+          "source": "GitHub REST connection",
+          "message": "GitHub REST connection"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the GitHub REST API",

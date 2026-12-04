@@ -46,7 +46,7 @@ public class QoreRegressionMetricsProcessor inherits AbstractDataProviderMLProce
         #! Constructor options
         const ConstructorOptions = {
             "predicted_field": <DataProviderOptionInfo>{
-                "display_name": "Predicted Number Field",
+                "display_name": "Predicted number field",
                 "short_desc": "Which field has the model's predicted number",
                 "desc": "The field in each record that contains the number your model predicted. "
                     "For example, if your model writes its price estimate to `predicted_price`, "
@@ -55,7 +55,7 @@ public class QoreRegressionMetricsProcessor inherits AbstractDataProviderMLProce
                 "required": True,
             },
             "true_field": <DataProviderOptionInfo>{
-                "display_name": "Correct Answer Field",
+                "display_name": "Correct answer field",
                 "short_desc": "Which field has the actual correct number",
                 "desc": "The field in each record that contains the correct answer — what the "
                     "number actually was. For example, if the real sale price is stored in "
@@ -64,7 +64,7 @@ public class QoreRegressionMetricsProcessor inherits AbstractDataProviderMLProce
                 "required": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Batch Size",
+                "display_name": "Batch size",
                 "short_desc": "How many records to collect before scoring",
                 "desc": "How many records to collect before computing a quality score. All "
                     "records in the batch are evaluated together.\n\n"

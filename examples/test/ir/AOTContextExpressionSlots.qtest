@@ -19,15 +19,12 @@
 # must not rely on LLVM lowering to discover these expressions.
 class AOTContextExpressionSlotsTest inherits QUnit::Test {
     private {
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTContextExpressionSlotsTest", "1.0", \ARGV) {
         string qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("standalone context class .qo preserves expression slots",
             \testStandaloneContextClassQoLink());
@@ -97,6 +94,7 @@ main();
 ");
 
         string env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string provider_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s %s",
             env, qcc_bin, lib_dir, provider_qo, provider_src));
         assertTrue(is_file(provider_qo), "compiled provider .qo: " + provider_out);

@@ -43,19 +43,19 @@ public class LemlistContactDataType inherits HashDataType {
             },
             "firstName": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Contact first name",
                 "desc": "The first name of the contact",
             },
             "lastName": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Contact last name",
                 "desc": "The last name of the contact",
             },
             "companyName": {
                 "type": StringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "Contact company name",
                 "desc": "The name of the company the contact works for",
             },
@@ -91,13 +91,13 @@ public class LemlistContactDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Contact creation timestamp",
                 "desc": "ISO 8601 timestamp when the contact was created",
             },
             "updatedAt": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Contact last update timestamp",
                 "desc": "ISO 8601 timestamp when the contact was last updated",
             },

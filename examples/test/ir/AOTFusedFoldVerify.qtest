@@ -25,15 +25,12 @@
 class AOTFusedFoldVerifyTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTFusedFoldVerifyTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("the IR of the fold of a fused pipeline passes the verification", \testFold());
         addTestCase("the IR of a hash map of $# passes the verification (qore#6641)", \testHashMapIndex());
@@ -70,6 +67,7 @@ public string sub joined(list<int> values) {
 ");
         string qmod = tmp.path + "/FusedFoldProbe.qmod";
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_AOT_VERIFY_WRITTEN_IR=1 %s -o %s %s 2>&1", qcc_bin, qmod, mod), \rc);
         assertEq(0, rc, out);
         assertTrue(is_file(qmod), out);
@@ -111,6 +109,7 @@ public hash<auto> sub fromIterator(list<string> names) {
 ");
         string qmod = tmp.path + "/HashMapIndexProbe.qmod";
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_AOT_VERIFY_WRITTEN_IR=1 %s -o %s %s 2>&1", qcc_bin, qmod, mod), \rc);
         assertEq(0, rc, out);
         assertTrue(is_file(qmod), out);

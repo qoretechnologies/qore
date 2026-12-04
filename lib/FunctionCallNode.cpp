@@ -923,9 +923,10 @@ static int qore_parse_check_unassigned_args(QoreProgram* pgm, const QoreProgramL
 }
 
 const name_vec_t* qore_intern_call_arg_names(name_vec_t&& names) {
-    // a set does not move its elements, so the pointer to an interned list stays valid; the set is never destroyed,
-    // so that a list stays valid also for code that runs while static objects are destroyed at exit
-    static std::mutex m;
+    // a set does not move its elements, so the pointer to an interned list stays valid; the set and its lock are never
+    // destroyed, so that a list stays valid and can be interned also by code that runs while static objects are
+    // destroyed at exit (qore#8424)
+    static std::mutex& m = *new std::mutex;
     static std::set<name_vec_t>* lists = new std::set<name_vec_t>;
     std::lock_guard<std::mutex> lock(m);
     return &*lists->insert(std::move(names)).first;
@@ -2308,8 +2309,16 @@ NewObjectCallNode::NewObjectCallNode(const QoreClass* qc, QoreListNode* args,
         return;
     }
     ExceptionSink xsink;
-    variant = qore_method_private::get(*constructor)->getFunction()->runtimeFindVariant(&xsink, args, false, nullptr,
-        object_type_info);
+    // a variant resolved from the values of the arguments is bound only if the result depends on nothing else: when
+    // the search can have depended on whether a variant with QCF_CONDITIONAL_ACCESS can be called now, the call is
+    // left to the search made when it runs, as its module tells then whether the variant can be called (qore#8285)
+    bool content_dependent = false;
+    const QoreFunction* ctor_func = qore_method_private::get(*constructor)->getFunction();
+    variant = ctor_func->runtimeFindVariant(&xsink, args, false, nullptr, object_type_info, nullptr, nullptr,
+        &content_dependent);
+    if (ctor_func->searchDependsOnCallableCheck(content_dependent)) {
+        variant = nullptr;
+    }
 
     ExceptionSink* pxs = qore_program_ops(pgm).getParseExceptionSink();
     if (pxs) {

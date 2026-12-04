@@ -3513,6 +3513,13 @@ DLLLOCAL inline bool q_type_strips_complex_type(const QoreTypeInfo* ti) {
     return ti == anyTypeInfo || ti == autoNoNarrowTypeInfo;
 }
 
+//! returns true if \a ti is the plain type hash or list, to which the binding of a parameter copies a container with a
+//! complex type (or a hashdecl) without it, at every level of nesting (map_get_plain_hash(), map_get_plain_list()); a
+//! fast entry makes the same conversion in its prologue (qore#8015)
+DLLLOCAL inline bool q_type_binds_plain_container(const QoreTypeInfo* ti) {
+    return ti == hashTypeInfo || ti == listTypeInfo;
+}
+
 //! strips no-narrow (hash<auto!>/list<auto!>) container tags like LValueHelper::assign(); copies shared containers
 DLLLOCAL QORE_INTERN_ALWAYS_INLINE void q_apply_no_narrow_container_type(const QoreTypeInfo* ti, QoreValue& val,
         ExceptionSink* xsink);
@@ -4539,7 +4546,7 @@ public:
             }
          },
          {NT_FLOAT, [] (QoreValue& n, ExceptionSink* xsink) {
-               discard(n.assign(q_fix_decimal(new QoreStringNodeMaker("%.9g", n.getAsFloat()), 0)), xsink);
+               discard(n.assign(q_float_to_string_node(n.getAsFloat())), xsink);
             }
          },
          {NT_INT, [] (QoreValue& n, ExceptionSink* xsink) {
@@ -4600,7 +4607,7 @@ public:
             }
          },
          {NT_FLOAT, [] (QoreValue& n, ExceptionSink* xsink) {
-               discard(n.assign(q_fix_decimal(new QoreStringNodeMaker("%.9g", n.getAsFloat()), 0)), xsink);
+               discard(n.assign(q_float_to_string_node(n.getAsFloat())), xsink);
             }
          },
          {NT_INT, [] (QoreValue& n, ExceptionSink* xsink) {

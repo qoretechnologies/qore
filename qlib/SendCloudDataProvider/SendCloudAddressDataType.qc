@@ -39,7 +39,7 @@ public class SendCloudAddressDataType inherits HashDataType {
             },
             "company_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "Recipient company",
                 "desc": "Optional recipient company name",
             },
@@ -60,7 +60,7 @@ public class SendCloudAddressDataType inherits HashDataType {
             },
             "address_2": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Address Line 2",
+                "display_name": "Address line 2",
                 "short_desc": "Secondary address line",
                 "desc": "Apartment, suite, or other secondary address information",
             },
@@ -74,7 +74,7 @@ public class SendCloudAddressDataType inherits HashDataType {
             },
             "postal_code": {
                 "type": SoftStringType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "Postal / ZIP code",
                 "desc": "The postal code of the recipient",
                 "required": True,

@@ -136,7 +136,7 @@ public class TogetherRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("together");
-        assertEq("Together AI REST Connection", info.display_name);
+        assertEq("Together AI REST connection", info.display_name);
         assertTrue(info.schemes.together);
         assertEq("apikey", info.required_options);
     }

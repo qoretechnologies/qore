@@ -172,13 +172,11 @@ class WeakObjectSoftListTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("WeakObjectSoftListTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
 
         addTestCase("each execution mode", \testExecModes());
         addTestCase("IR tier", \testIrTier());
@@ -239,6 +237,7 @@ class WeakObjectSoftListTest inherits QUnit::Test {
             "printf(\"%d %d %d %d %d\\n\", weak_call(), fresh_call(), obj_call(), new_obj_call(), int_call());\n");
         f.close();
         string exe = tmp.path + DirSep + "guard";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s QORE_AOT_DEBUG=1 %s -O3 -o %s %s 2>&1", getEnv(), qcc_bin, exe, src));
         assertTrue(is_file(exe), out);
         list<string> guards = (map $1, out.split("\n"), $1 =~ /live-value guard/);
@@ -270,6 +269,7 @@ class WeakObjectSoftListTest inherits QUnit::Test {
             "printf(\"%d\\n\", weak_loop(3));\n");
         f.close();
         string exe = tmp.path + DirSep + "slots";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s QORE_DUMP_IR_AFTER_OPT=1 %s -O3 -o %s %s 2>&1", getEnv(), qcc_bin, exe,
             src));
         assertTrue(is_file(exe), out);
@@ -312,6 +312,7 @@ class WeakObjectSoftListTest inherits QUnit::Test {
         foreach int opt in (0, 3) {
             string label = sprintf("aot -O%d", opt);
             string exe = tmp.path + DirSep + sprintf("weak-object-soft-list-O%d", opt);
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string compile_out = backquote(sprintf("%s %s -O%d --strip-source -o %s %s 2>&1", getEnv(), qcc_bin, opt,
                 exe, getWorker()));
             assertTrue(is_file(exe), label + ": " + compile_out);

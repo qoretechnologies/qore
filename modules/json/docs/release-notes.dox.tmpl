@@ -6,6 +6,10 @@
 
     @section json_v3_0_0 json Module Version 3.0.0
 
+    - @ref Qore::Json::make_json() "make_json()" and @ref Qore::Json::JsonStreamWriter "JsonStreamWriter" write a
+      float with a decimal point whatever numeric locale an embedding application or a module has set with
+      \c setlocale(); a decimal comma made invalid JSON
+      (<a href="https://github.com/qoretechnologies/qore/issues/8421">issue 8421</a>)
     - @ref Qore::Json::parse_json() "parse_json()" raises \c JSON-PARSE-ERROR for text after a NUL byte that follows
       the JSON value, or follows whitespace only (which it took as empty text), where it ignored the rest of the
       text: a NUL byte is not JSON whitespace

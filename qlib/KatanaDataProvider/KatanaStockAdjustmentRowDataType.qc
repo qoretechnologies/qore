@@ -15,7 +15,7 @@ public class KatanaStockAdjustmentRowDataType inherits HashDataType {
             },
             "stock_adjustment_id": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Stock Adjustment ID",
+                "display_name": "Stock adjustment ID",
                 "short_desc": "Parent stock adjustment ID",
                 "desc": "The ID of the parent stock adjustment",
                 "ref_data": "stock_adjustments",
@@ -37,7 +37,7 @@ public class KatanaStockAdjustmentRowDataType inherits HashDataType {
             },
             "cost_per_unit": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Cost Per Unit",
+                "display_name": "Cost per unit",
                 "short_desc": "Cost per unit",
                 "desc": "Cost per unit for this adjustment row",
             },

@@ -8,7 +8,7 @@
           "message": "Połączenie z REST API Unleashed Software do zarządzania zapasami.\n\nUnleashed to potężna platforma chmurowa do zarządzania zapasami, która pozwala zarządzać produktami, zamówieniami sprzedaży, zamówieniami zakupu, klientami, dostawcami oraz poziomami zapasów.\n\n**Funkcje:**\n- Zarządzanie klientami i kontaktami klientów\n- Tworzenie i śledzenie zamówień sprzedaży\n- Przetwarzanie faktur korygujących\n- Zarządzanie produktami i zapasami\n- Śledzenie poziomu zapasów w magazynach\n\n**Uwierzytelnianie:**\nUnleashed używa uwierzytelniania opartego na podpisie HMAC-SHA256. Wymagane są zarówno ID API, jak i klucz API."
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Unleashed REST Connection",
+          "source": "Unleashed REST connection",
           "message": "Połączenie REST Unleashed"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

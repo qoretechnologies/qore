@@ -49,7 +49,8 @@ class OperatorRootEffectTest(unittest.TestCase):
             r'\n.*?^void ParseNode::bindSemanticPolicy\([^\n]*\{\n.*?^\}', source, re.M | re.S)
         if policy is None:
             raise AssertionError('missing actual lexical parse policy implementations')
-        debug_entry = re.search(r'^#ifndef NDEBUG\nthread_local const AbstractQoreNode\* qore_parse_init_entry'
+        debug_entry = re.search(r'^#ifndef NDEBUG\nthread_local constinit const AbstractQoreNode\* '
+            r'qore_parse_init_entry'
             r' = nullptr;\n#endif', (ROOT / 'lib/QoreLib.cpp').read_text(), re.M)
         if debug_entry is None:
             raise AssertionError('missing actual debug parse entry definition')

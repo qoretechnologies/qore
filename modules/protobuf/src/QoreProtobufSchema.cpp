@@ -27,6 +27,7 @@
 #include "protobuf-module.h"
 #include "QoreProtobufSchema.h"
 #include "ProtobufHelper.h"
+#include "ProtobufLibraryGuard.h"
 
 #include <google/protobuf/io/zero_copy_stream_impl_lite.h>
 #include <google/protobuf/util/json_util.h>
@@ -146,6 +147,10 @@ std::string QoreProtobufSchema::DescriptorErrorCollector::getErrors() const {
 // QoreProtobufSchema constructors
 QoreProtobufSchema::QoreProtobufSchema(const char* path, const char* proto_file,
         ExceptionSink* xsink) {
+    // the code of another protobuf library version must not run on this module's objects (qore#8402)
+    if (protobuf_check_library_conflict(xsink)) {
+        return;
+    }
     // Check for thread cancellation / program interrupt before I/O
     if (qore_check_cancel(xsink, "loading .proto file")) {
         return;
@@ -178,6 +183,10 @@ QoreProtobufSchema::QoreProtobufSchema(const char* path, const char* proto_file,
 
 QoreProtobufSchema::QoreProtobufSchema(const QoreString& proto_content, const char* filename,
         ExceptionSink* xsink) {
+    // the code of another protobuf library version must not run on this module's objects (qore#8402)
+    if (protobuf_check_library_conflict(xsink)) {
+        return;
+    }
     error_collector = std::make_unique<ErrorCollector>();
     string_source_tree = std::make_unique<StringSourceTree>();
 
@@ -198,6 +207,10 @@ QoreProtobufSchema::QoreProtobufSchema(const QoreString& proto_content, const ch
 }
 
 QoreProtobufSchema::QoreProtobufSchema(const QoreListNode* serialized_fds, ExceptionSink* xsink) {
+    // the code of another protobuf library version must not run on this module's objects (qore#8402)
+    if (protobuf_check_library_conflict(xsink)) {
+        return;
+    }
     if (!serialized_fds || !serialized_fds->size()) {
         xsink->raiseException("PROTOBUF-SCHEMA-ERROR",
             "serialized descriptor list is empty");
@@ -854,6 +867,10 @@ QoreHashNode* QoreProtobufSchema::getEnumValues(const char* enum_type, Exception
 
 // Programmatic schema definition constructor
 QoreProtobufSchema::QoreProtobufSchema(const QoreHashNode* schema_def, ExceptionSink* xsink) {
+    // the code of another protobuf library version must not run on this module's objects (qore#8402)
+    if (protobuf_check_library_conflict(xsink)) {
+        return;
+    }
     buildFromHash(schema_def, xsink);
 }
 

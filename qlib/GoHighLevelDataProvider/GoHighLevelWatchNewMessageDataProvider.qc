@@ -92,7 +92,7 @@ public class GoHighLevelMessageDataType inherits HashDataType {
             },
             "messageType": {
                 "type": StringOrNothingType,
-                "display_name": "Message Type",
+                "display_name": "Message type",
                 "short_desc": "The type classification of the message",
                 "desc": "The type classification of the message",
             },

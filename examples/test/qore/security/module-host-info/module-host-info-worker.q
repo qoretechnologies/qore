@@ -133,6 +133,13 @@ string tmp_host = tmp_location();
 string tmp_free = PlatformOS == "Windows" ? "c:\\temp" : "/tmp";
 string url_wild_host = http_get_url_from_bind("0.0.0.0:8080");
 string url_wild6_host = http_get_url_from_bind("[::]:8080");
+# a host with no address of a family but its loopback address (ex: a build container without a network, where an RPM
+# build runs its checks) gets the loopback address for a wildcard bind address too, as restricted code does: there the
+# values cannot differ, and the host must get the loopback address (qore#8460); the same test as
+# http_get_url_from_bind()
+auto netifs = get_netif_list();
+bool host_inet = exists (map $1.address, netifs, $1.family == AF_INET && $1.address != "127.0.0.1")[0];
+bool host_inet6 = exists (map $1.address, netifs, $1.family == AF_INET6 && $1.address != "::1")[0];
 string ds = "pgsql:host-user/host-secret@hostdb";
 
 # live-provider-optin: a fake value that the test sets for the checks, not a credential
@@ -273,7 +280,17 @@ hash<auto> may_not_read = may_read + {
 };
 
 # the values must differ, or the checks would not show what the code gets
+# like the check below, a setup check prints a line only when it fails: the test counts the lines of the cases
+if (!host_inet && url_wild_host != "http://127.0.0.1:8080") {
+    check("setup/url_wild_loopback", "http://127.0.0.1:8080", url_wild_host);
+}
+if (!host_inet6 && url_wild6_host != "http://[::1]:8080") {
+    check("setup/url_wild6_loopback", "http://[::1]:8080", url_wild6_host);
+}
 foreach string k in (keys may_read) {
+    if ((!host_inet && (k == "url_wild" || k == "lent_url")) || (!host_inet6 && k == "url_wild6")) {
+        continue;
+    }
     if (may_read{k} === may_not_read{k} && k !~ /^(norm_abs|norm_explicit|rel|rel_abs|rel_dot|rel_dotdir|rel_sib|smtp|smtp_async|edifact_explicit|grant_.*|lent_logger_line|file_resolved.*|vcwd_.*)$/) {
         check("setup/" + k, "distinct values", "the same value");
     }

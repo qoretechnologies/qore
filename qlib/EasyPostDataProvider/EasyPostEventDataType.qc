@@ -17,7 +17,7 @@ public class EasyPostEventType inherits HashDataType {
     public {
         const Fields = {
             "id": {"display_name": "ID", "type": SoftStringOrNothingType, "desc": "Event ID (`evt_xxx`)"},
-            "object": {"display_name": "Object Type", "type": SoftStringOrNothingType, "desc": "Always `Event`"},
+            "object": {"display_name": "Object type", "type": SoftStringOrNothingType, "desc": "Always `Event`"},
             "mode": {"display_name": "Mode", "type": SoftStringOrNothingType, "desc": "`production` or `test`"},
             "description": {
                 "display_name": "Description",
@@ -25,7 +25,7 @@ public class EasyPostEventType inherits HashDataType {
                 "desc": "Event type / description (e.g. `tracker.updated`, `shipment.purchased`)",
             },
             "previous_attributes": {
-                "display_name": "Previous Attributes",
+                "display_name": "Previous attributes",
                 "type": AutoHashOrNothingType,
                 "desc": "Hash of attribute values before the change (only on updates)",
             },
@@ -51,8 +51,8 @@ public class EasyPostEventType inherits HashDataType {
                 "allowed_values": EventStatusAllowedValues,
             },
             "user_id": {"display_name": "User ID", "type": SoftStringOrNothingType, "desc": "User ID associated with the event"},
-            "created_at": {"display_name": "Created At", "type": SoftDateOrNothingType, "desc": "Creation timestamp"},
-            "updated_at": {"display_name": "Updated At", "type": SoftDateOrNothingType, "desc": "Last-update timestamp"},
+            "created_at": {"display_name": "Created at", "type": SoftDateOrNothingType, "desc": "Creation timestamp"},
+            "updated_at": {"display_name": "Updated at", "type": SoftDateOrNothingType, "desc": "Last-update timestamp"},
         };
     }
     constructor() {

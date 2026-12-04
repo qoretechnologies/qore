@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Aftership REST Connection",
-          "message": "Aftership REST Connection"
+          "source": "Aftership REST connection",
+          "message": "Aftership REST connection"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Aftership REST API",

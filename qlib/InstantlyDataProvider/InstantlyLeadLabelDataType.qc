@@ -68,13 +68,13 @@ public class InstantlyLeadLabelDataType inherits HashDataType {
                 "desc": "Whether this label should be used with AI",
             },
             "timestamp_created": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "type": DateOrNothingType,
                 "desc": "The date and time the label was created",
             },
             "created_by": {
-                "display_name": "Created By",
+                "display_name": "Created by",
                 "short_desc": "Creator UUID",
                 "type": StringOrNothingType,
                 "desc": "The UUID of the user who created the label",

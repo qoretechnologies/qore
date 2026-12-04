@@ -22,11 +22,11 @@ public class KatanaSupplierDataType inherits HashDataType {
                     new KatanaSupplierAddressDataType(), True),
                 "display_name": "Addresses", "short_desc": "Addresses",
                 "desc": "Supplier addresses"},
-            "created_at": {"type": SoftDateOrNothingType, "display_name": "Created At",
+            "created_at": {"type": SoftDateOrNothingType, "display_name": "Created at",
                 "short_desc": "Created", "desc": "UTC creation timestamp"},
-            "updated_at": {"type": SoftDateOrNothingType, "display_name": "Updated At",
+            "updated_at": {"type": SoftDateOrNothingType, "display_name": "Updated at",
                 "short_desc": "Updated", "desc": "UTC update timestamp"},
-            "deleted_at": {"type": SoftDateOrNothingType, "display_name": "Deleted At",
+            "deleted_at": {"type": SoftDateOrNothingType, "display_name": "Deleted at",
                 "short_desc": "Deleted", "desc": "UTC soft-deletion timestamp"},
         };
     }

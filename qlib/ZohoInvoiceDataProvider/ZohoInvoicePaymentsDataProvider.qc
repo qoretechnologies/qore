@@ -64,25 +64,25 @@ public class ZohoInvoicePaymentsDataProvider inherits ZohoInvoiceDataProviderBas
                 "desc": "Filter payments by customer ID",
             },
             "date_start": <DataProviderOptionInfo>{
-                "display_name": "Date Start",
+                "display_name": "Date start",
                 "short_desc": "Filter by start date",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter payments on or after this date (`YYYY-MM-DD`)",
             },
             "date_end": <DataProviderOptionInfo>{
-                "display_name": "Date End",
+                "display_name": "Date end",
                 "short_desc": "Filter by end date",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter payments on or before this date (`YYYY-MM-DD`)",
             },
             "payment_mode": <DataProviderOptionInfo>{
-                "display_name": "Payment Mode",
+                "display_name": "Payment mode",
                 "short_desc": "Filter by payment method",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter payments by payment mode (cash, check, credit_card, etc.)",
             },
             "reference_number": <DataProviderOptionInfo>{
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Search by reference",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Search payments by reference number",
@@ -94,7 +94,7 @@ public class ZohoInvoicePaymentsDataProvider inherits ZohoInvoiceDataProviderBas
                 "desc": "Page number for pagination",
             },
             "per_page": <DataProviderOptionInfo>{
-                "display_name": "Per Page",
+                "display_name": "Per page",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Number of results per page (max 200)",

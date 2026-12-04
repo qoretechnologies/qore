@@ -42,7 +42,7 @@ public class QoreDecisionTreeRegressionProcessor inherits AbstractDataProviderML
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Input Fields",
+                "display_name": "Input fields",
                 "short_desc": "Which numeric fields to use for building decision rules",
                 "desc": "The numeric fields the tree uses to learn decision rules for predicting "
                     "a numeric value. For example, to predict house prices, select `sqft`, "
@@ -54,7 +54,7 @@ public class QoreDecisionTreeRegressionProcessor inherits AbstractDataProviderML
                 "input_field_names": True,
             },
             "target_field": <DataProviderOptionInfo>{
-                "display_name": "Value to Predict",
+                "display_name": "Value to predict",
                 "short_desc": "Which numeric field to estimate",
                 "desc": "The numeric field the model will predict for new records. For "
                     "example, `price`, `delivery_days`, or `temperature`. The tree learns "
@@ -64,7 +64,7 @@ public class QoreDecisionTreeRegressionProcessor inherits AbstractDataProviderML
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Batch Size",
+                "display_name": "Batch size",
                 "short_desc": "How many example records to learn from",
                 "desc": "How many records to collect before the tree learns decision rules and "
                     "starts predicting. The tree studies these examples to find the best "
@@ -75,7 +75,7 @@ public class QoreDecisionTreeRegressionProcessor inherits AbstractDataProviderML
                 "example_value": 100,
             },
             "max_depth": <DataProviderOptionInfo>{
-                "display_name": "Maximum Tree Depth",
+                "display_name": "Maximum tree depth",
                 "short_desc": "How many levels of decision rules to allow",
                 "desc": "The maximum number of levels in the decision tree. Deeper trees can "
                     "capture more complex patterns but may memorize the training data instead "

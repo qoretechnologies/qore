@@ -63,7 +63,7 @@ public class DeelCreateContractRequestDataType inherits HashDataType {
             },
             "start_date": {
                 "type": StringType,
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "The contract start date",
                 "desc": "The date the contract starts (YYYY-MM-DD format)",
                 "required": True,
@@ -105,14 +105,14 @@ public class DeelCreateContractRequestDataType inherits HashDataType {
             },
             "job_title": {
                 "type": StringOrNothingType,
-                "display_name": "Job Title",
+                "display_name": "Job title",
                 "short_desc": "The worker's job title",
                 "desc": "The job title of the contractor or employee",
                 "example_value": "Software Engineer",
             },
             "end_date": {
                 "type": StringOrNothingType,
-                "display_name": "End Date",
+                "display_name": "End date",
                 "short_desc": "The contract end date",
                 "desc": "The date the contract ends (YYYY-MM-DD format), if applicable",
             },

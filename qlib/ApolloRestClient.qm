@@ -254,7 +254,7 @@ public class ApolloRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ApolloRestClient",
             "ApolloRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Apollo REST Connection",
+            "display_name": "Apollo REST connection",
             "short_desc": "A connection to the Apollo REST API",
             "desc": "A connection to the Apollo REST API for B2B sales intelligence, contacts, "
                 "accounts, deals, and data enrichment",

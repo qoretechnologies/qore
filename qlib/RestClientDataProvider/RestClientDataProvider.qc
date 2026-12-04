@@ -123,7 +123,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 "desc": "Sets HTTP headers to include in each outgoing request",
             },
             "http_version": <DataProviderOptionInfo>{
-                "display_name": "HTTP Version",
+                "display_name": "HTTP version",
                 "short_desc": "The HTTP version to use",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The HTTP version to use: `auto` (HTTP/3-first happy eyeballs for HTTPS, default), "
@@ -189,7 +189,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 "default_value": True,
             },
             "oauth2_client_id": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client ID",
+                "display_name": "OAuth2 client ID",
                 "short_desc": "Sets the OAuth2 client ID",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The OAuth2 client ID; ignored for logins if the `token` option is set (but possibly "
@@ -255,7 +255,7 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 "desc": "Space-separated string of OAuth2 scopes to request; ignored if the `token` option is set",
             },
             "oauth2_token_url": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Token URL",
+                "display_name": "OAuth2 token URL",
                 "short_desc": "The token URL for OAuth2 flows",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The token URL for OAuth2 flows; ignored for logins if the `token` option is set",

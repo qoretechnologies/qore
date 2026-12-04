@@ -38,13 +38,13 @@ public class SquarePaymentDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the payment was created",
                 "desc": "The timestamp when the payment was created (RFC 3339 format)",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the payment was last updated",
                 "desc": "The timestamp when the payment was last updated (RFC 3339 format)",
             },
@@ -81,7 +81,7 @@ public class SquarePaymentDataType inherits HashDataType {
             },
             "source_type": {
                 "type": StringOrNothingType,
-                "display_name": "Source Type",
+                "display_name": "Source type",
                 "short_desc": "The payment source type",
                 "desc": "The type of payment source (CARD, BANK_ACCOUNT, WALLET, CASH, "
                     "EXTERNAL, etc.)",
@@ -137,7 +137,7 @@ public class SquarePaymentDataType inherits HashDataType {
             },
             "version_token": {
                 "type": StringOrNothingType,
-                "display_name": "Version Token",
+                "display_name": "Version token",
                 "short_desc": "The version token",
                 "desc": "The version token for optimistic concurrency on complete/cancel",
             },

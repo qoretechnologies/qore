@@ -8,7 +8,7 @@
           "message": "用於生成式 AI 服務（包括文字生成、嵌入和多模態內容）的 [Google Gemini](https://ai.google.dev) REST API 連接。\n\n需要 API 金鑰進行驗證。如需取得金鑰，請前往 [Google AI Studio](https://aistudio.google.com/apikey) 建立新的 API 金鑰"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Google Gemini REST Connection",
+          "source": "Google Gemini REST connection",
           "message": "Google Gemini REST 連接"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

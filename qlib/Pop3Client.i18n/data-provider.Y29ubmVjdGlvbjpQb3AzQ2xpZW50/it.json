@@ -8,7 +8,7 @@
           "message": "Una connessione a un server POP3 per ricevere email"
         },
         "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.display_name": {
-          "source": "POP3 Connection",
+          "source": "POP3 connection",
           "message": "Connessione POP3"
         },
         "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

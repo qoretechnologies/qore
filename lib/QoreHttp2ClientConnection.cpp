@@ -734,12 +734,15 @@ void Http2ClientConnection::sendStreamDataWaitingForDrain(int64_t stream_id, con
             return;
         }
         if (rc == 1) {
+#ifdef DEBUG
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::SendDrainAfterTimeout, this);
+#endif
             // no drain within the timeout: a stall only if the connection took nothing of the stream's data
             int64_t taken_after = qore_socket_object_h2_stream_taken(sock_priv, stream_id, xsink);
             if (*xsink) {
                 return;
             }
-            if (taken_after <= taken_before) {
+            if (taken_after >= 0 && taken_after <= taken_before) {
                 xsink->raiseException("HTTP2-FLOW-CONTROL", "stream %lld: the peer took none of the stream's "
                     "buffered data for %d ms; the data was not sent", (long long)stream_id, stall_timeout_ms);
                 return;

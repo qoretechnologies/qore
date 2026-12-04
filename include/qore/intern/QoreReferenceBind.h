@@ -348,7 +348,7 @@ private:
 };
 
 //! the probe installed for the current thread, or nullptr
-DLLLOCAL extern thread_local QoreReferenceBindProbe* qore_reference_bind_probe;
+DLLLOCAL extern thread_local constinit QoreReferenceBindProbe* qore_reference_bind_probe;
 
 //! Uninstalls the probe of the current thread for a check that binds inline, and installs it again (qore#7391)
 /** For a check made with no lvalue lock held in code that runs while a probe is installed, such as the write-back of

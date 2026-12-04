@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Google Gemini REST Connection",
-          "message": "Google Gemini REST Connection"
+          "source": "Google Gemini REST connection",
+          "message": "Google Gemini REST connection"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Google Gemini REST API",

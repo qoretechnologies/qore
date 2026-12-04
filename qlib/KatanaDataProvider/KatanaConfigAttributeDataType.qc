@@ -9,13 +9,13 @@ public class KatanaConfigAttributeDataType inherits HashDataType {
         const Fields = {
             "config_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Config Name",
+                "display_name": "Config name",
                 "short_desc": "Configuration attribute name",
                 "desc": "Name of the configuration attribute (e.g. `Color`)",
             },
             "config_value": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Config Value",
+                "display_name": "Config value",
                 "short_desc": "Configuration attribute value",
                 "desc": "Value of the configuration attribute (e.g. `Red`)",
             },

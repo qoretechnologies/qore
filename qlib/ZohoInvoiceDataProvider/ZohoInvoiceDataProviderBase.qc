@@ -39,19 +39,19 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
         #! Base constructor options for Zoho Invoice data providers
         const BaseConstructorOptions = {
             "zohoinvoicerestclient": <DataProviderOptionInfo>{
-                "display_name": "Zoho Invoice REST Client",
+                "display_name": "Zoho Invoice REST client",
                 "short_desc": "The ZohoInvoiceRestClientIo object",
                 "type": AbstractDataProviderType::get(new Type("ZohoInvoiceRestClient::ZohoInvoiceRestClientIo")),
                 "desc": "The `ZohoInvoiceRestClientIo` object to use for API calls",
             },
             "zohoinvoicerestclient_options": <DataProviderOptionInfo>{
-                "display_name": "Zoho Invoice REST Client Options",
+                "display_name": "Zoho Invoice REST client options",
                 "short_desc": "Options for creating a ZohoInvoiceRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `ZohoInvoiceRestClientIo` object if one is not provided directly",
             },
             "subdomain": <DataProviderOptionInfo>{
-                "display_name": "Sub Domain",
+                "display_name": "Sub domain",
                 "short_desc": "Zoho subdomain",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The Zoho subdomain for your account (zoho or zohocloud)",

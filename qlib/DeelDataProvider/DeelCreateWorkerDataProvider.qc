@@ -31,7 +31,7 @@ public class DeelCreateWorkerRequestDataType inherits HashDataType {
         const Fields = {
             "first_name": {
                 "type": StringType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The worker's first name",
                 "desc": "The given (first) name of the worker",
                 "required": True,
@@ -39,7 +39,7 @@ public class DeelCreateWorkerRequestDataType inherits HashDataType {
             },
             "last_name": {
                 "type": StringType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The worker's last name",
                 "desc": "The family (last) name of the worker",
                 "required": True,
@@ -55,7 +55,7 @@ public class DeelCreateWorkerRequestDataType inherits HashDataType {
             },
             "country_code": {
                 "type": StringType,
-                "display_name": "Country Code",
+                "display_name": "Country code",
                 "short_desc": "The worker's country",
                 "desc": "The ISO 3166-1 alpha-2 country code for the worker's location",
                 "required": True,
@@ -63,7 +63,7 @@ public class DeelCreateWorkerRequestDataType inherits HashDataType {
             },
             "job_title": {
                 "type": StringOrNothingType,
-                "display_name": "Job Title",
+                "display_name": "Job title",
                 "short_desc": "The worker's job title",
                 "desc": "The job title of the worker",
                 "example_value": "Software Engineer",

@@ -8,7 +8,7 @@
           "message": "HTTP/3、HTTP/2、HTTP/1.1 を自動ネゴシエーションする HttpClientIo を使用した非同期 I/O による YAML-RPC サーバーへの接続"
         },
         "connection.WWFtbFJwY0NsaWVudElv.scheme.WWFtbFJwY0lvQ29ubmVjdGlvbg.display_name": {
-          "source": "YAML-RPC (Async I/O) Connection",
+          "source": "YAML-RPC (async I/O) connection",
           "message": "YAML-RPC（非同期 I/O）接続"
         },
         "connection.WWFtbFJwY0NsaWVudElv.scheme.WWFtbFJwY0lvQ29ubmVjdGlvbg.short_desc": {

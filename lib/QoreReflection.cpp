@@ -1147,7 +1147,22 @@ bool QoreReflectionCaller::canUseObjectElementClass(const QoreObject& obj, const
     {
         ClassAccess access = Public;
         if (oc->getAccessClass(*decl, access)) {
-            return true;
+            // a class that the object's class inherits privately (private, not private:internal), directly or through
+            // a class that it inherits: for a caller that the language's rules govern, only from a class context in
+            // the object's hierarchy, as the language refuses its methods and members outside it
+            // (BASE-CLASS-IS-PRIVATE; qore#6613); other callers may use every class of the hierarchy
+            if (access == Public || !member_access) {
+                return true;
+            }
+            if (!oc->runtimeCheckPrivateClassAccess(caller_class)) {
+                return false;
+            }
+            // nor from the class context of a class that sandboxed code declared, when the object's class reaches the
+            // class only through the private inheritance of a class that trusted code declared: the language refuses
+            // the methods (qore_class_private::getMethodForEval(), parseCheckSandboxMethodAccess()) and members
+            // (sandboxDeniesPrivateAccess()) of such a class to that code; its own private inheritance of a trusted
+            // class is not affected (qore#6613, qore#6843)
+            return !(caller_class->sandbox_ctx && oc->sandboxPathAccess(*decl, false) == 1);
         }
     }
     if (!member_access) {

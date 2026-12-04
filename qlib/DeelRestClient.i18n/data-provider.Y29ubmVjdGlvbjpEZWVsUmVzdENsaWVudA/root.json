@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Deel REST Connection",
-          "message": "Deel REST Connection"
+          "source": "Deel REST connection",
+          "message": "Deel REST connection"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the Deel REST API",

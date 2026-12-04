@@ -25,7 +25,6 @@ class AOTCodeGenLevelTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
 
         #! the fixture: loops, floats, strings, exceptions with their locations and a callback
         const Fixture = "%modern
@@ -105,6 +104,7 @@ printf(\"%d\\n\", invoke(\\divide(), 8));
         assertEq("-1.125\n0,1,4,9,16,25,\nDIVISION-BY-ZERO:10\n125\n", expected, "AST reference result");
         for (int opt = 0; opt <= 3; ++opt) {
             string exe = dir.path + "/fixture-O" + opt;
+            string qcc = TestInterpreter::require_qcc_compiler();
             string out = run(env + " QORE_DEBUG_OPT=1 " + quote(qcc) + " " + args + " -O" + opt + " -o " + quote(exe)
                 + " " + quote(source), \status);
             assertEq(0, status, out);
@@ -133,6 +133,7 @@ printf(\"%d\\n\", invoke(\\divide(), 8));
         TmpDir dir("qore-aot-codegen-level-");
         string source = write(dir);
         int status;
+        string qcc = TestInterpreter::require_qcc_compiler();
         string out = run(quote(qcc) + " -O9 -o " + quote(dir.path + "/fixture") + " " + quote(source), \status);
         assertNeq(0, status, "an unknown optimization level is an error: " + out);
         assertFalse(is_file(dir.path + "/fixture"), "no executable for an unknown optimization level");

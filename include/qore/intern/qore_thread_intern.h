@@ -457,6 +457,24 @@ DLLLOCAL const QoreProgram* runtime_get_module_call_program(const ThreadData* td
 */
 DLLLOCAL unsigned qore_get_cancel_raise_count();
 
+//! Returns the number of the checks of qore_check_cancel() in the current thread that found a request pending
+/** Counted with or without an exception sink: code whose cancellation checks only stop it (an IR lowering, which
+    checks without an exception sink) compares the number before and after it to know whether a check stopped it; see
+    qore_cancel_stopped()
+*/
+DLLLOCAL unsigned qore_get_cancel_found_count();
+
+//! Returns true if code that failed was stopped by a request pending for the current thread (qore#8321)
+/** The code was stopped if one of its cancellation checks found a request (qore_get_cancel_found_count() is no longer
+    @p found_count) or if a request is pending now: a Program interrupt, an expired sandbox call budget, a sandbox
+    memory limit, a thread or scope cancellation.  A request that is still pending is raised in @p xsink, if given.
+
+    @param found_count qore_get_cancel_found_count() when the code started
+    @param xsink where a request that is still pending is raised; may be null
+    @param operation the operation named in the exception
+*/
+DLLLOCAL bool qore_cancel_stopped(unsigned found_count, ExceptionSink* xsink, const char* operation);
+
 //! Checks for an explicit thread cancellation during parsing, respecting scope and cancellation deferral.
 DLLLOCAL bool qore_check_thread_cancel(ExceptionSink& xsink, const char* operation);
 
@@ -1659,6 +1677,9 @@ DLLLOCAL QoreStringNode* qore_get_caller_temp_dir();
     @since Qore 3.0
 */
 DLLLOCAL bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found = nullptr);
+//! returns true if every sandbox that governs the code of the thread allows raw datasources (qore#8320); see
+//! qore_thread_sandbox_allows_uncontrolled_apis()
+DLLLOCAL bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found = nullptr);
 
 //! Applies the fail-closed rule of the policy lookup to \a sm, a policy manager (referenced) that a walk resolved
 /** Returns \a sm if it is set; otherwise, for the code of a Program that a policy governs (not during library
@@ -1682,6 +1703,11 @@ DLLLOCAL QoreSandboxManager* qore_find_thread_sandbox_base_policy_manager_ref();
 /** (dbg_sandbox_drop_policy(), issues #6913, #6942)
 */
 DLLLOCAL QoreSandboxManager* qore_sandbox_dbg_filter_policy(QoreSandboxManager* sm);
+
+//! Makes the policy managers of \a pgm look as if they could not be referenced on the thread; returns the old Program
+/** (dbg_sandbox_unresolve_program(), issue #8133); nullptr ends it
+*/
+DLLLOCAL const QoreProgram* qore_sandbox_dbg_set_unresolved_program(const QoreProgram* pgm);
 #endif
 
 //! Returns true if \a sm, or a composition that it is a member of, governs the code running on the current thread
@@ -2325,6 +2351,20 @@ DLLLOCAL void qore_dbg_disarm_local_var_instantiation_failure();
 */
 DLLLOCAL void qore_dbg_take_background_start_failures(int64& thread_params, int64& local_param,
         int64& closure_param);
+
+//! Makes the \a n-th instantiation of a local variable in the current thread from now on (1 for the next one) fail
+//! with std::bad_alloc, as when the thread's local or closure variable stack cannot allocate a new block (qore#8447)
+/** Counts the instantiations of local and closure-bound variables of the thread that take a value or none
+    (LocalVar::instantiate()); \a n <= 0 disarms it
+*/
+DLLLOCAL void qore_dbg_fail_local_var_instantiation(int64 n);
+
+//! Returns the instantiations of local variables that the debug hook failed in the current thread since the last
+//! call, and resets the counts (qore#8447)
+/** @param local the instantiations on the local variable stack that failed
+    @param closure the instantiations of closure-bound variables that failed
+*/
+DLLLOCAL void qore_dbg_take_local_var_instantiation_failures(int64& local, int64& closure);
 #endif
 
 //! Pops a sandbox policy barrier pushed with @ref qore_push_sandbox_policy_barrier()
@@ -4107,7 +4147,7 @@ DLLLOCAL extern std::atomic<int> qore_sandbox_interrupt_count;
 #ifdef DEBUG
 //! Test hook of the current thread called by QoreSandboxManager::requestInterrupt() between its increment of
 //! qore_sandbox_interrupt_count and its setting of the interrupt bit; see dbg_sandbox_interrupt_request_window()
-DLLLOCAL extern thread_local void (*qore_sandbox_interrupt_request_hook)(QoreSandboxManager* sm);
+DLLLOCAL extern thread_local constinit void (*qore_sandbox_interrupt_request_hook)(QoreSandboxManager* sm);
 #endif
 
 //! Gives the Program of a module (a registered user module, or an AOT module) module lifetime
@@ -4236,11 +4276,11 @@ DLLLOCAL bool qore_module_cleanup_handle_held(int64 id);
 //! returns the number of handles of handed-over module cleanup work that are held (qore#7239)
 DLLLOCAL size_t qore_module_cleanup_handle_count();
 //! true while the current thread runs a dispatcher item that the module cleanup counts (qore#7239)
-DLLLOCAL extern thread_local bool qore_module_cleanup_counted_item_running;
+DLLLOCAL extern thread_local constinit bool qore_module_cleanup_counted_item_running;
 
 //! the owner of the dispatcher item that the module cleanup counts and that the current thread runs, if any
 //! (qore#7239)
-DLLLOCAL extern thread_local const std::string* qore_module_cleanup_counted_owner;
+DLLLOCAL extern thread_local constinit const std::string* qore_module_cleanup_counted_owner;
 
 //! marks the dispatcher item that the current thread runs as work that the module cleanup counts (qore#7239)
 class QoreModuleCleanupCountedWorkScope {
@@ -4325,7 +4365,7 @@ DLLLOCAL bool qore_module_entry_refusals_only(ExceptionSink* xsink);
 DLLLOCAL bool qore_module_cleanup_handed_over_work();
 
 //! True while the current thread runs a task that the module cleanup counts (ThreadTask::run(), qore#7027)
-DLLLOCAL extern thread_local bool qore_module_cleanup_task_running;
+DLLLOCAL extern thread_local constinit bool qore_module_cleanup_task_running;
 
 //! Keeps the Programs of the modules open to the calling thread while it runs work that the module cleanup handed
 //! over, if \a delegate (the result of qore_module_cleanup_delegation() in the handing thread) is true
@@ -5120,6 +5160,9 @@ DLLLOCAL void qore_raise_native_local_set_error(const char* name, ExceptionSink*
 DLLLOCAL QoreHashNode* thread_get_local_vars(int frame, ExceptionSink* xsink);
 //! Returns the number of local variables on the current thread's runtime stack of the current Program, for tests
 DLLLOCAL int64 thread_get_local_var_count(ExceptionSink* xsink);
+//! Returns the number of closure-bound variables on the current thread's runtime stack of the current Program, for
+//! tests
+DLLLOCAL int64 thread_get_closure_var_count(ExceptionSink* xsink);
 // returns 0 = OK, 1 = no such variable, -1 exception setting variable
 DLLLOCAL int thread_set_local_var_value(int frame, const char* name, const QoreValue& val, ExceptionSink* xsink);
 // returns 0 = OK, 1 = no such variable, -1 exception setting variable
@@ -5313,6 +5356,10 @@ class UserVariantBase;
 DLLLOCAL int qore_native_method_context_enter(void* storage, QoreProgram* ctx_pgm, const QoreMethod* qmethod,
         const QoreClass* target_qc, const MethodVariantBase* method, const UserVariantBase* uvb,
         const QoreTypeInfo* receiver_ti, bool is_self_method, QoreObject* explicit_obj, ExceptionSink* xsink);
+//! enters the context of an owning native method call whose checks the caller made (the JIT fast entries,
+//! qore#8154 and qore#8168); left with qore_native_method_context_leave()
+DLLLOCAL void qore_native_method_context_enter_checked(void* storage, QoreObject* obj, const MethodVariantBase* method,
+        const UserVariantBase* uvb, QoreProgram* pgm, const QoreTypeInfo* receiver_ti, ExceptionSink* xsink);
 DLLLOCAL void qore_native_method_context_leave(void* storage);
 // for methods that behave differently when called within the method itself (methodGate(), memberGate(), etc)
 DLLLOCAL bool runtime_in_object_method(const char* name, const QoreObject* o);
@@ -6071,12 +6118,34 @@ protected:
     //! set() raised an exception; see enterFailed()
     bool failed = false;
 
+public:
+    //! true if set() marked the context entered for a method of a lent object (see refreshCapability())
+    DLLLOCAL bool capabilityMarked() const {
+        return capability_marked;
+    }
+
+    //! makes the restrictions that the call of the method has set since the context was entered part of the state
+    //! that the lent object's grant starts from (qore#8154)
+    /** The method of a lent object lends the functional domains to the code that it was lent to: what counts inside the
+        grant is what is set after it.  The runtime parse options override that the call of the method's code sets (the
+        restrictions of its caller that module code runs with, see qore_set_user_call_runtime_po_override()) belongs to
+        the call that the grant is made for, as when the call enters the module's Program with the override already set
+        (CodeEvaluationHelper).  A call path that enters the object's context first and sets the override after it (the
+        inline method call of the IR interpreter and the fast method calls of the JIT runtime) calls this once the
+        override is set, so that it is not counted as the code inside the grant.  Does nothing if the context marked no
+        capability.
+    */
+    DLLLOCAL void refreshCapability();
+
 private:
     //! the part of set() after the check for a call within the current Program
     DLLLOCAL void setSlow(ExceptionSink* xsink, QoreProgram* pgm, bool runtime, bool held = false,
             bool allow_existing_tidmap = false);
     //! marks the context entered for a method of a lent object (qore#7052)
     DLLLOCAL void markCapability(const QoreObject* obj);
+
+    //! true if markCapability() pushed the context's capability frame
+    bool capability_marked = false;
 
 private:
     //! restores the thread's context as it was before set() switched it
@@ -7373,7 +7442,7 @@ DLLLOCAL const pthread_mutexattr_t* qore_recursive_mutex_attr();
 //! the count that the current thread adds to thread_counter (its own run, or the ThreadPool task it runs)
 /** A child process created with fork() by the thread keeps only this count; see QoreForkHandlers.h
 */
-DLLLOCAL extern thread_local int qore_thread_counter_share;
+DLLLOCAL extern thread_local constinit int qore_thread_counter_share;
 
 //! The bound, in milliseconds, of the waits of the end of the process for threads that do not end: exit() for the
 //! threads that are ending (qore_exit_process()), and the deletion of the Program of the script for the foreign threads
@@ -7388,12 +7457,12 @@ DLLLOCAL int64 qore_process_end_foreign_wait_ms();
 //! Sets the bound of qore_process_end_foreign_wait_ms(); for the tests (dbg_set_process_end_foreign_wait())
 DLLLOCAL void qore_set_process_end_foreign_wait_ms(int64 ms);
 //! the count that the current thread adds to tp_thread_counter (an external-lifecycle thread until it is joined)
-DLLLOCAL extern thread_local int qore_tp_thread_counter_share;
+DLLLOCAL extern thread_local constinit int qore_tp_thread_counter_share;
 
 #ifdef DEBUG
 //! called by QoreThreadList::cancelThread() before it publishes a claimed cancellation request, if set; tests use it
 //! to publish after the thread has ended (dbg_cancel_thread_after_end())
-DLLLOCAL extern thread_local std::function<void()>* qore_dbg_cancel_before_publish;
+DLLLOCAL extern thread_local constinit std::function<void()>* qore_dbg_cancel_before_publish;
 #endif
 
 #ifdef QORE_HAVE_THREAD_NAME

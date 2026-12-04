@@ -335,14 +335,11 @@ printf("done\n");
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("DgcOpaqueObjectLocalReleaseTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         foreach string mode in (ExecModeHarness::ExecModes) {
             addTestCase(sprintf("the targets are released with their registration in %s mode", mode),
                 getModeTest(mode));
@@ -397,6 +394,7 @@ printf("done\n");
         TmpDir tmp("qore-dgc-opaque-object-local-");
         string path = writeFile(tmp, "dgc-opaque-object-local-own.qr", getAotScript());
         string exe = tmp.path + DirSep + "dgc-opaque-object-local-own";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -o %s %s 2>&1", libqore_dir,
             libqore_dir, qcc_bin, exe, path));
         assertTrue(is_file(exe), "compiled the executable: " + out);

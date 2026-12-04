@@ -204,6 +204,9 @@ public class SendCloudDataProviderTest inherits QUnit::Test {
         checkJson();
         *hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("sendcloudrest");
         assertTrue(exists scheme, "sendcloudrest scheme should be registered");
+        assertEq("SendCloud REST connection", scheme.display_name);
+        assertEq("SendCloud REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("sendcloudrests").display_name);
         assertEq("SendCloudRestConnection", scheme.cls.getName());
 
         # Expected connection options
@@ -224,6 +227,9 @@ public class SendCloudDataProviderTest inherits QUnit::Test {
     #! Instantiate exported DataType classes and assert Fields are populated.
     #! Do NOT call getRecordType() on collection providers — gated by has_record.
     testDataTypeInstantiation() {
+        assertEq("Order number",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("SendCloud", "list-parcels")
+                .options{"order_number"}.display_name);
         checkJson();
 
         # Core request/response types that must exist for the data provider to function.

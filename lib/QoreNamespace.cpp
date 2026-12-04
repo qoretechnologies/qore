@@ -272,6 +272,10 @@ StaticSystemNamespace* staticSystemNamespace;
 const TypedHashDecl* hashdeclRuntimeDiagnosticInfo = nullptr;
 const TypedHashDecl* hashdeclImmediateCallerInfo = nullptr;
 const TypedHashDecl* hashdeclSandboxTimeZonePathInfo = nullptr;
+// the hashdecls of the data breakpoints of the debugger (qore#5565)
+const TypedHashDecl* hashdeclDataBreakpointTarget = nullptr;
+const TypedHashDecl* hashdeclDataBreakpointHit = nullptr;
+const TypedHashDecl* hashdeclDataBreakpointInfo = nullptr;
 //! the cancellation request of a thread (THREAD-CANCELLED); see qore_make_thread_cancel_info()
 const TypedHashDecl* hashdeclThreadCancelInfo = nullptr;
 // password hashing; see QorePasswordHash.h
@@ -2265,6 +2269,10 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclThreadCancelInfo = init_hashdecl_ThreadCancelInfo(qns);
     hashdeclExceptionInfo = init_hashdecl_ExceptionInfo(qns);
     hashdeclStatementInfo = init_hashdecl_StatementInfo(qns);
+    // DataBreakpointHit and DataBreakpointInfo have a DataBreakpointTarget member
+    hashdeclDataBreakpointTarget = init_hashdecl_DataBreakpointTarget(qns);
+    hashdeclDataBreakpointHit = init_hashdecl_DataBreakpointHit(qns);
+    hashdeclDataBreakpointInfo = init_hashdecl_DataBreakpointInfo(qns);
     hashdeclStepInTargetInfo = init_hashdecl_StepInTargetInfo(qns);
     hashdeclNetIfInfo = init_hashdecl_NetIfInfo(qns);
     hashdeclScanStatsInfo = init_hashdecl_ScanStatsInfo(qns);
@@ -2534,6 +2542,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     sqlns->addSystemClass(initDatasourceClass(*sqlns));
     sqlns->addSystemClass(initDatasourceCreatorSnapshotClass(*sqlns));
     sqlns->addSystemClass(initDatasourcePoolClass(*sqlns));
+    sqlns->addSystemClass(initDatasourceCreatorProofClass(*sqlns));
     sqlns->addSystemClass(initSQLStatementClass(*sqlns));
     sqlns->addSystemClass(initSqlMutationDeclarationClass(*sqlns));
 
@@ -2598,7 +2607,7 @@ StaticSystemNamespace::~StaticSystemNamespace() {
 }
 
 #ifdef DEBUG
-thread_local unsigned qore_root_ns_private::runtime_namespace_read_depth = 0;
+thread_local constinit unsigned qore_root_ns_private::runtime_namespace_read_depth = 0;
 #endif
 
 // returns 0 for success, non-zero return value means error

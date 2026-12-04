@@ -8,7 +8,7 @@
           "message": "與 Unbounce REST API 的連接，用於落地頁、彈出視窗、懸浮欄、潛在客戶、表單提交及 A/B 測試"
         },
         "connection.VW5ib3VuY2VSZXN0Q2xpZW50.scheme.VW5ib3VuY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Unbounce REST Connection",
+          "source": "Unbounce REST connection",
           "message": "Unbounce REST 連接"
         },
         "connection.VW5ib3VuY2VSZXN0Q2xpZW50.scheme.VW5ib3VuY2VSZXN0Q29ubmVjdGlvbg.short_desc": {

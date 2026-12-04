@@ -126,6 +126,9 @@ public class BgeM3FastApiDataProviderTest inherits QUnit::Test {
     }
 
     testRootSanity() {
+        assertEq("Batch size",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("BgeM3FastApi", "create-embeddings")
+                .options{"batch_size"}.display_name);
         checkModule();
         installHandler({});
         BgeM3FastApiDataProvider::BgeM3FastApiDataProvider prov(makeRest());
@@ -359,6 +362,10 @@ public class BgeM3FastApiDataProviderTest inherits QUnit::Test {
     }
 
     testConnectionScheme() {
+        foreach string scheme in ("bge-m3", "bge-m3-fastapi") {
+            assertEq("BGE-M3 FastAPI connection",
+                ConnectionProvider::ConnectionSchemeCache::getSchemeEx(scheme).display_name);
+        }
         # Scheme was registered at module init time.
         *hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getScheme("bge-m3");
         assertEq(True, exists info, "bge-m3 scheme registered");

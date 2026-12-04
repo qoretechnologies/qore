@@ -8,7 +8,7 @@
           "message": "Pripojenie k GraphQL API Linearu pre sledovanie úloh a správu projektov"
         },
         "connection.TGluZWFyUmVzdENsaWVudA.scheme.TGluZWFyUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Linear REST Connection",
+          "source": "Linear REST connection",
           "message": "REST pripojenie Linearu"
         },
         "connection.TGluZWFyUmVzdENsaWVudA.scheme.TGluZWFyUmVzdENvbm5lY3Rpb24.short_desc": {

@@ -80,7 +80,7 @@ public class ExaManifest {
 
         #! How many results a listing returns per page
         const PageSizeOverlay = <RestSchemaFieldOverlayInfo>{
-            "display_name": "Page Size",
+            "display_name": "Page size",
             "short_desc": "How many results to return per page",
         };
 
@@ -305,7 +305,7 @@ public class ExaManifest {
                         "short_desc": "Return only pages Exa crawled on or before this date",
                     },
                     "userLocation": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "User Location",
+                        "display_name": "User location",
                         "short_desc": "Two-letter country code the search is made from",
                     },
                     "systemPrompt": <RestSchemaFieldOverlayInfo>{
@@ -313,7 +313,7 @@ public class ExaManifest {
                         "short_desc": "Extra instructions that guide the search",
                     },
                     "outputSchema": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Output Schema",
+                        "display_name": "Output schema",
                         "short_desc": "A JSON Schema describing the answer you want back",
                     },
                     "additionalQueries": <RestSchemaFieldOverlayInfo>{
@@ -366,7 +366,7 @@ public class ExaManifest {
                         "preselected": True,
                     },
                     "outputSchema": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Output Schema",
+                        "display_name": "Output schema",
                         "short_desc": "A JSON Schema describing the answer you want back",
                         "desc": "A [JSON Schema Draft 7](https://json-schema.org/draft-07) description "
                             "of the answer you want back, which makes the result structured data "
@@ -377,7 +377,7 @@ public class ExaManifest {
                         "short_desc": "Extra instructions that guide the answer",
                     },
                     "userLocation": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "User Location",
+                        "display_name": "User location",
                         "short_desc": "Two-letter country code the question is asked from",
                     },
                     "stream": <RestSchemaFieldOverlayInfo>{
@@ -569,7 +569,7 @@ public class ExaManifest {
                         "allowed_values": EffortValues,
                     },
                     "outputSchema": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Output Schema",
+                        "display_name": "Output schema",
                         "short_desc": "A JSON Schema describing the answer you want back",
                         "preselected": True,
                     },
@@ -845,7 +845,7 @@ public class ExaManifest {
                         "preselected": True,
                     },
                     "outputSchema": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Output Schema",
+                        "display_name": "Output schema",
                         "short_desc": "A JSON Schema describing the results you want delivered",
                     },
                     "metadata": <RestSchemaFieldOverlayInfo>{
@@ -939,7 +939,7 @@ public class ExaManifest {
                         "short_desc": "Webhook settings to merge into the monitor",
                     },
                     "outputSchema": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Output Schema",
+                        "display_name": "Output schema",
                         "short_desc": "A JSON Schema describing the results you want delivered",
                     },
                     "metadata": <RestSchemaFieldOverlayInfo>{

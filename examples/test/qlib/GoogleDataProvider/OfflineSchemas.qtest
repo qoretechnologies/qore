@@ -122,6 +122,8 @@ public class OfflineGoogleSchemasTest inherits QUnit::Test {
     }
 
     catalogTest() {
+        assertEq("REST client",
+            GoogleDataProvider::GoogleApiParentDataProvider::ConstructorOptions{"restclient"}.display_name);
         DataProviderStaticMetadataHelper metadata();
         foreach string app in (("GoogleCalendar", "Gmail")) {
             list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(app);

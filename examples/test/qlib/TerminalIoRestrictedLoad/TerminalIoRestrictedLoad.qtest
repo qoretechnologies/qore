@@ -77,13 +77,11 @@ try {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("TerminalIoRestrictedLoad", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
 
         addTestCase("restricted first load", \testRestricted());
         addTestCase("restricted first load from source with debug code", \testSource());
@@ -172,6 +170,7 @@ try {
 
         # a qcc-compiled executable loading each module
         string exe = tmp.path + DirSep + "child";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -O0 -o %s %s 2>&1", libqore_dir, qcc_bin, exe, child));
         assertTrue(is_file(exe), sprintf("qcc compiled the executable: %s", out));
         foreach string mod in (Modules) {

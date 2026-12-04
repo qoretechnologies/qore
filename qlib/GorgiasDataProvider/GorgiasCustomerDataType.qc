@@ -50,13 +50,13 @@ public class GorgiasCustomerDataType inherits HashDataType {
             },
             "firstname": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Customer first name",
                 "desc": "The first name of the customer",
             },
             "lastname": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Customer last name",
                 "desc": "The last name of the customer",
             },
@@ -100,7 +100,7 @@ public class GorgiasCustomerDataType inherits HashDataType {
             },
             "created_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "The ISO 8601 timestamp when the customer was created",
             },

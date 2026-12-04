@@ -46,7 +46,7 @@ public class CustomerIoWebhookEventDataType inherits HashDataType {
             },
             "object_type": {
                 "type": StringOrNothingType,
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "Type of object",
                 "desc": "The type of object (e.g., `email`, `sms`, `push`)",
             },
@@ -76,7 +76,7 @@ public class CustomerIoWebhookEventDataType inherits HashDataType {
             },
             "email_address": {
                 "type": StringOrNothingType,
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "Email address",
                 "desc": "The email address associated with this event",
             },

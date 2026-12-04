@@ -81,7 +81,7 @@ public class ApolloAccountDataType inherits HashDataType {
             },
             "created_at": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Created timestamp",
                 "desc": "The timestamp when the account was created",
             },
@@ -93,7 +93,7 @@ public class ApolloAccountDataType inherits HashDataType {
             },
             "typed_custom_fields": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom fields",
                 "desc": "Custom fields associated with the account",
             },

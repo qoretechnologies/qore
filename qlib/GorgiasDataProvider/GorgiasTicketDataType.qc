@@ -138,7 +138,7 @@ public class GorgiasTicketDataType inherits HashDataType {
             },
             "custom_fields": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "Custom field values associated with this ticket",
             },
@@ -150,7 +150,7 @@ public class GorgiasTicketDataType inherits HashDataType {
             },
             "created_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "The ISO 8601 timestamp when the ticket was created",
             },

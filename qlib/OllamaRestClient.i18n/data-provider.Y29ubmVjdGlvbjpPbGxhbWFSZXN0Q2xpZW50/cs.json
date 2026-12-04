@@ -8,7 +8,7 @@
           "message": "Připojení k místnímu [Ollama](https://ollama.com) běžícímu na místním počítači a poskytujícímu otevřené modely LLM.\n\nOllama běží ve výchozím nastavení lokálně na `http://localhost:11434`. Pro lokální nasazení není vyžadováno ověření; předejte `apikey` pouze pro hostovaná nasazení Ollama Cloud nebo přes reverzní proxy.\n\nPřipojení používá schéma `ollama://` pro běžný HTTP a `ollamas://` pro servery za TLS."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Ollama Local LLM Connection",
+          "source": "Ollama local LLM connection",
           "message": "Místní připojení k Ollama LLM"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

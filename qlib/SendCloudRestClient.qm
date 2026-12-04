@@ -596,7 +596,7 @@ public class SendCloudRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("SendCloudRestClient",
             "SendCloudRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "SendCloud REST Connection",
+            "display_name": "SendCloud REST connection",
             "short_desc": "Connect to SendCloud shipping with OAuth2 or HTTP Basic authentication",
             "desc": "A connection to the SendCloud REST API for shipping automation.\n\n"
                 "SendCloud is a shipping platform used by European e-commerce merchants to "

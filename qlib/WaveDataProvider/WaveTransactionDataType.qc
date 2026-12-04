@@ -57,13 +57,13 @@ public class WaveTransactionDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the transaction was created",
                 "desc": "The date and time when the transaction was created",
             },
             "modifiedAt": {
                 "type": DateOrNothingType,
-                "display_name": "Modified At",
+                "display_name": "Modified at",
                 "short_desc": "When the transaction was last modified",
                 "desc": "The date and time when the transaction was last modified",
             },
@@ -111,7 +111,7 @@ public class WaveTransactionCreateDataType inherits HashDataType {
             },
             "lineItems": {
                 "type": new ListDataType("TransactionLineItemInputList", new WaveTransactionLineItemInputDataType(), True),
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "The transaction line items",
                 "desc": "The line items for the transaction (accountId, amount, balance type)",
             },

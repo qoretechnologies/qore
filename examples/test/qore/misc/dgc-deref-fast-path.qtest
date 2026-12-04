@@ -97,10 +97,18 @@ public class DgcDerefFastPathTest inherits QUnit::Test {
         assertEq(0, taken, "no method call on an object outside a cycle takes the r-section");
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     #! The counter must move for an object that really does have a collection decision to make
     /** Without this the check above would pass even if the counter never counted anything.
     */
     derefInsideACycleTakesTheRSection() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("r-section dereference counts require a debug build");
         }
@@ -206,6 +214,7 @@ public class DgcDerefFastPathTest inherits QUnit::Test {
 
     #! The lock-free path must decline for an object that really does have a collection decision to make
     derefInsideACycleTakesTheLock() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("locked dereference counts require a debug build");
         }
@@ -224,6 +233,7 @@ public class DgcDerefFastPathTest inherits QUnit::Test {
         the case that must not be missed.
     */
     sharedObjectCycleIsCollected() {
+        requireGc();
         int destroyed = Node::destroyed;
         ValueHolder holder();
         {
@@ -241,6 +251,7 @@ public class DgcDerefFastPathTest inherits QUnit::Test {
 
     #! A cycle running through a captured variable must still be collected
     capturedVariableCycleIsCollected() {
+        requireGc();
         int destroyed = Node::destroyed;
         {
             Node n();

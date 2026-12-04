@@ -242,7 +242,7 @@ public class OpenAiTranscribeAudioRequestType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "response_format": {
-                "display_name": "Response Format",
+                "display_name": "Response format",
                 "short_desc": "The format of the transcription output",
                 "desc": "The format of the transcription output.\n\n"
                     "**Note**: `gpt-4o-transcribe` and `gpt-4o-mini-transcribe` support only `json`; the `text`, "
@@ -316,13 +316,13 @@ public class OpenAiTranscriptionWordDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "start": {
-                "display_name": "Start Time",
+                "display_name": "Start time",
                 "short_desc": "Start time of the word in seconds",
                 "desc": "Start time of the word in seconds",
                 "type": AbstractDataProviderTypeMap."float",
             },
             "end": {
-                "display_name": "End Time",
+                "display_name": "End time",
                 "short_desc": "End time of the word in seconds",
                 "desc": "End time of the word in seconds",
                 "type": AbstractDataProviderTypeMap."float",
@@ -361,13 +361,13 @@ public class OpenAiTranscriptionSegmentDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."int",
             },
             "start": {
-                "display_name": "Start Time",
+                "display_name": "Start time",
                 "short_desc": "Start time of the segment in seconds",
                 "desc": "Start time of the segment in seconds",
                 "type": AbstractDataProviderTypeMap."float",
             },
             "end": {
-                "display_name": "End Time",
+                "display_name": "End time",
                 "short_desc": "End time of the segment in seconds",
                 "desc": "End time of the segment in seconds",
                 "type": AbstractDataProviderTypeMap."float",

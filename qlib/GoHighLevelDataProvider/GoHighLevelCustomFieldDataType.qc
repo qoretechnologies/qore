@@ -38,7 +38,7 @@ public class GoHighLevelCustomFieldDataType inherits HashDataType {
             },
             "field_value": {
                 "type": AutoType,
-                "display_name": "Field Value",
+                "display_name": "Field value",
                 "short_desc": "The custom field value",
                 "desc": "The value of the custom field (can be a string, number, or other type "
                     "depending on the field definition)",

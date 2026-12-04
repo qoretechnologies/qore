@@ -8,7 +8,7 @@
           "message": "Połączenie z [Bitbucket Cloud](https://bitbucket.org) dla repozytoriów, commitów, żądań pull, wdrożeń i wyszukiwania kodu.\n\n**Uwierzytelnianie** to jedna z trzech poświadczeń:\n- **token dostępu** w `token` — token dostępu do repozytorium, projektu lub obszaru roboczego, utworzony w ustawieniach **Ustawienia > Tokeny dostępu**. Najszerszy wybór, i ten, który należy preferować;\n- **hasło aplikacji** w `username` i `password`, wysyłane jako uwierzytelnianie podstawowe. Nazwa użytkownika to nazwa konta Atlassian, **nie** adres e-mail;\n- **przepływ kodu autoryzacyjnego OAuth2**, z `oauth2_client_id` i `oauth2_client_secret` z konsumera OAuth utworzonego w ustawieniach obszaru roboczego.\n\nTo połączenie dotyczy Bitbucket **Cloud**. Bitbucket Data Center to inny produkt z innym interfejsem API i nie jest obsługiwany.\n\nBitbucket to znak towarowy firmy Atlassian Pty Ltd."
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Bitbucket REST Connection",
+          "source": "Bitbucket REST connection",
           "message": "Połączenie REST Bitbucket"
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.option.cGFzc3dvcmQ.desc": {

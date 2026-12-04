@@ -34,7 +34,7 @@ public namespace MllpUtil {
             #! Connection entry info
             const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("MllpUtil",
             "MllpConnection", "en", <ConnectionSchemeInfo>{
-                "display_name": "MLLP Connection",
+                "display_name": "MLLP connection",
                 "short_desc": "A connection to an MLLP endpoint",
                 "desc": "A TCP or TLS connection to an MLLP endpoint for HL7 v2 message exchange",
                 "cls": Class::forName("MllpConnection"),

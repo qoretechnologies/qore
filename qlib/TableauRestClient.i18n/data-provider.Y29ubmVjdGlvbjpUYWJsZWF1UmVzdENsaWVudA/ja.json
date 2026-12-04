@@ -8,7 +8,7 @@
           "message": "分析およびデータ管理用のTableau REST APIへの接続"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Tableau REST Connection",
+          "source": "Tableau REST connection",
           "message": "Tableau REST接続"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

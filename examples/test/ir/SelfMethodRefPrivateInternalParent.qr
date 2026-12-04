@@ -1,0 +1,342 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# The fixture of SelfMethodRefPrivateInternalParent.qtest (qore#8371): calls of references to methods of self
+# (\pin()) that the code of the method's class creates, on objects of classes that inherit the class with public,
+# private and private:internal inheritance and of their subclasses, one of which declares a private method of the
+# name; also when self is deleted by the arguments of the call; each line of output is compared with the AST
+# interpreter's
+
+%modern
+%allow-weak-references
+
+class MrBase {
+    private:internal string pin(int v) {
+        return sprintf("MrBase::pin %d", v);
+    }
+
+    private:internal int deleteSelf() {
+        delete self;
+        return 1;
+    }
+
+    string refPin(int v) {
+        code c = \pin();
+        return c(v);
+    }
+
+    string refPinArgs() {
+        code c = \pin();
+        return c(deleteSelf());
+    }
+
+    string refPinDeleted() {
+        code c = \pin();
+        delete self;
+        return c(1);
+    }
+
+    private:internal int boom() {
+        throw "MR-BOOM", "the argument raised";
+    }
+
+    #! a public method, referenced in the code of this class
+    string pub(int v) {
+        return sprintf("MrBase::pub %d", v);
+    }
+
+    #! named arguments: the method is looked up before them, as for positional arguments
+    string refPinNamed(int v) {
+        code c = \pin();
+        return c(v: v);
+    }
+
+    string refPinNamedArgs() {
+        code c = \pin();
+        return c(v: deleteSelf());
+    }
+
+    string refPinNamedBoom() {
+        code c = \pin();
+        return c(v: boom());
+    }
+
+    string refPinBoom() {
+        code c = \pin();
+        return c(boom());
+    }
+
+    string refPubArgs() {
+        code c = \pub();
+        return c(deleteSelf());
+    }
+
+    string refPubNamedArgs() {
+        code c = \pub();
+        return c(v: deleteSelf());
+    }
+
+    #! a reference in a hash member called as a method of the hash, also through a weak reference to the hash
+    string refHash(int v) {
+        hash<auto> h = {"f": \pin()};
+        return h.f(v);
+    }
+
+    string refHashArgs() {
+        hash<auto> h = {"f": \pin()};
+        return h.f(deleteSelf());
+    }
+
+    string refWeakHashArgs() {
+        hash<auto> h0 = {"f": \pin()};
+        hash<auto> h := h0;
+        return h.f(deleteSelf());
+    }
+
+    private:internal int id(int v) {
+        return v;
+    }
+
+    #! a new reference for each call, with an argument that makes a call
+    private:internal string refOneShot(int v) {
+        code c = \pin();
+        return c(id(v));
+    }
+
+    int refOneShotRepeated(int n) {
+        int count = 0;
+        for (int i = 0; i < n; ++i) {
+            if (refOneShot(i) == sprintf("MrBase::pin %d", i)) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    #! a private method, referenced in the code of this class
+    private string prv(int v) {
+        return sprintf("MrBase::prv %d", v);
+    }
+
+    code getPubRef() {
+        return \pub();
+    }
+
+    code getPrvRef() {
+        return \prv();
+    }
+
+    #! returns a reference to the private:internal method, which code outside the class calls
+    code getPinRef() {
+        return \pin();
+    }
+
+    #! the reference called many times, so that a check made once per reference is seen to hold
+    int refPinRepeated(int n) {
+        code c = \pin();
+        int count = 0;
+        for (int i = 0; i < n; ++i) {
+            if (c(i) == sprintf("MrBase::pin %d", i)) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    auto call(string name, int v) {
+        switch (name) {
+            case "pin": return refPin(v);
+            case "pin args": return refPinArgs();
+            case "pin deleted": return refPinDeleted();
+            case "repeated": return refPinRepeated(20);
+            case "pin named": return refPinNamed(v);
+            case "pin named args": return refPinNamedArgs();
+            case "pin named boom": return refPinNamedBoom();
+            case "pin boom": return refPinBoom();
+            case "pub args": return refPubArgs();
+            case "pub named args": return refPubNamedArgs();
+            case "ref": return getPinRef();
+            case "pub ref": return getPubRef();
+            case "prv ref": return getPrvRef();
+            case "hash": return refHash(v);
+            case "hash args": return refHashArgs();
+            case "weak hash args": return refWeakHashArgs();
+            case "one shot": return refOneShotRepeated(20);
+        }
+        throw "MR-ERROR", name;
+    }
+}
+
+class MrPublic inherits MrBase {
+}
+
+class MrPublicPrivate inherits MrBase {
+    private string pin(int v) {
+        return "MrPublicPrivate::pin";
+    }
+}
+
+class MrPrivate inherits private MrBase {
+    #! the methods of the parent class are called from the code of this class, which sees them
+    auto run(string name, int v) {
+        switch (name) {
+            case "pin": return refPin(v);
+            case "pin args": return refPinArgs();
+            case "pin deleted": return refPinDeleted();
+            case "repeated": return refPinRepeated(20);
+            case "pin named": return refPinNamed(v);
+            case "pin named args": return refPinNamedArgs();
+            case "pin named boom": return refPinNamedBoom();
+            case "pin boom": return refPinBoom();
+            case "pub args": return refPubArgs();
+            case "pub named args": return refPubNamedArgs();
+            case "ref": return getPinRef();
+            case "pub ref": return getPubRef();
+            case "prv ref": return getPrvRef();
+            case "hash": return refHash(v);
+            case "hash args": return refHashArgs();
+            case "weak hash args": return refWeakHashArgs();
+            case "one shot": return refOneShotRepeated(20);
+        }
+        throw "MR-ERROR", name;
+    }
+}
+
+class MrInternal inherits private:internal MrBase {
+    #! the methods of the parent class are called from the code of this class, which sees them
+    auto run(string name, int v) {
+        switch (name) {
+            case "pin": return refPin(v);
+            case "pin args": return refPinArgs();
+            case "pin deleted": return refPinDeleted();
+            case "repeated": return refPinRepeated(20);
+            case "pin named": return refPinNamed(v);
+            case "pin named args": return refPinNamedArgs();
+            case "pin named boom": return refPinNamedBoom();
+            case "pin boom": return refPinBoom();
+            case "pub args": return refPubArgs();
+            case "pub named args": return refPubNamedArgs();
+            case "ref": return getPinRef();
+            case "pub ref": return getPubRef();
+            case "prv ref": return getPrvRef();
+            case "hash": return refHash(v);
+            case "hash args": return refHashArgs();
+            case "weak hash args": return refWeakHashArgs();
+            case "one shot": return refOneShotRepeated(20);
+        }
+        throw "MR-ERROR", name;
+    }
+}
+
+class MrInternalChild inherits MrInternal {
+}
+
+class MrInternalChildPrivate inherits MrInternal {
+    private string pin(int v) {
+        return "MrInternalChildPrivate::pin";
+    }
+}
+
+sub show(string label, code c) {
+    try {
+        printf("%s: %y\n", label, c());
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: %s: %s\n", label, ex.err, ex.desc);
+    }
+}
+
+foreach string name in (("pin", "pin args", "pin deleted", "repeated", "pin named", "pin named args",
+        "pin named boom", "pin boom", "pub args", "pub named args", "hash", "hash args", "weak hash args",
+        "one shot")) {
+    show("base " + name, auto sub () { return (new MrBase()).call(name, 1); });
+    show("public " + name, auto sub () { return (new MrPublic()).call(name, 2); });
+    show("public private " + name, auto sub () { return (new MrPublicPrivate()).call(name, 3); });
+    show("private " + name, auto sub () { return (new MrPrivate()).run(name, 4); });
+    show("internal " + name, auto sub () { return (new MrInternal()).run(name, 5); });
+    show("internal child " + name, auto sub () { return (new MrInternalChild()).run(name, 6); });
+    show("internal child private " + name, auto sub () { return (new MrInternalChildPrivate()).run(name, 7); });
+}
+
+# references called by code outside the class: the method is looked up before the arguments, whose side effect is not
+# seen when the lookup raises an error
+int side_effects = 0;
+int sub side_effect() {
+    ++side_effects;
+    return 1;
+}
+foreach string kind in (("internal child", "internal child private")) {
+    MrInternal o = kind == "internal child" ? new MrInternalChild() : new MrInternalChildPrivate();
+    code c = o.run("ref", 0);
+    side_effects = 0;
+    show("outside " + kind + " positional", auto sub () { return c(side_effect()); });
+    show("outside " + kind + " positional side effects", auto sub () { return side_effects; });
+    side_effects = 0;
+    show("outside " + kind + " named", auto sub () { return c(v: side_effect()); });
+    show("outside " + kind + " named side effects", auto sub () { return side_effects; });
+    hash<auto> h = {"f": c};
+    side_effects = 0;
+    show("outside " + kind + " hash", auto sub () { return h.f(side_effect()); });
+    show("outside " + kind + " hash side effects", auto sub () { return side_effects; });
+}
+
+# references to different methods called through one call site, on objects of every class: each lookup is made for
+# its own method, whose error is raised before the arguments, and those that find their method are not looked up again
+auto sub call_site(code c) {
+    return c(side_effect());
+}
+auto sub call_site_named(code c) {
+    return c(v: side_effect());
+}
+list<hash<auto>> site_objects = (
+    {"kind": "base", "obj": new MrBase(), "direct": True},
+    {"kind": "private", "obj": new MrPrivate()},
+    {"kind": "internal", "obj": new MrInternal()},
+    {"kind": "internal child", "obj": new MrInternalChild()},
+    {"kind": "internal child private", "obj": new MrInternalChildPrivate()},
+);
+for (int round = 0; round < 2; ++round) {
+    foreach hash<auto> so in (site_objects) {
+        foreach string ref in (("ref", "pub ref", "prv ref")) {
+            code c = so.direct ? so.obj.call(ref, 0) : so.obj.run(ref, 0);
+            foreach string form in (("positional", "named")) {
+                side_effects = 0;
+                string label = sprintf("site %d %s %s %s", round, so.kind, ref, form);
+                show(label, auto sub () { return form == "positional" ? call_site(c) : call_site_named(c); });
+                show(label + " side effects", auto sub () { return side_effects; });
+            }
+        }
+    }
+}
+
+# references to what an object's class has no method for, called through one call site with an argument whose side
+# effect is counted: a member holding code and a pseudo-method of objects (the lookup that finds no method)
+class MrMembers {
+    public {
+        code mc = string sub (int v) { return sprintf("MrMembers::mc %d", v); };
+    }
+}
+auto sub any_site(code c, auto arg) {
+    return c(side_effect_value(arg));
+}
+auto sub side_effect_value(auto v) {
+    ++side_effects;
+    return v;
+}
+for (int round = 0; round < 2; ++round) {
+    object o = new MrMembers();
+    code member_ref = \o.mc();
+    code pseudo_ref = \o.hasCallableMethod();
+    foreach hash<auto> i in ({"member": member_ref, "pseudo": pseudo_ref}.pairIterator()) {
+        foreach string pass in (("a", "b")) {
+            side_effects = 0;
+            string label = sprintf("missing method %d %s %s", round, i.key, pass);
+            show(label, auto sub () { return any_site(i.value, i.key == "member" ? 1 : "mc"); });
+            show(label + " side effects", auto sub () { return side_effects; });
+        }
+    }
+    side_effects = 0;
+    show(sprintf("missing method %d new member ref", round), auto sub () { return any_site(\o.mc(), 2); });
+    show(sprintf("missing method %d new member ref side effects", round), auto sub () { return side_effects; });
+}

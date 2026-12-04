@@ -54,7 +54,7 @@ public class QoreVisionExtractionProcessor inherits AbstractDataProviderMLProces
         #! Constructor options
         const ConstructorOptions = {
             "image_field": <DataProviderOptionInfo>{
-                "display_name": "Image Field",
+                "display_name": "Image field",
                 "short_desc": "Which field contains image binary data",
                 "desc": "The name of the field in each record containing the image "
                     "binary data to analyze.",
@@ -63,7 +63,7 @@ public class QoreVisionExtractionProcessor inherits AbstractDataProviderMLProces
                 "input_field_names": True,
             },
             "mime_type_field": <DataProviderOptionInfo>{
-                "display_name": "MIME Type Field",
+                "display_name": "MIME type field",
                 "short_desc": "Field containing the image MIME type",
                 "desc": "The name of the field containing the MIME type of the image "
                     "(e.g., `image/png`, `image/jpeg`). If not provided, defaults "
@@ -73,7 +73,7 @@ public class QoreVisionExtractionProcessor inherits AbstractDataProviderMLProces
                 "input_field_names": True,
             },
             "extraction_type": <DataProviderOptionInfo>{
-                "display_name": "Extraction Type",
+                "display_name": "Extraction type",
                 "short_desc": "What to extract from the image",
                 "desc": "The type of extraction to perform:\n"
                     "- `describe` — Generate a detailed description of the image\n"
@@ -84,23 +84,23 @@ public class QoreVisionExtractionProcessor inherits AbstractDataProviderMLProces
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "describe",
-                        "display_name": "Describe Image",
+                        "display_name": "Describe image",
                         "desc": "Generate a detailed description of the image content",
                     },
                     <AllowedValueInfo>{
                         "value": "extract_table",
-                        "display_name": "Extract Tables",
+                        "display_name": "Extract tables",
                         "desc": "Extract tables as markdown format",
                     },
                     <AllowedValueInfo>{
                         "value": "extract_text",
-                        "display_name": "Extract Text",
+                        "display_name": "Extract text",
                         "desc": "Extract all visible text preserving layout",
                     },
                 ),
             },
             "vision_mode": <DataProviderOptionInfo>{
-                "display_name": "Vision Mode",
+                "display_name": "Vision mode",
                 "short_desc": "Which vision LLM API to use",
                 "desc": "The vision LLM backend:\n"
                     "- `http` / `openai` — OpenAI-compatible vision API (GPT-4o, etc.)\n"
@@ -129,14 +129,14 @@ public class QoreVisionExtractionProcessor inherits AbstractDataProviderMLProces
                 "required": True,
             },
             "vision_model": <DataProviderOptionInfo>{
-                "display_name": "Vision Model",
+                "display_name": "Vision model",
                 "short_desc": "Model name for the vision LLM",
                 "desc": "Model name (e.g., `gpt-4o`, `claude-sonnet-4-20250514`).",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
             },
             "vision_api_key": <DataProviderOptionInfo>{
-                "display_name": "Vision API Key",
+                "display_name": "Vision API key",
                 "short_desc": "API key for the vision LLM",
                 "desc": "API key for authenticating with the vision LLM service.",
                 "type": AbstractDataProviderTypeMap."string",

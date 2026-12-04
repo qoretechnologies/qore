@@ -362,7 +362,7 @@ i = i.abs();
     @since %Qore 0.8.8
 */
 int <int>::abs() [const;flags=CONSTANT] {
-   return i < 0 ? -i : i;
+   return qore_int_abs(i);
 }
 
 //! Returns a single character string in UTF-8 encoding for the integer value treated as a unicode value
@@ -500,15 +500,19 @@ int <int>::bitCount() [const;flags=TOTAL,HOST_PORTABLE] {
 }
 
 std::string to_base_intern(int64 i, int base) {
-    if (i < 0)
-        return '-' + to_base_intern(-i, base);
-
+    // the magnitude is computed as unsigned, as the smallest integer has no positive counterpart (qore#8330)
+    uint64_t u = i < 0 ? 0 - static_cast<uint64_t>(i) : static_cast<uint64_t>(i);
     std::string s;
     while (true) {
-        int rem = i % base;
-        s = char((rem < 10 ? 48 : 55) + rem) + s;
-        if ((i /= base) == 0)
+        int rem = static_cast<int>(u % static_cast<uint64_t>(base));
+        s.push_back(static_cast<char>((rem < 10 ? '0' : 'A' - 10) + rem));
+        u /= static_cast<uint64_t>(base);
+        if (!u) {
             break;
+        }
     }
-    return s;
+    if (i < 0) {
+        s.push_back('-');
+    }
+    return std::string(s.rbegin(), s.rend());
 }

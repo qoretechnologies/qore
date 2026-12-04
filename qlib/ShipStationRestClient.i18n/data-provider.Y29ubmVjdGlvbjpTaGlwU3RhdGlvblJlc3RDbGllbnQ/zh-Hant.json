@@ -8,7 +8,7 @@
           "message": "用於物流與履行管理的 ShipStation REST API 連接。\n\nShipStation 是一款基於網頁的物流軟體，可簡化電商企業的訂單履行流程。此整合功能可協助管理訂單、運送、運輸商、產品、商店與倉庫。\n\n**重要：** 此整合使用 ShipStation **V1 API**，需提供 V1 API 憑證（API 金鑰 + API 密鑰組合）。ShipStation V2 API 金鑰不相容。"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "ShipStation REST Connection",
+          "source": "ShipStation REST connection",
           "message": "ShipStation REST 連接"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

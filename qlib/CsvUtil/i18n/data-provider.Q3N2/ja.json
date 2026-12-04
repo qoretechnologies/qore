@@ -52,7 +52,7 @@
           "message": "`true` の場合、オブジェクトは最初のヘッダー行からヘッダー名を解析します。この場合、`header_lines` が明示的に設定されていない場合は `1` と見なされます"
         },
         "app.Q3N2.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "日付形式"
         },
         "app.Q3N2.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -308,7 +308,7 @@
           "message": "`true`（デフォルト）の場合、引用符で囲まれていないフィールドの先頭と末尾の空白が削除されます。引用符で囲まれたフィールドは変更されません"
         },
         "app.Q3N2.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "数値形式"
         },
         "app.Q3N2.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -476,7 +476,7 @@
           "message": "`true` の場合、オブジェクトは最初のヘッダー行からヘッダー名を解析します。この場合、`header_lines` が明示的に設定されていない場合は `1` と見なされます"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "日付形式"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -732,7 +732,7 @@
           "message": "`true`（デフォルト）の場合、引用符で囲まれていないフィールドの先頭と末尾の空白が削除されます。引用符で囲まれたフィールドは変更されません"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "数値形式"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "データフィールド名が異なる場合に使用する、実際のデータキー名と出力フィールド名のマッピングハッシュを設定します。すべてのデータキーまたは出力キーを含める必要はありません。存在しないキーは 1:1 でマップされていると見なされます"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "日付形式"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "出力データのフィールドを区切る文字列 (デフォルト: `,`)"
         },
         "app.Q3N2.action.d3JpdGU.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "タイムゾーン"
         },
         "app.Q3N2.action.d3JpdGU.option.dGltZXpvbmU.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "データフィールド名が異なる場合に使用する、実際のデータキー名と出力フィールド名のマッピングハッシュを設定します。すべてのデータキーまたは出力キーを含める必要はありません。存在しないキーは 1:1 でマップされていると見なされます"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "日付形式"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "出力データのフィールドを区切る文字列 (デフォルト: `,`)"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "タイムゾーン"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dGltZXpvbmU.short_desc": {

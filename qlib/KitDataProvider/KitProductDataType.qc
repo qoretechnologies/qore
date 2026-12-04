@@ -48,7 +48,7 @@ public class KitProductDataType inherits HashDataType {
             },
             "lid": {
                 "type": SoftIntType,
-                "display_name": "Line Item ID",
+                "display_name": "Line item ID",
                 "short_desc": "Unique line item identifier",
                 "desc": "Line item identifier (must be unique within the purchase)",
                 "required": True,
@@ -64,7 +64,7 @@ public class KitProductDataType inherits HashDataType {
             },
             "unit_price": {
                 "type": FloatType,
-                "display_name": "Unit Price",
+                "display_name": "Unit price",
                 "short_desc": "Price per unit",
                 "desc": "The price per unit of the product",
                 "required": True,

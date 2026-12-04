@@ -94,7 +94,7 @@ struct qore_char_boundary {
 /** For tests that check that a character offset in the ASCII text at the start of a string is O(1) (issue #6138); see
     dbg_get_string_scan_bytes(); counted per thread, so that the walks of other threads do not change a measurement
 */
-DLLLOCAL extern thread_local int64 qore_dbg_string_scan_bytes;
+DLLLOCAL extern thread_local constinit int64 qore_dbg_string_scan_bytes;
 //! disables the ASCII prefix cache of UTF-8 strings: every character offset is walked from the start (debug builds)
 /** see dbg_set_ascii_prefix_cache()
 */

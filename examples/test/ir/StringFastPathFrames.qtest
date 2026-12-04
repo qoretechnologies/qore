@@ -24,7 +24,6 @@ class StringFastPathFramesTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = ENV.QCC ?? libdir + "/qcc";
         string fixture = get_script_dir() + "/StringFastPathFrames.qr";
         *string expected;
         # every child process is ended after this time, so a hang fails the test instead of outliving it
@@ -135,6 +134,7 @@ class StringFastPathFramesTest inherits QUnit::Test {
         foreach string prefix in (("", "QORE_AOT_EH=1 ")) {
             foreach string level in (("-O0", "-O3")) {
                 string label = prefix + level;
+                string qcc = TestInterpreter::require_qcc_compiler();
                 string out = run((qcc, level, "-o", executable, fixture), prefix);
                 # negative: the compile does not refuse any function
                 assertNRegex("cannot serialize function|slot map walk did not assign", out, label);

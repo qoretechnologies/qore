@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Voyage AI per embedding di testo e riordinamento.\n\nRichiede una chiave API (impostata come `apikey`) dal [Dashboard di Voyage AI](https://dash.voyageai.com/). La connessione utilizza lo schema URL `voyage://`.\n\nI modelli utilizzati quando questa connessione viene selezionata per gli embedding e per il riordinamento sono impostati in modo indipendente con le opzioni `embedding-model` e `rerank-model`"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Voyage AI REST Connection",
+          "source": "Voyage AI REST connection",
           "message": "Connessione REST di Voyage AI"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.desc": {

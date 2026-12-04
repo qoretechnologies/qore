@@ -9,7 +9,7 @@ public class EasyPostCreateTrackerRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "tracking_code": {
-                "display_name": "Tracking Code",
+                "display_name": "Tracking code",
                 "short_desc": "Carrier tracking code",
                 "desc": "Carrier tracking number to monitor",
                 "type": SoftStringType,

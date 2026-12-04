@@ -178,13 +178,16 @@ if(DEFINED QORE_QM_METADATA_EXECUTABLE AND DEFINED QORE_EXECUTABLE)
 QoreApiMetadata::toJson(<QoreApiMetadata::NamespaceInfo>{"name":"x","full_name":"x"});
 ]==]
         RESULT_VARIABLE _qore_qm_metadata_probe_result
-        OUTPUT_QUIET ERROR_QUIET
+        OUTPUT_QUIET ERROR_VARIABLE _qore_qm_metadata_probe_error
+        ERROR_STRIP_TRAILING_WHITESPACE
     )
-    if(NOT _qore_qm_metadata_probe_result EQUAL 0)
-        message(STATUS "qore-extract-qm-metadata cannot run (QoreApiMetadata::toJson() failed; json module unavailable or QoreApiMetadata was built without json support); QM metadata extraction disabled")
+    if(NOT "${_qore_qm_metadata_probe_result}" STREQUAL "0")
+        message(WARNING "QM metadata extraction disabled: ${QORE_EXECUTABLE} failed the "
+            "QoreApiMetadata::toJson() probe (${_qore_qm_metadata_probe_result}). ${_qore_qm_metadata_probe_error}")
         unset(QORE_QM_METADATA_EXECUTABLE)
     endif()
     unset(_qore_qm_metadata_probe_result)
+    unset(_qore_qm_metadata_probe_error)
 endif()
 
 # warning: the same prefix for current qore is used if there is no

@@ -235,7 +235,7 @@ public class GroqRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("GroqRestClient",
             "GroqRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Groq REST Connection",
+            "display_name": "Groq REST connection",
             "short_desc": "A connection to the Groq LPU inference REST API",
             "desc": "A connection to the [Groq](https://groq.com) LPU inference REST API.\n\n"
                 "Groq serves open-weight models at exceptionally high throughput on its custom "

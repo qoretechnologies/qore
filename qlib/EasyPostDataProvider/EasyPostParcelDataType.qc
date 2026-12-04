@@ -83,7 +83,7 @@ public class EasyPostParcelInputType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "predefined_package": {
-                "display_name": "Predefined Package",
+                "display_name": "Predefined package",
                 "short_desc": "Carrier-defined package code",
                 "desc": "Carrier-specific predefined package identifier (e.g. `FedExEnvelope`, "
                     "`SmallFlatRateBox`)",
@@ -106,15 +106,15 @@ public class EasyPostParcelType inherits HashDataType {
     public {
         const Fields = {
             "id": {"display_name": "ID", "type": SoftStringOrNothingType, "desc": "Parcel ID (`prcl_xxx`)"},
-            "object": {"display_name": "Object Type", "type": SoftStringOrNothingType, "desc": "Always `Parcel`"},
+            "object": {"display_name": "Object type", "type": SoftStringOrNothingType, "desc": "Always `Parcel`"},
             "mode": {"display_name": "Mode", "type": SoftStringOrNothingType, "desc": "`production` or `test`"},
             "length": {"display_name": "Length", "type": SoftFloatOrNothingType, "desc": "Length in inches"},
             "width": {"display_name": "Width", "type": SoftFloatOrNothingType, "desc": "Width in inches"},
             "height": {"display_name": "Height", "type": SoftFloatOrNothingType, "desc": "Height in inches"},
             "weight": {"display_name": "Weight", "type": SoftFloatOrNothingType, "desc": "Weight in ounces"},
-            "predefined_package": {"display_name": "Predefined Package", "type": SoftStringOrNothingType, "desc": "Carrier-specific predefined package identifier"},
-            "created_at": {"display_name": "Created At", "type": SoftDateOrNothingType, "desc": "Creation timestamp"},
-            "updated_at": {"display_name": "Updated At", "type": SoftDateOrNothingType, "desc": "Last-update timestamp"},
+            "predefined_package": {"display_name": "Predefined package", "type": SoftStringOrNothingType, "desc": "Carrier-specific predefined package identifier"},
+            "created_at": {"display_name": "Created at", "type": SoftDateOrNothingType, "desc": "Creation timestamp"},
+            "updated_at": {"display_name": "Updated at", "type": SoftDateOrNothingType, "desc": "Last-update timestamp"},
         };
     }
     constructor() {

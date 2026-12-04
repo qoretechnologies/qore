@@ -51,7 +51,7 @@ public class SquareCreateInvoiceRequestDataType inherits HashDataType {
             },
             "payment_request_type": {
                 "type": StringOrNothingType,
-                "display_name": "Payment Request Type",
+                "display_name": "Payment request type",
                 "short_desc": "Type of payment request",
                 "desc": "The type of payment request (BALANCE, DEPOSIT, INSTALLMENT). "
                     "Default: BALANCE",
@@ -59,19 +59,19 @@ public class SquareCreateInvoiceRequestDataType inherits HashDataType {
             },
             "due_date": {
                 "type": DateOrNothingType,
-                "display_name": "Due Date",
+                "display_name": "Due date",
                 "short_desc": "Invoice due date",
                 "desc": "The due date for the invoice payment",
             },
             "delivery_method": {
                 "type": StringOrNothingType,
-                "display_name": "Delivery Method",
+                "display_name": "Delivery method",
                 "short_desc": "How to deliver the invoice",
                 "desc": "The delivery method for the invoice (EMAIL, SHARE_MANUALLY, SMS)",
             },
             "invoice_number": {
                 "type": StringOrNothingType,
-                "display_name": "Invoice Number",
+                "display_name": "Invoice number",
                 "short_desc": "Custom invoice number",
                 "desc": "A user-defined invoice number",
             },

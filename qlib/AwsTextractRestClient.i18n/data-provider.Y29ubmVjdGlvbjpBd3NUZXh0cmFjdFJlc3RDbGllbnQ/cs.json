@@ -8,7 +8,7 @@
           "message": "Připojení k [AWS Textract](https://aws.amazon.com/textract/) pro extrakci textu a struktury dokumentů prostřednictvím podepsaných REST volání s SigV4. Dědí všechny režimy přihlašovacích údajů AWS z AwsRestConnection (pevné klíče, proměnné prostředí, úloha ECS, IMDSv2, STS AssumeRole). Ping ověřuje pomocí `ListAdapters` a vyžaduje `textract:ListAdapters`; odmítnutí oprávnění je hlášeno jako selhání."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "AWS Textract Connection",
+          "source": "AWS Textract connection",
           "message": "Připojení k AWS Textract"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2V4dGVybmFsX2lk.desc": {

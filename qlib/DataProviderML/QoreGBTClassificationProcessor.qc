@@ -43,7 +43,7 @@ public class QoreGBTClassificationProcessor inherits AbstractDataProviderMLProce
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Input Fields",
+                "display_name": "Input fields",
                 "short_desc": "Which numeric fields to use for classification",
                 "desc": "The numeric fields the model uses to classify records. For example, "
                     "to detect fraudulent transactions, select `amount`, `hour`, and "
@@ -55,7 +55,7 @@ public class QoreGBTClassificationProcessor inherits AbstractDataProviderMLProce
                 "input_field_names": True,
             },
             "target_field": <DataProviderOptionInfo>{
-                "display_name": "Category Field",
+                "display_name": "Category field",
                 "short_desc": "Which numeric field contains the category code",
                 "desc": "The field that contains a **numeric** category code for each record. "
                     "For example, `is_fraud` with values `0` (legitimate) and `1` (fraud) or "
@@ -67,7 +67,7 @@ public class QoreGBTClassificationProcessor inherits AbstractDataProviderMLProce
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Batch Size",
+                "display_name": "Batch size",
                 "short_desc": "How many example records to learn from",
                 "desc": "How many labeled records to collect before the model learns and "
                     "starts predicting. Gradient boosting benefits from more data to "
@@ -78,7 +78,7 @@ public class QoreGBTClassificationProcessor inherits AbstractDataProviderMLProce
                 "example_value": 200,
             },
             "n_estimators": <DataProviderOptionInfo>{
-                "display_name": "Number of Boosting Rounds",
+                "display_name": "Number of boosting rounds",
                 "short_desc": "How many sequential trees to build",
                 "desc": "The number of trees to build sequentially. Each new tree focuses on "
                     "correcting the errors of the previous trees. More rounds can improve "
@@ -88,7 +88,7 @@ public class QoreGBTClassificationProcessor inherits AbstractDataProviderMLProce
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "learning_rate": <DataProviderOptionInfo>{
-                "display_name": "Step Size",
+                "display_name": "Step size",
                 "short_desc": "How aggressively each tree corrects the previous ones",
                 "desc": "Controls how much each new tree corrects the errors of the previous "
                     "trees. Think of it as a \"caution dial\" — lower values are more cautious "
@@ -98,7 +98,7 @@ public class QoreGBTClassificationProcessor inherits AbstractDataProviderMLProce
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": 0.01,
-                        "display_name": "Very Cautious (0.01)",
+                        "display_name": "Very cautious (0.01)",
                         "desc": "Each tree makes a tiny correction. Needs many trees (500+) "
                             "but often gives the best accuracy. Best when you have plenty of data",
                     },
@@ -122,14 +122,14 @@ public class QoreGBTClassificationProcessor inherits AbstractDataProviderMLProce
                     },
                     <AllowedValueInfo>{
                         "value": 0.3,
-                        "display_name": "Very Aggressive (0.3)",
+                        "display_name": "Very aggressive (0.3)",
                         "desc": "Each tree makes a big correction. Risk of overfitting — use "
                             "only with large datasets or few trees",
                     },
                 ),
             },
             "max_depth": <DataProviderOptionInfo>{
-                "display_name": "Maximum Tree Depth",
+                "display_name": "Maximum tree depth",
                 "short_desc": "How many levels of decision rules per tree",
                 "desc": "The maximum number of levels in each tree. Gradient boosting typically "
                     "uses shallow trees (stumps or small trees) that each capture one aspect "

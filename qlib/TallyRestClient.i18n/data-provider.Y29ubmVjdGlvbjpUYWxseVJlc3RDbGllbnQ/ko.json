@@ -8,7 +8,7 @@
           "message": "폼 빌딩 및 관리를 위한 Tally.so REST API에 대한 연결.\n\n`apikey`로 설정된 API 키가 필요합니다. [Tally 계정 설정](https://tally.so/settings/api)에서 확인하세요. 연결은 `tally://` URL 스킴을 사용합니다."
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Tally REST Connection",
+          "source": "Tally REST connection",
           "message": "Tally REST 연결"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

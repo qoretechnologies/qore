@@ -8,7 +8,7 @@
           "message": "Połączenie z REST API Circle do zarządzania społecznością, w tym postami, komentarzami, członkami, przestrzeniami, wydarzeniami i wiadomościami"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Circle REST Connection",
+          "source": "Circle REST connection",
           "message": "Połączenie REST Circle"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

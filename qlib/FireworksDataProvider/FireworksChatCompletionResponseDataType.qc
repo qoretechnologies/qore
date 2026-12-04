@@ -37,7 +37,7 @@ public class FireworksChatResponseMessageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_calls": {
-                "display_name": "Tool Calls",
+                "display_name": "Tool calls",
                 "desc": "List of tool invocations emitted by the assistant, if any.",
                 "type": new ListDataType("FireworksChatToolCallList",
                     new FireworksChatToolCallDataType(), True),
@@ -64,7 +64,7 @@ public class FireworksChatChoiceDataType inherits HashDataType {
                 "type": new FireworksChatResponseMessageDataType(),
             },
             "finish_reason": {
-                "display_name": "Finish Reason",
+                "display_name": "Finish reason",
                 "desc": "Why generation stopped — `stop`, `length`, `tool_calls`, etc.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -80,17 +80,17 @@ public class FireworksUsageDataType inherits HashDataType {
     private {
         const Fields = {
             "prompt_tokens": {
-                "display_name": "Prompt Tokens",
+                "display_name": "Prompt tokens",
                 "desc": "Number of tokens consumed by the prompt.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "completion_tokens": {
-                "display_name": "Completion Tokens",
+                "display_name": "Completion tokens",
                 "desc": "Number of tokens emitted in the completion.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "total_tokens": {
-                "display_name": "Total Tokens",
+                "display_name": "Total tokens",
                 "desc": "Total number of tokens processed.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
@@ -111,7 +111,7 @@ public class FireworksChatCompletionResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Object type discriminator (typically 'chat.completion').",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -154,12 +154,12 @@ public class FireworksEmbeddingItemDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Object type discriminator (typically 'embedding').",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "embedding": {
-                "display_name": "Embedding Vector",
+                "display_name": "Embedding vector",
                 "desc": "The embedding vector — a list of floats.",
                 "type": AbstractDataProviderTypeMap."*list",
             },
@@ -175,7 +175,7 @@ public class FireworksEmbeddingResponseDataType inherits HashDataType {
     private {
         const Fields = {
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Object type discriminator (typically 'list').",
                 "type": AbstractDataProviderTypeMap."*string",
             },

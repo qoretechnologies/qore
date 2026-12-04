@@ -46,7 +46,7 @@ public class PdfCoSearchAndReplaceWithImageRequestDataType inherits HashDataType
             },
             "searchString": {
                 "type": StringType,
-                "display_name": "Search String",
+                "display_name": "Search string",
                 "short_desc": "The text string to search for",
                 "desc": "The text string to search for",
                 "required": True,

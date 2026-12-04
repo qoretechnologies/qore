@@ -38,14 +38,12 @@ class AOTLinkDeploymentTargetTest inherits QUnit::Test {
     private {
         string qore_bin;
         string lib_dir;
-        string qcc_bin;
         string otool;
     }
 
     constructor() : QUnit::Test("AOTLinkDeploymentTargetTest", "1.0") {
         qore_bin = TestInterpreter::qore_interpreter();
         lib_dir = ENV.QORE_LIBDIR ?? dirname(realpath(qore_bin));
-        qcc_bin = ENV.QCC ?? lib_dir + "/qcc";
         otool = trim(backquote("command -v otool 2>/dev/null || true"));
         addTestCase("an executable targets libqore's macOS version", \executable());
         addTestCase("a module targets libqore's macOS version", \module());
@@ -60,6 +58,7 @@ class AOTLinkDeploymentTargetTest inherits QUnit::Test {
         string script = tmp.path + "/hello.q";
         write(script, "%modern\nprintf(\"hello\\n\");\n");
         string exe = tmp.path + "/hello";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("env -u MACOSX_DEPLOYMENT_TARGET %s -o %s %s", shellQuote(qcc_bin),
             shellQuote(exe), shellQuote(script)));
         assertTrue(is_file(exe), "qcc linked the executable: " + out);
@@ -77,6 +76,7 @@ class AOTLinkDeploymentTargetTest inherits QUnit::Test {
             "url = \"https://qore.org\"; }\npublic namespace LinkTargetMod { public string sub hello() { "
             "return \"hello\"; } }\n");
         string qmod = tmp.path + "/LinkTargetMod.qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("env -u MACOSX_DEPLOYMENT_TARGET %s -m -o %s %s", shellQuote(qcc_bin),
             shellQuote(qmod), shellQuote(source)));
         assertTrue(is_file(qmod), "qcc linked the module: " + out);
@@ -90,6 +90,7 @@ class AOTLinkDeploymentTargetTest inherits QUnit::Test {
         string script = tmp.path + "/hello.q";
         write(script, "%modern\nprintf(\"hello\\n\");\n");
         string obj = tmp.path + "/hello.o";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("env -u MACOSX_DEPLOYMENT_TARGET %s -c -o %s %s", shellQuote(qcc_bin),
             shellQuote(obj), shellQuote(script)));
         assertTrue(is_file(obj), "qcc emitted the object file: " + out);
@@ -108,6 +109,7 @@ class AOTLinkDeploymentTargetTest inherits QUnit::Test {
         string script = tmp.path + "/hello.q";
         write(script, "%modern\nprintf(\"hello\\n\");\n");
         string exe = tmp.path + "/hello";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("MACOSX_DEPLOYMENT_TARGET=%s %s -o %s %s", older, shellQuote(qcc_bin),
             shellQuote(exe), shellQuote(script)));
         assertTrue(is_file(exe), "qcc linked the executable: " + out);
@@ -122,9 +124,6 @@ class AOTLinkDeploymentTargetTest inherits QUnit::Test {
         }
         if (!otool) {
             testSkip("otool is not available");
-        }
-        if (!is_executable(qcc_bin)) {
-            testSkip("qcc not found at " + qcc_bin);
         }
     }
 

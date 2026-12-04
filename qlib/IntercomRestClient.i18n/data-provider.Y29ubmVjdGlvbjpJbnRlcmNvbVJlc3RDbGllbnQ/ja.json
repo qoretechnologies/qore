@@ -8,7 +8,7 @@
           "message": "[Intercom](https://www.intercom.com) への接続。連絡先、企業、会話、タグ、メモ、データイベント、ヘルプセンター記事を扱います。\n\n**認証** は、Intercom開発者ハブで作成したアプリから `oauth2_client_id` と `oauth2_client_secret` を使用するOAuth2認可コードフローです。または、自身のワークスペース内でのみ動作する統合用にIntercomが1アプリあたり1つ発行する `token` を使用します。認証フローではスコープを宣言しません。トークンの権限はアプリダッシュボードで付与された権限によって決まるため、統合が必要とする機能はここではなく、アプリダッシュボードで追加してください。\n\n**APIリビジョン** は、すべての呼び出しで `Intercom-Version: 2.16` として送信されます。これは、アクションが生成された記述と一致します。この値がないと、ワークスペースのアプリパッケージが名付けたリビジョンに依存するため、同じ統合が2つのワークスペースで異なる振る舞いを示す可能性があります。\n\n**地域ホスティング**: ワークスペースは米国 (`api.intercom.io`)、欧州 (`api.eu.intercom.io`)、オーストラリア (`api.au.intercom.io`) に配置されます。Intercomは呼び出しをデフォルトホストにルーティングし、適切なリージョンに送信するため、通常はリージョンの設定は不要です。直接リージョンホストにURLを設定することで、明示的に指定できます。\n\nIntercomはIntercom, Inc.の商標です。"
         },
         "connection.SW50ZXJjb21SZXN0Q2xpZW50.scheme.SW50ZXJjb21SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Intercom REST Connection",
+          "source": "Intercom REST connection",
           "message": "Intercom REST接続"
         },
         "connection.SW50ZXJjb21SZXN0Q2xpZW50.scheme.SW50ZXJjb21SZXN0Q29ubmVjdGlvbg.short_desc": {

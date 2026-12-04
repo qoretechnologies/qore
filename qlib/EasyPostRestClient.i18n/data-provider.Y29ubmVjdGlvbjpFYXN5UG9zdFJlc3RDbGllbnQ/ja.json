@@ -8,7 +8,7 @@
           "message": "EasyPost REST API への接続、配送ラベル生成、追跡、住所検証、料金比較、マルチキャリア配送機能用。\n\nEasyPost は 100 以上のキャリア（USPS、UPS、FedEx、DHL など）で統一 API を提供します。\n\n**認証：** HTTP Basic 認証のユーザー名として単一の API キーを使用（パスワードは空）。\n\n**テスト vs. 本番キー：**\n- テストキー（`EZTK...` で始まる）は、モックされたラベル/追跡データを返し、無料です\n- 本番キー（`EZAK...` で始まる）は、実際の配送に対して EasyPost ウォレットから請求されます"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "EasyPost REST Connection",
+          "source": "EasyPost REST connection",
           "message": "EasyPost REST 接続"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AssemblyAI REST Connection",
-          "message": "AssemblyAI REST Connection"
+          "source": "AssemblyAI REST connection",
+          "message": "AssemblyAI REST connection"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the AssemblyAI speech-to-text REST API",

@@ -317,6 +317,9 @@ public class SquareDataProviderTest inherits QUnit::Test {
 
     #! Action catalog tests - the read-only actions declare that they do not change state (qore#7454)
     actionCatalogTests() {
+        assertEq("End time",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Square", "list-refunds")
+                .options{"end_time"}.display_name);
         checkJson();
         *list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(
             SquareDataProvider::AppName);
@@ -661,6 +664,7 @@ public class SquareDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify the scheme is registered
         hash<auto> scheme = ConnectionSchemeCache::getScheme("squareres");
+        assertEq("Square REST connection", scheme.display_name);
         assertTrue(scheme.schemes.squareres);
         assertTrue(scheme.auto_url);
 

@@ -352,8 +352,8 @@
           "message": "South America (São Paulo)"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "S3-Compatible Storage",
-          "message": "S3-Compatible Storage"
+          "source": "S3-compatible storage",
+          "message": "S3-compatible storage"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to S3-compatible object storage such as MinIO or Ceph",

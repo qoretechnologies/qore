@@ -33,6 +33,8 @@ public class TelnetClientTest inherits QUnit::Test {
     }
 
     connectionTests() {
+        assertEq("Telnet connection",
+            ConnectionProvider::ConnectionSchemeCache::getSchemeEx("telnet").display_name);
         string url = "telnet://localhost:8099";
         TelnetConnection conn("test", "test", url);
         TelnetClient client = conn.get(False);

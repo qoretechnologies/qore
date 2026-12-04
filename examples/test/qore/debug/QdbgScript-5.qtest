@@ -1,0 +1,31 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - debugger tools in child processes over pipes, FIFOs, WebSockets and signals
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires Util
+%requires json
+
+%try-module process >= 2.2
+%define NoProcess
+%endtry
+%ifndef NoProcess
+%requires ./DebugToolRunner.qm
+%endif
+
+%include QdbgScript.qc
+
+%exec-class QdbgScriptPart5
+
+#! runs part 5 of 5 of the cases of QdbgScriptBase
+class QdbgScriptPart5 inherits QdbgScriptBase {
+    constructor() : QdbgScriptBase("QdbgScriptPart5", 5) {
+    }
+}

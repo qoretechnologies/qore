@@ -47,7 +47,7 @@ public class TallyWebhookEventDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "eventType": {
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "Webhook event type",
                 "desc": "The type of webhook event; the only valid value is `FORM_RESPONSE`",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -56,7 +56,7 @@ public class TallyWebhookEventDataType inherits HashDataType {
                 ),
             },
             "deliveryStatus": {
-                "display_name": "Delivery Status",
+                "display_name": "Delivery status",
                 "short_desc": "Current delivery status",
                 "desc": "The delivery status of the event",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -68,7 +68,7 @@ public class TallyWebhookEventDataType inherits HashDataType {
                 ),
             },
             "statusCode": {
-                "display_name": "Status Code",
+                "display_name": "Status code",
                 "short_desc": "HTTP response status code",
                 "desc": "The HTTP status code returned by the webhook destination, if any",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -94,13 +94,13 @@ public class TallyWebhookEventDataType inherits HashDataType {
                 "type": new TallyWebhookEventPayloadDataType(AutoHashOrNothingType),
             },
             "createdAt": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "Timestamp when the event was created",
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "updatedAt": {
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "Timestamp when the event was last updated",
                 "type": AbstractDataProviderTypeMap."*date",

@@ -1,0 +1,53 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class LValueObjCountLateReleaseTest
+
+/*  The block of the object-count record of an lvalue path that a thread keeps for its next path is freed when the
+    thread's data is deleted, and the thread keeps none after it (#5578): an lvalue operation that runs in the thread
+    later, as in a thread_local destructor, releases its block instead of keeping it where nothing frees it.
+    dbg_objcount_rec_late_release() frees the block as the deletion of the thread's data does, then allocates and
+    releases a record, and returns whether the thread kept the block; it arms the same for a thread_local destructor
+    of the thread, which runs after its data was deleted (a valgrind run of this test reports that block as lost if
+    the thread keeps it).
+*/
+class LValueObjCountLateReleaseTest inherits QUnit::Test {
+    constructor() : Test("lvalue object-count records after a thread's data was deleted", "1.0") {
+        addTestCase("a late release keeps no block", \lateRelease());
+        set_return_value(main());
+    }
+
+    lateRelease() {
+%ifdef QoreDebug
+        Counter done(4);
+        list<*bool> kept = (NOTHING, NOTHING, NOTHING, NOTHING);
+        list<*list<auto>> writes = (NOTHING, NOTHING, NOTHING, NOTHING);
+        for (int t = 0; t < 4; ++t) {
+            background sub (int i) {
+                on_exit done.dec();
+                kept[i] = dbg_objcount_rec_late_release();
+                # the thread's lvalue operations through a container work as before after it
+                hash<auto> h = {"a": {"l": ()}};
+                for (int j = 0; j < 10; ++j) {
+                    h.a.l += j;
+                }
+                delete h.a.l[0];
+                writes[i] = h.a.l;
+            }(t);
+        }
+        done.waitForZero();
+        assertEq((False, False, False, False), kept);
+        foreach auto w in (writes) {
+            assertEq((NOTHING, 1, 2, 3, 4, 5, 6, 7, 8, 9), w);
+        }
+%else
+        testSkip("dbg_objcount_rec_late_release() needs a debug build of the library");
+%endif
+    }
+}

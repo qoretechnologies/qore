@@ -136,7 +136,7 @@
           "message": "Provést vyhledání a nahrazení v textovém poli každého záznamu; podporuje jak doslovnou shodu řetězců, tak vzory regulárních výrazů"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.ZmllbGQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "Název pole"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.ZmllbGQ.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Seznam názvů polí pro výpočet analytických metrik; každé pole musí ve vstupních záznamech obsahovat číselné hodnoty; podporuje tečkovou notaci pro vnořená pole (např. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Velikost okna"
         },
         "app.UW9yZQ.action.cnVubmluZy1zdGF0cw.option.d2luZG93X3NpemU.short_desc": {
@@ -352,7 +352,7 @@
           "message": "Seznam názvů polí pro výpočet analytických metrik; každé pole musí ve vstupních záznamech obsahovat číselné hodnoty; podporuje tečkovou notaci pro vnořená pole (např. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Velikost okna"
         },
         "app.UW9yZQ.action.bW92aW5nLWF2ZXJhZ2U.option.d2luZG93X3NpemU.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Seznam názvů polí pro výpočet analytických metrik; každé pole musí ve vstupních záznamech obsahovat číselné hodnoty; podporuje tečkovou notaci pro vnořená pole (např. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Velikost okna"
         },
         "app.UW9yZQ.action.dHJlbmQtYW5hbHlzaXM.option.d2luZG93X3NpemU.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Seznam názvů polí pro výpočet analytických metrik; každé pole musí ve vstupních záznamech obsahovat číselné hodnoty; podporuje tečkovou notaci pro vnořená pole (např. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Velikost okna"
         },
         "app.UW9yZQ.action.YW5vbWFseS1kZXRlY3Rpb24.option.d2luZG93X3NpemU.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Seznam názvů polí pro výpočet analytických metrik; každé pole musí ve vstupních záznamech obsahovat číselné hodnoty; podporuje tečkovou notaci pro vnořená pole (např. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Velikost okna"
         },
         "app.UW9yZQ.action.cGVyY2VudGlsZQ.option.d2luZG93X3NpemU.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Seznam názvů číselných polí pro výpočet korelací mezi nimi; jsou vyžadována alespoň 2 pole; podporuje tečkovou notaci pro vnořená pole (např. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Velikost okna"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.d2luZG93X3NpemU.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Druhé číselné pole; kladný posun znamená, že toto pole je zpožděno vůči `field_x`; podporuje tečkovou notaci pro vnořená pole"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Velikost okna"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.d2luZG93X3NpemU.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Seznam názvů polí pro výpočet analytických metrik; každé pole musí ve vstupních záznamech obsahovat číselné hodnoty; podporuje tečkovou notaci pro vnořená pole (např. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Velikost okna"
         },
         "app.UW9yZQ.action.aGlzdG9ncmFt.option.d2luZG93X3NpemU.short_desc": {
@@ -708,7 +708,7 @@
           "message": "Seznam názvů polí pro výpočet analytických metrik; každé pole musí ve vstupních záznamech obsahovat číselné hodnoty; podporuje tečkovou notaci pro vnořená pole (např. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Velikost okna"
         },
         "app.UW9yZQ.action.cmF0ZS1vZi1jaGFuZ2U.option.d2luZG93X3NpemU.short_desc": {
@@ -756,7 +756,7 @@
           "message": "Seznam názvů polí pro výpočet analytických metrik; každé pole musí ve vstupních záznamech obsahovat číselné hodnoty; podporuje tečkovou notaci pro vnořená pole (např. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Velikost okna"
         },
         "app.UW9yZQ.action.ZXdtYS1jb250cm9sLWNoYXJ0.option.d2luZG93X3NpemU.short_desc": {
@@ -828,7 +828,7 @@
           "message": "Seznam názvů polí pro výpočet analytických metrik; každé pole musí ve vstupních záznamech obsahovat číselné hodnoty; podporuje tečkovou notaci pro vnořená pole (např. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Velikost okna"
         },
         "app.UW9yZQ.action.c2Vhc29uYWxpdHktZGV0ZWN0aW9u.option.d2luZG93X3NpemU.short_desc": {

@@ -55,13 +55,13 @@ public class InsightlyOrganisationDataType inherits HashDataType {
             },
             "OWNER_USER_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Owner User ID",
+                "display_name": "Owner user ID",
                 "short_desc": "The owner user identifier",
                 "desc": "The ID of the user who owns this organisation",
             },
             "VISIBLE_TO": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Visible To",
+                "display_name": "Visible to",
                 "short_desc": "Visibility setting",
                 "desc": "Who can see this organisation",
                 "allowed_values": VisibleToAllowedValues,
@@ -76,7 +76,7 @@ public class InsightlyOrganisationDataType inherits HashDataType {
             "CUSTOMFIELDS": {
                 "type": new ListDataType("InsightlyOrgRespCustomFieldList",
                     new InsightlyCustomFieldDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "A list of custom field values for the organisation",
             },
@@ -117,7 +117,7 @@ public class InsightlyOrganisationDataType inherits HashDataType {
             },
             "DATE_CREATED_UTC": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "short_desc": "Creation timestamp (UTC)",
                 "desc": "The UTC timestamp when the organisation was created",
             },
@@ -156,14 +156,14 @@ public class InsightlyCreateOrganisationRequestDataType inherits HashDataType {
             },
             "OWNER_USER_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Owner User ID",
+                "display_name": "Owner user ID",
                 "short_desc": "The owner user identifier",
                 "desc": "The ID of the user who owns this organisation",
                 "ref_data": "users",
             },
             "VISIBLE_TO": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Visible To",
+                "display_name": "Visible to",
                 "short_desc": "Visibility setting",
                 "desc": "Who can see this organisation",
                 "allowed_values": VisibleToAllowedValues,
@@ -179,7 +179,7 @@ public class InsightlyCreateOrganisationRequestDataType inherits HashDataType {
             "CUSTOMFIELDS": {
                 "type": new ListDataType("InsightlyOrgCustomFieldList",
                     new InsightlyCustomFieldDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "A list of custom field values",
             },

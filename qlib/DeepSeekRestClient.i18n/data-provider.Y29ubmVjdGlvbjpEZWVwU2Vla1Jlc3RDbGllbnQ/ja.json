@@ -8,7 +8,7 @@
           "message": "[DeepSeek](https://platform.deepseek.com) REST APIへの接続です。\n\nBearer認証にはAPIキーが必要です。APIキーは [DeepSeek Platform](https://platform.deepseek.com/api_keys) から取得してください。"
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "DeepSeek REST Connection",
+          "source": "DeepSeek REST connection",
           "message": "DeepSeek REST 接続"
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.allowed_values.c3RyaW5nOmRlZXBzZWVrLWZsYXNo.display_name": {

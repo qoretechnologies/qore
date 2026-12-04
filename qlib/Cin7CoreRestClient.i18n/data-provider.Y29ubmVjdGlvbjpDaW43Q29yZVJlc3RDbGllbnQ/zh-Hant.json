@@ -8,7 +8,7 @@
           "message": "連接到 Cin7Core REST API，用於庫存管理、銷售和訂單處理。\n\nCin7Core（前稱 DEAR Inventory）是一個全面的庫存管理與 ERP 平台，可協助您管理產品、銷售、採購、客戶、供應商及庫存水準。\n\n**功能：**\n- 管理客戶與供應商\n- 建立並追蹤銷售訂單\n- 處理付款與發票\n- 監控庫存與庫存水準\n- 處理庫存調整\n- 追蹤運送與履行\n\n**驗證：**\nCin7Core 使用 Account ID 與 API Key 驗證。兩者皆為必要憑證。"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Cin7Core REST Connection",
+          "source": "Cin7Core REST connection",
           "message": "Cin7Core REST 連接"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

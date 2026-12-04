@@ -59,7 +59,7 @@ public class KeapEmailDataType inherits HashDataType {
             },
             "sent_date": {
                 "type": DateOrNothingType,
-                "display_name": "Sent Date",
+                "display_name": "Sent date",
                 "short_desc": "When the email was sent",
                 "desc": "The timestamp when the email was sent",
             },
@@ -83,7 +83,7 @@ public class KeapEmailDataType inherits HashDataType {
             },
             "opened_date": {
                 "type": DateOrNothingType,
-                "display_name": "Opened Date",
+                "display_name": "Opened date",
                 "short_desc": "When the email was opened",
                 "desc": "The timestamp when the email was first opened",
             },

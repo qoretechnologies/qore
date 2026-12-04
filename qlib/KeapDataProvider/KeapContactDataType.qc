@@ -45,14 +45,14 @@ public class KeapContactDataType inherits HashDataType {
             },
             "given_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The contact's first name",
                 "desc": "The given (first) name of the contact",
                 "example_value": "John",
             },
             "family_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The contact's last name",
                 "desc": "The family (last) name of the contact",
                 "example_value": "Doe",
@@ -71,14 +71,14 @@ public class KeapContactDataType inherits HashDataType {
             },
             "job_title": {
                 "type": StringOrNothingType,
-                "display_name": "Job Title",
+                "display_name": "Job title",
                 "short_desc": "The contact's job title",
                 "desc": "The job title of the contact",
                 "example_value": "Software Engineer",
             },
             "middle_name": {
                 "type": StringOrNothingType,
-                "display_name": "Middle Name",
+                "display_name": "Middle name",
                 "short_desc": "The contact's middle name",
                 "desc": "The middle name of the contact",
             },
@@ -132,19 +132,19 @@ public class KeapContactDataType inherits HashDataType {
             },
             "time_zone": {
                 "type": StringOrNothingType,
-                "display_name": "Time Zone",
+                "display_name": "Time zone",
                 "short_desc": "The contact's time zone",
                 "desc": "The time zone of the contact",
             },
             "date_created": {
                 "type": DateOrNothingType,
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "short_desc": "When the contact was created",
                 "desc": "The timestamp when the contact was created",
             },
             "last_updated": {
                 "type": DateOrNothingType,
-                "display_name": "Last Updated",
+                "display_name": "Last updated",
                 "short_desc": "When the contact was last updated",
                 "desc": "The timestamp when the contact was last updated",
             },
@@ -156,7 +156,7 @@ public class KeapContactDataType inherits HashDataType {
             },
             "custom_fields": {
                 "type": AutoListOrNothingType,
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "A list of custom field values for the contact",
             },
@@ -180,7 +180,7 @@ public class KeapContactDataType inherits HashDataType {
             },
             "source_type": {
                 "type": StringOrNothingType,
-                "display_name": "Source Type",
+                "display_name": "Source type",
                 "short_desc": "The contact source type",
                 "desc": "The source type indicating how the contact was created",
                 "allowed_values": (

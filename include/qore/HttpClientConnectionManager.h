@@ -119,6 +119,12 @@ public:
         bool protocol_required = false;
 
         //! Per-host connection cap; 0 = unlimited.
+        /** The pool never holds more connections to a host than this.  A connection that two creators made at
+            the same time (one took over the creation of the other after its wait bound) and that finds the pool
+            full when it is complete is handed to its caller without being pooled: it is not counted against the
+            pool, sends no close notification to the manager, and is closed when the caller releases its last
+            reference to it, by the destructor of the connection, which closes it (qore#8364).
+        */
         int max_connections_per_host = 0;
 
         //! Per-connection concurrent stream cap; 0 = unlimited (advisory for H1)
@@ -685,20 +691,31 @@ protected:
     //! @c create_cond / @c creating in the existing Qore manager).
     /** Without this, N threads racing to create a connection on a cold
         pool key would each create a connection — N handshakes when 1
-        suffices.  The first thread sets @c creating_, others wait on
-        @c create_cond_.  Wait is bounded by @ref getConnectWaitTimeoutMs()
-        (@c connect_timeout_ms + @c ConnectWaitGraceMs when
-        @c connect_timeout_ms is positive, matching the creator's own ready
-        wait); a negative @c connect_timeout_ms waits without a limit; a
-        timeout of 0 takes over at once.  On timeout, the waiter takes over
-        creation.  The wait is a cancellation point: a thread cancel or
-        program interrupt ends it with @c THREAD-CANCELLED /
-        @c PROGRAM-INTERRUPTED without reserving a connection or taking over
-        creation.
+        suffices.  The first thread takes the key's creation slot in
+        @c creating_ with an owner token of its own (the address of its
+        creation guard), others wait on @c create_cond_.  Wait is bounded by
+        @ref getConnectWaitTimeoutMs() (@c connect_timeout_ms +
+        @c ConnectWaitGraceMs when @c connect_timeout_ms is positive;
+        covers the creator's connect wait, not DNS); a negative
+        @c connect_timeout_ms waits without a limit; a timeout of 0 takes over
+        at once.  On timeout, the waiter takes over creation explicitly: it
+        replaces the slot's owner token with its own and wakes the other
+        waiters, whose bound restarts for the new owner, so that each owner
+        has the whole bound before it is taken over.  Only the current owner
+        of a slot ends it (erases it and wakes its waiters); a creator whose
+        slot was taken over ends nothing when it completes, and its
+        connection is pooled like any other new connection, or handed to its
+        caller without being pooled if the pool has reached
+        @c max_connections_per_host (qore#8364).  @ref closeAll and the
+        retirement of the manager clear every slot.  The wait is a
+        cancellation point: a thread cancel or program interrupt ends it with
+        @c THREAD-CANCELLED / @c PROGRAM-INTERRUPTED without reserving a
+        connection or taking over creation.
     */
     std::mutex create_lock_;
     std::condition_variable create_cond_;
-    std::unordered_set<std::string> creating_;
+    //! pool key → owner token of the thread creating its connection; see above
+    std::unordered_map<std::string, const void*> creating_;
 
     //! A close notification copied by the I/O-thread callback.
     struct ClosedConnectionNotification {
@@ -723,7 +740,8 @@ protected:
     //! Sticky bitmask of protocols ever added to the pool.
     /** Bit N corresponds to the underlying_type value N of
         @c HttpClientProtocol.  Set when a connection is added to the
-        pool; never cleared.  Used by @ref hasEverObservedProtocol().
+        pool, or handed to its caller without being pooled as the pool has
+        reached @c max_connections_per_host; never cleared.  Used by @ref hasEverObservedProtocol().
         Atomic so the isHttp2Active() / isHttp3Active() read paths can
         check it without taking @c pool_lock_. */
     std::atomic<unsigned> observed_protocols_{0};

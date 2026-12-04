@@ -412,7 +412,7 @@
           "message": "Flagi do ustawienia w zapisanej wiadomości (np.: `\\Seen`)"
         },
         "app.SU1BUA.action.YXBwZW5kLW1lc3NhZ2U.option.aW50ZXJuYWxfZGF0ZQ.display_name": {
-          "source": "Internal Date",
+          "source": "Internal date",
           "message": "Data wewnętrzna"
         },
         "app.SU1BUA.action.YXBwZW5kLW1lc3NhZ2U.option.aW50ZXJuYWxfZGF0ZQ.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Kryteria wyszukiwania IMAP, które decydują o tym, które nowe wiadomości są zgłaszane.\n\nDopasowywanie odbywa się na serwerze, więc wiadomości niespełniające kryteriów nie są nigdy przesyłane; na przykład `UNSEEN FROM \"orders@example.com\"` reaguje tylko na nieprzeczytaną pocztę od jednego nadawcy"
         },
         "app.SU1BUA.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interwał skanowania"
         },
         "app.SU1BUA.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Kryteria wyszukiwania IMAP, które decydują o tym, które nowe wiadomości są zgłaszane.\n\nDopasowywanie odbywa się na serwerze, więc wiadomości niespełniające kryteriów nie są nigdy przesyłane; na przykład `UNSEEN FROM \"orders@example.com\"` reaguje tylko na nieprzeczytaną pocztę od jednego nadawcy"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interwał skanowania"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {

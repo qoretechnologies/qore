@@ -59,13 +59,13 @@ public class SquarePaymentsDataProvider inherits SquareDataProviderBase {
                 "desc": "Return payments created at or after this timestamp",
             },
             "end_time": <DataProviderOptionInfo>{
-                "display_name": "End Time",
+                "display_name": "End time",
                 "short_desc": "Filter by end time",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Return payments created before this timestamp",
             },
             "sort_order": <DataProviderOptionInfo>{
-                "display_name": "Sort Order",
+                "display_name": "Sort order",
                 "short_desc": "Sort direction",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Sort direction (ASC, DESC)",

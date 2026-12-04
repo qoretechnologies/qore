@@ -1134,7 +1134,51 @@ public:
         StreamAcked,
         SetInputStreamSendBound,
         CheckStreamSendRate,
+        //! the number of actions, not an action: every action is declared before it (see actionName() and
+        //! dbgQuicQueryAbortValues())
+        Count,
     };
+
+    //! returns the name of an action, for the tests of the actions; nullptr for Action::Count, which is not an action
+    static constexpr const char* actionNameOf(Action action) {
+        switch (action) {
+            case Action::FirstSessionClosed: return "FirstSessionClosed";
+            case Action::FirstSessionId: return "FirstSessionId";
+            case Action::GoawayState: return "GoawayState";
+            case Action::GoawayReceived: return "GoawayReceived";
+            case Action::PeerCertificate: return "PeerCertificate";
+            case Action::CipherName: return "CipherName";
+            case Action::CipherVersion: return "CipherVersion";
+            case Action::StreamComplete: return "StreamComplete";
+            case Action::StreamTrailers: return "StreamTrailers";
+            case Action::MaxDatagramSize: return "MaxDatagramSize";
+            case Action::DatagramSupported: return "DatagramSupported";
+            case Action::FirstSessionStreamAcked: return "FirstSessionStreamAcked";
+            case Action::StreamAcked: return "StreamAcked";
+            case Action::SetInputStreamSendBound: return "SetInputStreamSendBound";
+            case Action::CheckStreamSendRate: return "CheckStreamSendRate";
+            case Action::Count: break;
+        }
+        return nullptr;
+    }
+
+    //! true if every action has a name
+    static constexpr bool everyActionNamed() {
+        for (size_t i = 0; i < static_cast<size_t>(Action::Count); ++i) {
+            if (!actionNameOf(static_cast<Action>(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+#ifdef DEBUG
+    //! returns the name of the action, for the tests of the actions
+    DLLLOCAL static const char* actionName(Action action) {
+        assert(action < Action::Count);
+        return actionNameOf(action);
+    }
+#endif
 
     //! Sets the bounds that the SetInputStreamSendBound action applies (qore#7280)
     DLLLOCAL void setSendBound(int64_t n_min_rate, int64_t n_window_ms, int64_t n_stall_ms) {
@@ -1258,6 +1302,11 @@ public:
                 output = (ended ? 1 : 0) | (verdict ? 2 : 0);
                 break;
             }
+
+            // not an action
+            case Action::Count:
+                assert(false);
+                break;
         }
 
         if (*xsink) {
@@ -1291,6 +1340,9 @@ private:
             case Action::FirstSessionId:
             case Action::MaxDatagramSize:
                 return 0;
+            // as when there is no session: -1 (qore#8375)
+            case Action::FirstSessionStreamAcked:
+            case Action::StreamAcked:
             case Action::CheckStreamSendRate:
                 return -1;
             case Action::GoawayReceived:
@@ -1303,6 +1355,10 @@ private:
             case Action::CipherVersion:
             case Action::StreamTrailers:
                 return QoreValue();
+            // not an action
+            case Action::Count:
+                assert(false);
+                break;
         }
         return QoreValue();
     }
@@ -1434,6 +1490,9 @@ private:
     int64_t stream_id;
     bool done = false;
 };
+
+// an action without a name fails to compile in every build: actionNameOf() names each action explicitly
+static_assert(QoreSocketObjectQuicQueryPollOperation::everyActionNamed(), "every QUIC query action has a name");
 
 static QoreObject* qore_socket_object_make_pollable_wrapper(QoreSocketObject* s) {
     s->ref();
@@ -6692,6 +6751,26 @@ QoreHashNode* qore_socket_object_private::dbgGetStreamRecordCounts(int64_t sessi
     return h2->dbgGetStreamRecordCounts();
 }
 
+QoreHashNode* qore_socket_object_private::dbgQuicQueryAbortValues(ExceptionSink* xsink) {
+    typedef QoreSocketObjectQuicQueryPollOperation::Action Action;
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    for (int i = 0; i < static_cast<int>(Action::Count); ++i) {
+        Action action = static_cast<Action>(i);
+        ReferenceHolder<QoreSocketObjectQuicQueryPollOperation> op(
+            new QoreSocketObjectQuicQueryPollOperation(so, action), xsink);
+        // as the controller aborts an operation
+        op->abort(xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+        rv->setKeyValue(QoreSocketObjectQuicQueryPollOperation::actionName(action), op->getOutput(), xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+    }
+    return rv.release();
+}
+
 int qore_socket_object_private::dbgHoldH2Writes(bool hold, ExceptionSink* xsink) {
     Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
     if (!h2) {
@@ -7353,6 +7432,10 @@ int QoreSocketObject::waitForQuicClientStreamDrain(int64_t stream_id, int timeou
         return -1;
     }
 
+#ifdef DEBUG
+    // tests close the connection while a send loop waits here (qore#8432)
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicClientDrainWait);
+#endif
     std::string owner_name("waitForQuicClientStreamDrain:");
     owner_name += std::to_string(stream_id);
     return qore_socket_object_exec_stream_drain(this,
@@ -7533,6 +7616,7 @@ int qore_socket_object_private::setQuicStreamSendLimit(int64_t session_id, int64
 //! Installs the consume hook on a client streaming action; returns false if the action takes none
 static bool qore_socket_object_set_action_consume_hook(AbstractAsyncAction* action,
         const std::shared_ptr<QoreConsumeHook>& hook) {
+    // a WebSocket frame state installed on the ChannelAction later (installFrameState()) takes over its hook
     if (ChannelAction* a = dynamic_cast<ChannelAction*>(action)) {
         a->setConsumeHook(hook);
         return true;
@@ -7540,9 +7624,6 @@ static bool qore_socket_object_set_action_consume_hook(AbstractAsyncAction* acti
     if (StreamingHeadersPromiseNotifierAction* a = dynamic_cast<StreamingHeadersPromiseNotifierAction*>(action)) {
         a->setConsumeHook(hook);
         return true;
-    }
-    if (FrameStateAction* a = dynamic_cast<FrameStateAction*>(action)) {
-        return a->setConsumeHook(hook);
     }
     // startSseStreaming(): the events are taken from the action's Queue
     if (SseAction* a = dynamic_cast<SseAction*>(action)) {

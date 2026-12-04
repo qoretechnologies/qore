@@ -2981,8 +2981,8 @@ void QoreCallDispatcher::releaseWorkItem(AsyncWorkItem& item, ExceptionSink* xsi
 }
 
 //! the application that the code of a callback of an operation runs for, while the callback runs (qore#7010)
-thread_local qore_program_id_t aio_callback_app_id = 0;
-thread_local bool aio_callback_app_set = false;
+thread_local constinit qore_program_id_t aio_callback_app_id = 0;
+thread_local constinit bool aio_callback_app_set = false;
 
 AioCallbackAppScope::AioCallbackAppScope(qore_program_id_t app_id) : old_id(aio_callback_app_id),
         old_set(aio_callback_app_set) {

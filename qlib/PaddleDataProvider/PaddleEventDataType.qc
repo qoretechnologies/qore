@@ -48,7 +48,7 @@ public class PaddleEventDataTypeBase inherits HashDataType {
                     "`notification_id`, which is how the two are told apart when investigating.",
             },
             "event_type": {
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "The type of event",
                 "type": StringType,
                 "desc": "The type of event, such as `transaction.completed` or `subscription.canceled`",

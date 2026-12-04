@@ -44,14 +44,14 @@ public class DeelDataProvider inherits DeelDataProviderBase {
         #! Constructor options (include watch options so they can be forwarded to events children)
         const ConstructorOptions = BaseConstructorOptions + {
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "Polling interval in seconds for event triggers",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Polling interval in seconds for event triggers "
                     "(minimum " + MinPollInterval + ")",
             },
             "start_date": <DataProviderOptionInfo>{
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "Start date for event triggers",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Only detect events created/updated after this date/time",

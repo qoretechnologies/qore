@@ -88,7 +88,7 @@
           "message": "與用於 ERP 資料存取的 Microsoft Dynamics 365 Business Central REST 伺服器的連接"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.QnVzaW5lc3NDZW50cmFsUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Microsoft Business Central REST Server",
+          "source": "Microsoft Business Central REST server",
           "message": "Microsoft Business Central REST 伺服器"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.QnVzaW5lc3NDZW50cmFsUmVzdENvbm5lY3Rpb24.short_desc": {
@@ -96,7 +96,7 @@
           "message": "與用於 ERP 資料存取的 Microsoft Dynamics 365 Business Central REST 伺服器的連接"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.RHluYW1pY3NSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Microsoft Dynamics REST Server",
+          "source": "Microsoft Dynamics REST server",
           "message": "Microsoft Dynamics REST 伺服器"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.RHluYW1pY3NSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmR5bmFtaWNz.desc": {

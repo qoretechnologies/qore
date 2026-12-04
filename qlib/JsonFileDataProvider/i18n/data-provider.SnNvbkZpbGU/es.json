@@ -28,7 +28,7 @@
           "message": "Lee datos estándar de un archivo JSON desde una ubicación de archivo específica.\n\nEl archivo JSON puede contener:\n- Un **array de objetos**: cada elemento se itera como un registro independiente\n- Un **único objeto**: se devuelve como un solo registro\n- Un **array de valores que no son objetos**: cada elemento se envuelve en `{\"value\": <element>}`\n\n### Opciones clave\n- `path`: la ubicación del archivo desde el que se va a leer (obligatorio)\n- `encoding`: codificación de caracteres (predeterminado: `UTF-8`)\n"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Ruta del archivo"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.short_desc": {

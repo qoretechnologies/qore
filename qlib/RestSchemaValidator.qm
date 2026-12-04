@@ -37,7 +37,7 @@
 %requires(reexport) HttpServerUtil >= 0.3.12
 
 # need mime definitions
-%requires(reexport) Mime >= 1.7
+%requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
 %requires(reexport) DataProvider
@@ -102,6 +102,7 @@ module RestSchemaValidator {
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
 
     @subsection restschemavalidator_2_5 RestSchemaValidator v2.5
+    - the default validator decodes @ref resthandler_multipart_forms "multipart form requests" into named fields
     - @ref RestSchemaValidator::RestSchemaLoader::fromFile() "RestSchemaLoader::fromFile()" raises
       \c PERMISSION-DENIED for a file of code restricted from the file system (see @ref sandbox_caller_domains;
       <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
@@ -4455,13 +4456,35 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                 "query": h.params,
             });
 
-            *string ct = mime_get_base_type(http_get_field(headers, "content-type"));
+            *string content_type = http_get_field(headers, "content-type");
+            *string ct = mime_get_base_type(content_type);
 
             if (exists http_body) {
+                if (exists ct && ct.lwr() == MimeTypeMultipartFormData) {
+                    hash<auto> fields = {};
+                    try {
+                        foreach hash<FormDataMessageInfo> part in
+                                (MultiPartFormDataMessage::parseMessageParts(content_type, http_body)) {
+                            if (!fields.hasKey(part.name)) {
+                                fields{part.name} = part.body;
+                            } else if (fields{part.name}.typeCode() == NT_LIST) {
+                                fields{part.name} += part.body;
+                            } else {
+                                fields{part.name} = (fields{part.name}, part.body);
+                            }
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        rethrow "DESERIALIZATION-ERROR", sprintf("%s: %s", ex.err, ex.desc);
+                    }
+                    rv.body = fields;
+                    rv.info.code = "multipart";
+                    return rv;
+                }
                 *hash<auto> dh = DataDeserializationSupport{ct};
                 if (!dh) {
                     throw "DESERIALIZATION-ERROR", sprintf("cannot deserialize request body; content-type is: %y; "
-                        "types supported: %y; response body: %y", ct, keys DataDeserializationSupport, http_body);
+                        "types supported: %y; response body: %y", ct,
+                        (keys DataDeserializationSupport) + (MimeTypeMultipartFormData,), http_body);
                 }
 
                 # Convert body to binary for non-text content types (e.g. CBOR)

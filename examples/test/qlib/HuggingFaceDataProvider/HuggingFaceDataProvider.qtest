@@ -5,6 +5,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires ConnectionProvider
 %requires QUnit
 %requires ../../LiveProviderTest.qm
 %requires Logger
@@ -214,6 +215,8 @@ class HuggingFaceDataProviderTest inherits QUnit::Test {
     # ---- Unit tests (mock) ----
 
     testProviderTree() {
+        assertEq("Hugging Face REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("huggingface").display_name);
         list<string> children = provider.getChildProviderNames();
         assertEq(True, inlist("models", children), "models child exists");
         assertEq(True, inlist("datasets", children), "datasets child exists");
@@ -482,6 +485,8 @@ class HuggingFaceDataProviderTest inherits QUnit::Test {
     }
 
     testDataTypes() {
+        assertEq("Total tokens",
+            HuggingFaceChatUsageDataType.getFields(){"total_tokens"}.getDisplayName());
         # Model data type
         HuggingFaceDataProvider::HuggingFaceModelDataType model_type();
         *hash<string, AbstractDataField> model_fields = model_type.getFields();

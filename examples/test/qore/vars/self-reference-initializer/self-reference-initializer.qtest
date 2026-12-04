@@ -110,14 +110,12 @@ class SelfReferenceInitializerTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string worker;
     }
 
     constructor() : QUnit::Test("SelfReferenceInitializer", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         worker = get_script_dir() + DirSep + "self-reference-initializer-worker.q";
 
         addTestCase("refused at parse time", \testRefused());
@@ -259,6 +257,7 @@ class SelfReferenceInitializerTest inherits QUnit::Test {
                 assertFalse(out =~ /^ran$/m, mode + ": " + c[0] + ": " + out);
             }
             string exe = tmp.path + DirSep + c[0];
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, file));
             assertFalse(is_file(exe), "qcc: " + c[0] + ": " + out);
             assertTrue(out =~ /PARSE-EXCEPTION/, "qcc: " + c[0] + ": " + out);
@@ -276,6 +275,7 @@ class SelfReferenceInitializerTest inherits QUnit::Test {
     testCompiled() {
         TmpDir tmp("qore-self-reference-initializer-exe-");
         string exe = tmp.path + DirSep + "selfref";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, worker));
         assertTrue(is_file(exe), "compiled the executable: " + out);
         checkOutput("executable", ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s",

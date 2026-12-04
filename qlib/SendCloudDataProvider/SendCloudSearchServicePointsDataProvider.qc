@@ -39,7 +39,7 @@ public class SendCloudSearchServicePointsRequestDataType inherits HashDataType {
             },
             "postal_code": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "Postal code to search near",
                 "desc": "Postal code used as a search origin",
             },

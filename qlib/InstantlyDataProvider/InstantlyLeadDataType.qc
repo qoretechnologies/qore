@@ -43,19 +43,19 @@ public class InstantlyLeadDataType inherits HashDataType {
                 "required": True,
             },
             "first_name": {
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "First name",
                 "type": StringOrNothingType,
                 "desc": "The first name of the lead",
             },
             "last_name": {
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Last name",
                 "type": StringOrNothingType,
                 "desc": "The last name of the lead",
             },
             "company_name": {
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "Company name",
                 "type": StringOrNothingType,
                 "desc": "The company name of the lead",
@@ -118,7 +118,7 @@ public class InstantlyLeadDataType inherits HashDataType {
                 "desc": "The number of email link clicks from this lead (read-only)",
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "type": DateOrNothingType,
                 "desc": "The date and time the lead was created",

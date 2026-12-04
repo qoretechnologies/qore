@@ -8,7 +8,7 @@
           "message": "Підключення до REST API SendCloud для автоматизації доставки.\n\nSendCloud — платформа для доставки, яку використовують європейські електронні магазини для управління посилками, перевізниками, марками доставки, поверненнями та відстеженням. Публічний API SendCloud аутентифікується за допомогою **HTTP Basic Auth**, де ім’я користувача — це **public_key** вашого інтеграційного ключа, а пароль — відповідний **secret_key**.\n\n**Важливо:** SendCloud **не надає** тестове середовище. При написанні тестів інтеграції використовуйте ідентифікатор методу доставки `8` (*Лист без штампу*) — це не викличе реального посилки або оплати.\n\nЗамість HTTP Basic Auth підключення може автентифікуватися через **OAuth2** (client credentials): задайте ідентифікатор клієнта та секрет OAuth2 як публічний і секретний ключі інтеграції; токен доступу запитується з областю `api` і оновлюється після завершення строку дії."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "SendCloud REST Connection",
+          "source": "SendCloud REST connection",
           "message": "Підключення до REST API SendCloud"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

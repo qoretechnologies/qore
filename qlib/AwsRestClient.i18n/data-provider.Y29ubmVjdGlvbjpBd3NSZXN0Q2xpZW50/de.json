@@ -108,7 +108,7 @@
           "message": "Eine Verbindung zu Objektspeicher, der das Amazon S3-Protokoll spricht, aber kein Amazon S3 ist, wie z. B. [MinIO](https://min.io) oder [Ceph](https://ceph.io).\n\nBenötigt die URL, über die der Dienst erreichbar ist, sowie einen Zugriffsschlüssel-ID und einen geheimen Zugriffsschlüssel. Die Region ist die, mit der der Dienst konfiguriert wurde, und wird oft auf `us-east-1` belassen, was die meisten S3-kompatiblen Dienste standardmäßig verwenden.\n\nVerwenden Sie stattdessen eine **Amazon S3**-Verbindung für Amazon S3 selbst; diese leitet ihre URL aus der Region ab und benötigt keine URL"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "S3-Compatible Storage",
+          "source": "S3-compatible storage",
           "message": "S3-kompatibler Speicher"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.desc": {

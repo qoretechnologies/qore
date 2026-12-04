@@ -243,7 +243,7 @@ public class GitHubRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("GitHubRestClient",
             "GitHubRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "GitHub REST Connection",
+            "display_name": "GitHub REST connection",
             "short_desc": "A connection to the GitHub REST API",
             "desc": "A connection to [GitHub](https://github.com) for repositories, issues, pull "
                 "requests, releases and Actions secrets.\n\n"

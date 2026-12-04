@@ -167,9 +167,9 @@ public class TabularColumnProfileDataType inherits HashDataType {
             "empty": {"display_name": "Empty Cells", "type": IntType, "desc": "The number of empty data cells"},
             "dates_as_text": {"display_name": "Dates As Text", "type": BoolType,
                 "desc": "`True` if some dates are stored as text"},
-            "date_format": {"display_name": "Date Format", "type": StringOrNothingType,
+            "date_format": {"display_name": "Date format", "type": StringOrNothingType,
                 "desc": "The pattern of dates stored as text, for example `DD.MM.YYYY`"},
-            "number_format": {"display_name": "Number Format", "type": StringOrNothingType,
+            "number_format": {"display_name": "Number format", "type": StringOrNothingType,
                 "desc": "The format of numbers stored as text: `decimal_comma` or `decimal_point`"},
             "leading_zeros": {"display_name": "Leading Zeros", "type": BoolType,
                 "desc": "`True` if the column holds digit strings with leading zeros, such as identifiers"},
@@ -185,7 +185,7 @@ public class TabularColumnProfileDataType inherits HashDataType {
                     "redaction is disabled): it may be a yes/no column"},
             "counter_examples": {"display_name": "Counter-Examples", "type": AutoListType,
                 "desc": "Cells that do not match the inferred type, each with its 1-based `row` and its `value`"},
-            "amount_format": {"display_name": "Amount Format", "type": AutoHashOrNothingType,
+            "amount_format": {"display_name": "Amount format", "type": AutoHashOrNothingType,
                 "desc": "For numbers stored as text with a currency, `%`, parentheses or a trailing minus: the "
                     "`currency` (a symbol such as `€` or an ISO 4217 code such as `EUR`), its "
                     "`currency_position` (`before` or `after`) and `currency_space`, and the flags `percent`, "
@@ -211,7 +211,7 @@ public class TabularSheetProfileDataType inherits HashDataType {
         const Fields = {
             "name": {"display_name": "Name", "type": StringType, "desc": "The sheet name"},
             "hidden": {"display_name": "Hidden", "type": BoolType, "desc": "`True` if the sheet is hidden"},
-            "row_count": {"display_name": "Row Count", "type": IntType, "desc": "The number of rows in the sheet"},
+            "row_count": {"display_name": "Row count", "type": IntType, "desc": "The number of rows in the sheet"},
             "header_row": {"display_name": "Header Row", "type": IntOrNothingType,
                 "desc": "The 1-based header row: the one the caller gave, else the one found, if any; the row of "
                     "the column names, after which the data starts; a header of two rows ends with it"},
@@ -223,7 +223,7 @@ public class TabularSheetProfileDataType inherits HashDataType {
                     "`first_row`, `last_row`, `first_col`, and `last_col`"},
             "title_rows": {"display_name": "Title Rows", "type": AutoListType,
                 "desc": "The 1-based rows above the header that hold titles or banners"},
-            "data_region": {"display_name": "Data Region", "type": AutoHashOrNothingType,
+            "data_region": {"display_name": "Data region", "type": AutoHashOrNothingType,
                 "desc": "The 1-based data region below the header: `first_row`, `last_row`, `first_col`, and "
                     "`last_col`"},
             "totals_rows": {"display_name": "Totals Rows", "type": AutoListType,
@@ -264,7 +264,7 @@ public class TabularWorkbookProfileDataType inherits HashDataType {
                 "desc": "The sheet profiles, in workbook order; a text file has one sheet"},
             "named_ranges": {"display_name": "Named Ranges", "type": AutoHashType,
                 "desc": "Named ranges by name"},
-            "text_format": {"display_name": "Text Format", "type": AutoHashOrNothingType,
+            "text_format": {"display_name": "Text format", "type": AutoHashOrNothingType,
                 "desc": "The text format of a delimited text file: `separator`, `encoding`, `bom`, and `eol`"},
         };
     }

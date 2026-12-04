@@ -61,7 +61,7 @@ public class BigCommerceCustomersDataProvider inherits BigCommerceDataProviderBa
                     "BigCommerce `company:in` query parameter",
             },
             "customer_group_id": <DataProviderOptionInfo>{
-                "display_name": "Customer Group ID",
+                "display_name": "Customer group ID",
                 "short_desc": "Filter by customer group",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by customer group ID (comma-separated for multiple); maps to "

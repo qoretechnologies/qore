@@ -43,7 +43,7 @@ public class SendCloudUserDataType inherits HashDataType {
             },
             "company_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "Account company name",
                 "desc": "Company name on the SendCloud account",
             },
@@ -79,7 +79,7 @@ public class SendCloudUserDataType inherits HashDataType {
             },
             "postal_code": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "Postal / ZIP code",
                 "desc": "Postal code of the account address",
             },

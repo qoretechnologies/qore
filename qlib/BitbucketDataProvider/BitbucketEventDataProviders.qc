@@ -91,7 +91,7 @@ public class BitbucketWatchDataProviderBase inherits DataProvider::AbstractTimes
                 "allowed_values_creatable": True,
             },
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "How often to poll, in seconds",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "How often to poll Bitbucket, in seconds (minimum " + BitbucketMinPollInterval

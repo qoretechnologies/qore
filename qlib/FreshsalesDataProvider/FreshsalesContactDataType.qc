@@ -38,13 +38,13 @@ public class FreshsalesContactDataType inherits HashDataType {
             },
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Contact's first name",
                 "desc": "The first name of the contact",
             },
             "last_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Contact's last name",
                 "desc": "The last name of the contact",
             },
@@ -62,13 +62,13 @@ public class FreshsalesContactDataType inherits HashDataType {
             },
             "work_number": {
                 "type": StringOrNothingType,
-                "display_name": "Work Number",
+                "display_name": "Work number",
                 "short_desc": "Work phone number",
                 "desc": "The work phone number of the contact",
             },
             "job_title": {
                 "type": StringOrNothingType,
-                "display_name": "Job Title",
+                "display_name": "Job title",
                 "short_desc": "Professional title",
                 "desc": "The job title or professional designation of the contact",
             },
@@ -146,7 +146,7 @@ public class FreshsalesContactDataType inherits HashDataType {
             },
             "contact_status_id": {
                 "type": IntOrNothingType,
-                "display_name": "Contact Status ID",
+                "display_name": "Contact status ID",
                 "short_desc": "Status identifier",
                 "desc": "The ID of the contact's status classification",
             },
@@ -164,13 +164,13 @@ public class FreshsalesContactDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "The timestamp when the contact was created",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "The timestamp when the contact was last updated",
             },
@@ -190,7 +190,7 @@ public class FreshsalesCreateContactRequestDataType inherits HashDataType {
         const Fields = {
             "first_name": {
                 "type": StringType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "required": True,
                 "short_desc": "Contact's first name",
                 "desc": "The first name of the contact",
@@ -198,7 +198,7 @@ public class FreshsalesCreateContactRequestDataType inherits HashDataType {
             },
             "last_name": {
                 "type": StringType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "required": True,
                 "short_desc": "Contact's last name",
                 "desc": "The last name of the contact",
@@ -222,13 +222,13 @@ public class FreshsalesCreateContactRequestDataType inherits HashDataType {
             },
             "work_number": {
                 "type": StringOrNothingType,
-                "display_name": "Work Number",
+                "display_name": "Work number",
                 "short_desc": "Work phone number",
                 "desc": "The work phone number of the contact",
             },
             "job_title": {
                 "type": StringOrNothingType,
-                "display_name": "Job Title",
+                "display_name": "Job title",
                 "short_desc": "Professional title",
                 "desc": "The job title or professional designation of the contact",
                 "preselected": True,
@@ -317,7 +317,7 @@ public class FreshsalesCreateContactRequestDataType inherits HashDataType {
             },
             "contact_status_id": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Contact Status ID",
+                "display_name": "Contact status ID",
                 "short_desc": "Status identifier",
                 "desc": "The ID of the contact's status classification",
                 "ref_data": "contact_statuses",

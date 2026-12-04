@@ -8,7 +8,7 @@
           "message": "[Together AI](https://www.together.ai) REST API への接続。\n\nTogether は、OSS チャット（Llama、Qwen、DeepSeek、Mixtral）、埋め込み (`BAAI/bge-*`, `togethercomputer/m2-bert-*`)、画像生成（FLUX、Stable Diffusion XL）モデルを OpenAI 互換 API で提供しています。\n\nBearer 認証には API キーが必要です。[Together AI コンソール](https://api.together.ai/settings/api-keys) から API キーを取得してください。"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Together AI REST Connection",
+          "source": "Together AI REST connection",
           "message": "Together AI REST 接続"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {
@@ -24,7 +24,7 @@
           "message": "Together チャットモデル名"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {
-          "source": "V1",
+          "source": "v1",
           "message": "V1"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.YXBp.desc": {

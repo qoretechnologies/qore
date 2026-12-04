@@ -58,7 +58,7 @@ public class UnbounceDomainsDataProvider inherits UnbounceDataProviderBase {
                 "desc": "Filter by domain ID for single record lookup",
             },
             "sort_order": <DataProviderOptionInfo>{
-                "display_name": "Sort Order",
+                "display_name": "Sort order",
                 "short_desc": "Sort direction",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Sort direction for results",
