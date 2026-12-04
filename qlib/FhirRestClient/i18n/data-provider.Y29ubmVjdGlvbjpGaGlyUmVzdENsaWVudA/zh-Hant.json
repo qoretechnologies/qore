@@ -8,7 +8,7 @@
           "message": "使用 JSON 資源連接至 FHIR REST 伺服器"
         },
         "connection.RmhpclJlc3RDbGllbnQ.scheme.RmhpclJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "FHIR REST Connection",
+          "source": "FHIR REST connection",
           "message": "FHIR REST 連接"
         },
         "connection.RmhpclJlc3RDbGllbnQ.scheme.RmhpclJlc3RDb25uZWN0aW9u.option.bm9fY2hhcnNldA.desc": {

@@ -51,7 +51,7 @@ public class KeapOrderDataType inherits HashDataType {
             },
             "order_date": {
                 "type": DateOrNothingType,
-                "display_name": "Order Date",
+                "display_name": "Order date",
                 "short_desc": "When the order was placed",
                 "desc": "The date when the order was placed",
             },
@@ -75,7 +75,7 @@ public class KeapOrderDataType inherits HashDataType {
             },
             "order_items": {
                 "type": new ListDataType(new KeapOrderItemDataType(AutoHashOrNothingType), True),
-                "display_name": "Order Items",
+                "display_name": "Order items",
                 "short_desc": "The items in the order",
                 "desc": "A list of line items included in the order",
             },

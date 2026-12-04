@@ -73,13 +73,13 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
                 ),
             },
             "headers": <DataProviderOptionInfo>{
-                "display_name": "Request Headers",
+                "display_name": "Request headers",
                 "short_desc": "HTTP headers to send in the request",
                 "type": AbstractDataProviderTypeMap."hash",
                 "desc": "HTTP headers to add in the initial connection request",
             },
             "http_version": <DataProviderOptionInfo>{
-                "display_name": "HTTP Version",
+                "display_name": "HTTP version",
                 "short_desc": "HTTP version to use",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The HTTP version to use: `auto` (HTTP/3-first happy eyeballs for HTTPS, default), "
@@ -110,7 +110,7 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
                 ),
             },
             "last_event_id": <DataProviderOptionInfo>{
-                "display_name": "Last Event ID",
+                "display_name": "Last event ID",
                 "short_desc": "Request the server restart sending events from this ID",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Request the server restart sending events from this ID. This will be send in the "
@@ -159,7 +159,7 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
                 "default_value": "GET",
             },
             "body": <DataProviderOptionInfo>{
-                "display_name": "Request Body",
+                "display_name": "Request body",
                 "short_desc": "Request body for non-GET SSE requests",
                 "type": AbstractDataProviderTypeMap."any",
                 "desc": "The request body to send with the SSE connection request; if "

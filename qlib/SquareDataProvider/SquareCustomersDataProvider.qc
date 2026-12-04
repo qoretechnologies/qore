@@ -65,7 +65,7 @@ public class SquareCustomersDataProvider inherits SquareDataProviderBase {
                 "desc": "Field to sort by (DEFAULT, CREATED_AT)",
             },
             "sort_order": <DataProviderOptionInfo>{
-                "display_name": "Sort Order",
+                "display_name": "Sort order",
                 "short_desc": "Sort direction",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Sort direction (ASC, DESC)",

@@ -28,7 +28,7 @@
           "message": "Vykonajte vlastné volanie HTTP / REST API do služby **Groq** pomocou autentifikácie nakonfigurovaného pripojenia.\n\nZadajte metódu HTTP, cestu URI (relatívnu k základnej adrese URL API pripojenia), voliteľné parametre dotazu, hlavičky a telo požiadavky. Odpoveď sa vráti ako hash obsahujúci stavový kód, hlavičky odpovede a telo odpovede.\n\nTúto akciu použite pre koncové body, ktoré ešte nie sú v tejto aplikácii sprístupnené ako prvotriedne akcie."
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "Metóda HTTP"
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
@@ -136,7 +136,7 @@
           "message": "HTTP `TRACE`"
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
+          "source": "URI path",
           "message": "Cesta URI"
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Cesta URI relatívna k základnej adrese URL API spojenia. Môže obsahovať žolíky `{name}`, ktoré sú nahradené z `path_vars`. Príklad: `/users/{id}/comments`."
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
+          "source": "Body type",
           "message": "Typ tela"
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
@@ -156,7 +156,7 @@
           "message": "Ako sa telo serializuje a aký Content-Type sa odosiela"
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
           "message": "Vyberie režim serializácie tela a zodpovedajúcu hlavičku `Content-Type`. Zmena tohto poľa zmení editor `body` - výber JSON zobrazí editor JSON, výber Multipart Form zobrazí výber súborov a podobne."
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -196,7 +196,7 @@
           "message": "Serializovať hash polí formulára ako `application/x-www-form-urlencoded`. Telo musí byť hash, ktorého hodnoty sú skaláre (reťazce/čísla/booleovské hodnoty)."
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
+          "source": "Multipart form",
           "message": "Multipart formulár"
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Odoslať telo ako YAML. Ak je telo hash, serializuje sa do YAML; ak je to reťazec, odosiela sa doslovne. Nastavuje `Content-Type: application/x-yaml`."
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Čistý text"
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Odoslať telo ako čistý text. Telo musí byť reťazec. Nastavuje `Content-Type: text/plain`."
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
+          "source": "Raw binary",
           "message": "Surové binárne dáta"
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Telo požiadavky. Efektívny typ závisí od `body_type`: JSON/formulár/YAML očakávajú hash, XML/text očakávajú reťazec, multipart očakáva štruktúru súboru, binárny typ očakáva neopracované bajty."
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
+          "source": "Path variables",
           "message": "Premenné cesty"
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Hash hodnôt nahradených do zastupiteľných objektov `{name}` v ceste URI. Príklad: s `path = /users/{id}` a `path_vars = {id: 123}` rozhranie odosiela `/users/123`. Hodnoty sú zakódované v URL."
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "Argumenty dopytu"
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Hash parametrov reťazca dopytu na pripojenie k ceste URI. Hodnoty sú zakódované v URL; hodnoty zoznamu sú spojené pomocou `,`."
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "Vlastné hlavičky"
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Hash vlastných hlavičiek pridaných k požiadavke. Tie prepíšu akékoľvek predvolené hlavičky nastavené pomocou `body_type` (napr. zadanie `Content-Type` na tomto mieste má prednosť pred predvolenou hodnotou typu tela)."
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
+          "source": "Expected status codes",
           "message": "Očakávané stavové kódy"
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Voliteľný zoznam stavových kódov HTTP považovaných za úspech. Ak je nastavený a stav odpovede nie je v tomto zozname, akcia vyvolá `REST-STATUS-ERROR`. Ak nie je nastavený, uplatní sa predvolené správanie klienta REST (zvyčajne: 2xx je úspech, iné ako 2xx vyvolá výnimku)."
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
+          "source": "Return errors as data",
           "message": "Vrátiť chyby ako dáta"
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -328,7 +328,7 @@
           "message": "Ak je `True`, odpovede HTTP iné ako 2xx sa vrátia ako normálny hash odpovede (s reálnym stavovým kódom) namiesto vyvolania `REST-RESPONSE-ERROR`. Užitočné na spracovanie 4xx/5xx ako dát – napr. kontrola, či zdroj existuje. Prepíše nastavenie `error_passthru` spojenia len pre toto volanie."
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
+          "source": "Include debug info",
           "message": "Zahrnúť ladiace informácie"
         },
         "app.R3JvcQ.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
@@ -484,11 +484,11 @@
           "message": "Automatický kontajner pre nástroj `code_interpreter`."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FDb2RlQ29udGFpbmVyRGF0YVR5cGU6Kmhhc2g8YXV0bz4jYjFlZjBkMDMxNDFlNTRjNDcyMzVmNDcwNjA4N2U1NDU1MzM2YmQ4NzQ2MTJjZDkwNTc4YTZkNTRhNzEzZTNmYw.field.dHlwZQ.display_name": {
-          "source": "Container Type",
+          "source": "Container type",
           "message": "Typ kontajnera"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FDb2RlQ29udGFpbmVyRGF0YVR5cGU6Kmhhc2g8YXV0bz4jYjFlZjBkMDMxNDFlNTRjNDcyMzVmNDcwNjA4N2U1NDU1MzM2YmQ4NzQ2MTJjZDkwNTc4YTZkNTRhNzEzZTNmYw.field.dHlwZQ.short_desc": {
-          "source": "Container Type",
+          "source": "Container type",
           "message": "Typ kontajnera"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkdyb3FDb2RlQ29udGFpbmVyRGF0YVR5cGU6Kmhhc2g8YXV0bz4jYjFlZjBkMDMxNDFlNTRjNDcyMzVmNDcwNjA4N2U1NDU1MzM2YmQ4NzQ2MTJjZDkwNTc4YTZkNTRhNzEzZTNmYw.field.dHlwZQ.desc": {
@@ -616,11 +616,11 @@
           "message": "Vyžaduje, aby argumenty funkcie presne nasledovali schému."
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.display_name": {
-          "source": "Tool Type",
+          "source": "Tool type",
           "message": "Typ nástroja"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.short_desc": {
-          "source": "Tool Type",
+          "source": "Tool type",
           "message": "Typ nástroja"
         },
         "app.R3JvcQ.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.field.dHlwZQ.desc": {
@@ -904,7 +904,7 @@
           "message": "Dáta súboru zakódované v Base64 alebo nezakódované dáta, ktoré sa majú zakódovať pomocou Base64"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Typ MIME"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -1048,11 +1048,11 @@
           "message": "Návrhy pre pravopis alebo kontext pre nahrávku."
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Formát odpovede"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Formát odpovede"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.desc": {
@@ -1152,7 +1152,7 @@
           "message": "Dáta súboru zakódované v Base64 alebo nezakódované dáta, ktoré sa majú zakódovať pomocou Base64"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Typ MIME"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -1296,11 +1296,11 @@
           "message": "Návrhy pre správne napísanie alebo kontext pre nahrávku."
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Formát odpovede"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Formát odpovede"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.desc": {
@@ -1412,11 +1412,11 @@
           "message": "Ogg"
         },
         "app.R3JvcQ.action.Z2VuZXJhdGUtc3BlZWNo.option.c2FtcGxlX3JhdGU.display_name": {
-          "source": "Sample Rate",
+          "source": "Sample rate",
           "message": "Vzorkovacia frekvencia"
         },
         "app.R3JvcQ.action.Z2VuZXJhdGUtc3BlZWNo.option.c2FtcGxlX3JhdGU.short_desc": {
-          "source": "Sample Rate",
+          "source": "Sample rate",
           "message": "Vzorkovacia frekvencia"
         },
         "app.R3JvcQ.action.Z2VuZXJhdGUtc3BlZWNo.option.c2FtcGxlX3JhdGU.desc": {
@@ -1500,7 +1500,7 @@
           "message": "Dáta súboru zakódované v Base64 alebo nezakódované dáta, ktoré sa majú zakódovať pomocou Base64"
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Typ MIME"
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -1760,11 +1760,11 @@
           "message": "Preklad audia"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.Y29tcGxldGlvbl93aW5kb3c.display_name": {
-          "source": "Completion Window",
+          "source": "Completion window",
           "message": "Okno dokončenia"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.Y29tcGxldGlvbl93aW5kb3c.short_desc": {
-          "source": "Completion Window",
+          "source": "Completion window",
           "message": "Okno dokončenia"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWJhdGNo.option.Y29tcGxldGlvbl93aW5kb3c.desc": {
@@ -1880,11 +1880,11 @@
           "message": "Poznáteľný názov pre toto predtrénované prispôsobenie."
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.YmFzZV9tb2RlbA.display_name": {
-          "source": "Base Model",
+          "source": "Base model",
           "message": "Základný model"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.YmFzZV9tb2RlbA.short_desc": {
-          "source": "Base Model",
+          "source": "Base model",
           "message": "Základný model"
         },
         "app.R3JvcQ.action.Y3JlYXRlLWZpbmUtdHVuaW5n.option.YmFzZV9tb2RlbA.desc": {
@@ -2004,7 +2004,7 @@
           "message": "Textový obsah správy. Môže byť `NOTHING` u správ asistenta, ktoré obsahujú iba `tool_calls`."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.bmFtZQ.display_name": {
-          "source": "Author Name",
+          "source": "Author name",
           "message": "Meno autora"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWVzc2FnZXM.field.bmFtZQ.short_desc": {
@@ -2092,7 +2092,7 @@
           "message": "Jedinečný identifikátor pre toto volanie nástroja. Ten istý `id` musí byť vrátený v príslušnej správe s rolou `tool`, ktorá vráti výsledok nástroja."
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDaGF0VG9vbENhbGxEYXRhVHlwZTpoYXNoPGF1dG8-IzM2YmM3ZGE0NWE3NDlmZWIwNzVjYmEyYzFlYTBmZjM0YWFlNjA4NWJkMGY4YTA0Y2RkOTJiZGJjMmY2MTAwYTM.field.dHlwZQ.display_name": {
-          "source": "Tool Type",
+          "source": "Tool type",
           "message": "Typ nástroja"
         },
         "app.R3JvcQ.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1Okdyb3FDaGF0VG9vbENhbGxEYXRhVHlwZTpoYXNoPGF1dG8-IzM2YmM3ZGE0NWE3NDlmZWIwNzVjYmEyYzFlYTBmZjM0YWFlNjA4NWJkMGY4YTA0Y2RkOTJiZGJjMmY2MTAwYTM.field.dHlwZQ.short_desc": {
@@ -2560,7 +2560,7 @@
           "message": "Zakázané"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
+          "source": "Max tokens",
           "message": "Maximálny počet tokenov"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.short_desc": {
@@ -2668,11 +2668,11 @@
           "message": "Vyžaduje, aby argumenty presne nasledovali schému parametra."
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbHM.field.dHlwZQ.display_name": {
-          "source": "Tool Type",
+          "source": "Tool type",
           "message": "Typ nástroja"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbHM.field.dHlwZQ.short_desc": {
-          "source": "Tool Type",
+          "source": "Tool type",
           "message": "Typ nástroja"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbHM.field.dHlwZQ.desc": {
@@ -2716,7 +2716,7 @@
           "message": "Povinné – musí zavolať nástroj"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Formát odpovede"
         },
         "app.R3JvcQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {

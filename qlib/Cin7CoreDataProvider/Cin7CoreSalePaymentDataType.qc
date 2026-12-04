@@ -50,7 +50,7 @@ public class Cin7CoreSalePaymentDataType inherits HashDataType {
             },
             "InvoiceNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Invoice Number",
+                "display_name": "Invoice number",
                 "short_desc": "Invoice number",
                 "desc": "The invoice number this payment applies to",
             },
@@ -80,7 +80,7 @@ public class Cin7CoreSalePaymentDataType inherits HashDataType {
             },
             "PaymentMethod": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Payment Method",
+                "display_name": "Payment method",
                 "short_desc": "Payment method",
                 "desc": "The method of payment (Cash, Credit Card, etc.)",
             },
@@ -92,7 +92,7 @@ public class Cin7CoreSalePaymentDataType inherits HashDataType {
             },
             "CurrencyRate": {
                 "type": SoftFloatOrNothingType,
-                "display_name": "Currency Rate",
+                "display_name": "Currency rate",
                 "short_desc": "Exchange rate",
                 "desc": "Currency exchange rate at time of payment",
             },
@@ -139,7 +139,7 @@ public class Cin7CoreAddSalePaymentRequestDataType inherits HashDataType {
             },
             "PaymentMethod": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Payment Method",
+                "display_name": "Payment method",
                 "short_desc": "Payment method",
                 "desc": "The method of payment",
             },

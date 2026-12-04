@@ -1,0 +1,118 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+# test-platform: macos - JIT and AOT code generation of the element releases of folds
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class FoldElementPhiOrderTest
+
+#! issue #8258: a fold whose expression reads the element through a Phi releases the element after the accumulator
+/** The AST interpreter's fold evaluates its expression with an argument list of the accumulator and the element, and
+    releases the expression's temporaries, then the argument list: the accumulator that the expression's value
+    replaces, then the element.  When the expression reads the element through a Phi (<tt>($2 ?? $1).n</tt>,
+    <tt>$2 ?: $1</tt>), the compiled modes released the element first: the Phi took the element's reference over
+    from the loop's IteratorNext, and the expression's temp scope released it before the loop replaced the
+    accumulator.  Such a Phi now keeps a reference of its own, and the IteratorNext releases the element when it takes
+    the next one, after the accumulator.
+
+    fold-element-phi-order.q runs folds over an iterator whose getValue() creates a new object, with the Phi of ??
+    and ?:, a direct read (no Phi), a function call on the accumulator, a temporary object of the expression (released
+    before the accumulator), two Phis, a list (whose elements the list holds), an exception at the third element, four
+    elements, and the fold's value assigned to a local; and logs the creation and the release of every object.  Its
+    output with the AST interpreter is checked, and it must be the same in every other execution mode and on the IR
+    tier, and as AOT executables compiled with -O0 and -O3, also with QORE_AOT_EH=1.
+*/
+class FoldElementPhiOrderTest inherits QUnit::Test {
+    public {
+        #! the output of the AST interpreter
+        const AstLines = (
+            "foldl_coalesce: new a1; new a2; rel a1; rel a2; new a3; rel a3; value \"a1a2a3\"",
+            "foldl_elvis: new b1; new b2; rel b1; rel b2; new b3; rel b3; value \"b1b2b3\"",
+            "foldl_direct: new c1; new c2; rel c1; rel c2; new c3; rel c3; value \"c1c2c3\"",
+            "foldl_call: new d1; new d2; rel d1; rel d2; new d3; rel d3; value \"d1d2d3\"",
+            "foldl_temp: new e1; new e2; rel te2; rel e1; rel e2; new e3; rel te3; rel e3; value \"e1e2e3\"",
+            "foldl_two: new f1; new f2; rel f1; rel f2; new f3; rel f3; value \"f1f2f2f3f3\"",
+            "foldl_list: rel g1; rel g2; rel g3; value \"g1g2g3\"",
+            "foldl_raise: new h1; new h2; rel h1; rel h2; new h3; rel h3; catch BODY; value null",
+            "foldl_four: new l1; new l2; rel l1; rel l2; new l3; rel l3; new l4; rel l4; value \"l1l2l3l4\"",
+            "foldl_local: new m1; new m2; rel m1; rel m2; new m3; rel m3; done; value \"m1m2m3\"",
+        );
+    }
+
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string env;
+        string script;
+    }
+
+    constructor() : QUnit::Test("fold element Phi release order", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
+            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = get_script_dir() + "/fold-element-phi-order.q";
+        addTestCase("AST interpreter", \astTest());
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT executable -O0", \aotTest(), "-O0");
+        addTestCase("AOT executable -O3", \aotTest(), "-O3");
+        addTestCase("AOT executable -O0 with QORE_AOT_EH=1", \aotTest(), ("-O0", True));
+        addTestCase("AOT executable -O3 with QORE_AOT_EH=1", \aotTest(), ("-O3", True));
+        set_return_value(main());
+    }
+
+    #! checks the output of the AST interpreter, which the other modes must give
+    private astTest() {
+        list<string> lines = select ast().split("\n"), $1;
+        # every case runs three times, with the same output each time
+        assertEq(3 * AstLines.size(), lines.size());
+        for (int i = 0; i < lines.size(); ++i) {
+            assertEq(AstLines[i % AstLines.size()], lines[i]);
+        }
+    }
+
+    #! runs the script in every execution mode and on the IR tier
+    private modesTest() {
+        string exp = ast();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            if (mode == "ast") {
+                continue;
+            }
+            assertEq(exp, ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script)),
+                mode);
+        }
+        assertEq(exp, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin, script)),
+            ExecModeHarness::IRTierName);
+    }
+
+    #! compiles the script with qcc and checks that the executable gives the output of the AST interpreter
+    /** @param eh compiles the script with C++ exception handling for the exceptions of native code
+        (QORE_AOT_EH=1)
+    */
+    private aotTest(string opt, bool eh = False) {
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("fold-element-phi-order-aot-");
+        string exe = dir.path + "/fold-element-phi-order";
+        string cenv = env + (eh ? " QORE_AOT_EH=1" : "");
+        string name = "AOT " + opt + (eh ? " QORE_AOT_EH=1" : "");
+        string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", cenv, qcc_bin, opt, exe, script));
+        assertTrue(is_file(exe), name + " compiles the script: " + out);
+        assertEq(ast(), ExecModeHarness::run_any(sprintf("%s %s", cenv, exe)), name);
+    }
+
+    #! returns the output of the script with the AST interpreter
+    private string ast() {
+        return ExecModeHarness::run(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, script));
+    }
+}

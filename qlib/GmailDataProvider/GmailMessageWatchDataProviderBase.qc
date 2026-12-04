@@ -56,7 +56,7 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
                 "required": True,
             },
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "How often to check for matching emails in seconds",
                 "type": (AbstractDataProviderTypeMap."int",),
                 "desc": "How often to check for matching emails in seconds; lower bound 30; lower numbers will set "
@@ -70,7 +70,7 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
                 "desc": "Retrieve attachment data automatically?",
             },
             "start_date": <DataProviderOptionInfo>{
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "Do not retrieve emails earlier than the given date",
                 "type": (AbstractDataProviderTypeMap."date",),
                 "desc": "Do not retrieve emails earlier than the given date",

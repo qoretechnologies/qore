@@ -276,6 +276,55 @@ takes the generic path, as the variant's signature could not be read before the 
 creator-context check of a function reference applies unchanged.  `callref-closure-entry.qtest` compares the results
 with the AST interpreter.
 
+### Binding of parameters at the fast entry
+
+A call that takes the fast entry of compiled code binds no parameter on the thread's local variable stack: the entry
+keeps each parameter in a native slot (`QoreIRToLLVM::preCreateLocalAllocas()`).  The call-site test
+(`qore_ir_fast_entry_args_need_no_binding()`) admits an argument whose type the parameter does not accept unchecked
+only by these rules, each with a kill switch that makes the calls it admits bound again:
+
+- unused container (step 1): a narrower hash or list for a parameter that the callee never reaches; no prologue work;
+  `QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY`
+- object (qore#8015, step 2a): an object of a class for a parameter of the type `object`, also across modules; the
+  prologue marks the object with a real reference; `QORE_DISABLE_AOT_OBJECT_PARAM_FAST_ENTRY`
+- plain container (step 2b): any hash for `hash` and any list for `list`, in the module of the callee; the prologue
+  copies a container with a complex type without it, as the binding does (`qore_rt_strip_plain_container_param()`);
+  `QORE_DISABLE_AOT_PLAIN_CONTAINER_PARAM_FAST_ENTRY`
+- insensitive read (step 2b): any hash for `hash<auto>` and any list for `list<auto>`, in the module of the callee,
+  when every use of the parameter is a read that cannot tell the container from a plain one
+  (`qore_ir_collect_insensitive_read_params()`); no prologue work;
+  `QORE_DISABLE_AOT_INSENSITIVE_READ_PARAM_FAST_ENTRY`
+
+The kill switches of the plain container and object rules gate only the call-site test; the prologue of a function whose
+parameter has the plain type always makes its conversion (it returns a hash or list that has no complex type as it is,
+with no copy and no reference of its own).  A parameter whose argument the caller lends (the borrowed form: the entry
+takes no reference and the exit releases none) is converted by `qore_rt_strip_plain_borrowed_param()`, which returns
+NOTHING when the argument needs no copy and otherwise the owned copy, which the exit releases like the value of a local;
+only that copy makes the parameter take a reference (`qore_aot_fast_entry_param_takes_ref()` does not count a plain
+container parameter, whose copy is made only for an argument with a complex type).  The test of an argument that needs
+no copy is a few instructions of the helper (about 13 per parameter, measured 2026-12: plain-given calls cost 45 (jit)
+and 64 (qcc) instructions more per call than before the binding was done at the entry, which is what the strip costs).
+
+Memory that the copy of a container cannot allocate raises MEMORY-ALLOCATION-ERROR, as the binding on the runtime stack
+raises it (`instantiateFastCallParams()`): the conversion helpers (`qore_rt_strip_plain_container_param()`,
+`qore_rt_strip_any_param()`) catch the `std::bad_alloc`, leave the parameter holding the argument as given and raise in
+the sink, and the first instruction of the function checks the sink once (`entry_bind_check_pending`) and takes the
+exit of an exception, which releases every parameter; the body does not run.  The conversions
+(`map_get_plain_hash()`, `map_get_plain_list()`) release the argument only once the copy is made, so that a failed copy
+leaves the argument with its reference.  The same holds on the runtime stack: `UserVariantBase::setupCall()`, `instantiateFastCallParams()`,
+`instantiateInterpreterFastCallParams()` and the direct-parameter binding of the interpreter catch the `std::bad_alloc` of
+the conversion, raise MEMORY-ALLOCATION-ERROR and release the argument and the parameters bound before it, so that a
+failed copy raises the same exception on every path.  `AOTParamBindingAllocFailure.qtest` checks this in every mode.
+
+An object parameter marks its object with a real reference for the call, as the binding on the runtime stack marks the
+object of a variable (`check_lvalue_object_in_out()`, qore#8327), and the exit releases the mark with the value
+(`qore_rt_object_slot_release()`).  The parity is partial: the binding on the runtime stack marks the object that any
+variable holds, the fast entry only the object of a parameter whose type is `object` (a class-typed parameter keeps the
+object alive through the runtime stack of the caller, and a parameter of the type `auto`, or `any`, is not marked: an
+object that such a parameter holds as the only reference to it is not marked with a real reference while the function
+runs).  This is a known limit of the fast entry, not a difference that a program can observe through the reference
+counts the language exposes.
+
 ## Tiered Execution
 
 Tiered mode lowers `%modern` functions to IR when their Program is committed, so
@@ -919,7 +968,7 @@ Native code builds the sequence in `QoreIRToLLVM::getExitReleaseSequence()`: bod
 declaration order, an owned IR-only cache as an alloca and a runtime-stack local as its `LocalVar`
 (its native cache allocas follow it, so they are released before the runtime slot is cleared by
 `qore_rt_clear_local()`). The inline form releases the sequence in reverse; the table form
-(`qore_rt_cleanup_run_frame()`, used above `QORE_JIT_CLEANUP_PHI_BUDGET`) has it in order, as a
+(`qore_rt_cleanup_run_frame()`, used above `getExitPhiBudget()`) has it in order, as a
 constant table of the slots in the cleanup frame (see below) with a runtime-stack local tagged
 `QORE_FRAME_ENTRY_LOCAL`, and releases it last entry first. The inline form
 includes runtime-stack locals only at an exception exit; the table form, shared by every exit,
@@ -1279,7 +1328,7 @@ exit. Qore now does the same thing where it matters.
 `QoreIRToLLVM::prepareBoxedExitCleanupArray()` measures both factors at function
 finalization — the number of boxed exit-cleanup slots and the predecessor count
 of `error_return_block` — and, only when their product exceeds
-`getCleanupPhiBudget()` (`QORE_JIT_CLEANUP_PHI_BUDGET`, default 4096), records
+`getExitPhiBudget()`, records
 the slots in a table of the cleanup frame and replaces the whole triple
 sequence with a single `qore_rt_cleanup_run_frame()` call. Keeping the slots in
 the frame keeps them in memory, so no PHI is needed and code generation stays
@@ -1287,9 +1336,59 @@ linear. The slot set is everything `emitPreinstantiatedCleanup()` releases, in
 emission order: pre-instantiated entry cleanup slots, fast-entry parameter
 slots, then the IR-only locals that own their value directly — covering only one
 of the three leaves the other two to rebuild the same web. Every function below
-the budget — which is every ordinary function — keeps the inline triples and
-full SSA promotion of its slots, so the trade-off is confined to bodies where
-promotion could not pay off anyway.
+the budget keeps the inline triples and full SSA promotion of its slots.
+
+`getExitPhiBudget()` is `getCleanupPhiBudget()` (`QORE_JIT_CLEANUP_PHI_BUDGET`,
+default 4096) in AOT code and wherever the variable is set, and 192 in the JIT
+(qore#8186). In the JIT the PHIs dominate the compile time long before 4096:
+the jitcost probe of qore#8142 with 48 statements has 8 locals and 122
+exit edges, and with the inline form its compile grew with the square of its
+size (78M host instructions per statement at level 3 between 48 and 96
+statements, 14M with the table). The hot functions of the perf rows have at
+most 168 operands (`run_tc()` of the tc row: 8 locals and 21 edges) and keep the
+inline form. `prepareIteratorCleanupArray()` uses the same budget. The
+temporaries are not affected: their exits keep the table calls that
+`gateExitCleanupCalls()` gates (qore#8197), and `inlineExitCleanupCalls()` still
+compares its releases with `getCleanupPhiBudget()`.
+
+**The size reference mode.** The JIT's size budget (`QORE_JIT_MAX_LLVM_INSTRUCTIONS`,
+`jit_check_llvm_budget()` and `jit_check_llvm_function_budget()` in `QoreJIT.cpp`) is
+measured on the code that the lowering makes without the reductions of the size of
+the code, so that a reduction makes the functions that compile natively cheaper
+without making more functions compile natively (a function of 1600 top-level
+statements that stayed on the IR tier compiled in 17 s with the reductions above,
+#8143). `qore_jit_budget_module()` is the one place that takes that size, exactly,
+from the reductions that the lowerings of the compile recorded
+(`QoreIRToLLVM::getSizeReductions()`, which includes those of nested lowerings):
+- none: the lowered module (of a function, a split function or a batch) is the code
+  of the size reference mode, and is checked as it is;
+- only step events of a debugger, which make the code smaller by a number of
+  instructions in bounds that they record (the four instructions of the test of the
+  sink and the store of the frame's statement, and the store of the event location
+  unless `removeRedundantRuntimeLocationStores()` removes it), in a function that is
+  not split: the lowered module is checked if it is over the budget, or if it is
+  within the budget with the most instructions that they save;
+- otherwise (the release of locals or iterators with the cleanup table, whose saving
+  has no bound, a split function, a batch whose owning fast entries copy reduced
+  bodies or whose borrowed templates are removed after the lowerings recorded their
+  reductions (`SizeReductions::body_changes`; `materializeOwnedFastEntries()` copies a
+  fast entry with its step events), or a size in the bounds around the budget), the
+  code is lowered again with `QoreIRToLLVM::setSizeReferenceMode()` into a module and
+  a context of their own, which the budget is checked on and which are then
+  destroyed; a failure or an exception of that lowering keeps the function on the IR
+  tier. A debug build asserts that a reference lowering of step events alone is in
+  their bounds.
+
+`QORE_JIT_TIMING` reports the second lowering as a size reference lowering (for a
+split function, the sizes of the largest function and of the modules). **Every
+lowering that reduces the size of the code that the JIT generates must emit the form
+it replaces in the size reference mode and record the reduction in its
+`SizeReductions`, with bounds of the instructions that it saves where it has them**:
+`emitDebugStepHook()` emits the inline step event and records its bounds, and
+`prepareBoxedExitCleanupArray()` and `prepareIteratorCleanupArray()` record a table
+that the size reference mode would not take (`getExitPhiBudget()` is
+`getCleanupPhiBudget()` there); nested lowerings inherit the mode
+(`lowerNestedFunction()`).
 
 `prepareIteratorCleanupArray()` applies the identical treatment to
 `iterator_cleanup_allocas` and `qore_rt_iterator_cleanup_frame()`. Iterator
@@ -1401,8 +1500,9 @@ of a function with 200 catch blocks) and register allocation superlinear. So
 `QoreIRToLLVM::sinkFrameSlotAddresses()`, after the optimization passes (JIT and
 AOT, beside `expandFloatToIntForTarget()`), gives each block that uses such a GEP
 a copy of its own, which folds into a frame index and offset there; it applies
-to the static allocas with at least 64 such GEPs, which leaves ordinary functions
-as they are. A slot that is not an alloca of the entry block
+to the static allocas with at least 16 such GEPs, which leaves ordinary functions
+as they are (a large function with a few dozen slots had the superlinear cost as
+well: qore#8233). A slot that is not an alloca of the entry block
 of at most 8 bytes keeps the inline form (the invoke and exit tables stop at
 it), and a finalization that finds one anyway refuses the function. Only the
 allocas of the tables that are read move, so every ordinary function, which

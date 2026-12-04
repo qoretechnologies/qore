@@ -28,8 +28,8 @@
           "message": "Make a custom HTTP / REST API call to **Insightly** using the configured connection's authentication.\n\nSpecify the HTTP method, the URI path (relative to the connection's API base URL), optional query parameters, headers, and request body. The response is returned as a hash containing the status code, response headers, and response body.\n\nUse this action for endpoints that are not yet exposed as first-class actions on this app."
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
-          "message": "HTTP Method"
+          "source": "HTTP method",
+          "message": "HTTP method"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
           "source": "The HTTP method to use for the request",
@@ -136,8 +136,8 @@
           "message": "HTTP `TRACE`"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
-          "message": "URI Path"
+          "source": "URI path",
+          "message": "URI path"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
           "source": "The URI path relative to the connection's API base URL",
@@ -148,16 +148,16 @@
           "message": "The URI path relative to the connection's API base URL. May contain `{name}` placeholders that are replaced from `path_vars`. Example: `/users/{id}/comments`."
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
-          "message": "Body Type"
+          "source": "Body type",
+          "message": "Body type"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
           "source": "How the body is serialized and what Content-Type is sent",
           "message": "How the body is serialized and what Content-Type is sent"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
-          "message": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on."
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
+          "message": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on."
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
           "source": "Auto",
@@ -196,8 +196,8 @@
           "message": "Serialize a hash of form fields as `application/x-www-form-urlencoded`. The body must be a hash whose values are scalars (strings/numbers/booleans)."
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
-          "message": "Multipart Form"
+          "source": "Multipart form",
+          "message": "Multipart form"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
           "source": "Upload a file using multipart/form-data",
@@ -232,8 +232,8 @@
           "message": "Send the body as YAML. If the body is a hash it is serialized to YAML; if it is a string it is sent verbatim. Sets `Content-Type: application/x-yaml`."
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
-          "message": "Plain Text"
+          "source": "Plain text",
+          "message": "Plain text"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
           "source": "Send body as text/plain",
@@ -244,8 +244,8 @@
           "message": "Send the body as plain text. The body must be a string. Sets `Content-Type: text/plain`."
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
-          "message": "Raw Binary"
+          "source": "Raw binary",
+          "message": "Raw binary"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
           "source": "Send body as raw bytes",
@@ -268,8 +268,8 @@
           "message": "The request body. The effective type depends on `body_type`: JSON/form/YAML expect a hash, XML/text expect a string, multipart expects a file structure, binary expects raw bytes."
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
-          "message": "Path Variables"
+          "source": "Path variables",
+          "message": "Path variables"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
           "source": "Values for {name} placeholders in path",
@@ -280,8 +280,8 @@
           "message": "Hash of values substituted into `{name}` placeholders in the URI path. Example: with `path = /users/{id}` and `path_vars = {id: 123}` the framework sends `/users/123`. Values are URL-encoded."
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
-          "message": "Query Arguments"
+          "source": "Query arguments",
+          "message": "Query arguments"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
           "source": "Query string parameters",
@@ -292,8 +292,8 @@
           "message": "Hash of query string parameters to append to the URI path. Values are URL-encoded; list values are joined with `,`."
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
-          "message": "Custom Headers"
+          "source": "Custom headers",
+          "message": "Custom headers"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
           "source": "Extra request headers",
@@ -304,8 +304,8 @@
           "message": "Hash of custom headers added to the request. These override any default headers set by `body_type` (e.g. supplying `Content-Type` here wins over the body-type default)."
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
-          "message": "Expected Status Codes"
+          "source": "Expected status codes",
+          "message": "Expected status codes"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
           "source": "Response status codes treated as success",
@@ -316,8 +316,8 @@
           "message": "Optional list of HTTP status codes treated as success. If set and the response status is not in this list, the action throws `REST-STATUS-ERROR`. When unset, the REST client's default behavior applies (typically: 2xx is success, non-2xx throws)."
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
-          "message": "Return Errors as Data"
+          "source": "Return errors as data",
+          "message": "Return errors as data"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
           "source": "Return non-2xx responses normally instead of throwing",
@@ -328,8 +328,8 @@
           "message": "If `True`, non-2xx HTTP responses return as the normal response hash (with the actual status code) instead of raising `REST-RESPONSE-ERROR`. Useful for handling 4xx/5xx as data - e.g. checking whether a resource exists. Overrides the connection's `error_passthru` setting for this call only."
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
-          "message": "Include Debug Info"
+          "source": "Include debug info",
+          "message": "Include debug info"
         },
         "app.SW5zaWdodGx5.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
           "source": "Include request/timing/size debug info in the response",
@@ -352,8 +352,8 @@
           "message": "Create a new contact in Insightly CRM"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.RklSU1RfTkFNRQ.display_name": {
-          "source": "First Name",
-          "message": "First Name"
+          "source": "First name",
+          "message": "First name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.RklSU1RfTkFNRQ.short_desc": {
           "source": "Contact's first name",
@@ -364,8 +364,8 @@
           "message": "The first name of the contact (required)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.TEFTVF9OQU1F.display_name": {
-          "source": "Last Name",
-          "message": "Last Name"
+          "source": "Last name",
+          "message": "Last name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.TEFTVF9OQU1F.short_desc": {
           "source": "Contact's last name",
@@ -400,8 +400,8 @@
           "message": "The job title of the contact"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.RU1BSUxfQUREUkVTUw.display_name": {
-          "source": "Email Address",
-          "message": "Email Address"
+          "source": "Email address",
+          "message": "Email address"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.RU1BSUxfQUREUkVTUw.short_desc": {
           "source": "Primary email address",
@@ -484,8 +484,8 @@
           "message": "The ID of the organisation this contact belongs to"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
-          "message": "Owner User ID"
+          "source": "Owner user ID",
+          "message": "Owner user ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.T1dORVJfVVNFUl9JRA.short_desc": {
           "source": "The owner user identifier",
@@ -496,8 +496,8 @@
           "message": "The ID of the user who owns this contact"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
-          "message": "Visible To"
+          "source": "Visible to",
+          "message": "Visible to"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.VklTSUJMRV9UTw.short_desc": {
           "source": "Visibility setting",
@@ -556,8 +556,8 @@
           "message": "A list of custom field values for the contact"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
           "source": "The custom field identifier",
@@ -568,8 +568,8 @@
           "message": "The system-generated identifier for the custom field"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
           "source": "The custom field name",
@@ -580,8 +580,8 @@
           "message": "The name of the custom field (e.g., `MyCustomField__c`)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
           "source": "The custom field value",
@@ -604,8 +604,8 @@
           "message": "A list of addresses for the contact"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.display_name": {
-          "source": "Address Type",
-          "message": "Address Type"
+          "source": "Address type",
+          "message": "Address type"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.short_desc": {
           "source": "The type of address",
@@ -836,8 +836,8 @@
           "message": "The unique identifier of the linked object"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.TElOS1M.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
-          "message": "Object Name"
+          "source": "Object name",
+          "message": "Object name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.TElOS1M.field.T0JKRUNUX05BTUU.short_desc": {
           "source": "The linked object type",
@@ -908,8 +908,8 @@
           "message": "A list of tags to apply to the contact"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
-          "message": "Tag Name"
+          "source": "Tag name",
+          "message": "Tag name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNvbnRhY3Q.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
           "source": "The tag name",
@@ -992,8 +992,8 @@
           "message": "The unique identifier of the contact to update"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.RklSU1RfTkFNRQ.display_name": {
-          "source": "First Name",
-          "message": "First Name"
+          "source": "First name",
+          "message": "First name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.RklSU1RfTkFNRQ.short_desc": {
           "source": "Contact's first name",
@@ -1004,8 +1004,8 @@
           "message": "The first name of the contact (required)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.TEFTVF9OQU1F.display_name": {
-          "source": "Last Name",
-          "message": "Last Name"
+          "source": "Last name",
+          "message": "Last name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.TEFTVF9OQU1F.short_desc": {
           "source": "Contact's last name",
@@ -1040,8 +1040,8 @@
           "message": "The job title of the contact"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.RU1BSUxfQUREUkVTUw.display_name": {
-          "source": "Email Address",
-          "message": "Email Address"
+          "source": "Email address",
+          "message": "Email address"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.RU1BSUxfQUREUkVTUw.short_desc": {
           "source": "Primary email address",
@@ -1124,8 +1124,8 @@
           "message": "The ID of the organisation this contact belongs to"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
-          "message": "Owner User ID"
+          "source": "Owner user ID",
+          "message": "Owner user ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.T1dORVJfVVNFUl9JRA.short_desc": {
           "source": "The owner user identifier",
@@ -1136,8 +1136,8 @@
           "message": "The ID of the user who owns this contact"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
-          "message": "Visible To"
+          "source": "Visible to",
+          "message": "Visible to"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.VklTSUJMRV9UTw.short_desc": {
           "source": "Visibility setting",
@@ -1196,8 +1196,8 @@
           "message": "A list of custom field values for the contact"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
           "source": "The custom field identifier",
@@ -1208,8 +1208,8 @@
           "message": "The system-generated identifier for the custom field"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
           "source": "The custom field name",
@@ -1220,8 +1220,8 @@
           "message": "The name of the custom field (e.g., `MyCustomField__c`)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
           "source": "The custom field value",
@@ -1244,8 +1244,8 @@
           "message": "A list of addresses for the contact"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.display_name": {
-          "source": "Address Type",
-          "message": "Address Type"
+          "source": "Address type",
+          "message": "Address type"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.short_desc": {
           "source": "The type of address",
@@ -1476,8 +1476,8 @@
           "message": "The unique identifier of the linked object"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.TElOS1M.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
-          "message": "Object Name"
+          "source": "Object name",
+          "message": "Object name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.TElOS1M.field.T0JKRUNUX05BTUU.short_desc": {
           "source": "The linked object type",
@@ -1548,8 +1548,8 @@
           "message": "A list of tags to apply to the contact"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
-          "message": "Tag Name"
+          "source": "Tag name",
+          "message": "Tag name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNvbnRhY3Q.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
           "source": "The tag name",
@@ -1688,8 +1688,8 @@
           "message": "If `True`, returns only a subset of fields for each record"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
-          "message": "Count Total"
+          "source": "Count total",
+          "message": "Count total"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.Y291bnRfdG90YWw.short_desc": {
           "source": "Include total count in response",
@@ -1712,8 +1712,8 @@
           "message": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.ZmllbGRfbmFtZQ.short_desc": {
           "source": "Filter by a standard or custom field name",
@@ -1724,8 +1724,8 @@
           "message": "Standard field name (e.g. `LEAD_RATING`) or custom field name (e.g. `MyCustomField__c`) to filter on. Must be paired with `field_value`. Routes the request through Insightly's `/Search` endpoint."
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jb250YWN0cw.option.ZmllbGRfdmFsdWU.short_desc": {
           "source": "Value to match for the named field",
@@ -1792,8 +1792,8 @@
           "message": "Background information about the organisation"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
-          "message": "Owner User ID"
+          "source": "Owner user ID",
+          "message": "Owner user ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.T1dORVJfVVNFUl9JRA.short_desc": {
           "source": "The owner user identifier",
@@ -1804,8 +1804,8 @@
           "message": "The ID of the user who owns this organisation"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
-          "message": "Visible To"
+          "source": "Visible to",
+          "message": "Visible to"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.VklTSUJMRV9UTw.short_desc": {
           "source": "Visibility setting",
@@ -1864,8 +1864,8 @@
           "message": "A list of custom field values"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
           "source": "The custom field identifier",
@@ -1876,8 +1876,8 @@
           "message": "The system-generated identifier for the custom field"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
           "source": "The custom field name",
@@ -1888,8 +1888,8 @@
           "message": "The name of the custom field (e.g., `MyCustomField__c`)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
           "source": "The custom field value",
@@ -1912,8 +1912,8 @@
           "message": "A list of addresses for the organisation"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.display_name": {
-          "source": "Address Type",
-          "message": "Address Type"
+          "source": "Address type",
+          "message": "Address type"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.short_desc": {
           "source": "The type of address",
@@ -2144,8 +2144,8 @@
           "message": "The unique identifier of the linked object"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.TElOS1M.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
-          "message": "Object Name"
+          "source": "Object name",
+          "message": "Object name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.TElOS1M.field.T0JKRUNUX05BTUU.short_desc": {
           "source": "The linked object type",
@@ -2216,8 +2216,8 @@
           "message": "A list of tags to apply to the organisation"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
-          "message": "Tag Name"
+          "source": "Tag name",
+          "message": "Tag name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9yZ2FuaXNhdGlvbg.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
           "source": "The tag name",
@@ -2324,8 +2324,8 @@
           "message": "Background information about the organisation"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
-          "message": "Owner User ID"
+          "source": "Owner user ID",
+          "message": "Owner user ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.T1dORVJfVVNFUl9JRA.short_desc": {
           "source": "The owner user identifier",
@@ -2336,8 +2336,8 @@
           "message": "The ID of the user who owns this organisation"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
-          "message": "Visible To"
+          "source": "Visible to",
+          "message": "Visible to"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.VklTSUJMRV9UTw.short_desc": {
           "source": "Visibility setting",
@@ -2396,8 +2396,8 @@
           "message": "A list of custom field values"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
           "source": "The custom field identifier",
@@ -2408,8 +2408,8 @@
           "message": "The system-generated identifier for the custom field"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
           "source": "The custom field name",
@@ -2420,8 +2420,8 @@
           "message": "The name of the custom field (e.g., `MyCustomField__c`)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
           "source": "The custom field value",
@@ -2444,8 +2444,8 @@
           "message": "A list of addresses for the organisation"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.display_name": {
-          "source": "Address Type",
-          "message": "Address Type"
+          "source": "Address type",
+          "message": "Address type"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.short_desc": {
           "source": "The type of address",
@@ -2676,8 +2676,8 @@
           "message": "The unique identifier of the linked object"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.TElOS1M.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
-          "message": "Object Name"
+          "source": "Object name",
+          "message": "Object name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.TElOS1M.field.T0JKRUNUX05BTUU.short_desc": {
           "source": "The linked object type",
@@ -2748,8 +2748,8 @@
           "message": "A list of tags to apply to the organisation"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
-          "message": "Tag Name"
+          "source": "Tag name",
+          "message": "Tag name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9yZ2FuaXNhdGlvbg.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
           "source": "The tag name",
@@ -2888,8 +2888,8 @@
           "message": "If `True`, returns only a subset of fields for each record"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
-          "message": "Count Total"
+          "source": "Count total",
+          "message": "Count total"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.Y291bnRfdG90YWw.short_desc": {
           "source": "Include total count in response",
@@ -2912,8 +2912,8 @@
           "message": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.ZmllbGRfbmFtZQ.short_desc": {
           "source": "Filter by a standard or custom field name",
@@ -2924,8 +2924,8 @@
           "message": "Standard field name (e.g. `LEAD_RATING`) or custom field name (e.g. `MyCustomField__c`) to filter on. Must be paired with `field_value`. Routes the request through Insightly's `/Search` endpoint."
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcmdhbmlzYXRpb25z.option.ZmllbGRfdmFsdWU.short_desc": {
           "source": "Value to match for the named field",
@@ -2968,8 +2968,8 @@
           "message": "Create a new lead in Insightly CRM"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEFTVF9OQU1F.display_name": {
-          "source": "Last Name",
-          "message": "Last Name"
+          "source": "Last name",
+          "message": "Last name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.TEFTVF9OQU1F.short_desc": {
           "source": "Lead's last name",
@@ -2980,8 +2980,8 @@
           "message": "The last name of the lead (required)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.RklSU1RfTkFNRQ.display_name": {
-          "source": "First Name",
-          "message": "First Name"
+          "source": "First name",
+          "message": "First name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.RklSU1RfTkFNRQ.short_desc": {
           "source": "Lead's first name",
@@ -3212,8 +3212,8 @@
           "message": "The ID of the user responsible for this lead"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
-          "message": "Owner User ID"
+          "source": "Owner user ID",
+          "message": "Owner user ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.T1dORVJfVVNFUl9JRA.short_desc": {
           "source": "The owner user identifier",
@@ -3224,8 +3224,8 @@
           "message": "The ID of the user who owns this lead"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
-          "message": "Visible To"
+          "source": "Visible to",
+          "message": "Visible to"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.VklTSUJMRV9UTw.short_desc": {
           "source": "Visibility setting",
@@ -3272,8 +3272,8 @@
           "message": "A list of custom field values for the lead"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
           "source": "The custom field identifier",
@@ -3284,8 +3284,8 @@
           "message": "The system-generated identifier for the custom field"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
           "source": "The custom field name",
@@ -3296,8 +3296,8 @@
           "message": "The name of the custom field (e.g., `MyCustomField__c`)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
           "source": "The custom field value",
@@ -3320,8 +3320,8 @@
           "message": "A list of addresses for the lead"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.display_name": {
-          "source": "Address Type",
-          "message": "Address Type"
+          "source": "Address type",
+          "message": "Address type"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.short_desc": {
           "source": "The type of address",
@@ -3436,8 +3436,8 @@
           "message": "A list of tags to apply to the lead"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
-          "message": "Tag Name"
+          "source": "Tag name",
+          "message": "Tag name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWxlYWQ.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
           "source": "The tag name",
@@ -3472,8 +3472,8 @@
           "message": "The unique identifier of the lead to update"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEFTVF9OQU1F.display_name": {
-          "source": "Last Name",
-          "message": "Last Name"
+          "source": "Last name",
+          "message": "Last name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.TEFTVF9OQU1F.short_desc": {
           "source": "Lead's last name",
@@ -3484,8 +3484,8 @@
           "message": "The last name of the lead (required)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.RklSU1RfTkFNRQ.display_name": {
-          "source": "First Name",
-          "message": "First Name"
+          "source": "First name",
+          "message": "First name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.RklSU1RfTkFNRQ.short_desc": {
           "source": "Lead's first name",
@@ -3716,8 +3716,8 @@
           "message": "The ID of the user responsible for this lead"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
-          "message": "Owner User ID"
+          "source": "Owner user ID",
+          "message": "Owner user ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.T1dORVJfVVNFUl9JRA.short_desc": {
           "source": "The owner user identifier",
@@ -3728,8 +3728,8 @@
           "message": "The ID of the user who owns this lead"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
-          "message": "Visible To"
+          "source": "Visible to",
+          "message": "Visible to"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.VklTSUJMRV9UTw.short_desc": {
           "source": "Visibility setting",
@@ -3776,8 +3776,8 @@
           "message": "A list of custom field values for the lead"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
           "source": "The custom field identifier",
@@ -3788,8 +3788,8 @@
           "message": "The system-generated identifier for the custom field"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
           "source": "The custom field name",
@@ -3800,8 +3800,8 @@
           "message": "The name of the custom field (e.g., `MyCustomField__c`)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
           "source": "The custom field value",
@@ -3824,8 +3824,8 @@
           "message": "A list of addresses for the lead"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.display_name": {
-          "source": "Address Type",
-          "message": "Address Type"
+          "source": "Address type",
+          "message": "Address type"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.QUREUkVTU0VT.field.QUREUkVTU19UWVBF.short_desc": {
           "source": "The type of address",
@@ -3940,8 +3940,8 @@
           "message": "A list of tags to apply to the lead"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
-          "message": "Tag Name"
+          "source": "Tag name",
+          "message": "Tag name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWxlYWQ.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
           "source": "The tag name",
@@ -4032,8 +4032,8 @@
           "message": "If `True`, returns only a subset of fields for each record"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
-          "message": "Count Total"
+          "source": "Count total",
+          "message": "Count total"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.Y291bnRfdG90YWw.short_desc": {
           "source": "Include total count in response",
@@ -4056,8 +4056,8 @@
           "message": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.ZmllbGRfbmFtZQ.short_desc": {
           "source": "Filter by a standard or custom field name",
@@ -4068,8 +4068,8 @@
           "message": "Standard field name (e.g. `LEAD_RATING`) or custom field name (e.g. `MyCustomField__c`) to filter on. Must be paired with `field_value`. Routes the request through Insightly's `/Search` endpoint."
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1sZWFkcw.option.ZmllbGRfdmFsdWU.short_desc": {
           "source": "Value to match for the named field",
@@ -4320,8 +4320,8 @@
           "message": "The ID of the user responsible for this opportunity"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
-          "message": "Owner User ID"
+          "source": "Owner user ID",
+          "message": "Owner user ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.T1dORVJfVVNFUl9JRA.short_desc": {
           "source": "The owner user identifier",
@@ -4332,8 +4332,8 @@
           "message": "The ID of the user who owns this opportunity"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
-          "message": "Visible To"
+          "source": "Visible to",
+          "message": "Visible to"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.VklTSUJMRV9UTw.short_desc": {
           "source": "Visibility setting",
@@ -4380,8 +4380,8 @@
           "message": "A list of custom field values"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
           "source": "The custom field identifier",
@@ -4392,8 +4392,8 @@
           "message": "The system-generated identifier for the custom field"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
           "source": "The custom field name",
@@ -4404,8 +4404,8 @@
           "message": "The name of the custom field (e.g., `MyCustomField__c`)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
           "source": "The custom field value",
@@ -4428,8 +4428,8 @@
           "message": "A list of tags to apply to the opportunity"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
-          "message": "Tag Name"
+          "source": "Tag name",
+          "message": "Tag name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
           "source": "The tag name",
@@ -4476,8 +4476,8 @@
           "message": "The unique identifier of the linked object"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.TElOS1M.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
-          "message": "Object Name"
+          "source": "Object name",
+          "message": "Object name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW9wcG9ydHVuaXR5.option.TElOS1M.field.T0JKRUNUX05BTUU.short_desc": {
           "source": "The linked object type",
@@ -4768,8 +4768,8 @@
           "message": "The ID of the user responsible for this opportunity"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
-          "message": "Owner User ID"
+          "source": "Owner user ID",
+          "message": "Owner user ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.T1dORVJfVVNFUl9JRA.short_desc": {
           "source": "The owner user identifier",
@@ -4780,8 +4780,8 @@
           "message": "The ID of the user who owns this opportunity"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
-          "message": "Visible To"
+          "source": "Visible to",
+          "message": "Visible to"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.VklTSUJMRV9UTw.short_desc": {
           "source": "Visibility setting",
@@ -4828,8 +4828,8 @@
           "message": "A list of custom field values"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
           "source": "The custom field identifier",
@@ -4840,8 +4840,8 @@
           "message": "The system-generated identifier for the custom field"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
           "source": "The custom field name",
@@ -4852,8 +4852,8 @@
           "message": "The name of the custom field (e.g., `MyCustomField__c`)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
           "source": "The custom field value",
@@ -4876,8 +4876,8 @@
           "message": "A list of tags to apply to the opportunity"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
-          "message": "Tag Name"
+          "source": "Tag name",
+          "message": "Tag name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
           "source": "The tag name",
@@ -4924,8 +4924,8 @@
           "message": "The unique identifier of the linked object"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.TElOS1M.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
-          "message": "Object Name"
+          "source": "Object name",
+          "message": "Object name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW9wcG9ydHVuaXR5.option.TElOS1M.field.T0JKRUNUX05BTUU.short_desc": {
           "source": "The linked object type",
@@ -5064,8 +5064,8 @@
           "message": "If `True`, returns only a subset of fields for each record"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
-          "message": "Count Total"
+          "source": "Count total",
+          "message": "Count total"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.Y291bnRfdG90YWw.short_desc": {
           "source": "Include total count in response",
@@ -5088,8 +5088,8 @@
           "message": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.ZmllbGRfbmFtZQ.short_desc": {
           "source": "Filter by a standard or custom field name",
@@ -5100,8 +5100,8 @@
           "message": "Standard field name (e.g. `LEAD_RATING`) or custom field name (e.g. `MyCustomField__c`) to filter on. Must be paired with `field_value`. Routes the request through Insightly's `/Search` endpoint."
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1vcHBvcnR1bml0aWVz.option.ZmllbGRfdmFsdWU.short_desc": {
           "source": "Value to match for the named field",
@@ -5144,8 +5144,8 @@
           "message": "Create a new project in Insightly CRM"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.UFJPSkVDVF9OQU1F.display_name": {
-          "source": "Project Name",
-          "message": "Project Name"
+          "source": "Project name",
+          "message": "Project name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.UFJPSkVDVF9OQU1F.short_desc": {
           "source": "The project name",
@@ -5232,8 +5232,8 @@
           "message": "The ID of the opportunity this project is linked to"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.U1RBUlRFRF9EQVRF.display_name": {
-          "source": "Started Date",
-          "message": "Started Date"
+          "source": "Started date",
+          "message": "Started date"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.U1RBUlRFRF9EQVRF.short_desc": {
           "source": "Project start date",
@@ -5292,8 +5292,8 @@
           "message": "The ID of the user responsible for this project"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
-          "message": "Owner User ID"
+          "source": "Owner user ID",
+          "message": "Owner user ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.T1dORVJfVVNFUl9JRA.short_desc": {
           "source": "The owner user identifier",
@@ -5304,8 +5304,8 @@
           "message": "The ID of the user who owns this project"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
-          "message": "Visible To"
+          "source": "Visible to",
+          "message": "Visible to"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.VklTSUJMRV9UTw.short_desc": {
           "source": "Visibility setting",
@@ -5352,8 +5352,8 @@
           "message": "A list of custom field values"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
           "source": "The custom field identifier",
@@ -5364,8 +5364,8 @@
           "message": "The system-generated identifier for the custom field"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
           "source": "The custom field name",
@@ -5376,8 +5376,8 @@
           "message": "The name of the custom field (e.g., `MyCustomField__c`)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
           "source": "The custom field value",
@@ -5400,8 +5400,8 @@
           "message": "A list of tags to apply to the project"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
-          "message": "Tag Name"
+          "source": "Tag name",
+          "message": "Tag name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
           "source": "The tag name",
@@ -5448,8 +5448,8 @@
           "message": "The unique identifier of the linked object"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.TElOS1M.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
-          "message": "Object Name"
+          "source": "Object name",
+          "message": "Object name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2plY3Q.option.TElOS1M.field.T0JKRUNUX05BTUU.short_desc": {
           "source": "The linked object type",
@@ -5532,8 +5532,8 @@
           "message": "The unique identifier of the project to update"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.UFJPSkVDVF9OQU1F.display_name": {
-          "source": "Project Name",
-          "message": "Project Name"
+          "source": "Project name",
+          "message": "Project name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.UFJPSkVDVF9OQU1F.short_desc": {
           "source": "The project name",
@@ -5620,8 +5620,8 @@
           "message": "The ID of the opportunity this project is linked to"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.U1RBUlRFRF9EQVRF.display_name": {
-          "source": "Started Date",
-          "message": "Started Date"
+          "source": "Started date",
+          "message": "Started date"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.U1RBUlRFRF9EQVRF.short_desc": {
           "source": "Project start date",
@@ -5680,8 +5680,8 @@
           "message": "The ID of the user responsible for this project"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
-          "message": "Owner User ID"
+          "source": "Owner user ID",
+          "message": "Owner user ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.T1dORVJfVVNFUl9JRA.short_desc": {
           "source": "The owner user identifier",
@@ -5692,8 +5692,8 @@
           "message": "The ID of the user who owns this project"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
-          "message": "Visible To"
+          "source": "Visible to",
+          "message": "Visible to"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.VklTSUJMRV9UTw.short_desc": {
           "source": "Visibility setting",
@@ -5740,8 +5740,8 @@
           "message": "A list of custom field values"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
           "source": "The custom field identifier",
@@ -5752,8 +5752,8 @@
           "message": "The system-generated identifier for the custom field"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
           "source": "The custom field name",
@@ -5764,8 +5764,8 @@
           "message": "The name of the custom field (e.g., `MyCustomField__c`)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
           "source": "The custom field value",
@@ -5788,8 +5788,8 @@
           "message": "A list of tags to apply to the project"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.VEFHUw.field.VEFHX05BTUU.display_name": {
-          "source": "Tag Name",
-          "message": "Tag Name"
+          "source": "Tag name",
+          "message": "Tag name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.VEFHUw.field.VEFHX05BTUU.short_desc": {
           "source": "The tag name",
@@ -5836,8 +5836,8 @@
           "message": "The unique identifier of the linked object"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.TElOS1M.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
-          "message": "Object Name"
+          "source": "Object name",
+          "message": "Object name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2plY3Q.option.TElOS1M.field.T0JKRUNUX05BTUU.short_desc": {
           "source": "The linked object type",
@@ -5976,8 +5976,8 @@
           "message": "If `True`, returns only a subset of fields for each record"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
-          "message": "Count Total"
+          "source": "Count total",
+          "message": "Count total"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.Y291bnRfdG90YWw.short_desc": {
           "source": "Include total count in response",
@@ -6000,8 +6000,8 @@
           "message": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.ZmllbGRfbmFtZQ.short_desc": {
           "source": "Filter by a standard or custom field name",
@@ -6012,8 +6012,8 @@
           "message": "Standard field name (e.g. `LEAD_RATING`) or custom field name (e.g. `MyCustomField__c`) to filter on. Must be paired with `field_value`. Routes the request through Insightly's `/Search` endpoint."
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9qZWN0cw.option.ZmllbGRfdmFsdWU.short_desc": {
           "source": "Value to match for the named field",
@@ -6080,8 +6080,8 @@
           "message": "The ID of the task category"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.RFVFX0RBVEU.display_name": {
-          "source": "Due Date",
-          "message": "Due Date"
+          "source": "Due date",
+          "message": "Due date"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.RFVFX0RBVEU.short_desc": {
           "source": "Task due date",
@@ -6168,8 +6168,8 @@
           "message": "The percentage of the task that has been completed (0-100)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.U1RBUlRfREFURQ.display_name": {
-          "source": "Start Date",
-          "message": "Start Date"
+          "source": "Start date",
+          "message": "Start date"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.U1RBUlRfREFURQ.short_desc": {
           "source": "Task start date",
@@ -6248,8 +6248,8 @@
           "message": "The ID of the user responsible for this task"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
-          "message": "Owner User ID"
+          "source": "Owner user ID",
+          "message": "Owner user ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.T1dORVJfVVNFUl9JRA.short_desc": {
           "source": "The owner user identifier",
@@ -6332,8 +6332,8 @@
           "message": "The unique identifier of the linked object"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.VEFTS0xJTktT.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
-          "message": "Object Name"
+          "source": "Object name",
+          "message": "Object name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXRhc2s.option.VEFTS0xJTktT.field.T0JKRUNUX05BTUU.short_desc": {
           "source": "The linked object type",
@@ -6452,8 +6452,8 @@
           "message": "The ID of the task category"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.RFVFX0RBVEU.display_name": {
-          "source": "Due Date",
-          "message": "Due Date"
+          "source": "Due date",
+          "message": "Due date"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.RFVFX0RBVEU.short_desc": {
           "source": "Task due date",
@@ -6540,8 +6540,8 @@
           "message": "The percentage of the task that has been completed (0-100)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.U1RBUlRfREFURQ.display_name": {
-          "source": "Start Date",
-          "message": "Start Date"
+          "source": "Start date",
+          "message": "Start date"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.U1RBUlRfREFURQ.short_desc": {
           "source": "Task start date",
@@ -6620,8 +6620,8 @@
           "message": "The ID of the user responsible for this task"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
-          "message": "Owner User ID"
+          "source": "Owner user ID",
+          "message": "Owner user ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.T1dORVJfVVNFUl9JRA.short_desc": {
           "source": "The owner user identifier",
@@ -6704,8 +6704,8 @@
           "message": "The unique identifier of the linked object"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.VEFTS0xJTktT.field.T0JKRUNUX05BTUU.display_name": {
-          "source": "Object Name",
-          "message": "Object Name"
+          "source": "Object name",
+          "message": "Object name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXRhc2s.option.VEFTS0xJTktT.field.T0JKRUNUX05BTUU.short_desc": {
           "source": "The linked object type",
@@ -6856,8 +6856,8 @@
           "message": "If `True`, returns only a subset of fields for each record"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
-          "message": "Count Total"
+          "source": "Count total",
+          "message": "Count total"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.Y291bnRfdG90YWw.short_desc": {
           "source": "Include total count in response",
@@ -6880,8 +6880,8 @@
           "message": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.ZmllbGRfbmFtZQ.short_desc": {
           "source": "Filter by a standard or custom field name",
@@ -6892,8 +6892,8 @@
           "message": "Standard field name (e.g. `LEAD_RATING`) or custom field name (e.g. `MyCustomField__c`) to filter on. Must be paired with `field_value`. Routes the request through Insightly's `/Search` endpoint."
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.bGlzdC10YXNrcw.option.ZmllbGRfdmFsdWU.short_desc": {
           "source": "Value to match for the named field",
@@ -7004,8 +7004,8 @@
           "message": "The body content of the note"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW5vdGU.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
-          "message": "Owner User ID"
+          "source": "Owner user ID",
+          "message": "Owner user ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW5vdGU.option.T1dORVJfVVNFUl9JRA.short_desc": {
           "source": "The owner user identifier",
@@ -7016,8 +7016,8 @@
           "message": "The ID of the user who owns this note"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW5vdGU.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
-          "message": "Visible To"
+          "source": "Visible to",
+          "message": "Visible to"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLW5vdGU.option.VklTSUJMRV9UTw.short_desc": {
           "source": "Visibility setting",
@@ -7076,8 +7076,8 @@
           "message": "The unique identifier of the note to update"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW5vdGU.option.UEFSRU5UX1RZUEU.display_name": {
-          "source": "Parent Type",
-          "message": "Parent Type"
+          "source": "Parent type",
+          "message": "Parent type"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW5vdGU.option.UEFSRU5UX1RZUEU.short_desc": {
           "source": "Parent record type",
@@ -7144,8 +7144,8 @@
           "message": "The body content of the note"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW5vdGU.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
-          "message": "Owner User ID"
+          "source": "Owner user ID",
+          "message": "Owner user ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW5vdGU.option.T1dORVJfVVNFUl9JRA.short_desc": {
           "source": "The owner user identifier",
@@ -7156,8 +7156,8 @@
           "message": "The ID of the user who owns this note"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW5vdGU.option.VklTSUJMRV9UTw.display_name": {
-          "source": "Visible To",
-          "message": "Visible To"
+          "source": "Visible to",
+          "message": "Visible to"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLW5vdGU.option.VklTSUJMRV9UTw.short_desc": {
           "source": "Visibility setting",
@@ -7272,8 +7272,8 @@
           "message": "If `True`, returns only a subset of fields for each record"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
-          "message": "Count Total"
+          "source": "Count total",
+          "message": "Count total"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.Y291bnRfdG90YWw.short_desc": {
           "source": "Include total count in response",
@@ -7296,8 +7296,8 @@
           "message": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.ZmllbGRfbmFtZQ.short_desc": {
           "source": "Filter by a standard or custom field name",
@@ -7308,8 +7308,8 @@
           "message": "Standard field name (e.g. `LEAD_RATING`) or custom field name (e.g. `MyCustomField__c`) to filter on. Must be paired with `field_value`. Routes the request through Insightly's `/Search` endpoint."
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1ub3Rlcw.option.ZmllbGRfdmFsdWU.short_desc": {
           "source": "Value to match for the named field",
@@ -7388,8 +7388,8 @@
           "message": "Detailed description of the calendar event"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.display_name": {
-          "source": "Start Date",
-          "message": "Start Date"
+          "source": "Start date",
+          "message": "Start date"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.short_desc": {
           "source": "Event start date/time (UTC)",
@@ -7400,8 +7400,8 @@
           "message": "The UTC start date and time of the event (required)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.display_name": {
-          "source": "End Date",
-          "message": "End Date"
+          "source": "End date",
+          "message": "End date"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.short_desc": {
           "source": "Event end date/time (UTC)",
@@ -7448,8 +7448,8 @@
           "message": "The UTC timestamp for the event reminder"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
-          "message": "Owner User ID"
+          "source": "Owner user ID",
+          "message": "Owner user ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.short_desc": {
           "source": "The owner user identifier",
@@ -7520,8 +7520,8 @@
           "message": "Detailed description of the calendar event"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.display_name": {
-          "source": "Start Date",
-          "message": "Start Date"
+          "source": "Start date",
+          "message": "Start date"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.U1RBUlRfREFURV9VVEM.short_desc": {
           "source": "Event start date/time (UTC)",
@@ -7532,8 +7532,8 @@
           "message": "The UTC start date and time of the event (required)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.display_name": {
-          "source": "End Date",
-          "message": "End Date"
+          "source": "End date",
+          "message": "End date"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.RU5EX0RBVEVfVVRD.short_desc": {
           "source": "Event end date/time (UTC)",
@@ -7580,8 +7580,8 @@
           "message": "The UTC timestamp for the event reminder"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.display_name": {
-          "source": "Owner User ID",
-          "message": "Owner User ID"
+          "source": "Owner user ID",
+          "message": "Owner user ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLWNhbGVuZGFyLWV2ZW50.option.T1dORVJfVVNFUl9JRA.short_desc": {
           "source": "The owner user identifier",
@@ -7672,8 +7672,8 @@
           "message": "If `True`, returns only a subset of fields for each record"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
-          "message": "Count Total"
+          "source": "Count total",
+          "message": "Count total"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.Y291bnRfdG90YWw.short_desc": {
           "source": "Include total count in response",
@@ -7696,8 +7696,8 @@
           "message": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.ZmllbGRfbmFtZQ.short_desc": {
           "source": "Filter by a standard or custom field name",
@@ -7708,8 +7708,8 @@
           "message": "Standard field name (e.g. `LEAD_RATING`) or custom field name (e.g. `MyCustomField__c`) to filter on. Must be paired with `field_value`. Routes the request through Insightly's `/Search` endpoint."
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1jYWxlbmRhci1ldmVudHM.option.ZmllbGRfdmFsdWU.short_desc": {
           "source": "Value to match for the named field",
@@ -7752,8 +7752,8 @@
           "message": "Create a new product in Insightly CRM"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9OQU1F.display_name": {
-          "source": "Product Name",
-          "message": "Product Name"
+          "source": "Product name",
+          "message": "Product name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9OQU1F.short_desc": {
           "source": "The product name",
@@ -7764,8 +7764,8 @@
           "message": "The name of the product (required)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9DT0RF.display_name": {
-          "source": "Product Code",
-          "message": "Product Code"
+          "source": "Product code",
+          "message": "Product code"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9DT0RF.short_desc": {
           "source": "Product code",
@@ -7860,8 +7860,8 @@
           "message": "If `True`, the pricebook entry is active"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9QUklDRUJPT0tT.field.Q1VSUkVOQ1lfQ09ERQ.display_name": {
-          "source": "Currency Code",
-          "message": "Currency Code"
+          "source": "Currency code",
+          "message": "Currency code"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9QUklDRUJPT0tT.field.Q1VSUkVOQ1lfQ09ERQ.short_desc": {
           "source": "The currency code",
@@ -7908,8 +7908,8 @@
           "message": "A list of custom field values"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
           "source": "The custom field identifier",
@@ -7920,8 +7920,8 @@
           "message": "The system-generated identifier for the custom field"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
           "source": "The custom field name",
@@ -7932,8 +7932,8 @@
           "message": "The name of the custom field (e.g., `MyCustomField__c`)"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.Y3JlYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
           "source": "The custom field value",
@@ -7968,8 +7968,8 @@
           "message": "The unique identifier of the product to update"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9OQU1F.display_name": {
-          "source": "Product Name",
-          "message": "Product Name"
+          "source": "Product name",
+          "message": "Product name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9OQU1F.short_desc": {
           "source": "The product name",
@@ -7980,8 +7980,8 @@
           "message": "The name of the product (required)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9DT0RF.display_name": {
-          "source": "Product Code",
-          "message": "Product Code"
+          "source": "Product code",
+          "message": "Product code"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9DT0RF.short_desc": {
           "source": "Product code",
@@ -8076,8 +8076,8 @@
           "message": "If `True`, the pricebook entry is active"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9QUklDRUJPT0tT.field.Q1VSUkVOQ1lfQ09ERQ.display_name": {
-          "source": "Currency Code",
-          "message": "Currency Code"
+          "source": "Currency code",
+          "message": "Currency code"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.UFJPRFVDVF9QUklDRUJPT0tT.field.Q1VSUkVOQ1lfQ09ERQ.short_desc": {
           "source": "The currency code",
@@ -8124,8 +8124,8 @@
           "message": "A list of custom field values"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.Q1VTVE9NX0ZJRUxEX0lE.short_desc": {
           "source": "The custom field identifier",
@@ -8136,8 +8136,8 @@
           "message": "The system-generated identifier for the custom field"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfTkFNRQ.short_desc": {
           "source": "The custom field name",
@@ -8148,8 +8148,8 @@
           "message": "The name of the custom field (e.g., `MyCustomField__c`)"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.dXBkYXRlLXByb2R1Y3Q.option.Q1VTVE9NRklFTERT.field.RklFTERfVkFMVUU.short_desc": {
           "source": "The custom field value",
@@ -8240,8 +8240,8 @@
           "message": "If `True`, returns only a subset of fields for each record"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
-          "message": "Count Total"
+          "source": "Count total",
+          "message": "Count total"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.Y291bnRfdG90YWw.short_desc": {
           "source": "Include total count in response",
@@ -8264,8 +8264,8 @@
           "message": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.ZmllbGRfbmFtZQ.short_desc": {
           "source": "Filter by a standard or custom field name",
@@ -8276,8 +8276,8 @@
           "message": "Standard field name (e.g. `LEAD_RATING`) or custom field name (e.g. `MyCustomField__c`) to filter on. Must be paired with `field_value`. Routes the request through Insightly's `/Search` endpoint."
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1wcm9kdWN0cw.option.ZmllbGRfdmFsdWU.short_desc": {
           "source": "Value to match for the named field",
@@ -8388,8 +8388,8 @@
           "message": "If `True`, returns only a subset of fields for each record"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.Y291bnRfdG90YWw.display_name": {
-          "source": "Count Total",
-          "message": "Count Total"
+          "source": "Count total",
+          "message": "Count total"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.Y291bnRfdG90YWw.short_desc": {
           "source": "Include total count in response",
@@ -8412,8 +8412,8 @@
           "message": "Only return records that were updated after the given UTC timestamp. Routes the request through Insightly's `/Search` endpoint. Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.ZmllbGRfbmFtZQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.ZmllbGRfbmFtZQ.short_desc": {
           "source": "Filter by a standard or custom field name",
@@ -8424,8 +8424,8 @@
           "message": "Standard field name (e.g. `LEAD_RATING`) or custom field name (e.g. `MyCustomField__c`) to filter on. Must be paired with `field_value`. Routes the request through Insightly's `/Search` endpoint."
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.ZmllbGRfdmFsdWU.display_name": {
-          "source": "Field Value",
-          "message": "Field Value"
+          "source": "Field value",
+          "message": "Field value"
         },
         "app.SW5zaWdodGx5.action.bGlzdC1lbWFpbHM.option.ZmllbGRfdmFsdWU.short_desc": {
           "source": "Value to match for the named field",

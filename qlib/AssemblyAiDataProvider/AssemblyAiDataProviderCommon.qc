@@ -51,7 +51,7 @@ public class AssemblyAiDataProviderCommon inherits DataProvider::AbstractDataPro
                 "allowed_values": AssemblyAiRestConnection::ConnectionScheme.options.region.allowed_values,
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("AssemblyAiRestClient::AssemblyAiRestClientIo"), NOTHING, {
@@ -61,7 +61,7 @@ public class AssemblyAiDataProviderCommon inherits DataProvider::AbstractDataPro
                 "required_groups": ("client",),
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Options for the REST client constructor",
                 "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
                     DTT_ClientOnly: True,

@@ -36,6 +36,38 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreLibIntern.h"
+#include "qore/intern/QoreAllocFailure.h"
+
+#include <new>
+#include <type_traits>
+
+// the state is assigned in place where a RuntimeConfig has one, which cannot fail
+static_assert(std::is_trivially_copyable<RuntimeConfig::Impl>::value,
+    "the state of a RuntimeConfig is assigned in place without allocation");
+
+//! allocates a copy of the state \a src; the only allocation of a copy of a RuntimeConfig
+static RuntimeConfig::Impl* rc_new_impl(const RuntimeConfig::Impl& src) {
+#ifdef DEBUG
+    if (qore_dbg_runtime_config_copy_fails()) {
+        throw std::bad_alloc();
+    }
+#endif
+    return new RuntimeConfig::Impl(src);
+}
+
+// A RuntimeConfig that does not own its state is a view of state owned elsewhere: the thread's canonical
+// RuntimeConfig (rc_get_tls_ref()) is a view of the thread-local storage that the thread's data (rc_get_tls_impl()) and
+// rc_tls_swap_element() use directly, and that stays valid while the exit handlers of the main thread run, after the
+// thread-local destructors.  A view therefore never takes or gives up its storage: assigning to it assigns the state
+// in place, moving an owner's state to it releases the owner's state, and moving from it leaves it as it is.
+
+//! assigns \a src, or the empty state, to the state of a view in place; the view keeps its call site slot, which is
+//! the slot of the thread whose storage it views
+static void rc_assign_view_state(RuntimeConfig::Impl& view, const RuntimeConfig::Impl* src) noexcept {
+    const QoreProgramLocation** call_site_ptr = view.call_site_ptr;
+    view = src ? *src : RuntimeConfig::Impl();
+    view.call_site_ptr = call_site_ptr;
+}
 
 RuntimeConfig::RuntimeConfig() : impl(new Impl()), owned(true) {
 }
@@ -45,29 +77,43 @@ RuntimeConfig::RuntimeConfig(Impl* impl, bool owned) : impl(impl), owned(owned) 
 
 RuntimeConfig::RuntimeConfig(const RuntimeConfig& other) : impl(nullptr), owned(false) {
     if (other.impl) {
-        impl = new Impl(*other.impl);
+        impl = rc_new_impl(*other.impl);
         owned = true;
     }
 }
 
 RuntimeConfig::RuntimeConfig(RuntimeConfig&& other) noexcept : impl(other.impl), owned(other.owned) {
-    other.impl = nullptr;
-    other.owned = false;
+    // a view stays in place: this is a view of the same storage
+    if (owned) {
+        other.impl = nullptr;
+        other.owned = false;
+    }
 }
 
 RuntimeConfig& RuntimeConfig::operator=(const RuntimeConfig& other) {
     if (this == &other) {
         return *this;
     }
-    if (owned && impl) {
-        delete impl;
+    if (impl && !owned) {
+        rc_assign_view_state(*impl, other.impl);
+        return *this;
     }
-    impl = nullptr;
-    owned = false;
-    if (other.impl) {
-        impl = new Impl(*other.impl);
-        owned = true;
+    if (!other.impl) {
+        if (owned) {
+            delete impl;
+        }
+        impl = nullptr;
+        owned = false;
+        return *this;
     }
+    // an owner's state is assigned in place, which cannot fail; only a RuntimeConfig without state allocates, and a
+    // failed allocation leaves it unchanged (PR #5578: the state used to be released before the allocation)
+    if (impl) {
+        *impl = *other.impl;
+        return *this;
+    }
+    impl = rc_new_impl(*other.impl);
+    owned = true;
     return *this;
 }
 
@@ -75,13 +121,26 @@ RuntimeConfig& RuntimeConfig::operator=(RuntimeConfig&& other) noexcept {
     if (this == &other) {
         return *this;
     }
-    if (owned && impl) {
+    if (impl && !owned) {
+        rc_assign_view_state(*impl, other.impl);
+        // the state moved from an owner is released, so that it has no state, as after any other move
+        if (other.owned) {
+            delete other.impl;
+            other.impl = nullptr;
+            other.owned = false;
+        }
+        return *this;
+    }
+    if (owned) {
         delete impl;
     }
     impl = other.impl;
     owned = other.owned;
-    other.impl = nullptr;
-    other.owned = false;
+    // a view stays in place: this is a view of the same storage
+    if (owned) {
+        other.impl = nullptr;
+        other.owned = false;
+    }
     return *this;
 }
 
@@ -183,7 +242,7 @@ void RuntimeConfig::setReturnTypeInfo(const QoreTypeInfo* return_type_info) {
 static_assert(((QCF_NOOP | QCF_USES_EXTRA_ARGS | QCF_CONSTANT_INTERN | QCF_DEPRECATED | QCF_RET_VALUE_ONLY
     | QCF_RUNTIME_NOOP | QCF_ABSTRACT_OVERRIDE_ALL | QCF_NAMED_ARGS | QCF_NO_SIDE_EFFECTS | QCF_DETERMINISTIC
     | QCF_NO_DOMAIN_THROW | QCF_HOST_PORTABLE | QCF_OWN_PROGRAM_STATE | QCF_CURRENT_THREAD_ONLY | QCF_MODULE_OWNED
-    | QCF_NO_PARTIAL_ARGS)
+    | QCF_NO_PARTIAL_ARGS | QCF_CONDITIONAL_ACCESS)
     & LexicalSemanticPolicy::NativeMask) == 0);
 
 q_rt_flags_t RuntimeConfig::getRuntimeFlags() const {

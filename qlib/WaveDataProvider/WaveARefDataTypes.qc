@@ -83,14 +83,14 @@ public class WaveAddressRefDataType inherits HashDataType {
         const Fields = {
             "addressLine1": {
                 "type": StringOrNothingType,
-                "display_name": "Address Line 1",
+                "display_name": "Address line 1",
                 "short_desc": "The first line of the address",
                 "desc": "The first line of the street address",
                 "example_value": "123 Main St",
             },
             "addressLine2": {
                 "type": StringOrNothingType,
-                "display_name": "Address Line 2",
+                "display_name": "Address line 2",
                 "short_desc": "The second line of the address",
                 "desc": "The second line of the street address (suite, unit, etc.)",
                 "example_value": "Suite 400",
@@ -104,7 +104,7 @@ public class WaveAddressRefDataType inherits HashDataType {
             },
             "postalCode": {
                 "type": StringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "The postal or ZIP code",
                 "desc": "The postal code or ZIP code",
                 "example_value": "M5V 2T6",
@@ -466,7 +466,7 @@ public class WaveInvoiceItemRefDataType inherits HashDataType {
             },
             "unitPrice": {
                 "type": FloatOrNothingType,
-                "display_name": "Unit Price",
+                "display_name": "Unit price",
                 "short_desc": "The unit price",
                 "desc": "The price per unit of the item",
                 "example_value": 150.0,

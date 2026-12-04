@@ -104,6 +104,9 @@ public class LlamaParseDataProviderTest inherits QUnit::Test {
     }
 
     private registrationTest() {
+        assertEq("File name",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("LlamaParse", "upload-file")
+                .options{"filename"}.display_name);
         DataProvider::AbstractDataProviderFactory f =
             DataProvider::DataProvider::getFactory("llamaparse");
         assertEq("llamaparse", f.getInfo().name);

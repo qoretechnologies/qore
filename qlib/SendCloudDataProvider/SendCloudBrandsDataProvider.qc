@@ -49,7 +49,7 @@ public class SendCloudBrandsDataProvider inherits SendCloudDataProviderBase {
                 "desc": "Opaque pagination cursor returned by a previous page",
             },
             "page_size": <DataProviderOptionInfo>{
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Results per page (max 100)",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Number of results per page; SendCloud caps this at 100",

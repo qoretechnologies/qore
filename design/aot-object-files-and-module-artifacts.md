@@ -62,6 +62,42 @@ Batch registration uses the multi-deserializer:
 The cross-session barriers are required because one `.qo` can reference classes,
 constants, or members declared in another `.qo`.
 
+### Every Slot Of The Code Is Assigned By The Slot Map Walk
+
+`qcc -m --from-objects` is a metadata-only compile: it writes the slot tables of the module (the local, global,
+expression, lvalue path and regex case slots of each function) from the slot map walk alone
+(`buildAOTSlotMap()`, `lib/QoreAOT.cpp`), without lowering the code of its objects again.  The code of a `.qo`
+uses the slot indices of the map that its own compile built, so the walk must assign every slot that the code
+generation uses, in the same order: a slot assigned only while the code is generated is missing from the linked
+module's tables, and the code reads past them (the expression slots of `find`, qore#8332).
+
+`AOTSlotMap` enforces it.  `QoreIRToLLVM::lowerFunction()` brackets the code generation of an AOT function with
+`AOTSlotMap::beginCodegen()`/`endCodegen()`; each get-or-assign accessor records a slot that it assigns in
+between (with the file and line of its call), and the compile fails with an internal AOT error that describes the
+slots.  The call targets of the overrides that the code imports (`getAdditionalMethodSlot()`, #5578 step 5a-1) are
+exempt except in a per-file object: the batch analysis of the code generation selects them, and the tables of an
+image compiled whole are written from the map.  The outermost lowering checks the slots before it commits the
+function, so a function that fails the check is removed from the LLVM module like any other failed lowering, and
+its caller can lower it again.  The error stays in the map (`AOTSlotMap::codegen_error`): a function whose
+outlined lowering fails is lowered again without outlining from the same map, which then has the slots that the
+failed lowering assigned, so the second lowering would not assign them and would hide the violation.  A debug
+build's test hook (`QORE_AOT_TEST_CODEGEN_ASSIGN_SLOT=<function>`) makes the code generation of a function assign
+a slot, for `examples/test/ir/AOTSlotMapGuard.qtest`.
+
+The walk's slots match the code's only if the walk and the code are the same qcc's, so the links that combine
+module objects (`qcc -m --from-objects` and an archive, `qcc -a`) refuse an object whose build information records
+another AOT runtime identity than the linking qcc's (`check_link_inputs_runtime_identity()` in `qcc-main.cpp`): the
+linked module records the linking qcc's identity, so the loader could not refuse it later.  Each input must have at
+least one module fragment (a `qore_aot_<module>_<file>_fragment_blob` symbol), and each fragment must be metadata
+that the linking qcc reads, with its identity, as an input's identity cannot be known otherwise: an input that is
+not an object or has no fragment is refused, and one whose fragment has a format that this qcc does not read (or fails
+its checksum) is refused with the reader's error.  A link of script
+objects does not check it: each script object registers with its own identity, which the runtime checks
+(`AOT-RUNTIME-MISMATCH`).
+IR whose code only a compile that generates code walks (the separately lowered IR of a generic fast entry) is
+walked with `buildAOTCodegenOnlySlotMap()`, which fails the same way if the IR needs a slot that the walks of
+every compile mode did not assign, or gives one of the function's locals a slot other than the one that it has.
+
 ### Class-Static LValue Roots Resolve By Name, With A Load-Time Fallback
 
 An AOT image cannot carry the parse-time `StaticClassVarRefNode` that a `ClassName::var` lvalue root normally

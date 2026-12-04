@@ -29,7 +29,7 @@ public class OneDriveDownloadResultDataType inherits HashDataType {
     public {
         const Fields = {
             "name": {
-                "display_name": "File Name",
+                "display_name": "File name",
                 "short_desc": "The original file name",
                 "desc": "The original name of the downloaded file",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -41,7 +41,7 @@ public class OneDriveDownloadResultDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "content_type": {
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "short_desc": "The MIME type of the file",
                 "desc": "The MIME type of the file content (e.g., `application/pdf`, `image/png`)",
                 "type": AbstractDataProviderTypeMap."*string",

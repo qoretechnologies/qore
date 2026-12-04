@@ -123,13 +123,13 @@ public class TallyWebhookEventPayloadFormResponseDataType inherits HashDataType 
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "formName": {
-                "display_name": "Form Name",
+                "display_name": "Form name",
                 "short_desc": "Form name",
                 "desc": "The display name of the form",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "createdAt": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Submission timestamp",
                 "desc": "Timestamp when the submission was created",
                 "type": AbstractDataProviderTypeMap."*date",
@@ -161,7 +161,7 @@ public class TallyWebhookEventPayloadDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "eventType": {
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "Event type",
                 "desc": "The webhook event type; the only valid value is `FORM_RESPONSE`",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -170,7 +170,7 @@ public class TallyWebhookEventPayloadDataType inherits HashDataType {
                 ),
             },
             "createdAt": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Event timestamp",
                 "desc": "Timestamp when the webhook event was created",
                 "type": AbstractDataProviderTypeMap."*date",

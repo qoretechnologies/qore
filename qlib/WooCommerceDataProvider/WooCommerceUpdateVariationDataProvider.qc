@@ -49,13 +49,13 @@ public class WooCommerceUpdateVariationRequestDataType inherits HashDataType {
                 "depends_on": ("product_id",),
             },
             "regular_price": {
-                "display_name": "Regular Price",
+                "display_name": "Regular price",
                 "type": StringOrNothingType,
                 "desc": "The regular price of the variation",
                 "example_value": "24.99",
             },
             "sale_price": {
-                "display_name": "Sale Price",
+                "display_name": "Sale price",
                 "type": StringOrNothingType,
                 "desc": "The sale price of the variation",
                 "example_value": "19.99",
@@ -67,13 +67,13 @@ public class WooCommerceUpdateVariationRequestDataType inherits HashDataType {
                 "example_value": "TSHIRT-PREM-001-L",
             },
             "stock_quantity": {
-                "display_name": "Stock Quantity",
+                "display_name": "Stock quantity",
                 "type": IntOrNothingType,
                 "desc": "The number of items in stock",
                 "example_value": 50,
             },
             "manage_stock": {
-                "display_name": "Manage Stock",
+                "display_name": "Manage stock",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, stock management is enabled",
                 "example_value": True,

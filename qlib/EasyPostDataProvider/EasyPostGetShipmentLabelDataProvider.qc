@@ -25,7 +25,7 @@ public class EasyPostGetShipmentLabelRequestDataType inherits HashDataType {
                 "ref_data": "shipments",
             },
             "file_format": {
-                "display_name": "File Format",
+                "display_name": "File format",
                 "short_desc": "Label file format",
                 "desc": "Format of the label file to retrieve",
                 "type": SoftStringType,

@@ -81,6 +81,13 @@ class DgcScanAccountingTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     enabled() {
         TmpDir tmp("qore-scan-accounting-");
         string base = tmp.path + DirSep + "stats";
@@ -141,6 +148,7 @@ class DgcScanAccountingTest inherits QUnit::Test {
 
     #! one thread holds an object's lock; a scan in another thread that needs it waits and is reported
     scanWait() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the hooks that make the wait deterministic are only in debug builds");
         }

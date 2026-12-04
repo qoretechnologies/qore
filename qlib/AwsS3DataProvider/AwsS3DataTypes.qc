@@ -82,7 +82,7 @@ public class AwsS3ListBucketsResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "owner_name": {
-                "display_name": "Owner Name",
+                "display_name": "Owner name",
                 "short_desc": "The display name of the account owning the buckets",
                 "desc": "The display name of the account owning the buckets",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -179,7 +179,7 @@ public class AwsS3ListObjectsRequestDataType inherits HashDataType {
                 "default_value": DefaultMaxKeys,
             },
             "start_after": {
-                "display_name": "Start After",
+                "display_name": "Start after",
                 "short_desc": "Begin listing after this key",
                 "desc": "Begin listing after this key; keys are returned in ascending order",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -230,7 +230,7 @@ public class AwsS3ListObjectsResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "key_count": {
-                "display_name": "Key Count",
+                "display_name": "Key count",
                 "short_desc": "The number of keys returned",
                 "desc": "The number of keys returned in this page",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -282,7 +282,7 @@ public class AwsS3GetObjectResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "mime_type": {
-                "display_name": "MIME Type",
+                "display_name": "MIME type",
                 "short_desc": "The object content type",
                 "desc": "The content type reported by S3 for the object",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -390,7 +390,7 @@ public class AwsS3CreateTextFileRequestDataType inherits HashDataType {
                 "required": True,
             },
             "content_type": {
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "short_desc": "The MIME type to store with the object",
                 "desc": "The MIME type to store with the object",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -445,7 +445,7 @@ public class AwsS3ObjectResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "object_key": {
-                "display_name": "Object Key",
+                "display_name": "Object key",
                 "short_desc": "The object key",
                 "desc": "The key of the object",
                 "type": AbstractDataProviderTypeMap."string",
@@ -564,7 +564,7 @@ public class AwsS3NewBucketEventDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "owner_name": {
-                "display_name": "Owner Name",
+                "display_name": "Owner name",
                 "short_desc": "The display name of the account owning the bucket",
                 "desc": "The display name of the account that owns the bucket",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -661,7 +661,7 @@ public class AwsS3PresignedUrlRequestDataType inherits HashDataType {
             },
             "version_id": VersionIdField,
             "response_content_type": {
-                "display_name": "Response Content Type",
+                "display_name": "Response content type",
                 "short_desc": "The Content-Type the download should be served with",
                 "desc": "The `Content-Type` Amazon S3 should serve the download with, overriding the type "
                     "stored with the object",
@@ -714,7 +714,7 @@ public class AwsS3PresignedUrlResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "object_key": {
-                "display_name": "Object Key",
+                "display_name": "Object key",
                 "short_desc": "The object key the URL addresses",
                 "desc": "The object key the URL addresses",
                 "type": AbstractDataProviderTypeMap."string",
@@ -784,13 +784,13 @@ public class AwsS3DeleteObjectsResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."list",
             },
             "deleted_count": {
-                "display_name": "Deleted Count",
+                "display_name": "Deleted count",
                 "short_desc": "How many keys were deleted",
                 "desc": "How many keys were deleted",
                 "type": AbstractDataProviderTypeMap."int",
             },
             "error_count": {
-                "display_name": "Error Count",
+                "display_name": "Error count",
                 "short_desc": "How many keys could not be deleted",
                 "desc": "How many keys could not be deleted",
                 "type": AbstractDataProviderTypeMap."int",
@@ -903,7 +903,7 @@ public class AwsS3ObjectTaggingResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "object_key": {
-                "display_name": "Object Key",
+                "display_name": "Object key",
                 "short_desc": "The object key",
                 "desc": "The key of the object",
                 "type": AbstractDataProviderTypeMap."string",

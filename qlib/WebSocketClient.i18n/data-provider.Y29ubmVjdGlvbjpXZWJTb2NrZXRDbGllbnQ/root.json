@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.display_name": {
-          "source": "WebSocket Connection",
-          "message": "WebSocket Connection"
+          "source": "WebSocket connection",
+          "message": "WebSocket connection"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.short_desc": {
           "source": "A connection to a WebSocket server service",

@@ -1,0 +1,27 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires Util
+%requires json
+
+%try-module process >= 2.2
+%define NoProcess
+%endtry
+
+%include QdbgScript.qc
+
+%exec-class QdbgScriptPart2
+
+#! runs part 2 of 5 of the cases of QdbgScriptBase
+class QdbgScriptPart2 inherits QdbgScriptBase {
+    constructor() : QdbgScriptBase("QdbgScriptPart2", 2) {
+    }
+}

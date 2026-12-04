@@ -412,7 +412,7 @@
           "message": "저장된 메시지에 설정할 플래그(예: `\\Seen`)"
         },
         "app.SU1BUA.action.YXBwZW5kLW1lc3NhZ2U.option.aW50ZXJuYWxfZGF0ZQ.display_name": {
-          "source": "Internal Date",
+          "source": "Internal date",
           "message": "내부 날짜"
         },
         "app.SU1BUA.action.YXBwZW5kLW1lc3NhZ2U.option.aW50ZXJuYWxfZGF0ZQ.short_desc": {
@@ -460,7 +460,7 @@
           "message": "보고할 새 메시지를 결정하는 IMAP 검색 기준입니다.\n\n일치 여부는 서버에서 확인하므로 일치하지 않는 메시지는 전송되지 않습니다. 예를 들어 `UNSEEN FROM \"orders@example.com\"`은(는) 한 발신자의 읽지 않은 메일에만 반응합니다"
         },
         "app.SU1BUA.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.SU1BUA.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "보고할 새 메시지를 결정하는 IMAP 검색 기준입니다.\n\n일치 여부는 서버에서 확인하므로 일치하지 않는 메시지는 전송되지 않습니다. 예를 들어 `UNSEEN FROM \"orders@example.com\"`은(는) 한 발신자의 읽지 않은 메일에만 반응합니다"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {

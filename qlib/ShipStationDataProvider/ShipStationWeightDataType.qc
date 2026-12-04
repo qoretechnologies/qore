@@ -65,7 +65,7 @@ public class ShipStationWeightDataType inherits HashDataType {
             },
             "WeightUnits": {
                 "type": IntOrNothingType,
-                "display_name": "Weight Units Code",
+                "display_name": "Weight units code",
                 "short_desc": "Numeric weight units code",
                 "desc": "The numeric code for weight units (1=pounds, 2=ounces, 3=grams)",
             },

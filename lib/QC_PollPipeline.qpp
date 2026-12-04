@@ -1410,6 +1410,24 @@ int qore_poll_pipeline_ops::handleImapResponseImpl(PollPipelinePriv* b, Exceptio
 
 // --- continuePoll state machine (I/O thread) ---
 
+bool qore_poll_pipeline_ops::isDelegateOpImpl(const PollPipelinePriv* b, const SocketPollOperationBase* op) {
+    for (const PollPipelinePriv::DelegateOp& dop : b->delegate_ops) {
+        if (dop.op == op) {
+            return true;
+        }
+    }
+    return false;
+}
+
+SocketPollOperationBase* qore_poll_pipeline_ops::currentDelegateOpImpl(PollPipelinePriv* b) {
+    return b->current_op && isDelegateOpImpl(b, b->current_op) ? b->current_op : nullptr;
+}
+
+SocketPollOperationBase* qore_poll_pipeline_delegate_op(SocketPollOperationBase* op) {
+    PollPipelinePriv* pp = dynamic_cast<PollPipelinePriv*>(op);
+    return pp ? qore_poll_pipeline_ops::currentDelegateOpImpl(pp) : nullptr;
+}
+
 QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
     items_pushed_in_cycle = 0;
     int cycle_ready_events = ready_events;
@@ -1418,7 +1436,25 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
         // If we have an active inner op, delegate to it
         if (current_op) {
             ExceptionSink poll_xsink;
-            QoreHashNode* poll_info = current_op->continuePoll(&poll_xsink);
+            // a delegate step's operation is the caller's (addDelegate()), which can still reference and step it:
+            // its step is made at the shared step boundary, whose refusal is the pipeline's (qore#8311)
+            bool rejected = false;
+            bool terminal = false;
+            QoreHashNode* poll_info = qore_poll_pipeline_ops(this).isDelegateOp(current_op)
+                ? qore_socket_poll_op_continue(current_op, &poll_xsink, &rejected, &terminal)
+                : current_op->continuePoll(&poll_xsink);
+            // a refused delegate step is the refusal of this pipeline's step, reported to its caller (which closes
+            // nothing for it; qore#8311)
+            if (rejected) {
+                qore_socket_poll_step_report_rejected(terminal);
+            }
+            if (rejected && !terminal) {
+                // the delegate step's operation is driven by another caller: the pipeline's state and result action
+                // stay for the step that follows
+                xsink->assimilate(poll_xsink);
+                return nullptr;
+            }
+            // a delegate step's operation that has ended never advances: the pipeline ends with its error below
             if (poll_xsink) {
                 QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
                 QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
@@ -1913,9 +1949,11 @@ SocketPollOperationBase* qore_poll_pipeline_ops::createInnerOpImpl(PollPipelineP
 
         case StepType::SSL_UPGRADE: {
             b->sock_obj->ref();
+            ReferenceHolder<QoreSocketObject> sock_ref(b->sock_obj, xsink);
             ReferenceHolder<SocketUpgradeClientSslPollOperation> op(
                 new SocketUpgradeClientSslPollOperation(xsink, b->sock_obj),
                 xsink);
+            sock_ref.release();
             if (*xsink) {
                 return nullptr;
             }
@@ -2263,7 +2301,12 @@ void PollPipelinePriv::abort(ExceptionSink* xsink) {
     closed = true;
     completed = true;
     if (current_op) {
-        current_op->abort(xsink);
+        // a delegate step's operation is the caller's: the shared abort entry (qore#8311)
+        if (qore_poll_pipeline_ops(this).isDelegateOp(current_op)) {
+            qore_socket_poll_op_abort(current_op, xsink);
+        } else {
+            current_op->abort(xsink);
+        }
     }
     if (result_action) {
         result_action->executeError("POLL-PIPELINE-ABORT",

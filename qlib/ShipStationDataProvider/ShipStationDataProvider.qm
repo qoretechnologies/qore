@@ -95,30 +95,9 @@ module ShipStationDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("OrderList", new ShipStationOrderDataType(), True);
             },
-            "options": {
-                "orderStatus": <ActionOptionInfo>{
-                    "display_name": "Order Status",
-                    "short_desc": "Filter by order status",
-                    "desc": "Filter orders by their status",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "preselected": True,
-                    "allowed_values": (
-                        <AllowedValueInfo>{"value": "awaiting_payment", "desc": "Awaiting payment"},
-                        <AllowedValueInfo>{"value": "awaiting_shipment", "desc": "Awaiting shipment"},
-                        <AllowedValueInfo>{"value": "shipped", "desc": "Shipped"},
-                        <AllowedValueInfo>{"value": "on_hold", "desc": "On hold"},
-                        <AllowedValueInfo>{"value": "cancelled", "desc": "Cancelled"},
-                    ),
-                },
-                "storeId": <ActionOptionInfo>{
-                    "display_name": "Store",
-                    "short_desc": "Filter by store",
-                    "desc": "Filter orders by the store they originated from",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "preselected": True,
-                    "ref_data": "stores",
-                },
-            },
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                ShipStationOrdersDataProvider::SearchOptions, {"loc": "options"},
+            ),
         });
 
         # Get Order
@@ -437,6 +416,9 @@ module ShipStationDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("CustomerList", new ShipStationCustomerDataType(), True);
             },
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                ShipStationCustomersDataProvider::SearchOptions, {"loc": "options"},
+            ),
         });
 
         # Get Customer
@@ -471,6 +453,9 @@ module ShipStationDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("ProductList", new ShipStationProductDataType(), True);
             },
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                ShipStationProductsDataProvider::SearchOptions, {"loc": "options"},
+            ),
         });
 
         # Get Product
@@ -522,16 +507,9 @@ module ShipStationDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("ShipmentList", new ShipStationShipmentDataType(), True);
             },
-            "options": {
-                "carrierCode": <ActionOptionInfo>{
-                    "display_name": "Carrier",
-                    "short_desc": "Filter by carrier",
-                    "desc": "Filter shipments by carrier",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "preselected": True,
-                    "ref_data": "carriers",
-                },
-            },
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                ShipStationShipmentsDataProvider::SearchOptions, {"loc": "options"},
+            ),
         });
 
         # List Fulfillments
@@ -548,6 +526,9 @@ module ShipStationDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("FulfillmentList", new ShipStationFulfillmentDataType(), True);
             },
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                ShipStationFulfillmentsDataProvider::SearchOptions, {"loc": "options"},
+            ),
         });
 
         # Void Label
@@ -581,6 +562,9 @@ module ShipStationDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("StoreList", new ShipStationStoreDataType(), True);
             },
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                ShipStationStoresDataProvider::SearchOptions, {"loc": "options"},
+            ),
         });
 
         # Get Store
@@ -841,6 +825,9 @@ module ShipStationDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("UserList", new ShipStationUserDataType(), True);
             },
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                ShipStationUsersDataProvider::SearchOptions, {"loc": "options"},
+            ),
         });
 
         # ========== TRIGGER ACTIONS (EVENTS) ==========

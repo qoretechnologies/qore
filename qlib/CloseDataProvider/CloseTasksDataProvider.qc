@@ -92,7 +92,7 @@ public class CloseTasksDataProvider inherits CloseDataProviderBase {
                     "incomplete)",
             },
             "assigned_to": <DataProviderOptionInfo>{
-                "display_name": "Assigned To",
+                "display_name": "Assigned to",
                 "short_desc": "Filter by assigned user",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter tasks by the user ID they are assigned to",

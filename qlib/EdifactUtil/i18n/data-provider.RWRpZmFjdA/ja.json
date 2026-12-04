@@ -136,7 +136,7 @@
           "message": "EDIFACT メッセージデータを特定のファイルロケーションに書き込む"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "ファイルパス"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.cGF0aA.short_desc": {

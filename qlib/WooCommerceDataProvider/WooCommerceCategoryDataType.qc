@@ -73,7 +73,7 @@ public class WooCommerceCategoryDataType inherits HashDataType {
                 "desc": "The image data for the category",
             },
             "menu_order": {
-                "display_name": "Menu Order",
+                "display_name": "Menu order",
                 "short_desc": "Category sort order",
                 "type": IntOrNothingType,
                 "desc": "The sort order for the category in menus",

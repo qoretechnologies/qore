@@ -184,6 +184,16 @@ public:
     // weak references
     QoreReferenceCounter tRefs;
 
+    //! the generation (qore_fork_vanished_generation) in which a thread of this process last counted itself under rlck
+    /** Written under rlck.  A stamp from an earlier generation means that rwaiting, ref_waiting, rref_waiting,
+        rcond's waiters and rref_wait count only threads that do not exist in this child of fork() (forkStale(),
+        repairForkIntern()).  In the padding after tRefs, so that no member of RObject or of its subclasses moves
+        (checked in RSet.cpp).  A new object has no counts, so it starts current: an object created in a child of
+        fork() is never repaired.  qore_fork_vanished_generation is only written in the child handler of fork(),
+        before the child has another thread, so a plain load is enough.
+    */
+    uint32_t fork_gen = qore_fork_vanished_generation;
+
     // ensures atomicity of robject reference counting and notification actions
     mutable QoreThreadLock rlck;
 
@@ -368,6 +378,31 @@ public:
 
     DLLLOCAL virtual ~RObject();
 
+    //! Returns true if the counts under rlck can include threads that do not exist in this child of fork()
+    /** True when no thread of this process has counted itself under rlck since the fork() (see fork_gen); called with
+        rlck held, where a thread is about to count itself, to wait or to wake the waiters.
+    */
+    DLLLOCAL bool forkStale() const {
+        return fork_gen != qore_fork_vanished_generation;
+    }
+
+    //! Makes the counts under rlck current if no thread of this process has counted itself there since fork()
+    DLLLOCAL void checkForkIntern() {
+        if (forkStale()) {
+            repairForkIntern();
+        }
+    }
+
+    //! Drops the waiters, the scan lock and the set invalidations of threads that do not exist in this child of fork()
+    /** Called with rlck held when forkStale() is true: every thread of this process that counted itself under rlck
+        made the stamp current first, so the waiters (rwaiting, ref_waiting, rref_waiting) and the set invalidations in
+        progress (rref_wait) were counted by threads that do not exist; the forking thread is not in a scan while it
+        calls fork() (scan_slots_fork_child()).  The condition is initialized again rather than broadcast to.  The
+        dereferences in progress (ref_inprogress) are not dropped, as the forking thread can be in one; see
+        design/fork-handlers.md, "Counts of vanished threads".  Out of line, as it is only reached in a child of fork().
+    */
+    DLLLOCAL void repairForkIntern() noexcept;
+
     DLLLOCAL void tRef() const {
 #ifdef QORE_DEBUG_OBJ_REFS
         printd(QORE_DEBUG_OBJ_REFS, "RObject::tRef() this: %p tref %d->%d\n", this, tRefs.reference_count(),
@@ -446,6 +481,18 @@ public:
     //! with the lock of the waits held
     typedef void (*dbg_hazard_wait_t)(RObject* o);
     DLLLOCAL static std::atomic<dbg_hazard_wait_t> dbg_hazard_wait;
+
+    //! Test hook run by a thread that waits on rcond, with rlck held, after it has counted itself as a waiter and
+    //! before it waits: a scan waiting for the scan lock (rwaiting, RScanHelper::acquire()), a dereference waiting for
+    //! the dereferences in progress (ref_waiting, derefDone()) and a release of the last real reference waiting for
+    //! the set invalidations in progress (rref_waiting, derefRealIntern())
+    typedef void (*dbg_rcond_wait_t)(RObject* o);
+    DLLLOCAL static std::atomic<dbg_rcond_wait_t> dbg_rcond_wait;
+
+    //! Test hook run by checkDeferScan() once it has counted its set invalidation in rref_wait and released rlck,
+    //! before it marks the set stale
+    typedef void (*dbg_invalidation_t)(RObject* o);
+    DLLLOCAL static std::atomic<dbg_invalidation_t> dbg_invalidation;
 #endif
 
     // wait_only=true means: we do not claim deleter status (so the "deleter vs. waiter" invariant
@@ -1216,6 +1263,16 @@ public:
         return scan_skipped;
     }
 
+    //! Returns true if the scan failed: it collided with a lock held by a thread that does not exist in this child of
+    //! fork()
+    /** The lock is never released, so the scan neither waits for it nor retries; nothing was committed, and the
+        graph is not collectable: a dereference that made the scan decides nothing.  See design/fork-handlers.md,
+        "What the child repairs".
+    */
+    DLLLOCAL bool failed() const {
+        return scan_failed;
+    }
+
     //! Reports a value referenced by the node being scanned; always returns false
     DLLLOCAL bool checkNode(AbstractQoreNode* n);
 
@@ -1358,6 +1415,8 @@ private:
     bool scan_deferred = false;
     // true if another thread scanned the object while this one waited; see skipped()
     bool scan_skipped = false;
+    // true if the scan collided with a lock held by a thread that does not exist in this child of fork(); see failed()
+    bool scan_failed = false;
     //! Set when this pass skipped the values of a container whose lock another thread held; see containerContended()
     /** The commit of such a pass advances no scan generation: a scan waiting for this one would otherwise take its
         result as current (RScanHelper::needScan()) and skip the scan that reads the container.
@@ -1717,6 +1776,46 @@ DLLLOCAL bool q_dbg_wait_scan_complete(const std::vector<QoreDbgScanSlot>& slots
     @return true if the threads wait, false if the time limit expired first or \a tid has no scan slot
 */
 DLLLOCAL bool q_dbg_wait_scan_done_waiters(int tid, unsigned n, int timeout_ms);
+
+//! debug builds: waits until the scan of thread \a tid waits for an rsection to be released by something other than a
+//! scan, as its scan slot shows
+/** @return true if it does, false if the time limit expired first or \a tid has no scan slot
+*/
+DLLLOCAL bool q_dbg_wait_scan_release_waiting(int tid, int timeout_ms);
+
+//! debug builds: waits until at least \a n scans wait on the condition of the hazard waits for a lock-free release
+//! of \a obj to finish
+/** A scan is counted once it waits on the condition: it has released the lock there, so a child created with fork()
+    after this returns inherits it as a waiter of the condition.
+
+    @return true if the scans wait, false if the time limit expired first
+*/
+DLLLOCAL bool q_dbg_wait_hazard_waiters(const RObject* obj, unsigned n, int timeout_ms);
+
+//! the collector's state of one thread, as q_dbg_collector_thread_state() reads it
+struct QoreDbgCollectorThreadState {
+    //! the scan the thread runs, or 0
+    uint64_t scan = 0;
+    //! the number of threads waiting for its scan to complete or to start waiting for a release
+    unsigned waiters = 0;
+    //! the thread whose scan its scan waits for, or -1
+    int wait_tid = -1;
+    //! that scan, or 0
+    uint64_t wait_scan = 0;
+    //! whether its scan waits for an rsection to be released by something other than a scan
+    bool release_waiting = false;
+    //! whether its hazard slot publishes a lock-free release in progress
+    bool hazard_published = false;
+    //! whether a scan waits for that release to finish
+    bool hazard_waiter = false;
+    //! whether the registry of scan waits lists the thread
+    bool scan_wait_registered = false;
+};
+
+//! debug builds: reads the collector's state of a thread: its scan slot, its hazard slot and its scan wait record
+/** @return false if \a tid has no scan slot (TID 0, or a TID outside the thread list)
+*/
+DLLLOCAL bool q_dbg_collector_thread_state(int tid, QoreDbgCollectorThreadState& state);
 #endif
 
 #endif

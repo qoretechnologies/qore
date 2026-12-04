@@ -242,7 +242,7 @@ public class RedisStringSetResponseDataType inherits DataProvider::HashDataType 
                 "example_value": True,
             },
             "previous_value": {
-                "display_name": "Previous Value",
+                "display_name": "Previous value",
                 "short_desc": "Old value before update",
                 "desc": "The previous value if `GET` option was used, or `NOTHING` if the key did not exist",
                 "type": AutoType,

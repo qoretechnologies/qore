@@ -89,7 +89,7 @@ module SquareDataProvider {
             "action_code": DPAT_API,
             "options": {
                 "given_name": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "Customer first name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "First name of the customer",
@@ -97,7 +97,7 @@ module SquareDataProvider {
                     "preselected": True,
                 },
                 "family_name": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "Customer last name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Last name of the customer",
@@ -159,12 +159,12 @@ module SquareDataProvider {
                                         "ref_data": "customers",
                 },
                 "given_name": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "Customer first name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "family_name": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "Customer last name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -292,7 +292,7 @@ module SquareDataProvider {
                     ),
                 },
                 "sort_order": <ActionOptionInfo>{
-                    "display_name": "Sort Order",
+                    "display_name": "Sort order",
                     "short_desc": "Sort direction",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The sort direction for results",
@@ -380,7 +380,7 @@ module SquareDataProvider {
                     "ref_data": "locations",
                 },
                 "line_items": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Order line items",
                     "type": AbstractDataProviderTypeMap."*list",
                     "desc": "List of line item hashes: name, quantity (string), "
@@ -421,7 +421,7 @@ module SquareDataProvider {
                     "ref_data": "locations",
                 },
                 "line_items": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Order line items",
                     "type": AbstractDataProviderTypeMap."*list",
                     "desc": "List of line item hashes",
@@ -767,12 +767,12 @@ module SquareDataProvider {
                     "preselected": True,
                 },
                 "end_time": <ActionOptionInfo>{
-                    "display_name": "End Time",
+                    "display_name": "End time",
                     "short_desc": "End of time range",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
                 "sort_order": <ActionOptionInfo>{
-                    "display_name": "Sort Order",
+                    "display_name": "Sort order",
                     "short_desc": "Sort direction",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The sort direction for results",
@@ -878,13 +878,13 @@ module SquareDataProvider {
                     "default_value": "BALANCE",
                 },
                 "due_date": <ActionOptionInfo>{
-                    "display_name": "Due Date",
+                    "display_name": "Due date",
                     "short_desc": "Invoice due date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Due date in YYYY-MM-DD format",
                 },
                 "delivery_method": <ActionOptionInfo>{
-                    "display_name": "Delivery Method",
+                    "display_name": "Delivery method",
                     "short_desc": "How to deliver",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "How to deliver the invoice to the customer",
@@ -1400,12 +1400,12 @@ module SquareDataProvider {
                     "desc": "Return refunds created at or after this timestamp (RFC 3339)",
                 },
                 "end_time": <ActionOptionInfo>{
-                    "display_name": "End Time",
+                    "display_name": "End time",
                     "short_desc": "End of time range",
                     "type": AbstractDataProviderTypeMap."*date",
                 },
                 "sort_order": <ActionOptionInfo>{
-                    "display_name": "Sort Order",
+                    "display_name": "Sort order",
                     "short_desc": "Sort direction",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The sort direction for results",
@@ -1524,7 +1524,7 @@ module SquareDataProvider {
             "action_val": EVENT_CUSTOMER_CREATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1547,7 +1547,7 @@ module SquareDataProvider {
             "action_val": EVENT_ORDER_CREATED_OR_UPDATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1570,7 +1570,7 @@ module SquareDataProvider {
             "action_val": EVENT_PAYMENT_CREATED_OR_UPDATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1593,7 +1593,7 @@ module SquareDataProvider {
             "action_val": EVENT_NEW_APPOINTMENT,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1616,7 +1616,7 @@ module SquareDataProvider {
             "action_val": EVENT_NEW_CATALOG_ITEM,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1639,7 +1639,7 @@ module SquareDataProvider {
             "action_val": EVENT_NEW_INVOICE,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1669,7 +1669,7 @@ module SquareDataProvider {
                         "Defaults to all supported event types.",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new events (minimum 30 seconds)",

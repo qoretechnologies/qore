@@ -28,7 +28,7 @@
           "message": "Einen benutzerdefinierten HTTP- / REST-API-Aufruf an **Xero** unter Verwendung der Authentifizierung der konfigurierten Verbindung ausführen.\n\nGeben Sie die HTTP-Methode, den URI-Pfad (relativ zur Basis-URL der Verbindungs-API), optionale Abfrageparameter, Header und den Anforderungstext an. Die Antwort wird als Hash zurückgegeben, der den Statuscode, die Antwort-Header und den Antworttext enthält.\n\nVerwenden Sie diese Aktion für Endpunkte, die in dieser App noch nicht als erstklassige Aktionen bereitgestellt werden."
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "HTTP-Methode"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
@@ -136,7 +136,7 @@
           "message": "HTTP `TRACE`"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
+          "source": "URI path",
           "message": "URI-Pfad"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Der URI-Pfad relativ zur API-Basis-URL der Verbindung. Kann `{name}`-Platzhalter enthalten, die aus `path_vars` ersetzt werden. Beispiel: `/users/{id}/comments`."
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
+          "source": "Body type",
           "message": "Body-Typ"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
@@ -156,7 +156,7 @@
           "message": "Wie der Body serialisiert wird und welcher Content-Type gesendet wird"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
           "message": "Wählt den Body-Serialisierungsmodus und den entsprechenden Header `Content-Type` aus. Das Ändern dieses Feldes passt den Editor `body` an – die Auswahl von JSON zeigt einen JSON-Editor an, die Auswahl von Multipart Form zeigt eine Dateiauswahl an usw."
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -196,7 +196,7 @@
           "message": "Serialisieren Sie einen Hash von Formularfeldern als `application/x-www-form-urlencoded`. Der Body muss ein Hash sein, dessen Werte Skalare sind (Strings/Zahlen/Booleans)."
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
+          "source": "Multipart form",
           "message": "Multipart-Formular"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Senden Sie den Body als YAML. Wenn der Body ein Hash ist, wird er zu YAML serialisiert; wenn er ein String ist, wird er wörtlich gesendet. Setzt `Content-Type: application/x-yaml`."
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Klartext"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Senden Sie den Body als Klartext. Der Body muss ein String sein. Setzt `Content-Type: text/plain`."
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
+          "source": "Raw binary",
           "message": "Rohbinärdaten"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Der Anfragen-Body. Der effektive Typ hängt von `body_type` ab: JSON/form/YAML erwarten einen Hash, XML/Text erwarten einen String, Multipart erwartet eine Dateistruktur, Binary erwartet Rohbytes."
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
+          "source": "Path variables",
           "message": "Pfadvariablen"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Hash von Werten, die in `{name}`-Platzhalter im URI-Pfad eingesetzt werden. Beispiel: Bei `path = /users/{id}` und `path_vars = {id: 123}` sendet das Framework `/users/123`. Werte werden URL-codiert."
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "Abfrageargumente"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Hash von Abfragezeichenfolgen-Parametern, die an den URI-Pfad angehängt werden sollen. Werte werden URL-codiert; Listenwerte werden mit `,` zusammengefügt."
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "Benutzerdefinierte Header"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Hash benutzerdefinierter Header, die der Anfrage hinzugefügt werden. Diese überschreiben alle von `body_type` festgelegten Standard-Header (z. B. überschreibt die Angabe von `Content-Type` hier den Standard für den Body-Typ)."
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
+          "source": "Expected status codes",
           "message": "Erwartete Statuscodes"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Optionale Liste von HTTP-Statuscodes, die als Erfolg behandelt werden. Wenn festgelegt und der Antwortstatus nicht in dieser Liste enthalten ist, löst die Aktion `REST-STATUS-ERROR` aus. Wenn nicht festgelegt, gilt das Standardverhalten des REST-Clients (typischerweise: 2xx ist Erfolg, Nicht-2xx löst eine Exception aus)."
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
+          "source": "Return errors as data",
           "message": "Fehler als Daten zurückgeben"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -328,7 +328,7 @@
           "message": "Wenn `True`, werden Nicht-2xx-HTTP-Antworten als normaler Antwort-Hash (mit dem tatsächlichen Statuscode) zurückgegeben, anstatt `REST-RESPONSE-ERROR` auszulösen. Nützlich für die Behandlung von 4xx/5xx als Daten – z. B. zum Überprüfen, ob eine Ressource existiert. Überschreibt die Einstellung `error_passthru` der Verbindung nur für diesen Aufruf."
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
+          "source": "Include debug info",
           "message": "Debug-Informationen einschließen"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
@@ -436,7 +436,7 @@
           "message": "z. B. page=1 – In einem einzelnen API-Aufruf werden bis zu 100 Kontakte zurückgegeben."
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.cGFnZVNpemU.short_desc": {
@@ -3612,7 +3612,7 @@
           "message": "z. B. page=1 – Pro API-Aufruf werden bis zu 100 Rechnungen zurückgegeben, jeweils mit den Positionen"
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.cGFnZVNpemU.short_desc": {
@@ -6764,7 +6764,7 @@
           "message": "Region oder Bundesstaat einer physischen Adresse"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.QWNjb3VudENvZGU.display_name": {
-          "source": "Account Code",
+          "source": "Account code",
           "message": "Kontocode"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.QWNjb3VudENvZGU.short_desc": {
@@ -6860,7 +6860,7 @@
           "message": "Der Name des Elements (maximale Länge = 50)"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.SXRlbUNvZGU.display_name": {
-          "source": "Item Code",
+          "source": "Item code",
           "message": "Artikelcode"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.SXRlbUNvZGU.short_desc": {
@@ -7096,7 +7096,7 @@
           "message": "SYSGST/USSPECIAL"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.VGF4VHlwZQ.display_name": {
-          "source": "Tax Type",
+          "source": "Tax type",
           "message": "Steuertyp"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.VGF4VHlwZQ.short_desc": {
@@ -8016,7 +8016,7 @@
           "message": "Keine Steuer"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVJbnZvaWNlcw.option.SW52b2ljZXM.field.TGluZUl0ZW1z.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "Positionen"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVJbnZvaWNlcw.option.SW52b2ljZXM.field.TGluZUl0ZW1z.short_desc": {
@@ -12140,7 +12140,7 @@
           "message": "NOTAX"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVRdW90ZXM.option.UXVvdGVz.field.TGluZUl0ZW1z.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "Positionen"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVRdW90ZXM.option.UXVvdGVz.field.TGluZUl0ZW1z.short_desc": {
@@ -12252,7 +12252,7 @@
           "message": "Der Name des Elements (maximale Länge = 50)"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZSZFc5MFpYTTpMaW5lSXRlbSM4NWQ2NTY1OGJjYzNlOTFjNjM3OTJmMGM2MTFjMzA4NjE1MjBkODAyNzFhYjg3Mzg0MjE5ZDE2MTBkMTRmMGIx.field.SXRlbUNvZGU.display_name": {
-          "source": "Item Code",
+          "source": "Item code",
           "message": "Artikelcode"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZSZFc5MFpYTTpMaW5lSXRlbSM4NWQ2NTY1OGJjYzNlOTFjNjM3OTJmMGM2MTFjMzA4NjE1MjBkODAyNzFhYjg3Mzg0MjE5ZDE2MTBkMTRmMGIx.field.SXRlbUNvZGU.short_desc": {
@@ -12488,7 +12488,7 @@
           "message": "SYSGST/USSPECIAL"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZSZFc5MFpYTTpMaW5lSXRlbSM4NWQ2NTY1OGJjYzNlOTFjNjM3OTJmMGM2MTFjMzA4NjE1MjBkODAyNzFhYjg3Mzg0MjE5ZDE2MTBkMTRmMGIx.field.VGF4VHlwZQ.display_name": {
-          "source": "Tax Type",
+          "source": "Tax type",
           "message": "Steuertyp"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZSZFc5MFpYTTpMaW5lSXRlbSM4NWQ2NTY1OGJjYzNlOTFjNjM3OTJmMGM2MTFjMzA4NjE1MjBkODAyNzFhYjg3Mzg0MjE5ZDE2MTBkMTRmMGIx.field.VGF4VHlwZQ.short_desc": {
@@ -16504,7 +16504,7 @@
           "message": "Keine Steuer"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.field.TGluZUl0ZW1z.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "Positionen"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.field.TGluZUl0ZW1z.short_desc": {
@@ -16516,7 +16516,7 @@
           "message": "Siehe Zeilen"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.QWNjb3VudENvZGU.display_name": {
-          "source": "Account Code",
+          "source": "Account code",
           "message": "Kontocode"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.QWNjb3VudENvZGU.short_desc": {
@@ -16616,7 +16616,7 @@
           "message": "Der Name des Elements (maximale Länge = 50)"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.SXRlbUNvZGU.display_name": {
-          "source": "Item Code",
+          "source": "Item code",
           "message": "Artikelcode"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.SXRlbUNvZGU.short_desc": {
@@ -16852,7 +16852,7 @@
           "message": "SYSGST/USSPECIAL"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.VGF4VHlwZQ.display_name": {
-          "source": "Tax Type",
+          "source": "Tax type",
           "message": "Steuertyp"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.VGF4VHlwZQ.short_desc": {
@@ -17276,7 +17276,7 @@
           "message": "Pro API-Aufruf werden bis zu 100 Zahlungen zurückgegeben"
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.cGFnZVNpemU.short_desc": {
@@ -32400,7 +32400,7 @@
           "message": "z. B. page=1 – Pro API-Aufruf werden bis zu 100 Gutschriften zurückgegeben, jeweils mit den Positionen"
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.cGFnZVNpemU.short_desc": {
@@ -43488,7 +43488,7 @@
           "message": "Pro API-Aufruf werden bis zu 100 Banktransaktionen einschließlich Positionsdetails zurückgegeben"
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.cGFnZVNpemU.short_desc": {
@@ -48212,7 +48212,7 @@
           "message": "Keine Steuer"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.field.TGluZUl0ZW1z.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "Positionen"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.field.TGluZUl0ZW1z.short_desc": {
@@ -48224,7 +48224,7 @@
           "message": "Siehe Zeilen"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.QWNjb3VudENvZGU.display_name": {
-          "source": "Account Code",
+          "source": "Account code",
           "message": "Kontocode"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.QWNjb3VudENvZGU.short_desc": {
@@ -48324,7 +48324,7 @@
           "message": "Der Name des Elements (maximale Länge = 50)"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.SXRlbUNvZGU.display_name": {
-          "source": "Item Code",
+          "source": "Item code",
           "message": "Artikelcode"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.SXRlbUNvZGU.short_desc": {
@@ -48560,7 +48560,7 @@
           "message": "SYSGST/USSPECIAL"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.VGF4VHlwZQ.display_name": {
-          "source": "Tax Type",
+          "source": "Tax type",
           "message": "Steuertyp"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.VGF4VHlwZQ.short_desc": {
@@ -49308,7 +49308,7 @@
           "message": "DELETED"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.RGF0ZUZyb20.display_name": {
-          "source": "Date From",
+          "source": "Date from",
           "message": "Datum von"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.RGF0ZUZyb20.short_desc": {
@@ -49320,7 +49320,7 @@
           "message": "Nach Bestelldatum filtern (z. B. GET https://.../PurchaseOrders?DateFrom=2015-12-01&DateTo=2015-12-31\n\nDieser Wert wird als Kalenderdatum im Format \"YYYY-MM-DD\" gesendet."
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.RGF0ZVRv.display_name": {
-          "source": "Date To",
+          "source": "Date to",
           "message": "Datum bis"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.RGF0ZVRv.short_desc": {
@@ -49356,7 +49356,7 @@
           "message": "Um eine Seite anzugeben, hängen Sie den Parameter page an die URL an, z. B. ?page=1. Enthält die Antwort 100 Datensätze, prüfen Sie durch Abruf der nächsten Seite, z. B. ?page=2, ob weitere Daten vorliegen, und wiederholen Sie dies, bis keine Ergebnisse mehr zurückgegeben werden."
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.cGFnZVNpemU.short_desc": {
@@ -49440,7 +49440,7 @@
           "message": "Standardmäßig auf 1 gesetzt. Die angeforderte Seitennummer in der paginierten Antwort – muss eine Zahl größer als 0 sein."
         },
         "app.WGVybw.action.Z2V0UHJvamVjdHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.WGVybw.action.Z2V0UHJvamVjdHM.option.cGFnZVNpemU.short_desc": {
@@ -49528,7 +49528,7 @@
           "message": "Standardmäßig auf 1 gesetzt. Die angeforderte Seitennummer in der paginierten Antwort – muss eine Zahl größer als 0 sein."
         },
         "app.WGVybw.action.Z2V0UHJvamVjdFVzZXJz.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.WGVybw.action.Z2V0UHJvamVjdFVzZXJz.option.cGFnZVNpemU.short_desc": {
@@ -49612,7 +49612,7 @@
           "message": "Standardmäßig auf 1 gesetzt. Die angeforderte Nummer der Seite in der paginierten Antwort – muss eine Zahl größer als 0 sein."
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.cGFnZVNpemU.short_desc": {

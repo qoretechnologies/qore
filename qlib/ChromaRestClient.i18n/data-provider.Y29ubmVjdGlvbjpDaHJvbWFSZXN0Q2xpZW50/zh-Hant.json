@@ -8,7 +8,7 @@
           "message": "連接到 [Chroma](https://www.trychroma.com) 向量資料庫。\n\nChroma 是一個輕量級、以本地為首的向量資料庫，與本地 Ollama 嵌入自然搭配，適用於自-hosted RAG。\n\n本地部署不需要驗證；僅在 Chroma Cloud 或反向代理部署時提供 `apikey`。\n\n此連接使用 `chroma://` 通訊協定進行純 HTTP，以及 `chromas://` 用於 TLS 後端的伺服器。"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chroma Vector Store Connection",
+          "source": "Chroma vector store connection",
           "message": "Chroma 向量儲存連接"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

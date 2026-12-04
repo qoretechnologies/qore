@@ -42,7 +42,7 @@ public class QoreIsolationForestProcessor inherits AbstractDataProviderMLProcess
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Field Names",
+                "display_name": "Field names",
                 "short_desc": "Numeric fields to analyze for anomalies",
                 "desc": "A comma-separated list of numeric field names from the input records "
                     "to analyze; these are the measurements the algorithm will use to determine "
@@ -53,7 +53,7 @@ public class QoreIsolationForestProcessor inherits AbstractDataProviderMLProcess
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Window Size",
+                "display_name": "Window size",
                 "short_desc": "Number of records to analyze together",
                 "desc": "The number of records to collect before analyzing them as a group; "
                     "the algorithm learns what is normal from this group and then scores each "
@@ -66,7 +66,7 @@ public class QoreIsolationForestProcessor inherits AbstractDataProviderMLProcess
                 "example_value": 256,
             },
             "n_trees": <DataProviderOptionInfo>{
-                "display_name": "Number of Trees",
+                "display_name": "Number of trees",
                 "short_desc": "More trees give more stable results",
                 "desc": "The number of random decision trees used to detect anomalies; "
                     "more trees produce more reliable anomaly scores but take longer to "
@@ -75,7 +75,7 @@ public class QoreIsolationForestProcessor inherits AbstractDataProviderMLProcess
                 "example_value": 100,
             },
             "sample_size": <DataProviderOptionInfo>{
-                "display_name": "Sample Size",
+                "display_name": "Sample size",
                 "short_desc": "Records sampled per tree",
                 "desc": "The number of records randomly sampled to build each tree; smaller "
                     "values make it easier to detect anomalies but may reduce accuracy for "
@@ -84,7 +84,7 @@ public class QoreIsolationForestProcessor inherits AbstractDataProviderMLProcess
                 "example_value": 256,
             },
             "threshold": <DataProviderOptionInfo>{
-                "display_name": "Anomaly Threshold",
+                "display_name": "Anomaly threshold",
                 "short_desc": "Score cutoff for flagging anomalies",
                 "desc": "A value between `0.0` and `1.0` that determines when a record is "
                     "flagged as anomalous; records scoring at or above this threshold are "

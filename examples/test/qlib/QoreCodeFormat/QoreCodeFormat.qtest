@@ -82,6 +82,7 @@ class QoreCodeFormatTest inherits QUnit::Test {
         addTestCase("long slices", \testLongSlices());
         addTestCase("wrapped generic parameters", \testWrappedGenericParameters());
         addTestCase("deprecated with a message", \testDeprecatedMessage());
+        addTestCase("@override method modifier", \testOverrideModifier());
 
         set_return_value(main());
     }
@@ -2121,6 +2122,38 @@ hash<auto> sub values(hash<auto> h) {
                 "computed": {"b": 2}, "commented": 1}, p.callFunction("values", h),
                 "formatted slices keep their keys");
         }
+    }
+
+    testOverrideModifier() {
+        string src = "%modern
+class Base {
+    int compute(int x) {
+        return x;
+    }
+    private int helper(int x) const {
+        return x;
+    }
+}
+
+class Sub inherits Base {
+    @override int compute(int x) {
+        return Base::compute(x) + 1;
+    }
+
+    private @override final int helper(int x) const {
+        return Base::helper(x) + 2;
+    }
+}
+";
+        QoreCodeFormat::CodeFormatter fmt();
+        string result = fmt.format(src);
+        assertRegex("@override method preserved", "@override int compute\\(int x\\)", result);
+        assertRegex("combined modifiers with @override preserved",
+            "private @override final int helper\\(int x\\) const", result);
+        QoreCodeFormat::CodeFormatter fmt2();
+        assertEq(result, fmt2.format(result), "@override formatting is idempotent");
+        Program p(PO_NEW_STYLE);
+        p.parse(result, "override-format-test");
     }
 
     private assertRegex(string label, string pattern, string text) {

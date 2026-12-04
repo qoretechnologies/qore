@@ -37,7 +37,7 @@ public class WooCommerceVariationDataType inherits HashDataType {
                 "desc": "The unique identifier for the product variation",
             },
             "date_created": {
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "short_desc": "Date the variation was created",
                 "type": DateOrNothingType,
                 "desc": "The date and time the variation was created",
@@ -55,19 +55,19 @@ public class WooCommerceVariationDataType inherits HashDataType {
                 "desc": "The current active price of the variation",
             },
             "regular_price": {
-                "display_name": "Regular Price",
+                "display_name": "Regular price",
                 "short_desc": "Variation regular price",
                 "type": StringOrNothingType,
                 "desc": "The regular price of the variation",
             },
             "sale_price": {
-                "display_name": "Sale Price",
+                "display_name": "Sale price",
                 "short_desc": "Variation sale price",
                 "type": StringOrNothingType,
                 "desc": "The sale price of the variation, if on sale",
             },
             "on_sale": {
-                "display_name": "On Sale",
+                "display_name": "On sale",
                 "short_desc": "Whether the variation is on sale",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, the variation is currently on sale",
@@ -85,19 +85,19 @@ public class WooCommerceVariationDataType inherits HashDataType {
                 "desc": "If `True`, the variation can be purchased",
             },
             "manage_stock": {
-                "display_name": "Manage Stock",
+                "display_name": "Manage stock",
                 "short_desc": "Whether stock management is enabled",
                 "type": SoftBoolOrNothingType,
                 "desc": "If `True`, stock management is enabled at the variation level",
             },
             "stock_quantity": {
-                "display_name": "Stock Quantity",
+                "display_name": "Stock quantity",
                 "short_desc": "Number of items in stock",
                 "type": IntOrNothingType,
                 "desc": "The number of variation items currently in stock",
             },
             "stock_status": {
-                "display_name": "Stock Status",
+                "display_name": "Stock status",
                 "short_desc": "Variation stock status",
                 "type": StringOrNothingType,
                 "desc": "Stock status: `instock`, `outofstock`, `onbackorder`",
@@ -127,7 +127,7 @@ public class WooCommerceVariationDataType inherits HashDataType {
                 "desc": "The image data for the variation",
             },
             "meta_data": {
-                "display_name": "Meta Data",
+                "display_name": "Meta data",
                 "short_desc": "Variation metadata",
                 "type": new ListDataType("MetaData", new WooCommerceMetaDataType(), True),
                 "desc": "List of metadata key-value pairs associated with the variation",

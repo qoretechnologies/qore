@@ -8,7 +8,7 @@
           "message": "Připojení k instanci Salesforce pomocí rozhraní REST"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Salesforce REST Connection",
+          "source": "Salesforce REST connection",
           "message": "Připojení k REST Salesforce"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.YXBp.desc": {

@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu einem YAML-RPC-Server über asynchrone I/O mittels HttpClientIo mit automatischer Protokollvereinbarung (HTTP/3, HTTP/2, HTTP/1.1)"
         },
         "connection.WWFtbFJwY0NsaWVudElv.scheme.WWFtbFJwY0lvQ29ubmVjdGlvbg.display_name": {
-          "source": "YAML-RPC (Async I/O) Connection",
+          "source": "YAML-RPC (async I/O) connection",
           "message": "YAML-RPC (asynchrone I/O) Verbindung"
         },
         "connection.WWFtbFJwY0NsaWVudElv.scheme.WWFtbFJwY0lvQ29ubmVjdGlvbg.short_desc": {

@@ -157,7 +157,7 @@ QoreValue QoreMinusOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsin
     }
 
     if (lt == NT_INT || rt == NT_INT || lt == NT_CHAR || rt == NT_CHAR) {
-        return lh->getAsBigInt() - rh->getAsBigInt();
+        return qore_int_sub(lh->getAsBigInt(), rh->getAsBigInt());
     }
 
     if (lt == NT_HASH) {

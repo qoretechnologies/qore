@@ -324,9 +324,10 @@ printf(\"rv:%d\\n\", t);
         (QORE_JIT_MAX_HANDLER_COST), and a function over it stays on the IR tier, where it runs as before.
     */
     testHandlerBudget() {
-        # the code that runs the handlers uses tables for a function this size, so it is compiled
+        # the code that runs the handlers uses tables for a function this size, so it is compiled (without the LLVM
+        # budget, whose compile cost it is over by default: the handler budget is tested; qore#8296)
         string big = getHandlerCode(HandlerBlocks);
-        string out = runTrace(big, "");
+        string out = runTrace(big, "QORE_JIT_MAX_LLVM_INSTRUCTIONS=0");
         assertFalse(out =~ /handler budget exceeded/, "a function with 100 catch blocks with handlers is compiled");
         assertRegex("compiled 'big[^']*' and promoted to JIT tier", out);
         # a limit that the function is over keeps it on the IR tier: set by the environment

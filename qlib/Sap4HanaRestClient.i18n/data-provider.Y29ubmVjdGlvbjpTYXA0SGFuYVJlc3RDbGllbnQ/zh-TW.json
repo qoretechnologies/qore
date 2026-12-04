@@ -8,7 +8,7 @@
           "message": "連線至 SAP S/4 Hana REST API 服務"
         },
         "connection.U2FwNEhhbmFSZXN0Q2xpZW50.scheme.U2FwNEhhbmFSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "SAP S/4 Hana REST Connection",
+          "source": "SAP S/4 Hana REST connection",
           "message": "SAP S/4 Hana REST 連線"
         },
         "connection.U2FwNEhhbmFSZXN0Q2xpZW50.scheme.U2FwNEhhbmFSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

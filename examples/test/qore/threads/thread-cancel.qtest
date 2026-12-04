@@ -670,6 +670,23 @@ sub block_forever(Counter ready, Mutex m, Condition c, Counter release) {
     }
 
     #! blocks the current thread until the release Counter is decremented
+    #! Returns a Program governed by the given sandbox, which starts a thread for the code given to it
+    /** A thread that it starts belongs to its tenant (the sandbox), so another Program of the sandbox sees it, but
+        does not run that Program's code
+    */
+    private Program getPeer(SandboxManager sm) {
+        Program peer(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        peer.setSandboxManager(sm);
+        peer.parse("
+%modern
+
+int sub start(code c) {
+    return background c();
+}
+", "peer_program");
+        return peer;
+    }
+
     private blockUntilReleased(Counter ready, Mutex m, Condition c, Counter release) {
         AutoLock al(m);
         ready.dec();
@@ -824,7 +841,8 @@ bool sub do_cancel(int tid) {
     }
 
     testSandboxedProgramCannotCancelUnrelatedThread() {
-        # the target never entered the requesting program, so the request must be dropped
+        # the target never entered the requesting program, and code of its tenant did not start it: it does not
+        # exist for the requesting program, which delivers no request (qore#6750)
         SandboxManager sm();
         Program sandboxed(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
         sandboxed.setSandboxManager(sm);
@@ -855,7 +873,6 @@ bool sub do_cancel(int tid) {
         }();
 
         ready.waitForZero();
-        # delivery succeeds; the scope is evaluated by the target, which drops the request
         bool delivered = sandboxed.callFunction("do_cancel", child_tid);
 
         # the target must still be running normal code: release it and check that it returned
@@ -863,7 +880,7 @@ bool sub do_cancel(int tid) {
         # before or immediately after this release.
         releaseBlocker(m, c, release);
         int rc = done.waitForZero(20s);
-        assertTrue(delivered, "the request is delivered");
+        assertFalse(delivered, "no request is delivered to a thread that the program may not see");
         assertEq(0, rc, "the thread must exit normally");
         assertNothing(ex_info, "an out-of-scope request must not cancel the thread");
     }
@@ -924,10 +941,11 @@ bool sub call_cancel(Program p, int tid) {
         ready.waitForZero();
         bool delivered = sandboxed.callFunction("call_cancel", shared, child_tid);
 
-        # delivery succeeds; the target must drop the request and return normally
+        # the target does not exist for the sandboxed caller, for which the request is made (qore#6750): no request
+        # is delivered, and the target returns normally
         releaseBlocker(m, c, release);
         int rc = done.waitForZero(20s);
-        assertTrue(delivered, "the request is delivered");
+        assertFalse(delivered, "no request is delivered");
         assertEq(0, rc, "the thread must exit normally");
         assertNothing(ex_info, "a request issued by unrestricted code called from a sandboxed "
             "program must be scoped to the sandboxed caller");
@@ -935,7 +953,8 @@ bool sub call_cancel(Program p, int tid) {
 
     testCancelAfterDroppedRequest() {
         # a dropped out-of-scope request must not leave stale state that swallows a later,
-        # legitimate request
+        # legitimate request; the target is a thread that a peer program of the requester's tenant started, which
+        # the requester sees but whose code is not its own
         SandboxManager sm();
         Program sandboxed(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
         sandboxed.setSandboxManager(sm);
@@ -946,6 +965,7 @@ bool sub do_cancel(int tid) {
     return cancel_thread(tid, \"out of scope\");
 }
 ", "dropped_request_cancel_test");
+        Program peer = getPeer(sm);
 
         Counter ready(1);
         Counter done(1);
@@ -953,17 +973,15 @@ bool sub do_cancel(int tid) {
         Mutex m();
         Condition c();
         *hash<ExceptionInfo> ex_info;
-        int child_tid;
 
-        background sub() {
-            child_tid = gettid();
+        int child_tid = peer.callFunction("start", sub() {
             try {
                 blockUntilReleased(ready, m, c, release);
             } catch (hash<ExceptionInfo> ex) {
                 ex_info = ex;
             }
             done.dec();
-        }();
+        });
 
         ready.waitForZero();
         bool dropped_delivered = sandboxed.callFunction("do_cancel", child_tid);
@@ -989,19 +1007,21 @@ bool sub do_cancel(int tid) {
 }
 ", "thread_cancelled_scope_test");
 
+        # the target is a thread that a peer program of the requester's tenant started, which the requester sees but
+        # whose code is not its own
+        Program peer = getPeer(sm);
+
         Counter ready(1);
         Counter cancelled(1);
         Counter done(1);
         bool reported_cancelled = True;
-        int child_tid;
 
-        background sub() {
-            child_tid = gettid();
+        int child_tid = peer.callFunction("start", sub() {
             ready.dec();
             cancelled.waitForZero();
             reported_cancelled = thread_cancelled();
             done.dec();
-        }();
+        });
 
         ready.waitForZero();
         bool delivered = sandboxed.callFunction("do_cancel", child_tid);

@@ -37,7 +37,7 @@
 //! the count of the date literals without a zone that the parse initialization of the thread has met (see
 //! QoreAmbientDateLiteral::parseInit()): code that parse-initializes an expression compares it before and after, to
 //! find whether the expression has such a literal (qore#8045)
-DLLLOCAL extern thread_local unsigned qore_parse_ambient_date_literals;
+DLLLOCAL extern thread_local constinit unsigned qore_parse_ambient_date_literals;
 
 //! counts the date literals without a zone that the parse initialization of one expression meets
 /** Saves the count of the thread and starts it at zero; restores it when it goes out of scope, also when the parse

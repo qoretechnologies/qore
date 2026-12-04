@@ -8,7 +8,7 @@
           "message": "Una conexión con [Tavily](https://www.tavily.com) — una API de búsqueda diseñada para programas: búsqueda semántica de web, extracción de páginas, rastreo y mapeo de sitios, y agentes de investigación que buscan, leen y razonan hasta poder responder.\n\nRequiere una clave de API, enviada como token Bearer. Obtén una desde el [panel de control de Tavily](https://app.tavily.com/)."
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Tavily Connection",
+          "source": "Tavily connection",
           "message": "Conexión Tavily"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

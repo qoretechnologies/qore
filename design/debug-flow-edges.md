@@ -76,8 +76,12 @@ Measured AST results are in section 9.
 ### 2.2 JIT (lib/QoreIRToLLVM.cpp, lib/JITRuntime.cpp)
 
 - `QoreIRToLLVM::emitDebugStepHook()` (~13021) emits a gated cold block. The gate is an atomic load of
-  `source_dpgm_addr`, with branch weights 1:2000. The cold block calls `qore_rt_dbg_step` or
-  `qore_rt_dbg_synthetic_block_step` (JITRuntime.cpp ~1422/1434), then `emitExceptionCheck()`, then `br cont`.
+  `source_dpgm_addr`, with branch weights 1:2000. The cold block calls `qore_rt_dbg_step_event` or
+  `qore_rt_dbg_synthetic_block_step_event` (JITRuntime.cpp), which store the event's location and the frame's
+  statement, call `qore_rt_dbg_step` or `qore_rt_dbg_synthetic_block_step` and return whether an exception is
+  pending; the block branches on the result (`emitExceptionBranch()`), restores the code's location and ends with
+  `br cont` (qore#8186).  Where the check is deferred or skipped right after an invoke, the block calls the step
+  function itself and makes the stores and `emitExceptionCheck()` inline, as before.
 - Both runtime functions returned void, dropping the rc.
 - On the 6200 branch the return is handled; break and continue are still dropped.
 

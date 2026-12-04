@@ -108,7 +108,7 @@
           "message": "Připojení k úložišti objektů, které používá protokol Amazon S3, ale není Amazon S3, například [MinIO](https://min.io) nebo [Ceph](https://ceph.io).\n\nVyžaduje URL adresa služby, přístupové ID a tajný přístupový klíč. Oblast je ta, se kterou byla služba nakonfigurována, a často zůstává na `us-east-1`, což je výchozí hodnota pro většinu služeb kompatibilních s S3.\n\nPro samotné Amazon S3 použijte připojení **Amazon S3**; to získává URL z oblasti a nemusí mít URL zadáno"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "S3-Compatible Storage",
+          "source": "S3-compatible storage",
           "message": "Úložiště kompatibilní s S3"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.desc": {

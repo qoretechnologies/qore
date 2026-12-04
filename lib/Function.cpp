@@ -2120,7 +2120,7 @@ int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, co
 }
 
 #ifdef DEBUG
-thread_local bool qore_dbg_runtime_chosen_variant = false;
+thread_local constinit bool qore_dbg_runtime_chosen_variant = false;
 #endif
 
 //! Returns the receiver whose unbound type parameters take the type arguments inferred from a call's arguments
@@ -5175,7 +5175,30 @@ const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariantNamed(Excepti
         user_dom_code_pgm, &arg_names, named_bound_args);
 }
 
+bool QoreFunction::hasConditionalAccessVariant() const {
+    for (const INode& n : ilist) {
+        for (const AbstractQoreFunctionVariant* v : n.func->vlist) {
+            if (v->getFlags() & QCF_CONDITIONAL_ACCESS) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 template <bool LexicalInvocation, bool NAMED>
+const AbstractQoreFunctionVariant* QoreFunction::runtimeFindInaccessibleVariant(ExceptionSink* xsink,
+        const QoreListNode* args, unsigned variant_filter, const qore_class_private* class_ctx,
+        const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
+        const QoreTypeParamInstantiation* explicit_type_param_inst, bool* content_dependent,
+        LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
+        const QoreProgram* user_dom_code_pgm, const name_vec_t* arg_names, QoreListNode** named_bound_args) const {
+    return runtimeFindVariantImpl<LexicalInvocation, NAMED, true>(xsink, args, variant_filter, class_ctx,
+        receiver_type_info, type_param_inst, explicit_type_param_inst, content_dependent, invocation_policy,
+        user_dom_po, user_dom_code_pgm, arg_names, named_bound_args);
+}
+
+template <bool LexicalInvocation, bool NAMED, bool AnyAccess>
 QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariantImpl(
         ExceptionSink* xsink, const QoreListNode* args, unsigned variant_filter, const qore_class_private* class_ctx,
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
@@ -5266,7 +5289,7 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
             int64 vflags = (*i)->getFlags();
 
             // the flags that few variants have are tested together, so the other variants pay one test for them
-            if (vflags & (QCF_NOOP | QCF_RUNTIME_NOOP | QCF_NO_PARTIAL_ARGS)) {
+            if (vflags & (QCF_NOOP | QCF_RUNTIME_NOOP | QCF_NO_PARTIAL_ARGS | QCF_CONDITIONAL_ACCESS)) {
                 // ignore "runtime noop" variants if necessary
                 if (qore_runtime_skip_noop_variant(po, vflags)) {
                     continue;
@@ -5277,6 +5300,19 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
                     if ((vflags & QCF_NO_PARTIAL_ARGS) && qore_partial_call_args((*i)->getSignature(), nargs)) {
                         ++cnt;
                         continue;
+                    }
+                }
+                // a variant whose module tells when it is called whether it can be called is not a candidate while it
+                // cannot be (qore#8285): the next-best variant is selected; the selection then depends on more than
+                // the types of the arguments, so it is reported as content-dependent, which keeps call sites from
+                // caching it (it is made again for each call)
+                if (vflags & QCF_CONDITIONAL_ACCESS) {
+                    elements_checked = true;
+                    if constexpr (!AnyAccess) {
+                        if (!(*i)->isCallableNow()) {
+                            ++cnt;
+                            continue;
+                        }
                     }
                 }
             }
@@ -5435,6 +5471,20 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
             xsink->raiseException("RUNTIME-OVERLOAD-ERROR", desc);
         }
         return nullptr;
+    }
+
+    // no variant matched, maybe because variants that cannot be called now were skipped: the best of them is called,
+    // so that its module raises its own error, which tells why it cannot be called (qore#8285); the search is made
+    // again with them as candidates, which raises the error below if none of them matches either.  Whether there is
+    // such a variant is looked up only here, on the path of a call that no variant matched, so that the search of
+    // every other call keeps no state for it; the search made again with the same filters returns no variant when
+    // none was skipped, so it is made whenever a variant has the flag
+    if constexpr (!AnyAccess) {
+        if (!variant && hasConditionalAccessVariant()) {
+            return runtimeFindInaccessibleVariant<LexicalInvocation, NAMED>(xsink, args, variant_filter, class_ctx,
+                receiver_type_info, type_param_inst, explicit_type_param_inst, content_dependent, invocation_policy,
+                user_dom_po, user_dom_code_pgm, arg_names, named_bound_args);
+        }
     }
 
     if (!variant && !(variant_filter & QRFV_ONLY_USER)) {
@@ -6411,6 +6461,29 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
             return nullptr;
         }
         binding.variant = variant;
+        // a call is not committed to a variant whose module tells when it is called whether it can be called: the
+        // run-time search resolves the call (qore#8285; see parseFindVariant()), and can select any other variant
+        // that the arguments match
+        if (variant->getFlags() & QCF_CONDITIONAL_ACCESS) {
+            if (allow_runtime_names) {
+                // resolved at run time by binding the arguments by name to each candidate variant
+                bind_at_runtime();
+                return nullptr;
+            }
+            // the arguments are passed at the positions of the binding: each variant that the run-time search can
+            // select by position must have the binding's parameter names there
+            conflict = parseNamedBindingConflict(variant, best_binding.arg_types, best_binding.supplied, pwv, false,
+                class_ctx, po);
+            if (conflict) {
+                binding.variant = nullptr;
+                conflict_error(variant, conflict);
+                return nullptr;
+            }
+            if (type_param_inst) {
+                type_param_inst->clear();
+            }
+            return nullptr;
+        }
         // a variant is committed only when no other variant with the same parameter names could be resolved at run
         // time (see parseFindVariant())
         const QoreTypeInfo* union_rt = deferred_rt
@@ -6708,6 +6781,12 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
     bool other_variant_may_match = false;
     if (variant && parseOtherVariantMayMatch(variant, receiver_type_info, &best_type_param_inst, argTypeInfo,
             class_ctx, parse_get_parse_options())) {
+        variant = nullptr;
+        other_variant_may_match = true;
+    }
+    // nor to a variant whose module tells when it is called whether it can be called: the run-time search resolves
+    // the call (qore#8285; see parseFindVariant())
+    if (variant && (variant->getFlags() & QCF_CONDITIONAL_ACCESS)) {
         variant = nullptr;
         other_variant_may_match = true;
     }
@@ -7759,6 +7838,17 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
                 err = -1;
             }
         }
+
+        // a call is not committed to a variant whose module tells when it is called whether it can be called: the
+        // run-time search, which checks it for each call, resolves the call (qore#8285); the checks of the variant
+        // above are made, as it is the variant called while it can be, and the call has the type of a call resolved
+        // at run time, as the run-time search can select another variant that matches the call
+        if (variant->getFlags() & QCF_CONDITIONAL_ACCESS) {
+            variant = nullptr;
+            if (type_param_inst) {
+                type_param_inst->clear();
+            }
+        }
     }
 
     /*
@@ -8781,7 +8871,7 @@ void UserVariantBase::setCachedIR(QoreIRFunction* ir, bool promote_to_ir) const 
         // else: another thread published first; ir_holder deletes our unpublished body
     }
     // the lowering is final: the variant has its IR
-    ir_lower_gate.run([]() { return true; });
+    ir_lower_once.call([]() { return true; });
     if (promote_to_ir) {
         current_tier.store(TIER_IR, std::memory_order_release);
     }
@@ -8980,7 +9070,16 @@ int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreLi
             // (CodeEvaluationHelper::prepareDefaultArgsImpl(), qore#6032), and is accepted once per call (qore#7850)
             if (paramTypeInfo && (val_type == NT_HASH || val_type == NT_LIST) && !QoreTypeInfo::hasType(paramTypeInfo)
                     && QoreTypeInfo::mayRequireFilter(paramTypeInfo, val)) {
-                QoreTypeInfo::acceptInputParam(paramTypeInfo, i, signature.getName(i), val, xsink);
+                // memory that the copy of a container without its complex types cannot allocate raises
+                // MEMORY-ALLOCATION-ERROR as any other error of the binding: the conversion leaves the value with its
+                // reference, which is released here (qore#8015)
+                try {
+                    QoreTypeInfo::acceptInputParam(paramTypeInfo, i, signature.getName(i), val, xsink);
+                } catch (const std::bad_alloc&) {
+                    qore_raise_allocation_failure(xsink, "the binding of a parameter");
+                    val.discard(xsink);
+                    return -1;
+                }
                 if (*xsink) {
                     return -1;
                 }
@@ -9257,13 +9356,34 @@ void UserVariantBase::buildCallName() const {
     call_name_ready.store(true, std::memory_order_release);
 }
 
+bool UserVariantBase::irLoweringStopped(unsigned found_count, bool raise_on_failure, bool* stopped) const {
+    // a lowering that a request stopped is not a gap of the lowering: the request is raised as the parse's exception
+    // (as by an interrupted constant initializer) if it is still pending, or by the next cancellation point of the
+    // code that runs; the lowering is not deferred, so that a parse stays bounded by the limits of its sandbox
+    ExceptionSink xsink;
+    if (!qore_cancel_stopped(found_count, raise_on_failure ? &xsink : nullptr, "IR lowering")) {
+        return false;
+    }
+    printd(2, "UserVariantBase::lowerIRFunction() lowering stopped by a request pending for the thread\n");
+    if (xsink) {
+        qore_program_private::addParseException(getProgram(), xsink, signature.getParseLocation());
+    }
+    if (stopped) {
+        *stopped = true;
+    }
+    return true;
+}
+
 QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::string& unique_name,
         const QoreTypeInfo* specialization_receiver_type_info,
         const QoreTypeParamInstantiation* specialization_type_param_instantiation,
-        bool mark_failure, bool raise_on_failure, bool native_throw_terminates, bool enable_licm,
-        bool* stack_limited) const {
+        bool mark_failure, bool raise_on_failure, bool native_throw_terminates, bool enable_licm, bool* stack_limited,
+        bool* stopped) const {
     assert(pgm);
     assert(statements);
+    // a failure after one of the lowering's cancellation checks found a request is not a failure of the lowering
+    // (qore#8321)
+    const unsigned found_count = qore_get_cancel_found_count();
 
     // the display name is the name of the call stack frames of the code, as an AST call names them
     // (CodeEvaluationHelper::setCallName()): a method is qualified with its class
@@ -9374,6 +9494,11 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     lowering.setSelfLocal(signature.selfid);
     std::string error;
     if (!lowering.lowerStatementBlock(statements, error)) {
+        delete func;
+        // a request pending for the thread that stopped the lowering makes no failure (qore#8321)
+        if (irLoweringStopped(found_count, raise_on_failure, stopped)) {
+            return nullptr;
+        }
         // a stack too small for the nesting of the code is not a gap in IR lowering: the function runs on the AST
         // tier, which checks the stack as it executes, and a later call with more stack lowers it (qore#8033)
         const bool stack_stop = lowering.stackLimitReached();
@@ -9384,7 +9509,6 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
         } else if (mark_failure) {
             ir_lower_failed = true;
         }
-        delete func;
         printd(2, "UserVariantBase::attemptIRLowering() '%s' failed: %s\n", name, error.c_str());
         if (pgm) {
             pgm->recordIRFallback((std::string("lowering: ") + error).c_str());
@@ -9400,10 +9524,13 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
         builder.createReturnNothing();
     }
     if (!QoreIRVerifier::verify(*func, error)) {
+        delete func;
+        if (irLoweringStopped(found_count, raise_on_failure, stopped)) {
+            return nullptr;
+        }
         if (mark_failure) {
             ir_lower_failed = true;
         }
-        delete func;
         printd(2, "UserVariantBase::attemptIRLowering() '%s' verification failed: %s\n", name, error.c_str());
         if (pgm) {
             pgm->recordIRFallback((std::string("verification: ") + error).c_str());
@@ -9439,6 +9566,11 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     std::string handler_compile_error;
     int handlers_compiled = lowering.compileAllHandlerIRs(handler_compile_error);
     if (handlers_compiled < 0) {
+        delete func;
+        // a request pending for the thread that stopped the lowering makes no failure (qore#8321)
+        if (irLoweringStopped(found_count, raise_on_failure, stopped)) {
+            return nullptr;
+        }
         // a handler whose lowering stopped for lack of stack is not a gap in IR lowering either
         const bool stack_stop = lowering.stackLimitReached();
         if (stack_stop) {
@@ -9448,7 +9580,6 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
         } else if (mark_failure) {
             ir_lower_failed = true;
         }
-        delete func;
         printd(2, "UserVariantBase::attemptIRLowering() '%s' handler compilation failed: %s\n",
             name, handler_compile_error.c_str());
         if (pgm) {
@@ -9523,10 +9654,13 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     fold_context.pgm = func->pgm;
     qore_ir_optimize(*func, &optimization_stats, enable_licm, fold_context);
     if (!QoreIRVerifier::verify(*func, error)) {
+        delete func;
+        if (irLoweringStopped(found_count, raise_on_failure, stopped)) {
+            return nullptr;
+        }
         if (mark_failure) {
             ir_lower_failed = true;
         }
-        delete func;
         printd(2, "UserVariantBase::attemptIRLowering() '%s' post-optimization verification failed: %s\n",
             name, error.c_str());
         if (pgm) {
@@ -9644,19 +9778,22 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
             all_params_direct_safe = false;
         }
     }
-    // If function uses argv (variadic), inline direct path would always pass NOTHING for argv.
-    // Ineligible: must go through qore_rt_call_fast which builds argv from excess args.
-    // Direct params eligible: all params ir_only, all have slot IDs,
-    // none need TLS lvalue semantics, and not variadic.
+    // A function that uses argv (its argv variable, the implicit arguments, a closure that captures them, or a frame
+    // that a debugger can inspect: see getIRContextFlags()) binds its parameters on the runtime stack, where the call
+    // also binds argv from the excess arguments.  Every user function has an argv variable (see
+    // UserSignature::parseInitPushLocalVars()), so the variable's existence is not the test: it made the direct
+    // parameters of no parsed function eligible (qore#8300).
+    // Direct params eligible: all params ir_only, all have slot IDs, none need TLS lvalue semantics, and argv not
+    // used
     func->direct_params_eligible = all_params_ir_only && all_params_have_slots
-        && all_params_direct_safe && !signature.argvid;
+        && all_params_direct_safe && !getIRContextFlags(func).uses_argv;
     qore_ir_compute_param_take_over(*func, signature.lv.data(), signature.numParams());
 
     if (func->has_throw_dismissal) {
         func->native_throw_body.reset(lowerIRFunction(name, unique_name, specialization_receiver_type_info,
             specialization_type_param_instantiation, mark_failure, raise_on_failure, true, enable_licm,
             // the copy's lowering stops for lack of stack as the function's does (qore#8033)
-            stack_limited));
+            stack_limited, stopped));
         if (!func->native_throw_body) {
             delete func;
             return nullptr;
@@ -9664,40 +9801,6 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     }
     printd(3, "UserVariantBase::lowerIRFunction() '%s' lowered to IR (%d guards)\n", name, func->num_guards);
     return func;
-}
-
-namespace {
-//! the lock and condition of the threads that wait for a lowering of a variant (see QoreIRLoweringGate)
-/** Shared by all variants: a thread waits only while another thread lowers the same variant, which is rare, and the
-    lock is held only to change or to read the state of a gate, never while a lowering runs
-*/
-// never destroyed: a thread that ends a lowering while the process exits must still find them
-std::mutex& qore_ir_lowering_gate_mutex() {
-    static std::mutex* m = new std::mutex;
-    return *m;
-}
-
-std::condition_variable& qore_ir_lowering_gate_cond() {
-    static std::condition_variable* c = new std::condition_variable;
-    return *c;
-}
-}
-
-void QoreIRLoweringGate::waitWhileRunning() const {
-    std::unique_lock<std::mutex> l(qore_ir_lowering_gate_mutex());
-    qore_ir_lowering_gate_cond().wait(l, [this]() {
-        return state.load(std::memory_order_acquire) != RUNNING;
-    });
-}
-
-void QoreIRLoweringGate::finish(bool final) {
-    {
-        // changed with the lock held, so that a thread that checked the state in waitWhileRunning() is waiting when
-        // it is notified
-        std::lock_guard<std::mutex> l(qore_ir_lowering_gate_mutex());
-        state.store(final ? FINAL : IDLE, std::memory_order_release);
-    }
-    qore_ir_lowering_gate_cond().notify_all();
 }
 
 bool UserVariantBase::irLoweringStackStop(const char* name, size_t budget, bool at_start) const {
@@ -9773,16 +9876,22 @@ bool UserVariantBase::attemptIRLowering(const char* name, bool raise_on_failure,
     std::string unique_name = std::string(name) + "@" + std::to_string(reinterpret_cast<uintptr_t>(this))
         + "_" + std::to_string(variant_counter.fetch_add(1));
     bool stack_limited = false;
+    bool stopped = false;
     std::unique_ptr<QoreIRFunction> func(
-        lowerIRFunction(name, unique_name, nullptr, nullptr, true, raise_on_failure, false, true, &stack_limited));
+        lowerIRFunction(name, unique_name, nullptr, nullptr, true, raise_on_failure, false, true, &stack_limited,
+            &stopped));
     if (!func) {
+        if (stopped) {
+            // a lowering stopped by a request pending for the thread is tried again by a later call (qore#8321)
+            return false;
+        }
         if (!stack_limited) {
             return true;
         }
         return irLoweringStackStop(name, budget, false);
     }
     // Claim-then-publish; see setCachedIR() for why the winner's body is never replaced.
-    // The lowering gate (ir_lower_gate) serialises lowerings against each other but gives no edge to
+    // The once flag of the lowering (ir_lower_once) serialises lowerings against each other but gives no edge to
     // setCachedIR(), which publishes without holding it, so the CAS is what makes this safe.
     [[maybe_unused]] const int num_guards = func->num_guards;
     const IRContextFlags flags = getIRContextFlags(func.get());
@@ -10084,6 +10193,16 @@ static bool jit_split_candidate(const QoreIRFunction& ir) {
     return handler_budget && ir.getHandlerCostEstimate() > handler_budget;
 }
 
+//! Returns true if the code of the Program can be compiled to native code: it runs in JIT or tiered mode (qore#8273)
+/** Code that has no Program (\a pgm is nullptr) is not restricted.
+*/
+static QORE_INTERN_ALWAYS_INLINE bool qore_program_compiles_native_code(const QoreProgram* pgm) {
+    // one comparison on the call path of every fast call (recordFastCallExecution()): JIT and tiered mode are the
+    // modes from QEM_JIT on
+    static_assert(QEM_AST < QEM_JIT && QEM_IR < QEM_JIT && QEM_TIERED > QEM_JIT, "JIT and tiered mode are the last");
+    return !pgm || pgm->getExecMode() >= QEM_JIT;
+}
+
 static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunction& func,
         QoreProgram* root_pgm, QoreProgramCodeHolds& callee_pgms) {
     constexpr size_t MAX_TRANSITIVE_BATCH_CALLEES = 64;
@@ -10226,6 +10345,12 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                 if (!uvb || !uvb->isStaticallyFastCallEligible()) {
                     continue;
                 }
+                // the code of a Program in AST or IR mode (a function or method of a parent Program that a child in
+                // JIT or tiered mode imported) is never compiled to native code, also not in the batch of a caller
+                // (qore#8273); the caller calls it through the runtime
+                if (!qore_program_compiles_native_code(uvb->pgm)) {
+                    continue;
+                }
 
                 // If the callee doesn't have cached IR yet, attempt IR lowering now.
                 // This enables batch compilation even when the callee hasn't been called yet
@@ -10243,7 +10368,7 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                         continue;
                     }
                     // Force IR lowering for the callee — must go through forceIRLowering
-                    // which goes through the lowering gate
+                    // which handles the once flag properly
                     uvb->forceIRLowering(callee_name, false, !batch_only);
                     callee_ir = uvb->getCachedIR();
                     if (!callee_ir) {
@@ -10353,10 +10478,13 @@ void UserVariantBase::attemptJITCompilation() const {
         ir = ir->native_throw_body.get();
     }
 
-    // --exec-mode=ir executes code with the IR interpreter only: its functions are never compiled to native code,
-    // whatever their execution count or the hot loops the interpreter detects.  Every native promotion of a
-    // function goes through this function, so this is the only check needed.
-    if (pgm && pgm->getExecMode() == QEM_IR) {
+    // only the code of a Program that runs in JIT or tiered mode is compiled to native code: --exec-mode=ir executes
+    // code with the IR interpreter only, whatever its execution count or the hot loops the interpreter detects, and
+    // the code of a Program in AST mode runs as IR only when the IR interpreter of another Program runs it inline (a
+    // method of a class imported by a child Program in IR mode, qore#8273), which does not make it native code
+    // either.  Every native promotion of a function goes through this function, except the batch compilation of a
+    // caller's callees, which collectBatchCallees() checks the same way.
+    if (!qore_program_compiles_native_code(pgm)) {
         return;
     }
 
@@ -10386,6 +10514,8 @@ void UserVariantBase::attemptJITCompilation() const {
     // the split when it is compiled (QoreJIT::compileFunctionInternal()).  By default the functions that the budgets
     // below keep on the IR tier are split: those over the IR budget, and those over the handler budget (qore#6104)
     std::shared_ptr<QoreIRFunction> split_ir;
+    // true if a request pending for the thread stopped the lowering of the split's copy (qore#8321)
+    bool split_stopped = false;
     // released for a split by a compile over QORE_JIT_MAX_LLVM_INSTRUCTIONS (retryJITCompilationSplit(), qore#7994): the
     // flag was set before the claim was released, so the compare-exchange above sees it
     const bool split_next = jit_split_next.load(std::memory_order_acquire);
@@ -10397,7 +10527,8 @@ void UserVariantBase::attemptJITCompilation() const {
         const size_t split_budget = q_thread_ir_lowering_stack_budget();
         bool split_stack_limited = false;
         split_ir.reset(lowerIRFunction(ir->getDisplayName().c_str(), ir->name, nullptr, nullptr, false, false,
-            /*native_throw_terminates=*/ir->native_throw_terminates, /*enable_licm=*/false, &split_stack_limited));
+            /*native_throw_terminates=*/ir->native_throw_terminates, /*enable_licm=*/false, &split_stack_limited,
+            &split_stopped));
         assert(!split_ir || !split_ir->native_throw_body);
         if (!split_ir && split_stack_limited) {
             // the lowering of the split stopped for lack of stack (qore#8033): this is not a failure of the function,
@@ -10417,6 +10548,12 @@ void UserVariantBase::attemptJITCompilation() const {
             // (qore#7994)
             split_ir->jit_wrapper_body_locals = cached_ir.load(std::memory_order_acquire)->ast_visible_body_locals;
         }
+    }
+    if (split_stopped) {
+        // a request pending for the thread stopped the lowering of the copy: the claim is released, and a later
+        // promotion tries again (qore#8321)
+        releaseJITClaim();
+        return;
     }
     if (split_next && !split_ir) {
         // the function was released for a split, which cannot be lowered: it is not compiled whole again
@@ -10513,9 +10650,16 @@ void UserVariantBase::attemptJITCompilation() const {
     if (!callees.empty()) {
         std::shared_ptr<QoreIRFunction> compile_ir;
         if (statements && !QORE_ENV_IS_SET("QORE_DISABLE_JIT_INTERPROCEDURAL_REWRITES")) {
+            bool compile_stopped = false;
             compile_ir.reset(lowerIRFunction(
                 ir->getDisplayName().c_str(), ir->name,
-                nullptr, nullptr, false, false, true));
+                nullptr, nullptr, false, false, true, true, &compile_stopped));
+            if (compile_stopped) {
+                // a request pending for the thread stopped the lowering of the body that the batch is compiled from:
+                // nothing is queued, the claim is released, and a later promotion tries again (qore#8321)
+                jit_compile_state.store(0, std::memory_order_release);
+                return;
+            }
         }
         if (QORE_ENV_IS_SET("QORE_BATCH_DEBUG")) {
             printd(5, "BATCH: '%s' enqueued with %d callees:",
@@ -10550,7 +10694,7 @@ void UserVariantBase::eagerlyCompileForExecMode(const char* name, qore_exec_mode
         return;
     }
 
-    // Attempt IR lowering (bypasses the threshold check; through the lowering gate).
+    // Attempt IR lowering (bypasses threshold check via ir_lower_once).
     // raise_on_failure=true: the user explicitly requested IR/JIT/tiered
     // execution, so any IR lowering gap must surface as a parse error
     // rather than silently falling back to AST.
@@ -10701,7 +10845,7 @@ std::string qore_make_generic_specialization_dispatch_key(
 
 QoreSpecializedIRRef UserVariantBase::getOrCreateSpecializedIR(const char* name,
         const QoreTypeInfo* receiver_type_info, const QoreTypeParamInstantiation* type_param_instantiation,
-        bool raise_on_failure) const {
+        bool raise_on_failure, bool* stopped) const {
     if (!statements || !qore_has_generic_specialization_context(receiver_type_info, type_param_instantiation,
             generic_hashdecl_code)) {
         return QoreSpecializedIRRef();
@@ -10722,7 +10866,7 @@ QoreSpecializedIRRef UserVariantBase::getOrCreateSpecializedIR(const char* name,
         + std::to_string(reinterpret_cast<uintptr_t>(this))
         + "_" + std::to_string(specialization_counter.fetch_add(1));
     std::unique_ptr<QoreIRFunction> ir(lowerIRFunction(name, unique_name, receiver_type_info,
-        type_param_instantiation, false, raise_on_failure));
+        type_param_instantiation, false, raise_on_failure, false, true, stopped));
     if (!ir) {
         return QoreSpecializedIRRef();
     }
@@ -10968,9 +11112,9 @@ void UserVariantBase::recordFastCallExecution() const {
     // reached only as a callee never accrues exec_count there and would never be
     // promoted by the threshold mechanism.  Mirror evalTiered()'s IR-tier
     // promotion tail here so hot tiered-mode functions still reach the JIT tier.
-    // --exec-mode=ir never compiles code to native code (see attemptJITCompilation()), so its calls, which include
-    // every call that the IR interpreter runs inline, are not counted
-    if (pgm && pgm->getExecMode() == QEM_IR) {
+    // the code of a Program in IR or AST mode is never compiled to native code (see attemptJITCompilation()), so its
+    // calls, which include every call that the IR interpreter runs inline, are not counted
+    if (!qore_program_compiles_native_code(pgm)) {
         return;
     }
     QoreIRFunction* ir = cached_ir.load(std::memory_order_acquire);
@@ -11039,7 +11183,7 @@ static bool qore_ir_test_promote_in_call() {
 //! The test hook of the first-call lowering of module code (qore#5719): QORE_IR_TEST_LAZY_LOWER_PAIR=<name>
 /** The lowering of the module variant named <name> on its first call waits until two calls of it have entered the
     lowering, so that a test can make two threads' first calls of a function lower it at the same time
-    deterministically: the second call then waits for the first one's lowering (ir_lower_gate) and runs the IR that
+    deterministically: the second call then waits for the first one's lowering (ir_lower_once) and runs the IR that
     it published.  The wait has a bound of 60 seconds, which only a broken test reaches (it reports it on stderr).
 */
 // not in an anonymous namespace: the lambda of promoteToIRTier(), a member of a class with external linkage, captures a
@@ -11083,10 +11227,15 @@ private:
 };
 
 //! Reports a first-call lowering of module code if QORE_IR_TRACE_LAZY_LOWERING is set (qore#5719)
-static void qore_trace_lazy_lowering(const char* name, bool lowered) {
+/** @param lowered true if the code was lowered
+    @param done false if its lowering was stopped by a request pending for the thread, and is made again by a later
+    call (qore#8321)
+*/
+static void qore_trace_lazy_lowering(const char* name, bool lowered, bool done) {
     static constinit QoreEnvFlag trace_lazy_lowering("QORE_IR_TRACE_LAZY_LOWERING");
     if (trace_lazy_lowering.get()) {
-        fprintf(stderr, "[ir-lazy-lower] %s %s\n", name ? name : "<unknown>", lowered ? "lowered" : "failed");
+        fprintf(stderr, "[ir-lazy-lower] %s %s\n", name ? name : "<unknown>",
+            lowered ? "lowered" : (done ? "failed" : "stopped"));
         fflush(stderr);
     }
 }
@@ -11105,22 +11254,23 @@ QORE_INTERN_NOINLINE void UserVariantBase::promoteToIRTier(const char* name, boo
             lowerIR(name);
             return;
         }
-        // as lowerIR(), with the test hook and the trace of a first-call lowering of module code inside the gate: one
-        // call lowers the function; the calls made at the same time wait in the gate (ir_lower_gate) until it has
+        // as lowerIR(), with the test hook and the trace of a first-call lowering of module code inside the once
+        // flag: one call lowers the function; the calls made at the same time wait in ir_lower_once until it has
         // published the IR (or failed), and then run on the tier that it left; a lowering that stopped for lack of
-        // stack is made again by a later call with more stack (qore#8033)
+        // stack is made again by a later call with more stack (qore#8033), and one that a request pending for its
+        // thread stopped by a later call (qore#8321)
         QoreIRLazyLowerPairHook* pair_hook = QoreIRLazyLowerPairHook::get(name);
         if (pair_hook) {
             pair_hook->enter();
         }
-        if (ir_lower_gate.isFinal()) {
+        if (ir_lower_once.isDone()) {
             return;
         }
         size_t retry_budget = ir_lower_retry_budget.load(std::memory_order_relaxed);
         if (retry_budget && irLoweringStackBlocked(retry_budget)) {
             return;
         }
-        ir_lower_gate.run([this, name, pair_hook]() -> bool {
+        ir_lower_once.call([this, name, pair_hook]() -> bool {
             if (pair_hook) {
                 pair_hook->waitForPair();
             }
@@ -11130,7 +11280,7 @@ QORE_INTERN_NOINLINE void UserVariantBase::promoteToIRTier(const char* name, boo
                 return false;
             }
             bool final = attemptIRLowering(name);
-            qore_trace_lazy_lowering(name, getCachedIR() != nullptr);
+            qore_trace_lazy_lowering(name, getCachedIR() != nullptr, final);
             return final;
         });
     }
@@ -11190,12 +11340,15 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
         if (qore_has_generic_specialization_context(specialization_receiver_type_info,
                 specialization_type_param_instantiation, generic_hashdecl_code)) {
             // the call holds the specialization while it runs (issue #5765)
+            // a specialization whose lowering a request pending for the thread stopped is no IR fallback: it is not
+            // cached, and a later call lowers it again (qore#8321)
+            bool specialization_stopped = false;
             QoreSpecializedIRRef specialized_ir = getOrCreateSpecializedIR(name, specialization_receiver_type_info,
-                specialization_type_param_instantiation, false);
+                specialization_type_param_instantiation, false, &specialization_stopped);
             if (specialized_ir) {
                 return evalSpecializedIR(name, specialized_ir.get(), argv, self, xsink, caller_has_frame_boundary, completion);
             }
-            if (pgm) {
+            if (pgm && !specialization_stopped) {
                 pgm->recordIRFallback("generic specialization unavailable");
             }
             tier = TIER_AST;
@@ -11549,7 +11702,7 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
     // script's code when its Program is committed (the modes of this path): so that a module that is loaded costs no
     // lowering of the code that never runs, and its code runs on the IR tier from its first call, as a script's does
     // (qore#5719).  A failure to lower it leaves it on the AST tier, reported only as an IR fallback, and is not tried
-    // again (ir_lower_gate, ir_lower_failed)
+    // again (ir_lower_once, ir_lower_failed)
     // The compiler (qcc) keeps the threshold: module code that runs while it compiles (an initializer) must not get
     // runtime IR that changes the code it generates
     const bool lazy_module_code = !is_closure && qore_program_is_module_inline(pgm) && !qore_aot_is_compiler_process();

@@ -8,7 +8,7 @@
           "message": "Una conexión a [AWS Bedrock](https://aws.amazon.com/bedrock/) para chat, embeddings y acciones de gestión de modelos mediante llamadas REST firmadas con SigV4.\n\nEl punto de acceso de tiempo de ejecución se deriva de `aws_region`. La autenticación utiliza claves de acceso explícitas cuando se proporcionan, de lo contrario utiliza el entorno estándar de AWS, la función de rol de tarea ECS o la cadena de credenciales IMDSv2. Se puede aplicar un ARN de rol opcional para STS AssumeRole tras resolver las credenciales base. La prueba de conexión realiza una solicitud `ListFoundationModels` autenticada y sin inferencia."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AWS Bedrock Connection",
+          "source": "AWS Bedrock connection",
           "message": "Conexión a AWS Bedrock"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.desc": {

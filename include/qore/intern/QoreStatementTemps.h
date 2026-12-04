@@ -59,7 +59,7 @@
 class QoreStatementTempScope;
 
 //! the innermost scope of the thread's temporaries (defined in AbstractStatement.cpp)
-DLLLOCAL extern thread_local QoreStatementTempScope* qore_current_temp_scope;
+DLLLOCAL extern thread_local constinit QoreStatementTempScope* qore_current_temp_scope;
 
 class QoreStatementTempScope {
 public:

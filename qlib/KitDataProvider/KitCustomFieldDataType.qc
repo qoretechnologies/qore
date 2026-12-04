@@ -56,7 +56,7 @@ public class KitCustomFieldDataType inherits HashDataType {
             },
             "created_at": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the custom field was created",
                 "desc": "The timestamp when the custom field was created",
             },

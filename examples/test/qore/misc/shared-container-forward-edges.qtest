@@ -70,6 +70,7 @@ class SharedForwardEdgesTest inherits QUnit::Test {
     }
 
     private mergeTest(bool list_slots) {
+        requireGc();
         CycleNode::destroyed = 0;
         {
             CycleNode holder = graph(list_slots, True);
@@ -80,7 +81,15 @@ class SharedForwardEdgesTest inherits QUnit::Test {
         assertEq(6, CycleNode::destroyed, "all nodes are reclaimed after dropping the holder");
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     private realHolderTest() {
+        requireGc();
         CycleNode::destroyed = 0;
         {
             CycleNode root = graph(False, False);
@@ -91,6 +100,7 @@ class SharedForwardEdgesTest inherits QUnit::Test {
     }
 
     private exceptionTest() {
+        requireGc();
         CycleNode::destroyed = 0;
         assertThrows("CYCLE-DESTRUCTOR-ERROR", sub () {
             CycleNode root = graph(False, False);
@@ -100,6 +110,7 @@ class SharedForwardEdgesTest inherits QUnit::Test {
     }
 
     private resurrectionTest() {
+        requireGc();
         CycleNode::destroyed = 0;
         {
             CycleNode root = graph(False, False);
@@ -126,6 +137,7 @@ class SharedForwardEdgesTest inherits QUnit::Test {
     }
 
     private sharedRootsTest() {
+        requireGc();
         foreach bool reverse in (False, True) {
             foreach bool nested in (False, True) {
                 CycleNode::destroyed = 0;

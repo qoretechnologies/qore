@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.SW50ZXJjb21SZXN0Q2xpZW50.scheme.SW50ZXJjb21SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Intercom REST Connection",
-          "message": "Intercom REST Connection"
+          "source": "Intercom REST connection",
+          "message": "Intercom REST connection"
         },
         "connection.SW50ZXJjb21SZXN0Q2xpZW50.scheme.SW50ZXJjb21SZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to the Intercom REST API",

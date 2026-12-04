@@ -473,30 +473,15 @@ void qore_ds_private::statementExecuted(int rc) {
         active_transaction = true;
 }
 
-bool qore_ds_private::discardInheritedTypedResultHashDeclCache() {
-    if (!typed_result_hashdecl_cache_inherited) {
-        return false;
-    }
-    // the parent's map is neither read, changed nor released in the child: only the pointer to it is kept
-    if (typed_result_hashdecl_cache) {
-        qore_dbi_keep_abandoned(typed_result_hashdecl_cache.get());
-        (void)typed_result_hashdecl_cache.release();
-    }
-    typed_result_hashdecl_cache_inherited = false;
-    return true;
-}
-
 void qore_ds_private::clearTypedResultHashDeclCache() {
     QoreDsLock al(m);
     // a cache inherited from the parent of a child process created with fork() is given up, not released
-    if (discardInheritedTypedResultHashDeclCache()) {
-        return;
-    }
-    if (!typed_result_hashdecl_cache) {
+    typed_result_hashdecl_cache_t* cache = typed_result_hashdecl_cache.peek();
+    if (!cache) {
         return;
     }
     size_t count = 0;
-    for (auto& i : *typed_result_hashdecl_cache) {
+    for (auto& i : *cache) {
         if (count && !(count % 100)) {
             qore_check_cancel(nullptr, "typed DBI result hashdecl cache cleanup");
         }
@@ -511,11 +496,9 @@ const TypedHashDecl* qore_ds_private::getTypedResultHashDecl(const char* driver_
     QoreDsLock al(m);
     // a cache inherited from the parent of a child process created with fork() is not read: the child mints its own
     // hashdecls
-    discardInheritedTypedResultHashDeclCache();
-
-    if (typed_result_hashdecl_cache) {
-        auto i = typed_result_hashdecl_cache->find(signature);
-        if (i != typed_result_hashdecl_cache->end()) {
+    if (typed_result_hashdecl_cache_t* cache = typed_result_hashdecl_cache.peek()) {
+        auto i = cache->find(signature);
+        if (i != cache->end()) {
             return i->second;
         }
     }
@@ -546,41 +529,43 @@ const TypedHashDecl* qore_ds_private::getTypedResultHashDecl(const char* driver_
         hd->addMember(member.first.c_str(), member.second, QoreValue());
     }
 
-    if (!typed_result_hashdecl_cache) {
-        typed_result_hashdecl_cache.reset(new typed_result_hashdecl_cache_t);
-    }
-    (*typed_result_hashdecl_cache)[signature] = hd_holder.release();
+    typed_result_hashdecl_cache.get()[signature] = hd_holder.release();
     return hd;
 }
 
-thread_local const QoreParseOptions* qore_ds_caller_domains_override = nullptr;
-
-QoreDatasourceCallerDomainsHelper::QoreDatasourceCallerDomainsHelper(const QoreParseOptions& domains)
-        : old(qore_ds_caller_domains_override) {
-    qore_ds_caller_domains_override = &domains;
-}
-
-QoreDatasourceCallerDomainsHelper::~QoreDatasourceCallerDomainsHelper() {
-    qore_ds_caller_domains_override = old;
-}
-
-qore_ds_option_setter::qore_ds_option_setter()
+qore_ds_option_setter::qore_ds_option_setter(const qore_ds_option_setter* source, bool copier)
         // getCallerRestrictions() needs a thread that Qore knows; C++ code can create or configure a datasource on a
         // thread without Qore thread data, where no Qore code is calling, so nothing restricts it (qore#6142)
         : restrictions(is_valid_qore_thread() ? QoreModuleCommandRestrictions::getCallerRestrictions()
             : QoreModuleCommandRestrictions()),
-        // the domains of the code that library code acts for (qore#7910); empty without Qore thread data; those of a
-        // snapshot while a datasource is created from it (DatasourceCreatorSnapshot::newDatasource())
-        caller_domains(qore_ds_caller_domains_override ? *qore_ds_caller_domains_override
-            : qore_get_caller_restricted_domains()),
+        // the domains of the code that library code acts for (qore#7910); empty without Qore thread data; those of the
+        // code that chose, for a datasource created for its choice (a creator snapshot or proof, qore#8320)
+        caller_domains(source ? source->caller_domains : qore_get_caller_restricted_domains()),
         // decides without allocating: nothing that can fail follows the reference to the policy manager
         allows_uncontrolled(qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy)),
+        allows_raw(source ? source->allows_raw : qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Policy)),
+        copier(copier),
         // fails closed (issue #6942): code that a policy governs whose policy cannot be resolved gets a policy that
         // denies every access
-        policy(qore_sandbox_policy_fail_closed(qore_find_thread_sandbox_policy_manager_ref())) {
+        policy(qore_sandbox_policy_fail_closed(qore_find_thread_sandbox_policy_manager_ref())),
+        // the raw policy of the code that chose (qore#8320); taking a reference cannot fail
+        raw_policy(source ? source->raw_policy : policy) {
+    if (raw_policy) {
+        raw_policy->ref();
+    }
     // the policy resolution allows code that no manager governs (under a barrier, or with no sandbox); not compared
     // with the manager's policy, which another thread can change at any time
     assert(policy || allows_uncontrolled);
+}
+
+bool qore_ds_option_setter::allowsRawDatasources() const {
+    // the same rule as SandboxManager::isRawDatasourceCreationAllowed(): code restricted from the database domain
+    // chooses no target (qore#8320)
+    if (caller_domains.hasAny(QoreParseOptions(QDOM_DATABASE))) {
+        return false;
+    }
+    // read now, as allowsUncontrolledApis() does
+    return raw_policy ? raw_policy->getRawDatasourcePolicy() : allows_raw;
 }
 
 bool qore_ds_option_setter::allowsUncontrolledApis() const {
@@ -737,19 +722,58 @@ int qore_ds_private::getInUseConnectChoosers(QoreDatasourceConnectChoosers& c, E
     return getConnectChoosersIntern(conn_creators ? conn_creators : getCreators(), c, xsink);
 }
 
+template <typename F>
+void qore_ds_private::visitConnectChoosers(const qore_ds_creators_t& cr, F f) const {
+    assert(cr && !cr->empty());
+    // the setters of the options that choose the connection target (qore#8343): the options can choose the target, or
+    // part of it (a data source name, a connection string or URL, a server, a file), so their setters chose the
+    // connection as the setters of the connection values do; read in a leaf section, as getOptionSnapshotIntern()
+    // reads them, and filtered by the driver's declarations outside it
+    qore_ds_option_setter_map_t opts;
+    std::string pending_name;
+    qore_ds_setter_t pending_setter;
+    {
+        QoreDsLock al(m, QoreDsLock::Leaf);
+        opts = opt_setters;
+        // an option that is being given to the driver of an open connection counts too
+        if (pending_opt_setter) {
+            pending_name = pending_opt_name;
+            pending_setter = pending_opt_setter;
+        }
+    }
+    const qore_dbi_private* driver = dsl ? qore_dbi_private::get(*dsl) : nullptr;
+    // fail-closed: without a driver, every option counts
+    auto is_destination = [driver](const std::string& name) -> bool {
+        return !driver || driver->isDestinationOption(name.c_str());
+    };
+
+    for (const qore_ds_setter_t& i : *cr) {
+        f(i, ConnectChooserRole{ConnectChooserRole::Creator, QDCP_COUNT, nullptr});
+    }
+    // the setters of the values in use: owned by the thread that holds the connection, which calls this
+    for (unsigned i = 0; i < QDCP_COUNT; ++i) {
+        if (param_setter[i]) {
+            f(param_setter[i], ConnectChooserRole{ConnectChooserRole::Value, (qore_ds_conn_param)i, nullptr});
+        }
+    }
+    for (const auto& i : opts) {
+        if (i.second && is_destination(i.first)) {
+            f(i.second, ConnectChooserRole{ConnectChooserRole::Option, QDCP_COUNT, i.first.c_str()});
+        }
+    }
+    if (pending_setter && is_destination(pending_name)) {
+        f(pending_setter, ConnectChooserRole{ConnectChooserRole::Option, QDCP_COUNT, pending_name.c_str()});
+    }
+}
+
 int qore_ds_private::getConnectChoosersIntern(const qore_ds_creators_t& cr, QoreDatasourceConnectChoosers& c,
         ExceptionSink* xsink) const {
     try {
-        assert(cr && !cr->empty());
         std::unique_ptr<qore_ds_connect_choosers_private> np(new qore_ds_connect_choosers_private);
-        np->entries.reserve(cr->size() + QDCP_COUNT);
-        for (const qore_ds_setter_t& i : *cr) {
-            np->add(i);
-        }
-        // the setters of the values in use: owned by the thread that holds the connection, which calls this
-        for (unsigned i = 0; i < QDCP_COUNT; ++i) {
-            np->add(param_setter[i]);
-        }
+        np->entries.reserve(cr->size() + QDCP_COUNT + 1);
+        visitConnectChoosers(cr, [&np](const qore_ds_setter_t& s, const ConnectChooserRole&) {
+            np->add(s);
+        });
         if (!c.priv) {
             c.priv = np.release();
         } else {
@@ -759,6 +783,51 @@ int qore_ds_private::getConnectChoosersIntern(const qore_ds_creators_t& cr, Qore
         return 0;
     } catch (const std::bad_alloc&) {
         c.clear();
+        xsink->outOfMemory();
+        return -1;
+    }
+}
+
+int qore_ds_private::checkRawDatasourceChoosers(ExceptionSink* xsink) const {
+    // the names of the connection values in a message; never the values
+    static const char* value_names[QDCP_COUNT] = {
+        "user name", "password", "database name", "host name", "port",
+    };
+    try {
+        // the chooser that is reported: the first that may not choose the target
+        bool denied = false;
+        std::string desc;
+        // the creators copied with the values in use, as for the destinations (getInUseConnectChoosers())
+        visitConnectChoosers(conn_creators ? conn_creators : getCreators(),
+                [&](const qore_ds_setter_t& s, const ConnectChooserRole& role) {
+            if (denied || s->isCopier() || s->allowsRawDatasources()) {
+                return;
+            }
+            denied = true;
+            switch (role.kind) {
+                case ConnectChooserRole::Creator:
+                    desc = "the code that created the datasource";
+                    break;
+                case ConnectChooserRole::Value:
+                    desc = "the code that set the ";
+                    desc += value_names[role.param];
+                    break;
+                case ConnectChooserRole::Option:
+                    desc = "the code that set option '";
+                    desc += role.option;
+                    desc += "'";
+                    break;
+            }
+        });
+        if (!denied) {
+            return 0;
+        }
+        xsink->raiseException("DATASOURCE-ACCESS-DENIED", "the connection target of the datasource was chosen by "
+            "code that may not choose the connection target of a datasource (%s): a sandbox that governs it does "
+            "not allow raw datasources, or the code is restricted from database access; such code may use only the "
+            "datasources and pools that trusted code lends it", desc.c_str());
+        return -1;
+    } catch (const std::bad_alloc&) {
         xsink->outOfMemory();
         return -1;
     }
@@ -1212,6 +1281,9 @@ int Datasource::addOptionChooser(const char* opt, QoreDatasourceConnectChoosers&
 }
 
 qore_ds_option_setter::~qore_ds_option_setter() {
+    if (raw_policy) {
+        raw_policy->deref(nullptr);
+    }
     if (policy) {
         policy->deref(nullptr);
     }
@@ -1869,17 +1941,10 @@ void qore_ds_private::abandon() {
     assert(isInherited());
     {
         QoreDsLock al(m);
-        // the containers are replaced without being traversed; the statements drop their inherited data themselves
-        if (!stmt_set.empty()) {
-            std::unique_ptr<stmt_set_t> old(new stmt_set_t);
-            old->swap(stmt_set);
-            qore_dbi_keep_abandoned(old.release());
-        }
-        if (!orphan_stmts.empty()) {
-            std::unique_ptr<std::vector<SQLStatement*>> old(new std::vector<SQLStatement*>);
-            old->swap(orphan_stmts);
-            qore_dbi_keep_abandoned(old.release());
-        }
+        // the containers are given up without any operation on them, as a thread of the parent can have been
+        // changing them when the process was copied (qore#8331); the statements drop their inherited data themselves
+        stmt_set.giveUp();
+        orphan_stmts.giveUp();
     }
     qore_dbi_keep_abandoned(private_data);
     private_data = nullptr;
@@ -1924,6 +1989,16 @@ Datasource* qore_ds_private::createPoolConnection(DBIDriver* driver, DatasourceS
     return ds.release();
 }
 
+void qore_ds_private::setChooserSource(Datasource& ds, const std::shared_ptr<const qore_ds_option_setter>& source) {
+    assert(source);
+    qore_ds_private* p = ds.priv;
+    // the object is not shared yet; the creators that the constructor recorded for the calling code are replaced
+    QoreDsLock al(p->m);
+    qore_ds_pending_params::View v(p->pending, al);
+    v.creators() = qore_ds_make_creators(qore_ds_option_setter::getCaller(source.get()));
+    p->chooser_source = source;
+}
+
 Datasource::Datasource(const Datasource& old, DatasourceStatementHelper* dsh) : priv(new qore_ds_private(*old.priv, this, dsh)) {
 }
 
@@ -1960,7 +2035,9 @@ int Datasource::getCapabilities() const {
 
 void qore_ds_private::adoptStatementData(QoreSQLStatement* stmt) {
     QoreDsLock al(m);
-    stmt_set.erase(stmt);
+    if (stmt_set_t* set = stmt_set.peek()) {
+        set->erase(stmt);
+    }
     if (!stmt->getPrivateData()) {
         // the connection's thread already closed it
         return;
@@ -1968,15 +2045,16 @@ void qore_ds_private::adoptStatementData(QoreSQLStatement* stmt) {
     // the placeholder is registered before the data is moved into it, so that the data is never left without an
     // owner
     std::unique_ptr<SQLStatement> placeholder(new SQLStatement(ds, nullptr));
-    orphan_stmts.push_back(placeholder.get());
+    orphan_stmts.get().push_back(placeholder.get());
     placeholder.release()->setPrivateData(stmt->takePrivateData());
 }
 
 void qore_ds_private::orphansDone(bool close, ExceptionSink* xsink) {
-    if (orphan_stmts.empty()) {
+    std::vector<SQLStatement*>* orphans = orphan_stmts.peek();
+    if (!orphans || orphans->empty()) {
         return;
     }
-    for (SQLStatement* stmt : orphan_stmts) {
+    for (SQLStatement* stmt : *orphans) {
         if (close) {
             qore_dbi_private::get(*dsl)->stmt_close(stmt, xsink);
         } else {
@@ -1985,10 +2063,10 @@ void qore_ds_private::orphansDone(bool close, ExceptionSink* xsink) {
         }
     }
     if (close) {
-        for (SQLStatement* stmt : orphan_stmts) {
+        for (SQLStatement* stmt : *orphans) {
             delete stmt;
         }
-        orphan_stmts.clear();
+        orphans->clear();
     }
 }
 
@@ -2700,6 +2778,11 @@ int Datasource::open(ExceptionSink* xsink) {
 
         priv->connection_aborted = false;
 
+        // code that may not choose a connection target did not choose this one (qore#8320)
+        if (priv->checkRawDatasourceChoosers(xsink)) {
+            return -1;
+        }
+
         // the destinations of a connection chosen by sandboxed code are checked before the driver connects
         // (qore#5747)
         if (priv->checkConnectTargets(xsink)) {
@@ -2791,19 +2874,19 @@ void Datasource::setPrivateData(void* data) {
 
 void Datasource::setPendingUsername(const char* u) {
     // the calling code is the setter of the value (qore#6142); the previous setter is released with it
-    qore_ds_setter_t setter = qore_ds_option_setter::getCaller();
+    qore_ds_setter_t setter = priv->makeSetter();
     priv->setPendingParam(QDCP_USER, u, setter);
 }
 
 void Datasource::setPendingPassword(const char* p) {
     // the calling code is the setter of the value (qore#6142); the previous setter is released with it
-    qore_ds_setter_t setter = qore_ds_option_setter::getCaller();
+    qore_ds_setter_t setter = priv->makeSetter();
     priv->setPendingParam(QDCP_PASS, p, setter);
 }
 
 void Datasource::setPendingDBName(const char* d) {
     // the calling code is the setter of the value (qore#6142); the previous setter is released with it
-    qore_ds_setter_t setter = qore_ds_option_setter::getCaller();
+    qore_ds_setter_t setter = priv->makeSetter();
     priv->setPendingParam(QDCP_DB, d, setter);
 }
 
@@ -2813,13 +2896,13 @@ void Datasource::setPendingDBEncoding(const char* c) {
 
 void Datasource::setPendingHostName(const char* h) {
     // the calling code is the setter of the value (qore#6142); the previous setter is released with it
-    qore_ds_setter_t setter = qore_ds_option_setter::getCaller();
+    qore_ds_setter_t setter = priv->makeSetter();
     priv->setPendingParam(QDCP_HOST, h, setter);
 }
 
 void Datasource::setPendingPort(int port) {
     // the calling code is the setter of the value (qore#6142); the previous setter is released with it
-    qore_ds_setter_t setter = qore_ds_option_setter::getCaller();
+    qore_ds_setter_t setter = priv->makeSetter();
     priv->setPendingPort(port, setter);
 }
 
@@ -2967,7 +3050,7 @@ QoreHashNode* Datasource::getOptionHash() const {
 
 int Datasource::setOption(const char* opt, const QoreValue val, ExceptionSink* xsink) {
     // the calling code is the code that sets the option (qore#5741)
-    return priv->setOption(opt, val, qore_ds_option_setter::getCaller(), xsink);
+    return priv->setOption(opt, val, priv->makeSetter(), xsink);
 }
 
 const QoreHashNode* Datasource::getConnectOptions() const {

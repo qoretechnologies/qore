@@ -85,9 +85,17 @@ compiled with qcc -g that runs while a debugger is attached.  The native code de
 entries above, so that an image reaches the AOT runtime identity check on a runtime without it; the declaration is a
 runtime-identity source, so such images require the matching runtime identity.
 
+`qore_rt_list_push_int_in_place_unchecked_v1()` adds an exported function under API 2.4 (#5578): the push of an exact
+int to a fresh list<int> in place.  The native code declares it weakly in the same way (strongly in an executable
+linked statically, qcc -S), and pushes with the generic in-place helper if it is not defined.
+
 `qore_get_startup_environment()` and `qore_get_startup_environment_value()`, with their feature macro
 `_QORE_HAS_STARTUP_ENVIRONMENT` (qore/SystemEnvironment.h), add exported functions under API 2.4 (#8215); no
 existing declaration or layout changes.
+
+`QoreClass::setVariantCallableCheck()`, its callback type `q_external_variant_callable_t` and the code flag
+`QCF_CONDITIONAL_ACCESS` (feature macro `_QORE_HAS_QCF_CONDITIONAL_ACCESS`) are added under API 2.4 (#8285); the
+class layout is unchanged, and a module built with the previous headers does not use them.
 
 ## Guard
 

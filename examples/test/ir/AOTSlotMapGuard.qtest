@@ -1,0 +1,280 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc in child processes
+# test-platform: macos - qcc per-file object compilation and module linking
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class AOTSlotMapGuardTest
+
+#! the checks that keep the slot tables of a module linked from per-file objects in step with their code (qore#8332)
+/** A metadata-only compile (\c qcc \c -m \c --from-objects, or an archive from objects) writes the slot tables of a
+    module from this qcc's slot map walk alone, without generating the code of its objects again, so:
+    - a slot that native code generation assigns, which the walk does not, fails the compile, also when the code is
+      generated again without outlining (the error stays: the slot is in the map then); a debug build's test hook
+      (\c QORE_AOT_TEST_CODEGEN_ASSIGN_SLOT) assigns one, and a release build skips those cases
+    - an object compiled by another qcc (another AOT runtime identity, given with
+      \c QORE_AOT_TEST_RUNTIME_IDENTITY) is refused, as its slots can differ from the walk's; so is an object whose
+      identity cannot be known: one without module fragment metadata, one whose metadata has a format that this qcc
+      does not read, and a file that is not an object
+*/
+class AOTSlotMapGuardTest inherits QUnit::Test {
+    private {
+        string qore_bin = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore_bin));
+        string qcc_bin = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
+
+        #! forces the outliner onto the fixture's function
+        const ForceOutlining = "QORE_AOT_DEBUG=1 QORE_AOT_OUTLINE_FN_MIN_INSTS=100 QORE_AOT_OUTLINE_FN_TARGET_INSTS=16 ";
+        #! the guard's error
+        const GuardError = "that the AOT slot map walk did not assign, so a module linked from separately compiled "
+            "objects would not have them";
+        #! the slot that the hook assigns, as the guard's error describes it
+        const HookSlot = "for QORE_AOT_TEST_CODEGEN_ASSIGN_SLOT";
+        #! the identity that the other qcc stamps
+        const OtherIdentity = "other-qcc-identity-8332";
+    }
+
+    constructor() : Test("AOTSlotMapGuardTest", "1.0", \ARGV) {
+        addTestCase("a slot assigned by code generation fails the compile", \guardTest());
+        addTestCase("the guard's error stays when the code is generated again un-outlined", \outlinedRetryTest());
+        addTestCase("--from-objects refuses an object of another qcc", \fromObjectsIdentityTest());
+        addTestCase("an archive refuses an object of another qcc", \archiveIdentityTest());
+        addTestCase("--from-objects refuses an object without readable metadata", \fromObjectsMetadataTest());
+        addTestCase("an archive refuses an object without readable metadata", \archiveMetadataTest());
+        set_return_value(main());
+    }
+
+    #! the hook makes the code generation of the function assign a slot: qcc fails with the guard's error
+    guardTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test hook is only in a debug build of the library");
+        }
+        TmpDir tmp("qore-aot-slot-guard-");
+        string script = tmp.path + DirSep + "guard.q";
+        writeFile(script, "%modern\nint sub small(int a) { return a * 2 + 1; }\nprintf(\"%d\\n\", small(20));\n");
+        string exe = tmp.path + DirSep + "guard";
+
+        # the control: without the hook it compiles and runs
+        hash<ExecModeHarness::ModeRunResult> r = runQcc("", ("-O0", "-o", exe, script));
+        assertEq(0, r.rc, "compiles without the hook: " + r.out);
+        assertEq("41\n", runExe(exe).stdout);
+        unlink(exe);
+
+        r = runQcc("QORE_AOT_TEST_CODEGEN_ASSIGN_SLOT=small ", ("-O0", "-o", exe, script));
+        assertEq(1, r.rc, "qcc fails with its error, not a signal: " + r.out);
+        assertRegex("native code generation for '[^']*small[^']*' needs 1 slot " + quotemeta(GuardError), r.out,
+            "the guard's error: " + r.out);
+        assertRegex(quotemeta(HookSlot), r.out, "the error describes the slot: " + r.out);
+        assertFalse(is_file(exe), "no executable is written");
+    }
+
+    #! the outlined coordinator assigns the slot, so its lowering fails and it is lowered again un-outlined, which
+    #! finds the slot assigned: the error of the first generation still fails the compile
+    outlinedRetryTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test hook is only in a debug build of the library");
+        }
+        TmpDir tmp("qore-aot-slot-guard-retry-");
+        list<string> lines = ("%modern", "int sub big(bool left, int a, int b, int n) {", "    int acc = n;");
+        for (int i = 0; i < 40; ++i) {
+            push lines, sprintf("    if (n > %d) { acc += %d; }", i, i);
+        }
+        lines += ("    if (acc == 3) { return b; }", "    return left ? a : b;", "}",
+            "printf(\"%d\\n\", big(True, 1, 2, 5));");
+        string script = tmp.path + DirSep + "retry.q";
+        writeFile(script, lines.join("\n") + "\n");
+        string exe = tmp.path + DirSep + "retry";
+
+        # the control: outlined, it compiles and runs
+        hash<ExecModeHarness::ModeRunResult> r = runQcc(ForceOutlining, ("-O0", "-o", exe, script));
+        assertEq(0, r.rc, "the outlined function compiles: " + r.out);
+        assertRegex("AOT-OUTLINE-FN: 'big' outlined", r.out, "it is outlined: " + r.out);
+        assertEq("1\n", runExe(exe).stdout);
+        unlink(exe);
+
+        r = runQcc(ForceOutlining + "QORE_AOT_TEST_CODEGEN_ASSIGN_SLOT=big ", ("-O0", "-o", exe, script));
+        assertRegex("AOT-OUTLINE-FN: coordinator 'big\\(bool,int,int,int\\)' lowering failed \\([^\\n]*"
+            + quotemeta(GuardError), r.out, "the outlined coordinator fails with the guard's error: " + r.out);
+        assertRegex("retrying un-outlined", r.out, "it is lowered again un-outlined: " + r.out);
+        assertEq(1, r.rc, "the retry fails too, with qcc's error, not a signal: " + r.out);
+        assertRegex("LLVM lowering[^\\n]*" + quotemeta(GuardError), r.out, "qcc reports the guard's error: " + r.out);
+        assertFalse(is_file(exe), "no executable is written");
+    }
+
+    #! the module of the identity tests compiled to per-file objects, Code.qc's by the other qcc if \a other
+    #! @return the context directory and the objects
+    private hash<auto> compileObjects(string dir, bool other) {
+        string ctx_dir = dir + DirSep + "GuardMod";
+        mkdir(ctx_dir);
+        writeFile(ctx_dir + DirSep + "GuardMod.qm", "%modern\n%new-style\n"
+            "module GuardMod {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"objects of another qcc\";\n"
+            "    author = \"Qore Technologies, s.r.o.\";\n"
+            "    url = \"https://qore.org\";\n"
+            "}\n");
+        writeFile(ctx_dir + DirSep + "Code.qc", "public namespace GuardMod {\n"
+            "public int sub twice(int v) { return v * 2; }\n"
+            "}\n");
+        string obj_dir = dir + DirSep + "objects";
+        mkdir(obj_dir);
+        list<string> objs = ();
+        foreach string file in (("GuardMod.qm", "Code.qc")) {
+            string obj = obj_dir + DirSep + file + ".qo";
+            string prefix = (other && file == "Code.qc") ? "QORE_AOT_TEST_RUNTIME_IDENTITY=" + OtherIdentity + " " : "";
+            hash<ExecModeHarness::ModeRunResult> r = runQcc(prefix, ("-O0", "-c", "--context=" + ctx_dir, "-o", obj,
+                ctx_dir + DirSep + file));
+            assertEq(0, r.rc, "compiled " + file + ": " + r.out);
+            assertTrue(is_file(obj), "wrote " + obj + ": " + r.out);
+            objs += obj;
+        }
+        return {"ctx_dir": ctx_dir, "objs": objs};
+    }
+
+    fromObjectsIdentityTest() {
+        checkIdentity("-m", "--from-objects", "GuardMod.qmod", "--from-objects");
+    }
+
+    archiveIdentityTest() {
+        checkIdentity("-a", NOTHING, "GuardMod.qoa", "archive");
+    }
+
+    fromObjectsMetadataTest() {
+        checkMetadata("-m", "--from-objects", "GuardMod.qmod", "--from-objects");
+    }
+
+    archiveMetadataTest() {
+        checkMetadata("-a", NOTHING, "GuardMod.qoa", "archive");
+    }
+
+    #! links objects of which one has no module fragment metadata, metadata of an unsupported format, or is not an
+    #! object: each is refused with an error that names it and says why
+    private checkMetadata(string mode, *string mode_opt, string output_name, string label) {
+        hash<string, string> cases = {
+            # the fragment symbol renamed: the object has the metadata's bytes, but no fragment
+            "absent": "error: " + label + ": '%s' has no Qore module fragment metadata, so its AOT runtime identity "
+                "cannot be checked; compile it with this qcc",
+            # the metadata's format version set to one that no qcc reads
+            "unsupported": "error: " + label + ": the module fragment metadata of '%s' cannot be read: unsupported "
+                "binary format version 65535",
+            "not an object": "error: " + label + ": '%s' is not a Qore module object: it cannot be read as an object "
+                "file",
+        };
+        foreach hash<auto> c in (cases.pairIterator()) {
+            TmpDir tmp("qore-aot-slot-guard-metadata-");
+            hash<auto> h = compileObjects(tmp.path, False);
+            string obj = h.objs[1];
+            binary bytes = ReadOnlyFile::readBinaryFile(obj);
+            switch (c.key) {
+                case "absent": {
+                    binary patched = replaceBytes(bytes, binary("_fragment_blob"), binary("_fragment_blub"));
+                    assertNeq(bytes, patched, "the object has a fragment symbol to rename");
+                    bytes = patched;
+                    break;
+                }
+                case "unsupported": {
+                    binary patched = replaceBytes(bytes, binary("QORD"), binary("QORD") + parse_hex_string("ffff"),
+                        2);
+                    assertNeq(bytes, patched, "the object has metadata to change");
+                    bytes = patched;
+                    break;
+                }
+                case "not an object":
+                    bytes = binary("this is not an object file\n");
+                    break;
+            }
+            writeBinary(obj, bytes);
+            string output = tmp.path + DirSep + output_name;
+            list<string> args = ("-O0", mode);
+            if (mode_opt) {
+                push args, mode_opt;
+            }
+            args += ("--context=" + h.ctx_dir, "-o", output) + h.objs;
+            hash<ExecModeHarness::ModeRunResult> r = runQcc("", args);
+            assertEq(1, r.rc, c.key + ": the object is refused: " + r.out);
+            assertRegex(quotemeta(sprintf(c.value, obj)), r.stderr, c.key + ": the error names the object: " + r.out);
+            assertFalse(is_file(output), c.key + ": no output is written");
+        }
+    }
+
+    #! returns \a bytes with each \a from replaced by \a to, which also replaces \a skip bytes after it
+    private static binary replaceBytes(binary bytes, binary from, binary to, int skip = 0) {
+        binary result;
+        int start = 0;
+        int i;
+        while ((i = bytes.find(from, start)) >= 0) {
+            result += bytes.substr(start, i - start) + to;
+            start = i + from.size() + skip;
+        }
+        return result + bytes.substr(start);
+    }
+
+    #! links objects of this qcc (the control) and objects of which one is another qcc's (refused)
+    private checkIdentity(string mode, *string mode_opt, string output_name, string label) {
+        foreach bool other in ((False, True)) {
+            TmpDir tmp("qore-aot-slot-guard-identity-");
+            hash<auto> h = compileObjects(tmp.path, other);
+            string output = tmp.path + DirSep + output_name;
+            list<string> args = ("-O0", mode);
+            if (mode_opt) {
+                push args, mode_opt;
+            }
+            args += ("--context=" + h.ctx_dir, "-o", output) + h.objs;
+            hash<ExecModeHarness::ModeRunResult> r = runQcc("", args);
+            if (!other) {
+                assertEq(0, r.rc, "the objects of this qcc link: " + r.out);
+                assertTrue(is_file(output), "the output is written: " + r.out);
+                continue;
+            }
+            assertEq(1, r.rc, "the object of the other qcc is refused: " + r.out);
+            string obj = h.objs[1];
+            assertRegex(quotemeta(sprintf("error: %s: '%s' was compiled for AOT runtime identity '%s', but this qcc "
+                "has AOT runtime identity '", label, obj, OtherIdentity)), r.stderr, "the error names the object: "
+                + r.out);
+            assertFalse(is_file(output), "no output is written");
+        }
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runQcc(string prefix, list<string> args) {
+        return ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH="
+            + quote(libdir) + " QORE_LIBDIR=" + quote(libdir) + " " + quote(qcc_bin) + " "
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runExe(string exe) {
+        return ExecModeHarness::run_command("LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " " + quote(exe));
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private static string quotemeta(string value) {
+        return regex_subst(value, "([\\\\^$.|?*+()\\[\\]{}])", "\\\\$1", Qore::RE_Global);
+    }
+
+    private static writeBinary(string path, binary bytes) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        on_exit f.close();
+        f.write(bytes);
+    }
+
+    private static writeFile(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        on_exit f.close();
+        f.write(text);
+    }
+}

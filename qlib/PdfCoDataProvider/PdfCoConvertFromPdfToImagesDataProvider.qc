@@ -46,7 +46,7 @@ public class PdfCoConvertFromPdfToImagesRequestDataType inherits HashDataType {
             },
             "output_format": {
                 "type": StringType,
-                "display_name": "Output Format",
+                "display_name": "Output format",
                 "short_desc": "Image output format",
                 "desc": "Image output format",
                 "required": True,

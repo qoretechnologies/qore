@@ -69,7 +69,7 @@ public class ShippoTransactionDataType inherits HashDataType {
             },
             "object_state": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Object State",
+                "display_name": "Object state",
                 "short_desc": "Validity state",
                 "desc": "Indicates whether the transaction is valid (VALID or INVALID)",
             },
@@ -81,13 +81,13 @@ public class ShippoTransactionDataType inherits HashDataType {
             },
             "tracking_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "Shipment tracking number",
                 "desc": "The tracking number assigned by the carrier",
             },
             "tracking_status": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tracking Status",
+                "display_name": "Tracking status",
                 "short_desc": "Current tracking status",
                 "desc": "The current tracking status of the shipment",
             },
@@ -117,7 +117,7 @@ public class ShippoTransactionDataType inherits HashDataType {
             },
             "label_file_type": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Label File Type",
+                "display_name": "Label file type",
                 "short_desc": "Label format",
                 "desc": "The file format of the shipping label",
                 "allowed_values": (

@@ -1,0 +1,186 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+# The calls of the methods with overrides that AOT code calls inline (#5578 step 5a-1): typed parameter, local and
+# expression receivers of the base class and of each override's class, int and float families, a family with more
+# overrides than inlined, an unrelated family of a method of the same name, an overloaded method, an override that
+# raises an exception, a deleted receiver (also of a final method) and a receiver of a class of another Program; each
+# result is the same in every execution mode.
+%modern
+
+class OiBase {
+    int next(int v) { return v + 1; }
+    float half(float v) { return v / 2.0; }
+    int many(int v) { return v + 10; }
+    int div(int v) { return v; }
+    int wide(int v) { return v + 100; }
+    float fwide(float v) { return v * 2.0; }
+}
+class OiA inherits OiBase {
+    int wide(int v) { return v + 101; }
+    float fwide(float v) { return v * 3.0; }
+    int next(int v) { return v + 2; }
+    float half(float v) { return v / 4.0; }
+    int many(int v) { return v + 11; }
+}
+class OiB inherits OiBase {
+    int wide(int v) { return v + 102; }
+    float fwide(float v) { return v * 4.0; }
+    int next(int v) { return v * 3; }
+    int many(int v) { return v + 12; }
+}
+class OiC inherits OiA {
+    int wide(int v) { return v + 103; }
+    float fwide(float v) { return v * 5.0; }
+    int next(int v) { return v - 5; }
+    int many(int v) { return v + 13; }
+}
+class OiD inherits OiBase {
+    int wide(int v) { return 100 / (v - 7); }
+    float fwide(float v) { return v - 0.5; }
+    int many(int v) { return v + 14; }
+}
+class OiThrow inherits OiBase {
+    int div(int v) { return 100 / (v - 7); }
+}
+# a final method's summary must not be run for a deleted receiver (the AST interpreter raises OBJECT-ALREADY-DELETED)
+class OiFinal {
+    final int m(int v) { return (v * 3 + 1) & 0xff; }
+}
+class OiOverload {
+    int ov(int v) { return v; }
+    int ov(string s) { return s.size(); }
+}
+# an unrelated family of a method of the same name with more overrides than inlined: it does not change which
+# overrides of OiBase::next() are inlined
+class OiOther {
+    int next(int v) { return v + 20; }
+}
+class OiOther1 inherits OiOther { int next(int v) { return v + 21; } }
+class OiOther2 inherits OiOther { int next(int v) { return v + 22; } }
+class OiOther3 inherits OiOther { int next(int v) { return v + 23; } }
+class OiOther4 inherits OiOther { int next(int v) { return v + 24; } }
+
+int sub oiParam(OiBase receiver, int v) { return receiver.next(v); }
+int sub oiLocal(OiBase receiver, int v) { OiBase r = receiver; int x = r.next(v); return x; }
+int sub oiTernary(OiBase a, OiBase b, int v) { return (v % 2 ? a : b).next(v); }
+float sub oiFloat(OiBase receiver, float v) { return receiver.half(v); }
+int sub oiMany(OiBase receiver, int v) { return receiver.many(v); }
+int sub oiLoop(OiBase a, OiBase b, int count) {
+    int t = 0;
+    for (int i = 0; i < count; ++i) {
+        t += (i % 2 ? a : b).next(i);
+    }
+    return t;
+}
+# receivers that the function holds for its whole invocation (#5578 step 5a-2): a local rebound in the loop, and a
+# receiver deleted in the loop through another local, which the next call refuses
+int sub oiRebind(OiBase a, OiBase b, int count) {
+    int t = 0;
+    for (int i = 0; i < count; ++i) {
+        t += a.next(i);
+        if (i == 2) {
+            a = b;
+        }
+    }
+    return t;
+}
+string sub oiDeleteInLoop(OiBase a, OiBase b, int count) {
+    OiBase alias = a;
+    int t = 0;
+    try {
+        for (int i = 0; i < count; ++i) {
+            t += (i % 2 ? a : b).next(i);
+            if (i == 2) {
+                delete alias;
+            }
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%d:%s", t, ex.err);
+    }
+    return sprintf("%d", t);
+}
+string sub oiDeleted(OiBase receiver, int v) {
+    # the alias keeps the deleted object, which a call refuses
+    OiBase alias = receiver;
+    delete receiver;
+    try {
+        return sprintf("%d", alias.next(v));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+int sub oiOverload(OiOverload o, int v) { return o.ov(v); }
+int sub oiOther(OiOther o, int v) { return o.next(v); }
+# a method with more overrides than inlined, which the runtime dispatches, through the native entries of the overrides
+# (#5578 step 5a-4); OiD's raises an exception for 7
+string sub oiWide(OiBase o, int v) {
+    try {
+        return sprintf("%d", o.wide(v));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ":" + ex.callstack[0].function;
+    }
+}
+# the same for a method of one float parameter returning float
+string sub oiFWide(OiBase o, float v) {
+    return sprintf("%y", o.fwide(v));
+}
+string sub oiThrowing(OiBase receiver, int v) {
+    try {
+        return sprintf("%d", receiver.div(v));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ":" + ex.callstack[0].function;
+    }
+}
+string sub oiFinalParam(OiFinal f, OiFinal other, int v) {
+    delete other;
+    try {
+        return sprintf("%d", f.m(v));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub oiFinalLocal(OiFinal f, int v) {
+    OiFinal a = f;
+    delete f;
+    try {
+        return sprintf("%d", a.m(v));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+list<OiBase> receivers = (new OiBase(), new OiA(), new OiB(), new OiC(), new OiD());
+list<string> out = ();
+foreach OiBase r in (receivers) {
+    out += sprintf("%s:%d:%d:%d:%y:%d", r.className(), oiParam(r, 7), oiLocal(r, 7), oiTernary(r, receivers[1], 7),
+        oiFloat(r, 8.0), oiMany(r, 7));
+}
+out += sprintf("loop:%d:%d", oiLoop(receivers[1], receivers[3], 10), oiLoop(receivers[2], receivers[0], 10));
+out += sprintf("rebind:%d", oiRebind(new OiA(), new OiB(), 6));
+out += sprintf("delete-in-loop:%s", oiDeleteInLoop(new OiC(), new OiB(), 8));
+out += sprintf("deleted:%s", oiDeleted(new OiC(), 7));
+out += sprintf("overload:%d", oiOverload(new OiOverload(), 7));
+out += sprintf("other:%s", (map oiOther($1, 7), (new OiOther(), new OiOther1(), new OiOther2(), new OiOther3(),
+    new OiOther4())).join(","));
+# each receiver first with a value that raises nothing (its first call publishes the entry and the dispatch caches the
+# call), then through the native entries, the last call raising in OiD's
+out += sprintf("wide:%s", (map (oiWide($1, 8) + "/" + oiWide($1, 9) + "/" + oiWide($1, 7)), receivers).join(","));
+out += sprintf("fwide:%s", (map (oiFWide($1, 1.5) + "/" + oiFWide($1, 2.5) + "/" + oiFWide($1, 3.5)), receivers)
+    .join(","));
+out += sprintf("throwing:%s:%s", oiThrowing(new OiThrow(), 7), oiThrowing(new OiThrow(), 9));
+OiFinal fo();
+out += sprintf("final:%s:%s", oiFinalParam(fo, fo, 7), oiFinalLocal(new OiFinal(), 7));
+# an object of a class of another Program (a child Program's copy of a class with the same ID) takes the ordinary
+# call
+Program child(PO_NO_INHERIT_USER_CLASSES | PO_NO_CHILD_PO_RESTRICTIONS);
+child.importClass("OiBase");
+child.importClass("OiA");
+child.parse("%modern\nOiBase sub make() { return new OiA(); }\n", "child");
+out += sprintf("child:%d", oiParam(child.callFunction("make"), 7));
+# a retained receiver of a loop that the first call refuses (an object of a class of another Program) takes the
+# ordinary call in every iteration
+OiBase foreign = child.callFunction("make");
+out += sprintf("child-loop:%d", oiLoop(foreign, foreign, 6));
+printf("%s\n", out.join("\n"));
+printf("override-inlining: ok\n");

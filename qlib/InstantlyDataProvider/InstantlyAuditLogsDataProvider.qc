@@ -58,19 +58,19 @@ public class InstantlyAuditLogsDataProvider inherits InstantlyDataProviderBase {
                 "desc": "Filter audit logs by the action that was performed",
             },
             "resource_type": <DataProviderOptionInfo>{
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "Filter by resource type",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter audit logs by the type of resource affected",
             },
             "start_date": <DataProviderOptionInfo>{
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "Filter from date",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter audit logs from this date (inclusive)",
             },
             "end_date": <DataProviderOptionInfo>{
-                "display_name": "End Date",
+                "display_name": "End date",
                 "short_desc": "Filter to date",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter audit logs up to this date (inclusive)",

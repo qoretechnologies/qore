@@ -230,6 +230,9 @@ public class DeelDataProviderTest inherits QUnit::Test {
 
     #! Metadata tests - verify provider info structure
     metadataTests() {
+        assertEq("Last name",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Deel", "create-worker")
+                .options{"last_name"}.display_name);
         checkJson();
         *DeelDataProvider::DeelDataProvider prov = tryCreateProvider();
         if (!prov) {
@@ -497,6 +500,8 @@ public class DeelDataProviderTest inherits QUnit::Test {
 
     #! Connection tests - verify connection scheme registration
     connectionTests() {
+        assertEq("Deel REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("deel").display_name);
         # Verify the deel:// scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("deel");
         

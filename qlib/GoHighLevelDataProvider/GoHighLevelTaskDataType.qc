@@ -50,7 +50,7 @@ public class GoHighLevelTaskDataType inherits HashDataType {
             },
             "dueDate": {
                 "type": DateOrNothingType,
-                "display_name": "Due Date",
+                "display_name": "Due date",
                 "short_desc": "The task due date",
                 "desc": "The task due date",
             },
@@ -62,7 +62,7 @@ public class GoHighLevelTaskDataType inherits HashDataType {
             },
             "assignedTo": {
                 "type": StringOrNothingType,
-                "display_name": "Assigned To",
+                "display_name": "Assigned to",
                 "short_desc": "User ID the task is assigned to",
                 "desc": "User ID the task is assigned to",
             },

@@ -61,7 +61,7 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
         #! Constructor options
         const ConstructorOptions = {
             "text_field": <DataProviderOptionInfo>{
-                "display_name": "Text Field",
+                "display_name": "Text field",
                 "short_desc": "Which text field to embed",
                 "desc": "The name of the text field in each record to generate embeddings for. "
                     "The embedding vector is stored in a new `embedding` field on each record.",
@@ -70,7 +70,7 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Batch Size",
+                "display_name": "Batch size",
                 "short_desc": "Batch size for embedding calls",
                 "desc": "How many records to accumulate before sending a batch embedding request. "
                     "Larger batches improve throughput but use more memory.\n\n"
@@ -79,7 +79,7 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
                 "default_value": 32,
             },
             "embedding_mode": <DataProviderOptionInfo>{
-                "display_name": "Embedding Mode",
+                "display_name": "Embedding mode",
                 "short_desc": "How to generate embeddings",
                 "desc": "The backend to use for generating embeddings:\n\n"
                     "- `http` — call an OpenAI-compatible `/v1/embeddings` HTTP endpoint\n"
@@ -88,13 +88,13 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "http",
-                        "display_name": "HTTP Endpoint",
+                        "display_name": "HTTP endpoint",
                         "desc": "Call an OpenAI-compatible embedding endpoint (SGLang, vLLM, "
                             "OpenAI, etc.)",
                     },
                     <AllowedValueInfo>{
                         "value": "onnx",
-                        "display_name": "Local ONNX Model",
+                        "display_name": "Local ONNX model",
                         "desc": "Run a local ONNX embedding model via the ml module",
                     },
                 ),
@@ -108,7 +108,7 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "embedding_model": <DataProviderOptionInfo>{
-                "display_name": "Embedding Model Name",
+                "display_name": "Embedding model name",
                 "short_desc": "Model name (for HTTP mode)",
                 "desc": "The model name to pass in HTTP embedding requests. Some endpoints "
                     "require this to select the model.\n\n"
@@ -116,7 +116,7 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "embedding_api_key": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "API key for embedding endpoint",
                 "desc": "Optional Bearer token for authenticating with the embedding endpoint. "
                     "Required for cloud-hosted services like OpenAI.",
@@ -124,14 +124,14 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
                 "sensitive": True,
             },
             "embedding_model_path": <DataProviderOptionInfo>{
-                "display_name": "ONNX Model Path",
+                "display_name": "ONNX model path",
                 "short_desc": "Path to a local ONNX embedding model",
                 "desc": "Filesystem path to a local ONNX embedding model. Required for "
                     "`onnx` mode unless `registry_model_name` is provided.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "tokenizer_config_path": <DataProviderOptionInfo>{
-                "display_name": "Tokenizer Config Location",
+                "display_name": "Tokenizer config location",
                 "short_desc": "Location of a tokenizer.json file for ONNX mode",
                 "desc": "Location of a HuggingFace `tokenizer.json` file, read with "
                     "`FileLocationHandler::getTextFileFromLocation()` (a bare path or any "
@@ -142,7 +142,7 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
                 }),
             },
             "onnx_session_config": <DataProviderOptionInfo>{
-                "display_name": "ONNX Session Config",
+                "display_name": "ONNX session config",
                 "short_desc": "Provider and threading config for ONNX Runtime",
                 "desc": "Optional `ML::OnnxSessionConfig` hash passed to the local ONNX "
                     "embedding model. Use this to select execution providers, disable "
@@ -154,7 +154,7 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": {"providers": ()},
             },
             "max_tokens": <DataProviderOptionInfo>{
-                "display_name": "Max Tokens",
+                "display_name": "Max tokens",
                 "short_desc": "Maximum tokens for ONNX embedding inputs",
                 "desc": "Maximum number of tokens per text in ONNX mode. Longer inputs are "
                     "truncated before inference.",
@@ -162,19 +162,19 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
                 "default_value": 512,
             },
             "pooling_strategy": <DataProviderOptionInfo>{
-                "display_name": "Pooling Strategy",
+                "display_name": "Pooling strategy",
                 "short_desc": "How token embeddings are pooled",
                 "desc": "Pooling strategy for ONNX embedding outputs: `mean`, `cls`, or `max`.",
                 "type": AbstractDataProviderTypeMap."string",
                 "default_value": "mean",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "mean", "display_name": "Mean"},
-                    <AllowedValueInfo>{"value": "cls", "display_name": "CLS Token"},
+                    <AllowedValueInfo>{"value": "cls", "display_name": "CLS token"},
                     <AllowedValueInfo>{"value": "max", "display_name": "Max"},
                 ),
             },
             "output_names": <DataProviderOptionInfo>{
-                "display_name": "Output Tensor Names",
+                "display_name": "Output tensor names",
                 "short_desc": "Only materialize selected ONNX outputs",
                 "desc": "Optional output tensor names to request from ONNX Runtime before "
                     "embedding pooling. Use this for multi-output embedding models when "
@@ -184,7 +184,7 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
                 "example_value": ("last_hidden_state",),
             },
             "output_mode": <DataProviderOptionInfo>{
-                "display_name": "Output Mode",
+                "display_name": "Output mode",
                 "short_desc": "How embeddings are added to shaped output",
                 "desc": "Controls how embedding vectors are represented in shaped bulk output:\n\n"
                     "- `vector` — keep the existing `embedding` field containing one vector per row\n"
@@ -197,18 +197,18 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "vector",
-                        "display_name": "Vector Field",
+                        "display_name": "Vector field",
                         "desc": "Store each embedding as a vector in the `embedding` field",
                     },
                     <AllowedValueInfo>{
                         "value": "columns",
-                        "display_name": "Dense Columns",
+                        "display_name": "Dense columns",
                         "desc": "Split embedding dimensions into flat dense columns",
                     },
                 ),
             },
             "registry_model_name": <DataProviderOptionInfo>{
-                "display_name": "Registry Model Name",
+                "display_name": "Registry model name",
                 "short_desc": "Registry package containing ONNX and tokenizer artifacts",
                 "desc": "QoreModelRegistry model/package name to load in ONNX mode. The "
                     "package must contain an ONNX model artifact and a `tokenizer.json` "
@@ -216,21 +216,21 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "registry_model_version": <DataProviderOptionInfo>{
-                "display_name": "Registry Model Version",
+                "display_name": "Registry model version",
                 "short_desc": "Registry model version or latest",
                 "desc": "Optional registry model version ID. Omit or use `latest` to load "
                     "the most recent package version.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "registry_model_artifact_name": <DataProviderOptionInfo>{
-                "display_name": "Registry ONNX Artifact",
+                "display_name": "Registry ONNX artifact",
                 "short_desc": "Named ONNX artifact in the package",
                 "desc": "Optional named ONNX artifact. Defaults to the package execution "
                     "entry artifact.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "registry_tokenizer_artifact_name": <DataProviderOptionInfo>{
-                "display_name": "Registry Tokenizer Artifact",
+                "display_name": "Registry tokenizer artifact",
                 "short_desc": "Named tokenizer.json artifact in the package",
                 "desc": "Optional tokenizer artifact name. Defaults to the package manifest's "
                     "`tokenizer.json` artifact.",

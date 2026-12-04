@@ -71,7 +71,7 @@ public class GoogleDocumentAiDataProviderCommon inherits DataProvider::AbstractD
                 "desc": "Trusted HTTPS origin; defaults to the regional Document AI endpoint. Loopback HTTP is supported for tests.",
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo"),

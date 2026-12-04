@@ -133,6 +133,7 @@ public:
 
     DLLLOCAL int doCipher(const EVP_CIPHER* type, const char* cipher, int do_crypt, ExceptionSink *xsink) {
         const char *err = (do_crypt ? "ENCRYPT-ERROR" : "DECRYPT-ERROR");
+        QoreOpenSSLErrorScope err_scope;
 
         QoreEvpCipherCtxHelper ctx;
         EVP_CipherInit_ex(*ctx, type, 0, 0, 0, do_crypt);
@@ -261,6 +262,7 @@ static const EVP_MD* q_lookup_digest(const char* digest) {
     }
 
     // fetch and cache
+    QoreOpenSSLErrorScope err_scope;
     EVP_MD* md = EVP_MD_fetch(nullptr, digest, nullptr);
     if (md) {
         digest_cache[digest] = md;
@@ -290,6 +292,7 @@ void digest_cache_cleanup() {
 }
 
 int HMACHelper::doHMAC(const char* err, const char* digest, const char* ptr, size_t len, ExceptionSink* xsink) {
+    QoreOpenSSLErrorScope err_scope;
     EVP_MAC* mac = EVP_MAC_fetch(nullptr, "hmac", nullptr);
     if (!mac) {
         xsink->raiseException(err, "error looking up MAC '%s'", digest);
@@ -803,6 +806,7 @@ binary bin = des_random_key();
     calls to it are never elided.
  */
 binary des_random_key() {
+    QoreOpenSSLErrorScope err_scope;
     QoreEvpCipherCtxHelper ctx;
     if (!ctx) {
         xsink->outOfMemory();
@@ -3720,6 +3724,7 @@ binary pbkdf2(string digest, data password, data salt, int iterations, int key_l
     SimpleRefHolder<BinaryNode> rv(new BinaryNode);
     rv->preallocate(key_length);
 
+    QoreOpenSSLErrorClearer err_clearer;
     EVP_KDF* kdf = EVP_KDF_fetch(nullptr, "PBKDF2", nullptr);
     if (!kdf) {
         xsink->raiseException("PBKDF2-ERROR", "error fetching PBKDF2 KDF implementation");
@@ -3744,8 +3749,8 @@ binary pbkdf2(string digest, data password, data salt, int iterations, int key_l
 
     if (EVP_KDF_derive(ctx, (unsigned char*)rv->getPtr(), key_length, params) <= 0) {
         unsigned long err = ERR_get_error();
-        char buf[121];
-        ERR_error_string(err, buf);
+        char buf[256];
+        ERR_error_string_n(err, buf, sizeof(buf));
         xsink->raiseException("PBKDF2-ERROR", "error deriving PBKDF2 key with digest '%s': %s",
             temp->c_str(), buf);
         return QoreValue();
@@ -3860,11 +3865,12 @@ binary get_random_bytes(int size) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     SimpleRefHolder<BinaryNode> rv(new BinaryNode);
     if (size > 0) {
         rv->preallocate(size);
+        QoreOpenSSLErrorClearer err_clearer;
         int rc = RAND_bytes((unsigned char*)rv->getPtr(), size);
         if (rc <= 0) {
             unsigned long err = ERR_get_error();
-            char buf[121];
-            ERR_error_string(err, buf);
+            char buf[256];
+            ERR_error_string_n(err, buf, sizeof(buf));
             xsink->raiseException("GET-RANDOM-BYTES-ERROR", "the RAND_bytes() returned error code %d with a request "
                 "of length %d: %s", rc, (int)size, buf);
             return QoreValue();

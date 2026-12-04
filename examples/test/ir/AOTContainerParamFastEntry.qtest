@@ -116,21 +116,22 @@ class AOTContainerParamFastEntryTest inherits QUnit::Test {
         }
     }
 
-    #! the cases whose callee never reaches the parameter are bound without the rule (QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY)
+    #! the cases whose callee never reaches the parameter are bound without the rule (QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY, and
+    #! for a plain hash or list parameter QORE_DISABLE_AOT_PLAIN_CONTAINER_PARAM_FAST_ENTRY, which takes any hash or list, and for hash<auto> and list<auto> QORE_DISABLE_AOT_INSENSITIVE_READ_PARAM_FAST_ENTRY, which takes any container that the callee only reads)
     private switchTest() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("only the debug library counts the calls that bind");
         }
         hash<string, hash<auto>> expected = parse(run((qore, "--exec-mode=ast", source)));
         hash<string, hash<auto>> actual = parse(run((qore, "--exec-mode=jit", source),
-            "QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY=1 "));
+            "QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY=1 QORE_DISABLE_AOT_PLAIN_CONTAINER_PARAM_FAST_ENTRY=1 QORE_DISABLE_AOT_INSENSITIVE_READ_PARAM_FAST_ENTRY=1 "));
         foreach string name in (FastCases) {
             assertEq(expected{name}.result, actual{name}.result, "jit: " + name);
             assertTrue(actual{name}.bound > 0, sprintf("jit: %s is bound without the rule", name));
         }
         # compiled: the switch is read when qcc compiles the calls
         TmpDir dir("qore-aot-container-param-off-");
-        string executable = compile(dir, "-O3", "QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY=1 ");
+        string executable = compile(dir, "-O3", "QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY=1 QORE_DISABLE_AOT_PLAIN_CONTAINER_PARAM_FAST_ENTRY=1 QORE_DISABLE_AOT_INSENSITIVE_READ_PARAM_FAST_ENTRY=1 ");
         actual = parse(run((executable,)));
         foreach string name in (FastCases) {
             assertEq(expected{name}.result, actual{name}.result, "qcc: " + name);

@@ -107,9 +107,11 @@ T SocketPollOperationBase::getOutput() [flags=RET_VALUE_ONLY] {
     return poll->getOutput();
 }
 
-//! Aborts any asynchroous operation in progress and closes the connected object
-/**
+//! Requests that the operation abort
+/** If another thread is running a step of a native socket or accept operation, this call returns and the active
+    step performs the abort as it finishes.
 */
 SocketPollOperationBase::abort() {
-    poll->abort(xsink);
+    // the shared abort entry: an abort and a step of the operation never overlap (qore#8311)
+    qore_socket_poll_op_abort(poll, xsink);
 }

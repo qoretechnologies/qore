@@ -19,7 +19,7 @@ public class KatanaSalesOrderRowsDataProvider inherits KatanaDataProviderBase {
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Sales order row ID to retrieve"},
             "sales_order_id": <DataProviderOptionInfo>{
-                "display_name": "Sales Order ID",
+                "display_name": "Sales order ID",
                 "short_desc": "Filter by sales order",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Filter by parent sales order ID",

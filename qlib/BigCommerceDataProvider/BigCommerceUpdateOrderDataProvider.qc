@@ -74,7 +74,7 @@ public class BigCommerceUpdateOrderRequestDataType inherits HashDataType {
                 "desc": "Message from the customer",
             },
             "billing_address": {
-                "display_name": "Billing Address",
+                "display_name": "Billing address",
                 "short_desc": "Billing address",
                 "type": AutoHashOrNothingType,
                 "desc": "Billing address object for the order",

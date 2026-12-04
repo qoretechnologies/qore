@@ -43,7 +43,7 @@ public class QoreRollingStatsProcessor inherits AbstractDataProviderMLProcessor 
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Numeric Fields to Monitor",
+                "display_name": "Numeric fields to monitor",
                 "short_desc": "Which numeric fields to compute rolling statistics for",
                 "desc": "The numeric fields from your data that should have rolling statistics "
                     "computed. For example, select `temperature`, `pressure`, and `flow_rate` "
@@ -55,7 +55,7 @@ public class QoreRollingStatsProcessor inherits AbstractDataProviderMLProcessor 
                 "input_field_names": True,
             },
             "window_size": <DataProviderOptionInfo>{
-                "display_name": "Window Size",
+                "display_name": "Window size",
                 "short_desc": "How many recent records to include in the rolling computation",
                 "desc": "The number of most recent records to use when computing rolling "
                     "statistics. For example, with `window_size=20`, each record's statistics "
@@ -67,7 +67,7 @@ public class QoreRollingStatsProcessor inherits AbstractDataProviderMLProcessor 
                 "example_value": 20,
             },
             "statistics": <DataProviderOptionInfo>{
-                "display_name": "Statistics to Compute",
+                "display_name": "Statistics to compute",
                 "short_desc": "Which rolling statistics to add to each record",
                 "desc": "Which statistics to compute over the sliding window for each field. "
                     "Each statistic is added as a new field named `{field}_{stat}` (e.g., "
@@ -78,31 +78,31 @@ public class QoreRollingStatsProcessor inherits AbstractDataProviderMLProcessor 
                 "element_allowed_values": (
                     <AllowedValueInfo>{
                         "value": "mean",
-                        "display_name": "Rolling Average",
+                        "display_name": "Rolling average",
                         "desc": "The average of the field values in the current window. Useful "
                             "for smoothing out noise and identifying trends",
                     },
                     <AllowedValueInfo>{
                         "value": "std",
-                        "display_name": "Rolling Standard Deviation",
+                        "display_name": "Rolling standard deviation",
                         "desc": "How spread out the values are in the current window. Useful "
                             "for detecting increased volatility or instability",
                     },
                     <AllowedValueInfo>{
                         "value": "min",
-                        "display_name": "Rolling Minimum",
+                        "display_name": "Rolling minimum",
                         "desc": "The smallest value in the current window. Useful for tracking "
                             "lower bounds and detecting new lows",
                     },
                     <AllowedValueInfo>{
                         "value": "max",
-                        "display_name": "Rolling Maximum",
+                        "display_name": "Rolling maximum",
                         "desc": "The largest value in the current window. Useful for tracking "
                             "upper bounds and detecting new peaks",
                     },
                     <AllowedValueInfo>{
                         "value": "sum",
-                        "display_name": "Rolling Sum",
+                        "display_name": "Rolling sum",
                         "desc": "The total of all values in the current window. Useful for "
                             "tracking cumulative metrics like rolling revenue or total events",
                     },

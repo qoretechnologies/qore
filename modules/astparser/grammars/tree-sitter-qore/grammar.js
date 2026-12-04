@@ -1772,6 +1772,7 @@ module.exports = grammar({
       $.access_modifier,
       'abstract',
       'final',
+      '@override',
       'static',
       'synchronized',
       'deprecated',

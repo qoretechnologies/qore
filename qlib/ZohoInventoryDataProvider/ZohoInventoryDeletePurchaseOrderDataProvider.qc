@@ -40,7 +40,7 @@ public class ZohoInventoryDeletePurchaseOrderDataProvider inherits ZohoInventory
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "purchaseorder_id": <DataProviderOptionInfo>{
-                "display_name": "Purchase Order ID",
+                "display_name": "Purchase order ID",
                 "short_desc": "The purchase order to delete",
                 "type": AbstractDataProviderType::get(SoftStringType),
                 "desc": "The ID of the purchase order to delete",
@@ -52,7 +52,7 @@ public class ZohoInventoryDeletePurchaseOrderDataProvider inherits ZohoInventory
         const RequestType = new HashDataType("ZohoInventoryDeletePurchaseOrderRequest",
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "purchaseorder_id": {
-                "display_name": "Purchase Order ID",
+                "display_name": "Purchase order ID",
                 "type": SoftStringType,
                 "desc": "The ID of the purchase order to delete",
             },

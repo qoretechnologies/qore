@@ -51,19 +51,19 @@ public class SquareBookingDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the booking was created",
                 "desc": "The timestamp when the booking was created (RFC 3339 format)",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the booking was last updated",
                 "desc": "The timestamp when the booking was last updated (RFC 3339 format)",
             },
             "start_at": {
                 "type": StringOrNothingType,
-                "display_name": "Start At",
+                "display_name": "Start at",
                 "short_desc": "When the booking starts",
                 "desc": "The start time of the booking (RFC 3339 format)",
             },
@@ -107,7 +107,7 @@ public class SquareBookingDataType inherits HashDataType {
             },
             "location_type": {
                 "type": StringOrNothingType,
-                "display_name": "Location Type",
+                "display_name": "Location type",
                 "short_desc": "The location type",
                 "desc": "The type of location for the booking (BUSINESS_LOCATION, "
                     "CUSTOMER_LOCATION, PHONE)",

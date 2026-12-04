@@ -38,7 +38,7 @@ public class KeapCategoryDataType inherits HashDataType {
             },
             "name": {
                 "type": StringOrNothingType,
-                "display_name": "Category Name",
+                "display_name": "Category name",
                 "short_desc": "The category name",
                 "desc": "The name of the tag category",
                 "example_value": "Lead Status",

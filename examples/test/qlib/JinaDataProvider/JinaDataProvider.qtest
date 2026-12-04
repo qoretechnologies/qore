@@ -344,6 +344,8 @@ public class JinaDataProviderTest inherits QUnit::Test {
     }
 
     private readerTest() {
+        assertEq("Total tokens",
+            JinaUsageDataType.getFields(){"total_tokens"}.getDisplayName());
         AbstractDataProvider p = provider({"code": 200, "data": {"title": "Delivery", "content": "Shipped"}});
         p.getChildProvider("read-url").doRequest({"html": "<h1>Delivery</h1>", "region": "eu",
             "return_format": "markdown", "no_cache": True, "do_not_track": True,

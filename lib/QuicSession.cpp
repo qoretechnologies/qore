@@ -46,7 +46,7 @@
 #include <openssl/rand.h>
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
-#include <openssl/err.h>
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 
 #include "qore/intern/QoreDatagramDispatcher.h"
 #include "qore/intern/QuicSessionTicketCache.h"
@@ -302,6 +302,7 @@ SSL_CTX* qore_socket_private::getOrCreateQuicServerSslCtx(QoreSSLCertificate* ce
     assert(cert);
     assert(pk);
 
+    QoreOpenSSLErrorClearer err_clearer;
     SSL_CTX* ctx = SSL_CTX_new(TLS_server_method());
     if (!ctx) {
         xsink->raiseException("QUIC-SSL-ERROR", "failed to create shared server SSL_CTX");
@@ -1041,6 +1042,7 @@ static ngtcp2_tstamp quic_test_clock_step_back_ns() {
 // ===== Constructor / Destructor =====
 
 QuicSession::QuicSession() : session_id_(next_session_id_.fetch_add(1, std::memory_order_relaxed)) {
+    ngtcp2_ccerr_default(&local_ccerr_);
     // conn_ref_ is value-initialized (zero) by the brace initializer in the header
 }
 
@@ -1220,7 +1222,13 @@ static const char quic_sr_hkdf_info[] = "qore QUIC stateless reset key v1";
 
     @return true if the key was derived
 */
+static int quic_rand_bytes(unsigned char* buf, int num) {
+    QoreOpenSSLErrorScope err_scope;
+    return RAND_bytes(buf, num);
+}
+
 static bool quic_derive_stateless_reset_key(EVP_PKEY* pkey, uint8_t* out, size_t outlen) {
+    QoreOpenSSLErrorScope err_scope;
     unsigned char* der = nullptr;
     int derlen = i2d_PrivateKey(pkey, &der);
     if (derlen <= 0 || !der) {
@@ -1312,7 +1320,7 @@ size_t QoreDatagramDispatcher::makeStatelessReset(const uint8_t* pkt, size_t pkt
         return 0;
     }
     uint8_t rand[StatelessResetMaxRandLen];
-    if (RAND_bytes(rand, static_cast<int>(randlen)) != 1) {
+    if (quic_rand_bytes(rand, static_cast<int>(randlen)) != 1) {
         return 0;
     }
     ngtcp2_ssize n = ngtcp2_pkt_write_stateless_reset(out, outlen, token, rand, randlen);
@@ -1325,7 +1333,7 @@ static const uint8_t* quic_retry_secret(size_t& len) {
     static std::once_flag once;
     static bool ok = false;
     std::call_once(once, [] {
-        ok = RAND_bytes(secret, sizeof(secret)) == 1;
+        ok = quic_rand_bytes(secret, sizeof(secret)) == 1;
     });
     len = sizeof(secret);
     return ok ? secret : nullptr;
@@ -1349,7 +1357,7 @@ ssize_t QuicSession::writeRetry(uint8_t* buf, size_t buflen, const ngtcp2_pkt_hd
     }
     ngtcp2_cid scid;
     scid.datalen = NGTCP2_MAX_CIDLEN;
-    if (RAND_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
+    if (quic_rand_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
         return -1;
     }
     uint8_t token[NGTCP2_CRYPTO_MAX_RETRY_TOKENLEN2];
@@ -1598,6 +1606,7 @@ static std::string quic_ticket_cache_key(const char* host, uint16_t port, int ss
     }
     // the client identity is part of the session
     if (client_cert && client_cert->getData()) {
+        QoreOpenSSLErrorScope err_scope;
         unsigned char md[EVP_MAX_MD_SIZE];
         unsigned int md_len = 0;
         if (X509_digest(client_cert->getData(), EVP_sha256(), md, &md_len)) {
@@ -1614,6 +1623,7 @@ static std::string quic_ticket_cache_key(const char* host, uint16_t port, int ss
 
 int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, ExceptionSink* xsink,
                                     QoreSSLCertificate* client_cert, QoreSSLPrivateKey* client_pk) {
+    QoreOpenSSLErrorClearer err_clearer;
     ssl_ctx_ = SSL_CTX_new(TLS_client_method());
     if (!ssl_ctx_) {
         xsink->raiseException("QUIC-SSL-ERROR", "failed to create SSL_CTX");
@@ -1638,7 +1648,6 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
             unsigned long err = ERR_get_error();
             char buf[256];
             ERR_error_string_n(err, buf, sizeof(buf));
-            ERR_clear_error();
             xsink->raiseException("QUIC-SSL-ERROR", "cannot load the CA certificates (file: '%s', path: '%s'): %s",
                 sock_->ssl_ca_file.c_str(), sock_->ssl_ca_path.c_str(), buf);
             return -1;
@@ -1739,6 +1748,7 @@ int QuicSession::setupServerSslCtx(QoreSSLCertificate* cert, QoreSSLPrivateKey* 
                                     ExceptionSink* xsink, SSL_CTX* shared_ssl_ctx,
                                     int ssl_verify_mode,
                                     bool ssl_accept_all_certs) {
+    QoreOpenSSLErrorClearer err_clearer;
     // When mTLS is requested, we must create a per-session SSL_CTX with
     // SSL_CTX_set_verify() — the shared context cannot be used because it
     // was created without client certificate verification. This means 0-RTT
@@ -1914,12 +1924,12 @@ int QuicSession::initClient(qore_socket_private* sock, ExceptionSink* xsink,
     // Generate random connection IDs
     ngtcp2_cid dcid, scid;
     dcid.datalen = NGTCP2_MIN_INITIAL_DCIDLEN;
-    if (RAND_bytes(dcid.data, static_cast<int>(dcid.datalen)) != 1) {
+    if (quic_rand_bytes(dcid.data, static_cast<int>(dcid.datalen)) != 1) {
         xsink->raiseException("QUIC-ERROR", "failed to generate random DCID");
         return -1;
     }
     scid.datalen = QUIC_CLIENT_SCID_LEN;
-    if (RAND_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
+    if (quic_rand_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
         xsink->raiseException("QUIC-ERROR", "failed to generate random SCID");
         return -1;
     }
@@ -2110,7 +2120,7 @@ int QuicSession::initServer(qore_socket_private* sock, ExceptionSink* xsink,
     // Generate server CID and store it
     ngtcp2_cid scid;
     scid.datalen = NGTCP2_MAX_CIDLEN;
-    if (RAND_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
+    if (quic_rand_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
         xsink->raiseException("QUIC-ERROR", "failed to generate random server CID");
         return -1;
     }
@@ -2224,7 +2234,7 @@ int QuicSession::initServer(qore_socket_private* sock, ExceptionSink* xsink,
     if (!dispatcher_ || !dispatcher_->makeStatelessResetToken(scid.data, scid.datalen,
             params.stateless_reset_token)) {
         uint8_t secret[32];
-        if (RAND_bytes(secret, sizeof(secret)) != 1) {
+        if (quic_rand_bytes(secret, sizeof(secret)) != 1) {
             OPENSSL_cleanse(secret, sizeof(secret));
             xsink->raiseException("QUIC-ERROR", "failed to generate random secret");
             return -1;
@@ -2544,8 +2554,8 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
         xsink->raiseException("QUIC-ERROR", "QUIC connection not initialized");
         return -1;
     }
-    // a dropped connection must not process further packets (see dropped_)
-    if (dropped_.load(std::memory_order_acquire)) {
+    // a dropped or fatally-errored connection must not process further packets
+    if (dropped_.load(std::memory_order_acquire) || fatal_error_.load(std::memory_order_acquire)) {
         return 0;
     }
 
@@ -2558,9 +2568,20 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
     last_rx_ts_ = nowLocked();
     // the TLS handshake runs in ngtcp2_conn_read_pkt(): the error queue must only hold the errors it raises, so that
     // raiseReadErrorLocked() can tell why it failed (the queue is per thread, and this thread drives other
-    // connections too)
-    ERR_clear_error();
-    int rv = ngtcp2_conn_read_pkt(conn_, &path, &pi, data, len, last_rx_ts_);
+    // connections too), and any errors left on early return or success are drained on exit
+    QoreOpenSSLErrorClearer err_clearer;
+    int rv;
+#ifdef DEBUG
+    bool hook_handled = false;
+    if (auto hook = qore_dbg_quic_read_pkt_hook.load(std::memory_order_acquire)) {
+        rv = hook(this, 0, hook_handled);
+    }
+    if (!hook_handled) {
+        rv = ngtcp2_conn_read_pkt(conn_, &path, &pi, data, len, last_rx_ts_);
+    }
+#else
+    rv = ngtcp2_conn_read_pkt(conn_, &path, &pi, data, len, last_rx_ts_);
+#endif
     if (rv != 0) {
         // Handle specific error codes
         if (rv == NGTCP2_ERR_DRAINING || rv == NGTCP2_ERR_CLOSING) {
@@ -2584,11 +2605,19 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
         if (is_server_ && (rv == NGTCP2_ERR_RETRY || rv == NGTCP2_ERR_DROP_CONN)) {
             retry_requested_.store(rv == NGTCP2_ERR_RETRY, std::memory_order_release);
             dropped_.store(true, std::memory_order_release);
+            wakeSettingsWaiters();
+            notifyStreamDrain();
             xsink->raiseException("QUIC-DROP-CONN", "the client Initial does not start the ClientHello "
                 "(%s); dropping the connection without CONNECTION_CLOSE so the client retransmits",
                 ngtcp2_strerror(rv));
             return -1;
         }
+        recordLocalCloseErrorLocked(rv);
+        if (ngtcp2_err_is_fatal(rv)) {
+            fatal_error_.store(true, std::memory_order_release);
+        }
+        wakeSettingsWaiters();
+        notifyStreamDrain();
         raiseReadErrorLocked(rv, xsink);
         return -1;
     }
@@ -2611,6 +2640,19 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
 #endif
 
     return 0;
+}
+
+void QuicSession::recordLocalCloseErrorLocked(int rv) {
+    if (has_local_ccerr_) {
+        return;
+    }
+    if (rv == NGTCP2_ERR_CRYPTO) {
+        uint8_t alert = conn_ ? ngtcp2_conn_get_tls_alert2(conn_) : 0;
+        ngtcp2_ccerr_set_tls_alert(&local_ccerr_, alert, nullptr, 0);
+    } else {
+        ngtcp2_ccerr_set_liberr(&local_ccerr_, rv, nullptr, 0);
+    }
+    has_local_ccerr_ = true;
 }
 
 void QuicSession::raiseReadErrorLocked(int rv, ExceptionSink* xsink) {
@@ -2683,6 +2725,10 @@ int QuicSession::readPacket(const uint8_t* data, size_t len,
     return readPacketLocked(data, len, path, xsink);
 }
 
+#ifdef DEBUG
+std::atomic<QuicReadPktTestHook> qore_dbg_quic_read_pkt_hook{nullptr};
+#endif
+
 int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
                                   ExceptionSink* xsink) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
@@ -2696,47 +2742,82 @@ int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
     if (count > 0 && sock_) {
         sock_->markDataReceived();
     }
+    bool any_read = false;
     for (int i = 0; i < count; ++i) {
         ngtcp2_pkt_info pi{};
 
-        if (dropped_.load(std::memory_order_acquire)) {
-            break;  // a dropped connection processes no further packets (see dropped_)
+        if (dropped_.load(std::memory_order_acquire) || fatal_error_.load(std::memory_order_acquire)) {
+            break;  // a dropped or fatally-errored connection processes no further packets
         }
         last_rx_ts_ = nowLocked();
-        int rv = ngtcp2_conn_read_pkt(conn_, &packets[i].path, &pi,
-                                       packets[i].data, packets[i].len, last_rx_ts_);
+        // guard ngtcp2_conn_read_pkt() just like readPacketLocked() so failed packet reads
+        // cannot leave stale OpenSSL errors on the thread's error queue (qore#8271)
+        QoreOpenSSLErrorClearer err_clearer;
+        int rv;
+#ifdef DEBUG
+        bool hook_handled = false;
+        if (auto hook = qore_dbg_quic_read_pkt_hook.load(std::memory_order_acquire)) {
+            rv = hook(this, i, hook_handled);
+        }
+        if (!hook_handled) {
+            rv = ngtcp2_conn_read_pkt(conn_, &packets[i].path, &pi,
+                                      packets[i].data, packets[i].len, last_rx_ts_);
+        }
+#else
+        rv = ngtcp2_conn_read_pkt(conn_, &packets[i].path, &pi,
+                                  packets[i].data, packets[i].len, last_rx_ts_);
+#endif
         if (rv != 0) {
             if (rv == NGTCP2_ERR_DRAINING || rv == NGTCP2_ERR_CLOSING) {
-                // see readPacketLocked()
+                // see readPacketLocked(): connection shutting down — no further packets processed or transmitted
                 wakeSettingsWaiters();
                 notifyStreamDrain();
-                break;  // connection shutting down — no more packets can be processed
+                return 0;
             }
             // see readPacketLocked(): drop silently so the client's retransmitted Initial starts
-            // a new connection; the session is reaped as closed
+            // a new connection; the session is reaped as closed without CONNECTION_CLOSE
             if (is_server_ && (rv == NGTCP2_ERR_RETRY || rv == NGTCP2_ERR_DROP_CONN)) {
                 retry_requested_.store(rv == NGTCP2_ERR_RETRY, std::memory_order_release);
                 dropped_.store(true, std::memory_order_release);
-                break;
+                wakeSettingsWaiters();
+                notifyStreamDrain();
+                xsink->raiseException("QUIC-DROP-CONN", "the client Initial does not start the ClientHello "
+                    "(%s); dropping the connection without CONNECTION_CLOSE so the client retransmits",
+                    ngtcp2_strerror(rv));
+                return -1;
             }
-            // Log per-packet errors and continue (matching existing batch error handling)
-            printd(1, "QuicSession::readPacketBatch(): packet %d/%d failed: %s (rv=%d)\n",
-                i, count, ngtcp2_strerror(rv), rv);
-            continue;
+            // Per ngtcp2 contract (ngtcp2.h: ngtcp2_conn_read_pkt), recoverable packet drops already return 0;
+            // every other negative error (NGTCP2_ERR_CRYPTO, transport/protocol errors, and fatal errors
+            // where ngtcp2_err_is_fatal(rv) is true) requires stopping immediately, recording the local
+            // close error for writeConnectionClose(), and terminating the connection (qore#8355).
+            recordLocalCloseErrorLocked(rv);
+            if (ngtcp2_err_is_fatal(rv)) {
+                fatal_error_.store(true, std::memory_order_release);
+            }
+            wakeSettingsWaiters();
+            notifyStreamDrain();
+            raiseReadErrorLocked(rv, xsink);
+            return -1;
         }
+        if (!is_server_) {
+            noteReceivedDcidLocked(packets[i].data, packets[i].len);
+        }
+        any_read = true;
 #ifdef DEBUG
         quic_test_count_rx(is_server_);
 #endif
     }
 
-    // Signal pending write once for the entire batch
-    pending_write_.store(true, std::memory_order_release);
+    if (any_read) {
+        // Signal pending write once for the entire batch
+        pending_write_.store(true, std::memory_order_release);
 #ifdef DEBUG
-    // the packets can have acknowledged the data in flight (issue #7354)
-    if (qore_dbg_quic_idle_waiters.load(std::memory_order_acquire)) {
-        qore_dbg_quic_notify_idle_waiters();
-    }
+        // the packets can have acknowledged the data in flight (issue #7354)
+        if (qore_dbg_quic_idle_waiters.load(std::memory_order_acquire)) {
+            qore_dbg_quic_notify_idle_waiters();
+        }
 #endif
+    }
 
     return 0;
 }
@@ -5759,8 +5840,8 @@ QuicSession::CloseReason QuicSession::getCloseReason() const {
     if (idle_closed_.load(std::memory_order_acquire)) {
         return peer_unresponsive_.load(std::memory_order_acquire) ? CloseReason::Unresponsive : CloseReason::Idle;
     }
-    // a server connection dropped without CONNECTION_CLOSE (see dropped_) is a local teardown
-    if (dropped_.load(std::memory_order_acquire)) {
+    // a server connection dropped without CONNECTION_CLOSE (see dropped_) or a fatal ngtcp2 error is a local teardown
+    if (dropped_.load(std::memory_order_acquire) || fatal_error_.load(std::memory_order_acquire)) {
         return CloseReason::LocalClose;
     }
     std::lock_guard<std::recursive_mutex> lock(mtx_);
@@ -5830,7 +5911,7 @@ void qore_quic_test_silent_server_close(bool silent) {
 
 ssize_t QuicSession::writeConnectionClose(uint8_t* buf, size_t buflen) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
-    if (!conn_ || ngtcp2_conn_in_draining_period(conn_)) {
+    if (!conn_ || ngtcp2_conn_in_draining_period(conn_) || ngtcp2_conn_in_closing_period(conn_)) {
         return 0;
     }
 #ifdef DEBUG
@@ -5844,11 +5925,10 @@ ssize_t QuicSession::writeConnectionClose(uint8_t* buf, size_t buflen) {
     ngtcp2_path_storage_zero(&ps);
     ngtcp2_pkt_info pi{};
 
-    // Use the connection's actual close error (set by ngtcp2 when
-    // a TLS alert is detected or by the application via set_tls_alert).
-    // This ensures the CONNECTION_CLOSE frame carries the correct error code
-    // (e.g., TLS certificate_required) rather than a generic NO_ERROR.
-    const ngtcp2_ccerr* ccerr = ngtcp2_conn_get_ccerr(conn_);
+    // Prefer the locally recorded terminal error (set by recordLocalCloseErrorLocked() on NGTCP2_ERR_CRYPTO
+    // or transport/fatal errors): ngtcp2_conn_get_ccerr2() returns only the *received* close error (NO_ERROR
+    // when no CONNECTION_CLOSE was received from the peer; qore#8355).
+    const ngtcp2_ccerr* ccerr = has_local_ccerr_ ? &local_ccerr_ : ngtcp2_conn_get_ccerr2(conn_);
     ngtcp2_ccerr default_ccerr;
     if (!ccerr) {
         ngtcp2_ccerr_default(&default_ccerr);
@@ -6105,7 +6185,7 @@ ngtcp2_conn* QuicSession::getConnFromRef(ngtcp2_crypto_conn_ref* conn_ref) {
 void QuicSession::randCallback(uint8_t* dest, size_t destlen,
                                const ngtcp2_rand_ctx* /* rand_ctx */) {
     assert(destlen <= INT_MAX);
-    if (RAND_bytes(dest, static_cast<int>(destlen)) != 1) {
+    if (quic_rand_bytes(dest, static_cast<int>(destlen)) != 1) {
         // Void return — cannot propagate errors.  Falling back to zeros would
         // produce predictable CIDs and tokens, so abort to avoid silent
         // security degradation.
@@ -6118,7 +6198,7 @@ int QuicSession::getNewConnectionIdCallback(ngtcp2_conn* /* conn */,
                                             ngtcp2_cid* cid,
                                             uint8_t* token, size_t cidlen,
                                             void* user_data) {
-    if (RAND_bytes(cid->data, static_cast<int>(cidlen)) != 1) {
+    if (quic_rand_bytes(cid->data, static_cast<int>(cidlen)) != 1) {
         return NGTCP2_ERR_CALLBACK_FAILURE;
     }
     cid->datalen = cidlen;
@@ -6132,7 +6212,7 @@ int QuicSession::getNewConnectionIdCallback(ngtcp2_conn* /* conn */,
     // (qore#6931); a client's, or one of a listener without the key, is random
     if (!session->is_server_ || !session->dispatcher_
             || !session->dispatcher_->makeStatelessResetToken(cid->data, cid->datalen, token)) {
-        if (RAND_bytes(token, NGTCP2_STATELESS_RESET_TOKENLEN) != 1) {
+        if (quic_rand_bytes(token, NGTCP2_STATELESS_RESET_TOKENLEN) != 1) {
             return NGTCP2_ERR_CALLBACK_FAILURE;
         }
     }

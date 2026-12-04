@@ -44,6 +44,9 @@
 - C++ code uses 4-space indentation and braces on the same line; follow nearby file style.
 - File naming is consistent by type: `.cpp`/`.h` for C++, `.q`/`.qm`/`.qc` for Qore, `.qtest` for tests.
 - No formatter is mandated; keep changes minimal and match local conventions.
+- A `thread_local` variable that other source files use (an `extern` declaration or a static data member in a header)
+  is declared and defined `constinit` when its type is trivially destructible: without it, clang on Linux reaches it
+  through a TLS init function that is never defined, and libqore fails to link (qore#8406).
 - **Documentation tables use the Qore pipe format, never Markdown** — `|!Header|!Header` then
   `|cell|cell`, no trailing `|`, no `|---|---|` alignment row, literal pipes escaped as `\|`.
   A Markdown table renders as literal text in the generated HTML. See `design/doc-tables.md`;
@@ -175,6 +178,11 @@
   code 159; the valgrind log shows "Process terminating with default action of signal 31 (SIGSYS)").  This happens
   with or without a Qore signal handler, at any wake-up including the one at exit; seen with valgrind 3.25.1 (musl)
   and 3.26.0 (glibc).
+- The same applies to an executable that `qcc` built from a script: give it `-b` before the program's own arguments
+  (`valgrind ./prog -b --enable-debug <args>`; the AOT runtime reads its `-b`, `-d` and `--enable-debug` flags before
+  the first other argument, see `qore_aot_run_program()` in `lib/QoreAOTRuntime.cpp`).  An executable linked from
+  `.qo` objects (or from several sources) has a generated `main()` that reads no flags and runs with signal handling.
+  `qcc` itself always runs without signal handling.
 - With glibc 2.42 or later on Linux 6.13 or later, valgrind (up to at least 3.26.0) can report an invalid access "on
   thread N's stack, in frame #0, created by F" at the first store into the frame of a function with a large frame,
   just below a page boundary, rarely and mostly under load.  That is not a Qore error: glibc installs the guard pages

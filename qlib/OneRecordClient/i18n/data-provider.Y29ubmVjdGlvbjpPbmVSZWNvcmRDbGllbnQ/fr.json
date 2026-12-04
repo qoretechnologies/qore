@@ -8,7 +8,7 @@
           "message": "Une connexion à un serveur IATA ONE Record pour le partage de données de fret aérien via REST/JSON-LD"
         },
         "connection.T25lUmVjb3JkQ2xpZW50.scheme.T25lUmVjb3JkQ29ubmVjdGlvbg.display_name": {
-          "source": "ONE Record Connection",
+          "source": "ONE Record connection",
           "message": "Connexion ONE Record"
         },
         "connection.T25lUmVjb3JkQ2xpZW50.scheme.T25lUmVjb3JkQ29ubmVjdGlvbg.short_desc": {

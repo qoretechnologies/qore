@@ -8,7 +8,7 @@
           "message": "Pripojenie k [Black Forest Labs](https://bfl.ai) — spoločnosti za FLUX modelmi na generovanie obrázkov a videí.\n\nVyžaduje API kľúč odoslaný cez `x-key` hlavičku. Získajte svoj API kľúč z [portálu BFL](https://api.bfl.ai)."
         },
         "connection.QmZsUmVzdENsaWVudA.scheme.QmZsUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Black Forest Labs Connection",
+          "source": "Black Forest Labs connection",
           "message": "Pripojenie k Black Forest Labs"
         },
         "connection.QmZsUmVzdENsaWVudA.scheme.QmZsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

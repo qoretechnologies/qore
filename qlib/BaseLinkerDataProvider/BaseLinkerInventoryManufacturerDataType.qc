@@ -54,7 +54,7 @@ public class BaseLinkerInventoryManufacturerDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "manufacturer_country_code": {
-                "display_name": "Country Code",
+                "display_name": "Country code",
                 "short_desc": "2-letter ISO country code",
                 "type": SoftStringOrNothingType,
             },

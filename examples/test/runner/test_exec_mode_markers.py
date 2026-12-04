@@ -263,6 +263,10 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - aot-cross-module-caller-mask (#7101): its checks run in child processes that set their own --exec-mode
         # - stdio-sandbox-change (#7670): its checks run in child interpreters that set their own --exec-mode, as the
         #   calls can close or redirect the standard streams of the process that makes them
+        # - stdio-redirect-sandbox (#8338): its checks run in child interpreters that set their own --exec-mode, whose
+        #   standard streams are /dev/null, as the calls redirect and reopen the standard streams of the process
+        # - stdio-std-descriptor-sandbox (#8347): its checks run in child interpreters that set their own --exec-mode,
+        #   started with a standard descriptor closed
         # - short-string-native-access (#7038): its probes run in child processes that set their own --exec-mode and
         #   as qcc executables
         # - short-string-access of the dataframe, i18n, logger_bin and tokenizer modules (#7062): their probes run in
@@ -277,6 +281,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   process of the qore interpreter started without an execution mode, whose output the test checks
         # - module-init-frames (#7289): its probes run in child processes that set their own --exec-mode, with the
         #   modules loaded from source and compiled with qcc, as a module is initialized once in a process
+        # - EnumDeclCopyOutlivesOriginal (#8351): each of the four Valgrind children runs its shard in IR.
+        #   The in-process reflection case runs separately in each selected execution mode.
         # - type-retirement-aot-parent (#7464): its script runs in child processes without an execution mode, with the
         #   modules loaded from source and compiled with qcc
         # - self-held-program-module-decls-exit (#7533): its scripts run in child processes without an execution mode,
@@ -310,6 +316,10 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/misc/module-loader/module-hash-deps.qtest",
                                  "examples/test/module-cpp-api/module-deps/module-deps-hash.qtest",
                                  "examples/test/ir/AOTGuardedMethodEntryReturnKind.qtest",
+                                 "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-1.qtest",
+                                 "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-2.qtest",
+                                 "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-3.qtest",
+                                 "examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-4.qtest",
                                  "examples/test/qore/classes/type-retirement-aot-parent.qtest",
                                  "examples/test/ir/AOTModuleBuiltinApiIdentity.qtest",
                                  "examples/test/qore/security/aot-cross-module-caller-mask.qtest",
@@ -330,12 +340,15 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/ir/JITFinalizeCancellation.qtest",
                                  "examples/test/ir/ir-guard-profile-types/ir-guard-profile-types.qtest",
                                  "examples/test/ir/AOTInstanceOfTypePath.qtest",
+                                 "examples/test/ir/AOTDumpInfoAmbientDate.qtest",
                                  "examples/test/ir/AOTDumpInfoPendingConstants.qtest",
                                  "examples/test/ir/AOTDumpInfoFindCallRef.qtest",
                                  "examples/test/qore/misc/process-end-callbacks/process-end-callbacks.qtest",
                                  "examples/test/qore/classes/Serializable/DeserializationSizes.qtest",
                                  "examples/test/qore/security/method-call-program-context.qtest",
                                  "examples/test/qore/security/stdio-sandbox-change.qtest",
+                                 "examples/test/qore/security/stdio-redirect-sandbox.qtest",
+                                 "examples/test/qore/security/stdio-std-descriptor-sandbox.qtest",
                                  "examples/test/qore/classes/FtpClient/FtpPortAcceptUnreferenced.qtest",
                                  "examples/test/qore/functions/user-functional-domains/library-registry-origin.qtest",
                                  "examples/test/qore/lists/broken-list-range-past-end.qtest",

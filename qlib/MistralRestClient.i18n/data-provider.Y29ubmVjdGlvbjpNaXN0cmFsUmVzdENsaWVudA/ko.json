@@ -8,7 +8,7 @@
           "message": "[Mistral AI](https://mistral.ai) REST API에 대한 연결 (Mistral Large/Small/Nemo), 임베딩 (mistral-embed), 문서 OCR (`mistral-ocr`).\n\nBearer 인증을 위해 API 키가 필요합니다. [Mistral 콘솔](https://console.mistral.ai/api-keys/)에서 API 키를 가져오세요."
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mistral AI REST Connection",
+          "source": "Mistral AI REST connection",
           "message": "Mistral AI REST 연결"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {
@@ -24,11 +24,11 @@
           "message": "Mistral 채팅 모델 이름"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {
-          "source": "V1",
+          "source": "v1",
           "message": "V1"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYy.display_name": {
-          "source": "V2",
+          "source": "v2",
           "message": "V2"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.desc": {

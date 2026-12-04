@@ -37,7 +37,7 @@ public class PdfCoParsedObjectDataType inherits HashDataType {
             },
             "objectType": {
                 "type": StringOrNothingType,
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "Kind of parsed object (field or table)",
                 "desc": "Kind of parsed object: `field` for scalar values, `table` for tabular data",
             },
@@ -89,13 +89,13 @@ public class PdfCoDocumentParserBodyDataType inherits HashDataType {
             },
             "templateName": {
                 "type": StringOrNothingType,
-                "display_name": "Template Name",
+                "display_name": "Template name",
                 "short_desc": "Name of the parser template used",
                 "desc": "Name of the document parser template that was used",
             },
             "templateVersion": {
                 "type": StringOrNothingType,
-                "display_name": "Template Version",
+                "display_name": "Template version",
                 "short_desc": "Version of the parser template used",
                 "desc": "Version of the document parser template that was used",
             },
@@ -133,7 +133,7 @@ public class PdfCoDocumentParserResponseDataType inherits HashDataType {
             },
             "pageCount": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Page Count",
+                "display_name": "Page count",
                 "short_desc": "Number of pages processed",
                 "desc": "The number of pages processed by the document parser",
             },

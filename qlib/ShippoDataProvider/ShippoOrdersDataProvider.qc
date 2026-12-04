@@ -64,7 +64,7 @@ public class ShippoOrdersDataProvider inherits ShippoDataProviderBase {
                 "desc": "Filter orders by the shop app used to create them",
             },
             "order_status": <DataProviderOptionInfo>{
-                "display_name": "Order Status",
+                "display_name": "Order status",
                 "short_desc": "Filter by order status",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Filter orders by status",
@@ -86,7 +86,7 @@ public class ShippoOrdersDataProvider inherits ShippoDataProviderBase {
                 "desc": "Page number for pagination (starting at 1)",
             },
             "results": <DataProviderOptionInfo>{
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Number of results per page (default 25, max 100)",

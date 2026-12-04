@@ -2592,6 +2592,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     sqlns->addSystemClass(initDatasourceClass(*sqlns));
     sqlns->addSystemClass(initDatasourceCreatorSnapshotClass(*sqlns));
     sqlns->addSystemClass(initDatasourcePoolClass(*sqlns));
+    sqlns->addSystemClass(initDatasourceCreatorProofClass(*sqlns));
     sqlns->addSystemClass(initSQLStatementClass(*sqlns));
     sqlns->addSystemClass(initSqlMutationDeclarationClass(*sqlns));
 
@@ -2656,7 +2657,7 @@ StaticSystemNamespace::~StaticSystemNamespace() {
 }
 
 #ifdef DEBUG
-thread_local unsigned qore_root_ns_private::runtime_namespace_read_depth = 0;
+thread_local constinit unsigned qore_root_ns_private::runtime_namespace_read_depth = 0;
 #endif
 
 // returns 0 for success, non-zero return value means error

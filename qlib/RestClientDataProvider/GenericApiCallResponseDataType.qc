@@ -55,14 +55,14 @@ public class GenericApiCallResponseDataType inherits HashDataType {
                     "non-2xx code.",
             },
             "headers": {
-                "display_name": "Response Headers",
+                "display_name": "Response headers",
                 "type": AutoHashOrNothingType,
                 "short_desc": "Response headers, lowercased keys",
                 "desc": "All HTTP response headers with lowercased keys for case-insensitive lookup. "
                     "Set-Cookie values from the server are included verbatim.",
             },
             "body": {
-                "display_name": "Response Body",
+                "display_name": "Response body",
                 "type": AutoType,
                 "short_desc": "Deserialized response body",
                 "desc": "The response body, deserialized when the server returned a recognized "

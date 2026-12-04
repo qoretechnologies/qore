@@ -8,7 +8,7 @@
           "message": "Połączenie z serwerem MCP do uzyskiwania dostępu do narzędzi AI, zasobów i promptów"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.display_name": {
-          "source": "MCP Connection",
+          "source": "MCP connection",
           "message": "Połączenie MCP"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.desc": {

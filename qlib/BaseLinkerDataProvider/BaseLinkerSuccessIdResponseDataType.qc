@@ -38,7 +38,7 @@ public class BaseLinkerSuccessIdResponseDataType inherits HashDataType {
                 "type": SoftIntOrNothingType,
             },
             "package_number": {
-                "display_name": "Package Number",
+                "display_name": "Package number",
                 "short_desc": "Carrier-assigned tracking/package number",
                 "type": SoftStringOrNothingType,
             },

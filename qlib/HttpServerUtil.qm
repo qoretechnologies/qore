@@ -289,6 +289,9 @@ module HttpServerUtil {
 
 
     @section httputil1_6 HttpServerUtil 1.6
+    - @ref HttpServer::http_get_url_from_bind() "http_get_url_from_bind()" encloses a host in brackets only if it is an
+      IPv6 address, also one with an IPv4 part or a zone ID, and not a hostname of hex digits only, and encodes every
+      reserved character in the path of a UNIX domain socket, so that the URL gives the path back (issue #8429)
     - a trusted handler can close an initial HTTP/1.x session attempt with
       @ref HttpServer::HttpListenerInterface::signalPersistentSessionAttemptClose() "signalPersistentSessionAttemptClose()" (issue #8134)
     - a request to a handler whose authenticator (@ref HttpServer::AbstractHttpRequestHandler::auth "auth") was
@@ -1663,6 +1666,10 @@ public bool sub is_websocket_extended_connect(hash<auto> cx, hash<auto> hdr) {
     @param host the hostname to use in case the bind string is only a port number; if none is passed or the value
     passed is equal to the return value of @ref Qore::gethostname(), then \c "localhost" is used
 
+    An IPv6 address (a host with a \c ":") is enclosed in brackets in the URL.  A bind address that is an absolute
+    path is the path of a UNIX domain socket as it is (it is not parsed as a URL); its URL has \c "socket=" and the path
+    with every reserved character URL-encoded, as the HTTP client gives it.
+
     For a wildcard bind address (\c "0.0.0.0" or \c "::") without \a host, the first address of a network
     interface that is not a loopback address is used, or the loopback address if there is none.
 
@@ -1674,7 +1681,9 @@ public bool sub is_websocket_extended_connect(hash<auto> cx, hash<auto> hdr) {
 public string sub http_get_url_from_bind(softstring bind, *string host) {
     # the hostname and the network interfaces only for a caller that could read them itself (qore#7586)
     bool host_info = SandboxManager::callerMayReadExternalInfo();
-    hash<UrlInfo> h = parse_url(bind);
+    # an absolute path is that of a UNIX domain socket as it is: it is not parsed as a URL, where a '@', ':', '?' or
+    # '#' in it would be read as user information, a port, a query or a fragment (qore#8429)
+    hash<UrlInfo> h = bind =~ /^\// ? <UrlInfo>{"path": bind} : parse_url(bind);
     # if there is only a port number, it will appear in the "host" key
     if (h.size() == 1 && h.host && int(h.host) == h.host) {
         h.port = int(h.host);
@@ -1683,9 +1692,10 @@ public string sub http_get_url_from_bind(softstring bind, *string host) {
 
     if (!h.host) {
         if (!h.port && h.path) {
-            h.host = "socket=" + remove h.path;
-            h.host =~ s/ /%20/g;
-            h.host =~ s/\//%2f/g;
+            # a UNIX domain socket: the path with every reserved character encoded, as the HTTP client gives it, so
+            # that the URL gives exactly the path: a ':', '@', '%', '#' or '?' in it would otherwise be read as a port,
+            # user information, an escape, a fragment or a query, and a ':' as an IPv6 address (qore#8429)
+            h.host = "socket=" + encode_url(remove h.path, True);
         } else {
             h.host = (!host || (host_info && host == gethostname())) ? "localhost" : host;
         }
@@ -1704,8 +1714,9 @@ public string sub http_get_url_from_bind(softstring bind, *string host) {
             : NOTHING) ?? "::1";
     }
 
-    # encose IPv6 addresses in "[]"
-    if (h.host =~ /^[[:xdigit:]:]+$/) {
+    # enclose IPv6 addresses in "[]": only an IPv6 address has a ':' (a hostname or an IPv4 address never does; also
+    # one of hex digits only, such as a container ID), and one with an IPv4 part also has '.' (qore#8429)
+    if (h.host =~ /:/ && h.host !~ /^\[/) {
         h.host = "[" + h.host + "]";
     }
 

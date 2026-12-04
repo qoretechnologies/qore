@@ -1,0 +1,272 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The child process of stdio-std-descriptor-sandbox.qtest (qore#8347): the parent starts this process with its
+# standard descriptors on /dev/null, and native code (the cppapiuser test module) closes one of them (0, 1 or 2, the
+# third argument) after startup, as a module or an embedding application can (the startup of the process reserves
+# missing standard descriptors).  Code in a given sandbox context opens descriptors, which would take the closed
+# number, and calls the methods that the standard-stream guard covers on a File of the host whose descriptor has that
+# number, and on Files of the host that share its open file description; the result of each case is written to the
+# file given as the first argument.  The fourth argument is a directory of the child's own for unnamed files
+# (File::openUnnamed(), qore#8259).
+
+%modern
+%no-child-restrictions
+
+# the "cppapiuser" test module is built into the build tree and is not installed; the parent's module path has it
+%requires cppapiuser
+
+const CaseCode = "%modern
+#! returns the arguments of a method called in a case
+list<auto> sub method_args(string method) {
+    switch (method) {
+        case \"chmod\": return (hstat(\"/dev/null\").mode & 07777,);
+        case \"linkUnnamed\": return (UnnamedDir + \"/never-linked\",);
+        case \"openUnnamed\": return (UnnamedDir,);
+        case \"setPos\": return (0,);
+        case \"chown\": return (-1, -1);
+        case \"setTerminalAttributes\": return (TCSANOW, new TermIOS());
+        case \"setCharset\":
+        case \"setEncoding\": return (\"ISO-8859-2\",);
+        case \"open\":
+        case \"open2\":
+        case \"startPollRead\": return (\"/dev/null\",);
+    }
+    return ();
+}
+
+#! returns a new File of the caller, open on /dev/null
+File sub own_file() {
+    File f();
+    f.open2(\"/dev/null\", O_RDONLY);
+    return f;
+}
+
+#! calls a method on a File that the host made and returns the error code of its exception, or \"done\"
+string sub run_case(string method, File given) {
+    try {
+        switch (method) {
+            # the File is redirected onto a File of the caller
+            case \"redirect\": given.redirect(own_file()); break;
+            # a File of the caller is redirected onto the File
+            case \"target\": own_file().redirect(given); break;
+            # the File is redirected onto itself
+            case \"self\": given.redirect(given); break;
+            case \"FilePollOperation\": new FilePollOperation(given, \"/dev/null\", True); break;
+            default: call_object_method_args(given, method, method_args(method)); break;
+        }
+        return \"done\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! opens a descriptor in the caller's code with the given API and returns what holds it, or the error code of its
+#! exception
+auto sub open_case(string api) {
+    try {
+        switch (api) {
+            case \"open\": {
+                File f();
+                f.open(\"/dev/null\");
+                return f;
+            }
+            case \"open2\": {
+                File f();
+                f.open2(\"/dev/null\");
+                return f;
+            }
+            case \"startPollRead\": {
+                File f();
+                return (f, f.startPollRead(\"/dev/null\"));
+            }
+            case \"FilePollOperation\": {
+                File f();
+                return (f, new FilePollOperation(f, \"/dev/null\", True));
+            }
+            case \"getPipe\": return File::getPipe();
+            case \"openUnnamed\": {
+                File f();
+                f.openUnnamed(UnnamedDir, 0600, O_RDWR);
+                return f;
+            }
+            # the unnamed file is linked through the descriptor that it was opened with
+            case \"linkUnnamed\": {
+                File f();
+                f.openUnnamed(UnnamedDir, 0600, O_RDWR);
+                f.write(\"8347\");
+                f.linkUnnamed(UnnamedDir + \"/linked\");
+                return f;
+            }
+            case \"FileInputStream\": return new FileInputStream(\"/dev/null\");
+            case \"FileOutputStream\": return new FileOutputStream(\"/dev/null\", True);
+        }
+        return \"UNKNOWN-API\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+#! the methods that act on the open file description, the file or the terminal of the descriptor
+const DescriptionMethods = ("setPos", "lock", "lockBlocking", "chown", "chmod", "linkUnnamed",
+    "setTerminalAttributes");
+
+#! the methods that close or replace the object's own descriptor
+const DescriptorMethods = ("open", "open2", "openUnnamed", "close", "redirect", "startPollRead",
+    "FilePollOperation");
+
+#! the methods that act only on the object
+const ObjectMethods = ("setCharset", "setEncoding", "setEncodingErrors", "setEventQueue");
+
+#! the APIs that open a descriptor
+const OpenApis = ("open", "open2", "startPollRead", "FilePollOperation", "getPipe", "FileInputStream",
+    "FileOutputStream");
+
+#! the APIs that open an unnamed file; reported apart, as the file system of the directory may not support them
+const UnnamedApis = ("openUnnamed", "linkUnnamed");
+
+string out_path = ARGV[0];
+string run_ctx = ARGV[1];
+int closed_fd = ARGV[2].toInt();
+string unnamed_dir = ARGV[3];
+
+# native code closes the standard descriptor, which the parent opened on /dev/null
+{
+    hash<auto> c = cpp_api_fd_write_and_close(closed_fd, "/dev/null", "");
+    if (!c.same_file || c.close_rc) {
+        exit(2);
+    }
+}
+
+# a manager for the context
+*SandboxManager sm;
+switch (run_ctx) {
+    case "none":
+        break;
+    # a trusted (allow-all) manager
+    case "trusted":
+    # an isolation domain without a filesystem restriction
+    case "isolation": {
+        sm = new SandboxManager();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        if (run_ctx == "isolation") {
+            sm.setIsolationDomain("i8347");
+        }
+        break;
+    }
+    # a restricting manager; "policy" runs each case in a system-policy capability of the host
+    case "restricting":
+    case "policy": {
+        sm = new SandboxManager();
+        sm.setFilesystemDefaultPolicy(True);
+        break;
+    }
+    default:
+        exit(1);
+}
+
+Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+if (sm) {
+    p.setSandboxManager(sm);
+}
+# with "policy", the sandboxed code runs each case through the capability that it is given
+string case_code = sprintf("%%modern\nconst UnnamedDir = %y;\n", unnamed_dir) + CaseCode;
+p.parse(case_code + (run_ctx == "policy"
+    ? "auto sub run(code cap, string func, string arg, *File given) {
+        return cap(func, arg, given);
+    }"
+    : ""), "cases");
+
+# the same cases in code that no sandbox governs, for the capability
+Program host(PO_NO_CHILD_PO_RESTRICTIONS);
+host.parse(case_code, "cases");
+code cap = SandboxManager::createSystemPolicyCall(auto sub (string func, string arg, *File given) {
+    return given ? host.callFunction(func, arg, given) : host.callFunction(func, arg);
+});
+
+#! returns the result of a case in the context
+auto sub run(string func, string arg, *File given) {
+    if (run_ctx == "policy") {
+        return p.callFunction("run", cap, func, arg, given);
+    }
+    return given ? p.callFunction(func, arg, given) : p.callFunction(func, arg);
+}
+
+#! returns a new File of the host, open on /dev/null
+File sub host_file() {
+    File f();
+    f.open2("/dev/null", O_RDWR);
+    return f;
+}
+
+#! returns a File of the host whose descriptor has the number of the closed standard descriptor
+File sub std_fd_file() {
+    File f = host_file();
+    if (f.getPollableDescriptor() != closed_fd) {
+        throw "SETUP-ERROR", sprintf("the File of the host has descriptor %d, not %d", f.getPollableDescriptor(),
+            closed_fd);
+    }
+    return f;
+}
+
+#! returns a File of the host that was redirected onto the File whose descriptor is the standard descriptor
+File sub joined_std_fd() {
+    File h = std_fd_file();
+    File g = host_file();
+    g.redirect(h);
+    return g;
+}
+
+#! returns a File of the host that the File whose descriptor is the standard descriptor was redirected onto
+File sub replaced_std_fd() {
+    File h = std_fd_file();
+    File x = host_file();
+    h.redirect(x);
+    return x;
+}
+
+#! returns "free" if the closed standard descriptor is free (an open of the host takes it), else "taken"
+string sub probe() {
+    File f = host_file();
+    return f.getPollableDescriptor() == closed_fd ? "free" : "taken";
+}
+
+list<string> lines;
+try {
+    # the descriptors opened by the code of the context
+    foreach string api in (OpenApis) {
+        auto held = run("open_case", api);
+        lines += sprintf("own %s %s", api, held.typeCode() == NT_STRING ? held : probe());
+        remove held;
+    }
+    foreach string api in (UnnamedApis) {
+        auto held = run("open_case", api);
+        lines += sprintf("unnamed %s %s", api, held.typeCode() == NT_STRING ? held : probe());
+        remove held;
+    }
+    # the data written before the link is at the path
+    {
+        string linked = unnamed_dir + "/linked";
+        lines += sprintf("linked - %s", is_file(linked) ? ReadOnlyFile::readTextFile(linked) : "missing");
+    }
+    lines += sprintf("setup - %s", probe());
+
+    foreach string m in (DescriptionMethods + DescriptorMethods + ObjectMethods + ("target", "self")) {
+        lines += sprintf("fd %s %s", m, run("run_case", m, std_fd_file()));
+    }
+    foreach string m in (DescriptionMethods + ("close", "open2")) {
+        lines += sprintf("joined %s %s", m, run("run_case", m, joined_std_fd()));
+        lines += sprintf("replaced %s %s", m, run("run_case", m, replaced_std_fd()));
+    }
+} catch (hash<ExceptionInfo> ex) {
+    lines += sprintf("error - %s", ex.err);
+}
+
+File f();
+f.open2(out_path, O_CREAT | O_WRONLY | O_TRUNC);
+f.write(join("\n", lines) + "\n");
+f.close();

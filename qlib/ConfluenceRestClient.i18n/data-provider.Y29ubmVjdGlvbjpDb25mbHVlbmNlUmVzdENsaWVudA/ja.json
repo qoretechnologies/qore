@@ -8,7 +8,7 @@
           "message": "[Confluence Cloud](https://www.atlassian.com/software/confluence) サイトへの接続、ページ、ブログ投稿、スペース、タスクの操作。\n\n**サイトが接続です。** OAuth2 認証コードフローでは、サイトが自動で入力されます - 認証資格情報が発行された後、`cloud_id` から読み込まれます - API トークンでは `site` になります（例: `example.atlassian.net`）。ターゲット URL は、どちらかが設定されたものから導出され、保存された URL が一致しない場合は無視され、どのサイトに到達するかを決定するものとはなりません。\n\n**認証**は以下のいずれかです：\n- `password` に API トークン、`username` にアカウントメールを含む基本認証 - **id.atlassian.com > セキュリティ > API トークン** で作成；または\n- Atlassian 開発者コンソールで作成したアプリから取得した `oauth2_client_id` と `oauth2_client_secret` を用いた OAuth2 認証コードフロー。\n\nこの接続は Confluence **Cloud** をターゲットとしています。Confluence Data Center は別の API を使用します。\n\nConfluence は Atlassian Pty Ltd. の登録商標です。"
         },
         "connection.Q29uZmx1ZW5jZVJlc3RDbGllbnQ.scheme.Q29uZmx1ZW5jZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Confluence REST Connection",
+          "source": "Confluence REST connection",
           "message": "Confluence REST 接続"
         },
         "connection.Q29uZmx1ZW5jZVJlc3RDbGllbnQ.scheme.Q29uZmx1ZW5jZVJlc3RDb25uZWN0aW9u.option.Y2xvdWRfaWQ.desc": {

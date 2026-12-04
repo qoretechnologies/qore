@@ -265,7 +265,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
                 "desc": "The offset in the record list for records to return",
             },
             "groupby": <DataProviderOptionInfo>{
-                "display_name": "Group By",
+                "display_name": "Group by",
                 "short_desc": "Field(s) to group results by",
                 "type": new QoreListDataType(new Type("softlist<auto>")),
                 "desc": "Field(s) to group results by in case there are aggregate expressions in the query; the "
@@ -278,7 +278,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
                 "desc": "A `having` clause for the select expression",
             },
             "orderby": <DataProviderOptionInfo>{
-                "display_name": "Order By",
+                "display_name": "Order by",
                 "short_desc": "Fields to order the query result by",
                 "type": new QoreListDataType(new Type("softlist<string>")),
                 "desc": "Fields to order the query result by; the `ORDERBY` argument for the query expression",

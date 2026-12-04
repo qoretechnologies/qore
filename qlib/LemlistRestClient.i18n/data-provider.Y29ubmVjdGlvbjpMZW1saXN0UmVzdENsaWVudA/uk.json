@@ -8,7 +8,7 @@
           "message": "Підключення до REST API Lemlist для продажів та управління електронною поштою.\n\nLemlist — платформа для продажів, що дозволяє створювати персоналізовані кампанії, керувати лідами та автоматизувати електронну пошту.\n\n**Обмеження швидкості:**\n- 20 запитів за 2 секунди на ключ API\n- Усі відповіді містять заголовки обмеження швидкості"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Lemlist REST Connection",
+          "source": "Lemlist REST connection",
           "message": "Підключення до REST API Lemlist"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

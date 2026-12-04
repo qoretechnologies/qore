@@ -8,7 +8,7 @@
           "message": "Підключення до сервера моделі [SGLang](https://github.com/sgl-project/sglang).\n\nSGLang надає API, сумісне з OpenAI, за `/v1/*`, а також власні точки входу SGLang (`/generate` для обмеженого декодування, `/get_server_info`, `/flush_cache`).\n\nЦільовий екземпляр обслуговує лише одну модель; обов'язково встановити опцію `model`. Якщо розгортання вимагає автентифікації, встановіть `apikey`.\n\nПідключення використовує схему URL `sglang://` для звичайного HTTP та `sglangs://` для серверів за TLS."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "SGLang REST Connection",
+          "source": "SGLang REST connection",
           "message": "Підключення SGLang REST"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.desc": {

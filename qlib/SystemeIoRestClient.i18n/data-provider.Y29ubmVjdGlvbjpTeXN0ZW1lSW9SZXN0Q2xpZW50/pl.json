@@ -8,7 +8,7 @@
           "message": "Połączenie z REST API Systeme.io do zarządzania kontaktami, tagami, kursami, społecznościami i subskrypcjami.\n\nSysteme.io to platforma wszystko-w-jednym do budowania funnek sprzedaży, prowadzenia kampanii e-mailowych, zarządzania kursami i społecznościami oraz programami afiliacyjnymi.\n\n**Aby uzyskać klucz API:**\n1. Zaloguj się do swojego konta Systeme.io\n2. Przejdź do **Ustawień profilu**\n3. Przejdź do sekcji **Klucze API publiczne**\n4. Kliknij **Utwórz**, aby wygenerować nowy klucz\n5. Natychmiast skopiuj klucz (nie będzie można go później odzyskać)\n\n**Uwaga:** Maksymalnie 3 klucze API na konto. Klucze są współdzielone między wszystkimi integracjami API."
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Systeme.io REST Connection",
+          "source": "Systeme.io REST connection",
           "message": "Połączenie REST Systeme.io"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

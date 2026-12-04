@@ -69,7 +69,7 @@ public class SendCloudParcelItemDataType inherits HashDataType {
             },
             "origin_country": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Origin Country",
+                "display_name": "Origin country",
                 "short_desc": "Country of manufacture",
                 "desc": "ISO 3166-1 alpha-2 code of the country where the item was produced",
                 "ref_data": "countries",

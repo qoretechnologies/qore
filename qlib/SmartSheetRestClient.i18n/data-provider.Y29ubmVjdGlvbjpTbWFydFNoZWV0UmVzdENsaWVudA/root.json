@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.U21hcnRTaGVldFJlc3RDbGllbnQ.scheme.U21hcnRTaGVldFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Smartsheet REST Connection",
-          "message": "Smartsheet REST Connection"
+          "source": "Smartsheet REST connection",
+          "message": "Smartsheet REST connection"
         },
         "connection.U21hcnRTaGVldFJlc3RDbGllbnQ.scheme.U21hcnRTaGVldFJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the Smartsheet REST API",

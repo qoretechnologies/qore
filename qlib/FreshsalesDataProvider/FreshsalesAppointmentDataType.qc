@@ -50,19 +50,19 @@ public class FreshsalesAppointmentDataType inherits HashDataType {
             },
             "from_date": {
                 "type": StringOrNothingType,
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "Start date and time",
                 "desc": "The start date and time of the appointment",
             },
             "end_date": {
                 "type": StringOrNothingType,
-                "display_name": "End Date",
+                "display_name": "End date",
                 "short_desc": "End date and time",
                 "desc": "The end date and time of the appointment",
             },
             "time_zone": {
                 "type": StringOrNothingType,
-                "display_name": "Time Zone",
+                "display_name": "Time zone",
                 "short_desc": "Time zone",
                 "desc": "The time zone for the appointment",
             },
@@ -92,13 +92,13 @@ public class FreshsalesAppointmentDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "The timestamp when the appointment was created",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "The timestamp when the appointment was last updated",
             },
@@ -133,7 +133,7 @@ public class FreshsalesCreateAppointmentRequestDataType inherits HashDataType {
             },
             "from_date": {
                 "type": StringType,
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "required": True,
                 "short_desc": "Start date and time",
                 "desc": "The start date and time (format: `YYYY-MM-DDTHH:MM:SSZ`)",
@@ -141,7 +141,7 @@ public class FreshsalesCreateAppointmentRequestDataType inherits HashDataType {
             },
             "end_date": {
                 "type": StringType,
-                "display_name": "End Date",
+                "display_name": "End date",
                 "required": True,
                 "short_desc": "End date and time",
                 "desc": "The end date and time (format: `YYYY-MM-DDTHH:MM:SSZ`)",
@@ -149,7 +149,7 @@ public class FreshsalesCreateAppointmentRequestDataType inherits HashDataType {
             },
             "time_zone": {
                 "type": StringOrNothingType,
-                "display_name": "Time Zone",
+                "display_name": "Time zone",
                 "short_desc": "Time zone",
                 "desc": "The time zone for the appointment (e.g., `America/New_York`)",
             },

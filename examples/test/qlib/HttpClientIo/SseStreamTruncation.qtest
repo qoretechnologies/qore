@@ -93,6 +93,13 @@ class PushHandler inherits ServerSentEventHandler::ServerSentEventHandler {
     }
 }
 
+#! Answers a plain request, whose response starts a read pass of the client's connection
+class PingHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "pong", {"Content-Type": MimeTypeText});
+    }
+}
+
 #! Writes to, ends and resets an SSE response stream of HttpServer
 class ServerStream {
     private {
@@ -131,6 +138,13 @@ class ServerStream {
             st.sock.cancelQuicStream(st.session_id, st.stream_id);
         }
         wake();
+    }
+
+    #! Waits until the client has acknowledged everything that the server sent on the stream's connection (HTTP/3)
+    /** @return False if the wait timed out
+    */
+    bool waitIdle() {
+        return call_function("dbg_quic_wait_idle", st.session_id, HangGuard.durationMilliseconds());
     }
 
     private wake() {
@@ -180,6 +194,11 @@ public class SseStreamTruncationTest inherits QUnit::Test {
         # qore#8105: RESET_STREAM(H3_NO_ERROR) before the FIN, which a debug hook makes the server send
         addTestCase("h3: HttpServer: RESET_STREAM(H3_NO_ERROR) before the FIN ends the queue with an error",
             \serverResetNoErrorTest());
+        # qore#8140: the events and the reset processed in one read pass
+        addTestCase("h3: HttpServer: the events and the reset received together: each event precedes the error",
+            \h3ResetWithDataTest(), ("sse",));
+        addTestCase("h3: HttpServer: the header, the body and the reset received together: the header and the body "
+            "precede the error (raw)", \h3ResetWithDataTest(), ("raw",));
         # HTTP/1.1
         addTestCase("h1: the last chunk ends the queue with NOTHING", \h1ChunkedCompleteTest());
         addTestCase("h1: a connection closed between chunks ends the queue with an error",
@@ -202,6 +221,7 @@ public class SseStreamTruncationTest inherits QUnit::Test {
             "debug": True,
         });
         server.setDefaultHandler("push", handler);
+        server.setHandler("ping", "^ping$", NOTHING, new PingHandler());
         server.waitForAsyncIo();
         tls_port = server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
@@ -635,6 +655,88 @@ public class SseStreamTruncationTest inherits QUnit::Test {
             assertEq("QUIC-STREAM-RESET", err.err, "a response reset before its FIN is truncated");
             assertRegex("before the end of the response", err.desc);
         });
+    }
+
+    #! The events (and, in raw mode, the response header) that the client receives before a reset are delivered before
+    #! the error when the client finds them with the reset in one read pass (qore#8140)
+    /** @param mode \c "sse": the events are read from the queue of startSseStreaming(), whose response header was
+        delivered before; \c "raw": the body is read with readData(), and the response header arrives with it
+    */
+    h3ResetWithDataTest(string mode) {
+        # the debug hooks are registered only in debug builds
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http_client_hold_outputs()");
+        }
+        string url = sprintf("https://127.0.0.1:%d/", tls_port);
+        HttpClientConnectionManager mgr = getServerManager("h3");
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        # the client keeps what it receives in the stream's record, without delivering it, until the hold is
+        # released: what the server sends and the reset are then found in one read pass
+        on_exit call_function("dbg_http_client_hold_outputs", False);
+        *Queue q;
+        if (mode == "sse") {
+            q = stream.startSseStreaming("GET", "/", {"Accept": MimeTypeSse});
+        } else {
+            # held from before the request: the response header is found with the body and the reset
+            call_function("dbg_http_client_hold_outputs", True);
+            stream.startStreaming("GET", "/", {"Accept": MimeTypeSse}, False, NOTHING, NOTHING, False);
+        }
+        ServerStream ss(handler.streams.get(HangGuard));
+        if (mode == "sse") {
+            call_function("dbg_http_client_hold_outputs", True);
+        }
+        map ss.write($1), Events;
+        # the client has acknowledged the events before the reset is sent, so the reset discards none of them
+        assertTrue(ss.waitIdle(), "the client received the events");
+        ss.reset();
+        assertTrue(ss.waitIdle(), "the client received the reset");
+        call_function("dbg_http_client_hold_outputs", False);
+        # the response to a later request on the connection starts the read pass that finds the stream (a pass also
+        # runs on the connection's QUIC timer, at least once a second, if the request takes another connection)
+        hash<auto> resp = mgr.requestAsync(url, "GET", "/ping").get(HangGuard);
+        assertEq(200, resp.status_code, "the later request got its response");
+        *hash<auto> err;
+        if (mode == "sse") {
+            readEvents(q);
+            err = readEnd(q);
+        } else {
+            *int status_code;
+            string body;
+            while (True) {
+                auto rv = stream.readData(HangGuard);
+                if (!exists rv) {
+                    throw "TEST-ERROR", "the stream did not end within the hang guard";
+                }
+                if (rv.typeCode() == NT_HASH) {
+                    if (rv.error) {
+                        err = rv.error;
+                        break;
+                    }
+                    if (rv.status_code) {
+                        status_code = rv.status_code;
+                    }
+                    if (rv.body) {
+                        body += rv.body.toString();
+                    }
+                    if (rv.end_stream) {
+                        break;
+                    }
+                    continue;
+                }
+                body += rv.typeCode() == NT_BINARY ? rv.toString() : rv;
+            }
+            assertEq(200, status_code, "the response header arrives before the error");
+            assertEq((foldl $1 + $2, Events), body, "the whole body arrives before the error");
+        }
+        assertEq("QUIC-STREAM-RESET", err.err);
+        assertRegex("peer reset stream", err.desc);
     }
 
     #! Runs an HTTP/1.1 case with a server on a plain socket

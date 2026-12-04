@@ -155,7 +155,7 @@ public class ElasticSearchBulkItemResponseDataType inherits DataProvider::HashDa
             },
             "_seq_no": {
                 "type": IntOrNothingType,
-                "display_name": "Sequence Number",
+                "display_name": "Sequence number",
                 "short_desc": "Operation sequence number",
                 "desc": "The sequence number for the operation",
                 "example_value": 1,

@@ -366,7 +366,7 @@ public class GoogleDocumentAiRestConnection inherits RestClient::RestConnection 
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("GoogleDocumentAiRestClient",
             "GoogleDocumentAiRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Google Document AI Connection",
+            "display_name": "Google Document AI connection",
             "short_desc": "A connection to Google Document AI",
             "desc": "A connection to [Google Document AI](https://cloud.google.com/document-ai) "
                 "— a managed document-extraction service.  Authentication is "

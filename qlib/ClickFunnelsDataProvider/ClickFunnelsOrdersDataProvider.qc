@@ -158,7 +158,7 @@ public class ClickFunnelsCreateOrderRequestDataType inherits HashDataType {
             },
             "order_type": {
                 "type": StringType,
-                "display_name": "Order Type",
+                "display_name": "Order type",
                 "short_desc": "The type of order",
                 "desc": "The type of the order to create",
                 "required": True,
@@ -176,7 +176,7 @@ public class ClickFunnelsCreateOrderRequestDataType inherits HashDataType {
             },
             "line_items_attributes": {
                 "type": new ListDataType("line_items_attributes", new ClickFunnelsOrderLineItemDataType(), False),
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Order line items",
                 "desc": "A list of line items for the order. Each item requires `variant_id`, "
                     "`products_price_id`, and `quantity`.\n\n"

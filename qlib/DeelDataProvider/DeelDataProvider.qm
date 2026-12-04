@@ -118,7 +118,7 @@ module DeelDataProvider {
                     "example_value": "worker@example.com",
                 },
                 "start_date": <ActionOptionInfo>{
-                    "display_name": "Start Date",
+                    "display_name": "Start date",
                     "short_desc": "The contract start date",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -166,14 +166,14 @@ module DeelDataProvider {
                     "example_value": "US",
                 },
                 "job_title": <ActionOptionInfo>{
-                    "display_name": "Job Title",
+                    "display_name": "Job title",
                     "short_desc": "The worker's job title",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The job title of the contractor or employee",
                     "example_value": "Software Engineer",
                 },
                 "end_date": <ActionOptionInfo>{
-                    "display_name": "End Date",
+                    "display_name": "End date",
                     "short_desc": "The contract end date",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The date the contract ends (YYYY-MM-DD format), if applicable",
@@ -369,7 +369,7 @@ module DeelDataProvider {
                     "desc": "Updated description of the work to be performed",
                 },
                 "job_title": <ActionOptionInfo>{
-                    "display_name": "Job Title",
+                    "display_name": "Job title",
                     "short_desc": "Updated job title",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The updated job title for the contract",
@@ -675,7 +675,7 @@ module DeelDataProvider {
                     "example_value": "2026-03-01",
                 },
                 "type": <ActionOptionInfo>{
-                    "display_name": "Adjustment Type",
+                    "display_name": "Adjustment type",
                     "short_desc": "The type of adjustment",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -886,7 +886,7 @@ module DeelDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new DeelWorkerDataType(); },
             "options": {
                 "first_name": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "The worker's first name",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -894,7 +894,7 @@ module DeelDataProvider {
                     "example_value": "Jane",
                 },
                 "last_name": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "The worker's last name",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -910,7 +910,7 @@ module DeelDataProvider {
                     "example_value": "jane.smith@example.com",
                 },
                 "country_code": <ActionOptionInfo>{
-                    "display_name": "Country Code",
+                    "display_name": "Country code",
                     "short_desc": "The worker's country",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -918,7 +918,7 @@ module DeelDataProvider {
                     "example_value": "US",
                 },
                 "job_title": <ActionOptionInfo>{
-                    "display_name": "Job Title",
+                    "display_name": "Job title",
                     "short_desc": "The worker's job title",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The job title of the worker",
@@ -968,19 +968,19 @@ module DeelDataProvider {
                     "desc": "The unique identifier of the worker to update",
                 },
                 "first_name": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "The worker's first name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The updated given (first) name of the worker",
                 },
                 "last_name": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "The worker's last name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The updated family (last) name of the worker",
                 },
                 "job_title": <ActionOptionInfo>{
-                    "display_name": "Job Title",
+                    "display_name": "Job title",
                     "short_desc": "The worker's job title",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "The updated job title of the worker",
@@ -1019,7 +1019,7 @@ module DeelDataProvider {
                     "desc": "Get a specific worker by their ID",
                 },
                 "country_code": <ActionOptionInfo>{
-                    "display_name": "Country Code",
+                    "display_name": "Country code",
                     "short_desc": "Filter by country",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Filter workers by country code (ISO 3166-1 alpha-2)",
@@ -1105,7 +1105,7 @@ module DeelDataProvider {
                     "desc": "The ID of the time-off type (entitlement) to use for this request",
                 },
                 "start_date": <ActionOptionInfo>{
-                    "display_name": "Start Date",
+                    "display_name": "Start date",
                     "short_desc": "The time-off start date",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1113,7 +1113,7 @@ module DeelDataProvider {
                     "example_value": "2026-04-01",
                 },
                 "end_date": <ActionOptionInfo>{
-                    "display_name": "End Date",
+                    "display_name": "End date",
                     "short_desc": "The time-off end date",
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
@@ -1348,14 +1348,14 @@ module DeelDataProvider {
             "action_val": EVENT_CONTRACT_CREATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
                     "default_value": DefaultPollInterval,
                 },
                 "start_date": <ActionOptionInfo>{
-                    "display_name": "Start Date",
+                    "display_name": "Start date",
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
@@ -1378,14 +1378,14 @@ module DeelDataProvider {
             "action_val": EVENT_CONTRACT_STATUS_UPDATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
                     "default_value": DefaultPollInterval,
                 },
                 "start_date": <ActionOptionInfo>{
-                    "display_name": "Start Date",
+                    "display_name": "Start date",
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
@@ -1408,14 +1408,14 @@ module DeelDataProvider {
             "action_val": EVENT_CONTRACT_TERMINATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
                     "default_value": DefaultPollInterval,
                 },
                 "start_date": <ActionOptionInfo>{
-                    "display_name": "Start Date",
+                    "display_name": "Start date",
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
@@ -1438,14 +1438,14 @@ module DeelDataProvider {
             "action_val": EVENT_ADJUSTMENT_CREATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
                     "default_value": DefaultPollInterval,
                 },
                 "start_date": <ActionOptionInfo>{
-                    "display_name": "Start Date",
+                    "display_name": "Start date",
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
@@ -1468,14 +1468,14 @@ module DeelDataProvider {
             "action_val": EVENT_ADJUSTMENT_REVIEWED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
                     "default_value": DefaultPollInterval,
                 },
                 "start_date": <ActionOptionInfo>{
-                    "display_name": "Start Date",
+                    "display_name": "Start date",
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
@@ -1498,14 +1498,14 @@ module DeelDataProvider {
             "action_val": EVENT_TIMESHEET_CREATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
                     "default_value": DefaultPollInterval,
                 },
                 "start_date": <ActionOptionInfo>{
-                    "display_name": "Start Date",
+                    "display_name": "Start date",
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
@@ -1528,14 +1528,14 @@ module DeelDataProvider {
             "action_val": EVENT_TIMESHEET_REVIEWED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
                     "default_value": DefaultPollInterval,
                 },
                 "start_date": <ActionOptionInfo>{
-                    "display_name": "Start Date",
+                    "display_name": "Start date",
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
@@ -1558,14 +1558,14 @@ module DeelDataProvider {
             "action_val": EVENT_TIME_OFF_CREATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
                     "default_value": DefaultPollInterval,
                 },
                 "start_date": <ActionOptionInfo>{
-                    "display_name": "Start Date",
+                    "display_name": "Start date",
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
@@ -1588,14 +1588,14 @@ module DeelDataProvider {
             "action_val": EVENT_TIME_OFF_UPDATED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
                     "default_value": DefaultPollInterval,
                 },
                 "start_date": <ActionOptionInfo>{
-                    "display_name": "Start Date",
+                    "display_name": "Start date",
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "
@@ -1618,14 +1618,14 @@ module DeelDataProvider {
             "action_val": EVENT_TIME_OFF_REVIEWED,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
                     "default_value": DefaultPollInterval,
                 },
                 "start_date": <ActionOptionInfo>{
-                    "display_name": "Start Date",
+                    "display_name": "Start date",
                     "short_desc": "Only detect events after this date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Only detect events created or updated after this date/time. "

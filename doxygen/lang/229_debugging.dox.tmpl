@@ -424,6 +424,10 @@ qdbg-remote -v localhost:8001
 qdbg-remote localhost:8001 < commands.txt
     @endcode
 
+    \c qdbg-remote waits 1500 milliseconds for each answer of the debug server by default; \c -w (\c --resp-timeout)
+    sets the time, and a negative value, as in <tt>qdbg-remote -w -1 localhost:8001</tt>, waits until the answer
+    arrives.  The end of the connection ends a wait at once, with an error, also without a time limit.
+
     When the last client of a debug server disconnects, the stopped threads continue, and without a client a thread
     stops only at the start of a program, where the server holds it until a client connects.
 

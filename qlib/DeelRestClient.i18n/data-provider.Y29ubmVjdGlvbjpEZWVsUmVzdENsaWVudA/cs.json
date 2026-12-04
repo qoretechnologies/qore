@@ -8,7 +8,7 @@
           "message": "Připojení k REST API Deel pro správu globálního pracovního síťového prostředí.\n\nDeel je globální HR platforma pro najímání, správu a platby kontraktů a plných zaměstnanců po celém světě. Tato integrace podporuje smlouvy, pracovní doby, úpravy faktur, pracovníky, dovolenou, právní subjekty, faktury a události.\n\n**Ověřování** probíhá přes OAuth2 (autorizační kód s obnovovacími tokeny) s aplikací registrovanou v Developer Center Deel, nebo jako záložní možnost přes **token API**."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Deel REST Connection",
+          "source": "Deel REST connection",
           "message": "Připojení k Deel REST"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

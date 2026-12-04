@@ -86,6 +86,7 @@ public class RestHandlerChunkedBodyTest inherits QUnit::Test {
 
     constructor() : Test("RestHandlerChunkedBodyTest", "1.0") {
         addTestCase("chunked request bodies are deserialized", \testDeserialized());
+        addTestCase("chunked multipart form", \testForm());
         addTestCase("invalid chunked request bodies", \testInvalid());
         addTestCase("subclass methods", \testSubclass());
         server = new HttpServer(<HttpServerOptionInfo>{
@@ -97,6 +98,7 @@ public class RestHandlerChunkedBodyTest inherits QUnit::Test {
         url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
+            "max_request_body_size": 1024,
         }).port);
         on_exit server.stop();
         set_return_value(main());
@@ -119,6 +121,17 @@ public class RestHandlerChunkedBodyTest inherits QUnit::Test {
         assertNothing(rv.trailers);
     }
 
+    testForm() {
+        string start = "--parts\r\nContent-Disposition: form-data; name=\"List-Unsubscribe\"\r\n\r\n";
+        string content = "multipart/form-data; boundary=parts";
+        hash<auto> resp = send("/echo", (start, "One-Click\r\n--parts--\r\n"), NOTHING, content);
+        assertEq(200, resp.status_code);
+        assertEq({"List-Unsubscribe": "One-Click"}, parse_json(resp.body).args);
+        resp = send("/echo", (start, sprintf("%600s", "a"), sprintf("%600s", "b"), "\r\n--parts--\r\n"),
+            NOTHING, content);
+        assertEq(413, resp.status_code);
+    }
+
     testInvalid() {
         hash<auto> resp = send("/echo", ("{\"a\": ", "}"));
         assertEq(400, resp.status_code);
@@ -135,15 +148,16 @@ public class RestHandlerChunkedBodyTest inherits QUnit::Test {
         assertEq({"a": 1}, parse_json(resp.body).body);
     }
 
-    #! sends a chunked JSON request body and returns the response status code and body
-    private hash<auto> send(string path, list<string> parts, *hash<string, string> trailers) {
+    #! sends a chunked request body and returns the response status code and body
+    private hash<auto> send(string path, list<string> parts, *hash<string, string> trailers,
+            string content_type = MimeTypeJson) {
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             "protocol": "h1",
             "accept_encoding": "",
         });
         on_exit mgr.closeAll();
         HttpClientStreamHandle sh = mgr.acquireStream(url);
-        sh.startStreaming("POST", path, {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson}, True);
+        sh.startStreaming("POST", path, {"Content-Type": content_type, "Accept": MimeTypeJson}, True);
         if (trailers) {
             sh.setTrailers(trailers);
         }

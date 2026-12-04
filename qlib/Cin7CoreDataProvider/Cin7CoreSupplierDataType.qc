@@ -90,7 +90,7 @@ public class Cin7CoreSupplierDataType inherits HashDataType {
             },
             "TaxNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tax Number",
+                "display_name": "Tax number",
                 "short_desc": "Tax ID",
                 "desc": "The supplier's tax identification number",
             },
@@ -194,7 +194,7 @@ public class Cin7CoreCreateSupplierRequestDataType inherits HashDataType {
             },
             "TaxNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tax Number",
+                "display_name": "Tax number",
                 "short_desc": "Tax ID",
                 "desc": "The supplier's tax identification number",
             },

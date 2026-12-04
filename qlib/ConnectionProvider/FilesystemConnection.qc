@@ -70,7 +70,7 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         #! Connection entry info
         const hash<ConnectionSchemeInfo> ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ConnectionProvider",
             "FilesystemConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Filesystem Connection",
+            "display_name": "Filesystem connection",
             "short_desc": "A connection to the local filesystem",
             "desc": "A connection to the local filesystem",
             "cls": Class::forName("FilesystemConnection"),

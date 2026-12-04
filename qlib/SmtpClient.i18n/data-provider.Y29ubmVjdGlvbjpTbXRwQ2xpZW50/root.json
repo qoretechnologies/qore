@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.display_name": {
-          "source": "SMTP Connection",
-          "message": "SMTP Connection"
+          "source": "SMTP connection",
+          "message": "SMTP connection"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to an SMTP server",

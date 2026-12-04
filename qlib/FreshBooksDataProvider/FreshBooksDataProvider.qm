@@ -94,14 +94,14 @@ module FreshBooksDataProvider {
                     "ref_data": "accounts",
                 },
                 "fname": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "Client first name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "First name of the client",
                     "example_value": "John",
                 },
                 "lname": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "Client last name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Last name of the client",
@@ -149,7 +149,7 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "p_code": <ActionOptionInfo>{
-                    "display_name": "Postal Code",
+                    "display_name": "Postal code",
                     "short_desc": "Postal/zip code",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -190,12 +190,12 @@ module FreshBooksDataProvider {
                     "ref_data": "clients",
                 },
                 "fname": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "Client first name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "lname": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "Client last name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -235,7 +235,7 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "p_code": <ActionOptionInfo>{
-                    "display_name": "Postal Code",
+                    "display_name": "Postal code",
                     "short_desc": "Postal/zip code",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -557,7 +557,7 @@ module FreshBooksDataProvider {
                     "ref_data": "clients",
                 },
                 "estimate_number": <ActionOptionInfo>{
-                    "display_name": "Estimate Number",
+                    "display_name": "Estimate number",
                     "short_desc": "Unique estimate number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -576,7 +576,7 @@ module FreshBooksDataProvider {
                     "example_value": "USD",
                 },
                 "lines": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Estimate line items",
                     "type": AbstractDataProviderTypeMap."*list",
                     "desc": "List of line items with fields: description, quantity, unit_cost, taxName1, taxPercent1",
@@ -707,7 +707,7 @@ module FreshBooksDataProvider {
                     "ref_data": "clients",
                 },
                 "estimate_number": <ActionOptionInfo>{
-                    "display_name": "Estimate Number",
+                    "display_name": "Estimate number",
                     "short_desc": "The estimate number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -836,7 +836,7 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "taxName1": <ActionOptionInfo>{
-                    "display_name": "Tax Name",
+                    "display_name": "Tax name",
                     "short_desc": "Tax name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -911,7 +911,7 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "taxName1": <ActionOptionInfo>{
-                    "display_name": "Tax Name",
+                    "display_name": "Tax name",
                     "short_desc": "Tax name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1058,7 +1058,7 @@ module FreshBooksDataProvider {
                     "ref_data": "clients",
                 },
                 "invoice_number": <ActionOptionInfo>{
-                    "display_name": "Invoice Number",
+                    "display_name": "Invoice number",
                     "short_desc": "Unique invoice number",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "A unique invoice number (auto-generated if not provided)",
@@ -1082,7 +1082,7 @@ module FreshBooksDataProvider {
                     "example_value": "USD",
                 },
                 "lines": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Invoice line items",
                     "type": AbstractDataProviderTypeMap."*list",
                     "required": True,
@@ -1148,7 +1148,7 @@ module FreshBooksDataProvider {
                     "ref_data": "clients",
                 },
                 "invoice_number": <ActionOptionInfo>{
-                    "display_name": "Invoice Number",
+                    "display_name": "Invoice number",
                     "short_desc": "Unique invoice number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1164,7 +1164,7 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
                 "lines": <ActionOptionInfo>{
-                    "display_name": "Line Items",
+                    "display_name": "Line items",
                     "short_desc": "Invoice line items",
                     "type": AbstractDataProviderTypeMap."*list",
                     "desc": "List of line items (replaces existing lines - include ALL desired lines)",
@@ -1788,7 +1788,7 @@ module FreshBooksDataProvider {
                     "ref_data": "accounts",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1818,7 +1818,7 @@ module FreshBooksDataProvider {
                     "ref_data": "accounts",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1848,7 +1848,7 @@ module FreshBooksDataProvider {
                     "ref_data": "accounts",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1878,7 +1878,7 @@ module FreshBooksDataProvider {
                     "ref_data": "accounts",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1908,7 +1908,7 @@ module FreshBooksDataProvider {
                     "ref_data": "accounts",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",

@@ -901,6 +901,17 @@ void qore_program_private::fixupAfterFork(int tid, ThreadProgramData* tpd) {
     }
     thread_count = own;
     thread_waiting = 0;
+    // the fast entries of the parent's other threads do not exist in the child (their records are not in the child's
+    // registry, see QoreFastEntryRegistryForkHandler), nor do the threads that waited for them; the forking thread's
+    // adopted entry is counted in its share above (erased without allocating)
+    for (std::set<int>::iterator fi = fast_adopted.begin(); fi != fast_adopted.end();) {
+        if (*fi == tid) {
+            ++fi;
+        } else {
+            fi = fast_adopted.erase(fi);
+        }
+    }
+    fast_watchers = 0;
     // the holds of the parent's other threads, which do not exist in the child
     compile_holds = 0;
     // the background threads of the parent other than the forking thread do not exist in the child; a Program forked
@@ -925,6 +936,8 @@ void qore_program_private::fixupAfterFork(int tid, ThreadProgramData* tpd) {
     }
     // the threads that waited for the parse lock do not exist in the child (see fixupAllAfterFork())
     parse_lock_waiters = 0;
+    // new fast entries are made again unless one of the reasons that remain in the child closes them
+    updateFastClosedIntern();
     tlock.reinitAfterFork();
     qore_condition_ops(tcond).reinitAfterFork();
     twaiting = 0;
@@ -1136,7 +1149,8 @@ qore_program_private::CallerCreationRestrictions qore_program_private::getCaller
     return cr;
 }
 
-thread_local const qore_program_private::CallerCreationRestrictions* qore_program_private::precomputed_cr = nullptr;
+thread_local constinit const qore_program_private::CallerCreationRestrictions*
+    qore_program_private::precomputed_cr = nullptr;
 
 int qore_program_private::checkCallerParseRestrictions(ExceptionSink* xsink) {
     QoreParseOptions restrictions;
@@ -1309,12 +1323,13 @@ void qore_program_private::markSandboxedParse() {
 
 #ifdef DEBUG
 std::atomic<qore_program_private_base::dbg_teardown_hook_t> qore_program_private_base::dbg_teardown_hook{nullptr};
+std::atomic<int> qore_program_private_base::dbg_cancel_fast_closed{-1};
 std::atomic<qore_program_private_base::dbg_thread_container_hook_t>
     qore_program_private_base::dbg_thread_container_hook{nullptr};
 std::atomic<qore_program_private_base::dbg_record_hook_t> qore_program_private_base::dbg_record_hook{nullptr};
 #endif
 
-thread_local QoreForkCountedHold* QoreForkCountedHold::top = nullptr;
+thread_local constinit QoreForkCountedHold* QoreForkCountedHold::top = nullptr;
 
 namespace {
 class QoreProgramTeardownScope;
@@ -2684,6 +2699,8 @@ void qore_program_private_base::newProgram() {
     dmap["QORE_HAVE_DBI_SENSITIVE_OPTIONS"] = true;
     // DBI drivers declare a database name that can hold credentials (qore#7275)
     dmap["QORE_HAVE_DBI_SENSITIVE_DBNAME"] = true;
+    // DBI drivers can declare the options that choose the connection target (qore#8343)
+    dmap["QORE_HAVE_DBI_DESTINATION_OPTIONS"] = true;
     // Program::deserialize() exists (qore#7146)
     dmap["QORE_HAS_PROGRAM_DESERIALIZE"] = true;
     // Program::serialize() and Program::serializeToData() exist (qore#7146)
@@ -2860,7 +2877,7 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
 }
 
 // see InheritAllUserCodeHelper
-thread_local bool q_inherit_all_user_code = false;
+thread_local constinit bool q_inherit_all_user_code = false;
 
 namespace {
 //! a copy of the external data of a Program made by the current thread in copyExternalData()
@@ -2980,6 +2997,9 @@ int qore_program_private::beginParse(ExceptionSink* xsink, ParseStartGuard& guar
         // options hold as well (see checkReparseOptionChange()); the write lock before plock
         std::lock_guard<std::recursive_mutex> wl(pwo.parse_options.writeLock());
         AutoLocker al(plock);
+        // new fast entries take the locked path from before the check of the threads in the Program until the mark
+        // is set: a thread that missed that is found by the check, and the others see the mark (see fastEnter())
+        FastEntryWatch fast_watch(*this);
         if (!nested && checkParseIntern(xsink)) {
             return -1;
         }
@@ -3215,6 +3235,10 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
 
     if (need_cleanup) {
         AutoLocker al(plock);
+        // no fast entry is made into the Program from now on: new ones take the locked path, which refuses them once
+        // the Program is marked, and the wait below waits for those made before (see fastEnter())
+        fast_torn_down = true;
+        updateFastClosedIntern();
         // mark the program so that only code from this thread can run during data destruction
         ptid = q_gettid();
         // the fast paths that run the code of its variants without entering it take the call path from now on,
@@ -3491,7 +3515,7 @@ void qore_program_private::discardPendingParse(ExceptionSink* xsink, bool idle_o
     {
         AutoLocker al(plock);
         // a parse count above one: the current thread held the parse lock already, and parses the Program
-        if (!parsing_in_progress || parse_count > 1 || (idle_only && thread_count)) {
+        if (!parsing_in_progress || parse_count > 1 || (idle_only && (thread_count || otherFastEntryIntern(-1)))) {
             return;
         }
     }
@@ -3839,40 +3863,63 @@ void qore_program_private::addStatement(AbstractStatement* s, const QoreNativePa
 
 void qore_program_private::runtimeImportSystemClassesIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
     assert(&spgm != pgm->priv);
-    if (!(pwo.parse_options & PO_NO_INHERIT_SYSTEM_CLASSES)) {
+    // whether the Program has the system API is a matter of the Program's own options, not of the scoped options of
+    // a parse in progress in this thread, which a file with %push-parse-options can change (qore#8080)
+    if (!(pwo.parse_options.loadShared() & PO_NO_INHERIT_SYSTEM_CLASSES)) {
         xsink->raiseException("IMPORT-SYSTEM-CLASSES-ERROR", "cannot import system classes in a Program container "
             "where system classes have already been imported");
         return;
     }
-    pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_CLASSES;
+    {
+        // a change of the Program's own options, also when the thread parses code of the Program with scoped options:
+        // the frame's code sees it, as a change of Program::setParseOptions() (qore#8080)
+        SharedParseOptionsWrite spw;
+        pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_CLASSES;
+    }
     qore_root_ns_private::runtimeImportSystemClasses(*RootNS, *spgm.RootNS, xsink);
 }
 
 void qore_program_private::runtimeImportSystemHashDeclsIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
     assert(&spgm != pgm->priv);
-    if (!(pwo.parse_options & PO_NO_INHERIT_SYSTEM_HASHDECLS)) {
+    // whether the Program has the system API is a matter of the Program's own options, not of the scoped options of
+    // a parse in progress in this thread, which a file with %push-parse-options can change (qore#8080)
+    if (!(pwo.parse_options.loadShared() & PO_NO_INHERIT_SYSTEM_HASHDECLS)) {
         xsink->raiseException("IMPORT-SYSTEM-CLASSES-ERROR", "cannot import system classes in a Program container "
             "where system classes have already been imported");
         return;
     }
-    pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_HASHDECLS;
+    {
+        // a change of the Program's own options, also when the thread parses code of the Program with scoped options:
+        // the frame's code sees it, as a change of Program::setParseOptions() (qore#8080)
+        SharedParseOptionsWrite spw;
+        pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_HASHDECLS;
+    }
     qore_root_ns_private::runtimeImportSystemHashDecls(*RootNS, *spgm.RootNS, xsink);
 }
 
 void qore_program_private::runtimeImportSystemConstantsIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
     assert(&spgm != pgm->priv);
-    if (!(pwo.parse_options & PO_NO_INHERIT_SYSTEM_CONSTANTS)) {
+    // whether the Program has the system API is a matter of the Program's own options, not of the scoped options of
+    // a parse in progress in this thread, which a file with %push-parse-options can change (qore#8080)
+    if (!(pwo.parse_options.loadShared() & PO_NO_INHERIT_SYSTEM_CONSTANTS)) {
         xsink->raiseException("IMPORT-SYSTEM-CONSTANTS-ERROR", "cannot import system constants in a Program "
             "container where system constants have already been imported");
         return;
     }
-    pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_CONSTANTS;
+    {
+        // a change of the Program's own options, also when the thread parses code of the Program with scoped options:
+        // the frame's code sees it, as a change of Program::setParseOptions() (qore#8080)
+        SharedParseOptionsWrite spw;
+        pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_CONSTANTS;
+    }
     qore_root_ns_private::runtimeImportSystemConstants(*RootNS, *spgm.RootNS, xsink);
 }
 
 void qore_program_private::runtimeImportSystemFunctionsIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
     assert(&spgm != pgm->priv);
-    if (!(pwo.parse_options & PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS)) {
+    // whether the Program has the system API is a matter of the Program's own options, not of the scoped options of
+    // a parse in progress in this thread, which a file with %push-parse-options can change (qore#8080)
+    if (!(pwo.parse_options.loadShared() & PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS)) {
         xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "cannot import system functions in a Program container "
             "where system functions have already been imported");
         return;
@@ -3881,7 +3928,12 @@ void qore_program_private::runtimeImportSystemFunctionsIntern(const qore_program
         xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "parse options have been locked on this program object");
         return;
     }
-    pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS;
+    {
+        // a change of the Program's own options, also when the thread parses code of the Program with scoped options:
+        // the frame's code sees it, as a change of Program::setParseOptions() (qore#8080)
+        SharedParseOptionsWrite spw;
+        pwo.parse_options &= ~PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS;
+    }
     qore_root_ns_private::runtimeImportSystemFunctions(*RootNS, *spgm.RootNS, xsink);
 }
 
@@ -5879,10 +5931,27 @@ void QoreProgram::waitForTermination() {
 }
 
 void qore_program_private::decThreadCount(QoreProgram& pgm, int tid, ExceptionSink* xsink) {
+    // an entry is left from the thread's fast entry into the Program first, if it has one, whichever kind of entry
+    // ends: the thread is in the Program as long as it has either, and the number of its entries (the depth of its
+    // record and its count in tidmap) is what each exit decrements, so the totals balance in any order; as a counted
+    // exit is made only once the thread has no record of the Program left, the thread that leaves its last counted
+    // entry, and completes a deletion that it deferred (decThreadCountIntern()), is no longer in the Program
+    // (see fastEnter())
+    if (pgm.priv->fastLeave(tid, xsink)) {
+        return;
+    }
     bool clear = false;
     unsigned derefs = pgm.priv->decThreadCount(tid, clear);
     if (derefs) {
         releaseDeferredDerefs(pgm, derefs, clear, xsink);
+    }
+}
+
+void qore_program_private::fastExitSlow(int tid, ExceptionSink* xsink) {
+    bool clear = false;
+    unsigned derefs = decFastThreadCount(tid, clear);
+    if (derefs) {
+        releaseDeferredDerefs(*pgm, derefs, clear, xsink);
     }
 }
 
@@ -7493,16 +7562,21 @@ bool QoreProgram::waitForThreads(ExceptionSink* xsink, int64 timeout_ms, int tid
         return false;
     }
     AutoLocker al(priv->plock);
-    if ((!tid && (priv->tidmap.find(q_gettid()) != priv->tidmap.end() || priv->parse_tid == q_gettid()))
+    if ((!tid && (priv->tidmap.find(q_gettid()) != priv->tidmap.end() || priv->parse_tid == q_gettid()
+                || priv->hasOwnFastEntry(q_gettid())))
             || tid == q_gettid()) {
         xsink->raiseException("PROGRAM-THREAD-ERROR", "cannot wait for the calling thread's Program activity");
         return false;
     }
+    // the threads in the Program with a fast entry are waited for as well: new fast entries take the locked path
+    // while the thread waits, and the threads that leave one wake it (see qore_program_private::fastEnter())
+    qore_program_private::FastEntryWatch fast_watch(*priv);
     auto now = std::chrono::steady_clock::now();
     int64 max_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::time_point::max() - now).count();
     auto deadline = now + std::chrono::milliseconds(timeout_ms > 0 ? std::min(timeout_ms, max_ms) : 0);
-    while (tid ? priv->tidmap.find(tid) != priv->tidmap.end() : (priv->thread_count || priv->parse_count)) {
+    while (tid ? (priv->tidmap.find(tid) != priv->tidmap.end() || priv->fastEntryOfIntern(tid))
+            : (priv->thread_count || priv->parse_count || priv->otherFastEntryIntern(-1))) {
         int64 remaining = -1;
         if (timeout_ms >= 0) {
             remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -7529,7 +7603,7 @@ bool QoreProgram::cancelThread(int tid, const char* reason, ExceptionSink* xsink
     }
     {
         AutoLocker al(priv->plock);
-        if (priv->tidmap.find(tid) == priv->tidmap.end()) {
+        if (priv->tidmap.find(tid) == priv->tidmap.end() && !priv->fastEntryOfIntern(tid)) {
             return false;
         }
     }
@@ -7541,11 +7615,24 @@ bool QoreProgram::cancelThread(int tid, const char* reason, ExceptionSink* xsink
 unsigned QoreProgram::cancelThreads(ExceptionSink* xsink, const char* reason) const {
     std::vector<int> tids;
     {
+        // declared before the lock, so that a transition is published after it is released
+        ProgramThreadActivityPublisher activity;
         AutoLocker al(priv->plock);
-        if (priv->tidmap.find(q_gettid()) != priv->tidmap.end()) {
+        if (priv->tidmap.find(q_gettid()) != priv->tidmap.end() || priv->hasOwnFastEntry(q_gettid())) {
             xsink->raiseException("PROGRAM-THREAD-ERROR", "cannot cancel all threads from inside the Program");
             return 0;
         }
+        // new fast entries take the locked path from before the adoption until the cancellation is published (the
+        // watch is released after cancel_new_threads is set), so that a thread that enters the Program meanwhile is
+        // counted, and the cancellation lasts until it has left as well
+        qore_program_private::FastEntryWatch fast_watch(*priv);
+        // the threads in the Program with a fast entry are counted until they leave it, so that the cancellation
+        // wave lasts until the Program is idle; new entries take the locked path meanwhile (cancel_new_threads)
+        priv->adoptFastEntriesIntern(activity);
+#ifdef DEBUG
+        // a test checks that new fast entries are closed between the adoption and the publication of the cancellation
+        qore_program_private::dbg_cancel_fast_closed.store(priv->fast_closed.load(std::memory_order_seq_cst));
+#endif
         unsigned checked = 0;
         for (auto& i : priv->tidmap) {
             if (!(checked++ % 100) && qore_check_cancel(xsink, "Program::cancelThreads()")) {
@@ -7554,6 +7641,7 @@ unsigned QoreProgram::cancelThreads(ExceptionSink* xsink, const char* reason) co
             tids.push_back(i.first);
         }
         priv->cancel_new_threads = !!priv->thread_count;
+        priv->updateFastClosedIntern();
     }
     unsigned count = 0;
     unsigned checked = 0;

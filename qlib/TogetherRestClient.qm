@@ -177,7 +177,7 @@ public class TogetherRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("TogetherRestClient",
             "TogetherRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Together AI REST Connection",
+            "display_name": "Together AI REST connection",
             "short_desc": "A connection to the Together AI REST API",
             "desc": "A connection to the [Together AI](https://www.together.ai) REST API.\n\n"
                 "Together serves OSS chat (Llama, Qwen, DeepSeek, Mixtral), embedding "
@@ -209,7 +209,7 @@ public class TogetherRestConnection inherits RestClient::RestConnection {
                     "desc": "The API version to use.",
                     "type": "string",
                     "default_value": TogetherRestClientBase::DefaultApiVersion,
-                    "allowed_values": (<AllowedValueInfo>{"value": "v1", "display_name": "V1"},),
+                    "allowed_values": (<AllowedValueInfo>{"value": "v1", "display_name": "v1"},),
                 },
                 "chat-model": <ConnectionOptionInfo>{
                     "display_name": "Chat model",

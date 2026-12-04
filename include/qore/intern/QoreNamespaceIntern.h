@@ -1669,7 +1669,7 @@ protected:
         acquires parse ownership first and then the namespace write lock, so the reverse order
         deadlocks.  qore_program_private::lockParsing() asserts this in debug builds.
     */
-    DLLLOCAL static thread_local unsigned runtime_namespace_read_depth;
+    DLLLOCAL static thread_local constinit unsigned runtime_namespace_read_depth;
 #endif
 
     //! Acquires the read lock unless this thread already owns the write lock

@@ -50,7 +50,7 @@ public class UnleashedDataProviderBase inherits DataProvider::AbstractDataProvid
                 "sensitive": True,
             },
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "Unleashed API Key",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "The Unleashed API Key for HMAC signature computation",

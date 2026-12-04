@@ -8,7 +8,7 @@
           "message": "Una conexión con la API REST de ShipStation para la gestión de envíos y cumplimiento.\n\nShipStation es un software de envíos basado en web que simplifica el cumplimiento de pedidos para empresas de comercio electrónico. Esta integración permite gestionar pedidos, envíos, transportistas, productos, tiendas y almacenes.\n\n**Importante:** Esta integración utiliza la API **V1** de ShipStation y requiere credenciales de API V1 (un par de clave de API + secreto de API). Las claves de API de ShipStation V2 no son compatibles."
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "ShipStation REST Connection",
+          "source": "ShipStation REST connection",
           "message": "Conexión REST de ShipStation"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

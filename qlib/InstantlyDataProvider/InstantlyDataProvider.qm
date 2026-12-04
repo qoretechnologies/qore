@@ -1313,7 +1313,7 @@ module InstantlyDataProvider {
             },
             "options": {
                 "resource_type": <ActionOptionInfo>{
-                    "display_name": "Resource Type",
+                    "display_name": "Resource type",
                     "short_desc": "Filter by resource type",
                     "desc": "Filter custom tags by resource type (e.g., account, campaign)",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -1942,20 +1942,20 @@ module InstantlyDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "resource_type": <ActionOptionInfo>{
-                    "display_name": "Resource Type",
+                    "display_name": "Resource type",
                     "short_desc": "Filter by resource type",
                     "desc": "Filter audit logs by the type of resource affected",
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                 },
                 "start_date": <ActionOptionInfo>{
-                    "display_name": "Start Date",
+                    "display_name": "Start date",
                     "short_desc": "Filter from date",
                     "desc": "Filter audit logs from this date (inclusive)",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "end_date": <ActionOptionInfo>{
-                    "display_name": "End Date",
+                    "display_name": "End date",
                     "short_desc": "Filter to date",
                     "desc": "Filter audit logs up to this date (inclusive)",
                     "type": AbstractDataProviderTypeMap."*string",

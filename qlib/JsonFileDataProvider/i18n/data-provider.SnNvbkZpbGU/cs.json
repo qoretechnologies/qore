@@ -28,7 +28,7 @@
           "message": "Čtení dat ze standardního souboru JSON z konkrétního umístění.\n\nSoubor JSON může obsahovat:\n- **Pole objektů**: každý prvek je iterován jako samostatný záznam\n- **Samostatný objekt**: vrácen jako jeden záznam\n- **Pole neobjektových hodnot**: každý prvek je zabalen do `{\"value\": <element>}`\n\n### Hlavní možnosti\n- `path`: umístění souboru, ze kterého se má číst (vyžadováno)\n- `encoding`: kódování znaků (výchozí: `UTF-8`)\n"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Cesta k souboru"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.short_desc": {

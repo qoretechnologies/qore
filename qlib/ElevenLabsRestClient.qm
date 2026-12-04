@@ -197,7 +197,7 @@ public class ElevenLabsRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ElevenLabsRestClient",
             "ElevenLabsRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "ElevenLabs REST Connection",
+            "display_name": "ElevenLabs REST connection",
             "short_desc": "A connection to the ElevenLabs REST API",
             "desc": "A connection to the [ElevenLabs](https://elevenlabs.io) REST API for AI voice "
                 "synthesis, text-to-speech, and audio processing services.\n\n"

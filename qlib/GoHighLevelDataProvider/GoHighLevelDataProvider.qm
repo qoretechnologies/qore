@@ -146,7 +146,7 @@ module GoHighLevelDataProvider {
             "output_type": new GoHighLevelContactDataType(),
             "options": {
                 "firstName": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "Contact first name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "First name of the contact",
@@ -154,7 +154,7 @@ module GoHighLevelDataProvider {
                     "preselected": True,
                 },
                 "lastName": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "Contact last name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Last name of the contact",
@@ -183,7 +183,7 @@ module GoHighLevelDataProvider {
                     "preselected": True,
                 },
                 "companyName": <ActionOptionInfo>{
-                    "display_name": "Company Name",
+                    "display_name": "Company name",
                     "short_desc": "Company name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Company name of the contact",
@@ -213,7 +213,7 @@ module GoHighLevelDataProvider {
                     "desc": "Country of the contact",
                 },
                 "postalCode": <ActionOptionInfo>{
-                    "display_name": "Postal Code",
+                    "display_name": "Postal code",
                     "short_desc": "Postal/ZIP code",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Postal or ZIP code of the contact",
@@ -286,13 +286,13 @@ module GoHighLevelDataProvider {
                     "ref_data": "contacts",
                 },
                 "firstName": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "Contact first name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "First name of the contact",
                 },
                 "lastName": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "Contact last name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Last name of the contact",
@@ -316,7 +316,7 @@ module GoHighLevelDataProvider {
                     "desc": "Phone number of the contact",
                 },
                 "companyName": <ActionOptionInfo>{
-                    "display_name": "Company Name",
+                    "display_name": "Company name",
                     "short_desc": "Company name",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Company name of the contact",
@@ -346,7 +346,7 @@ module GoHighLevelDataProvider {
                     "desc": "Country of the contact",
                 },
                 "postalCode": <ActionOptionInfo>{
-                    "display_name": "Postal Code",
+                    "display_name": "Postal code",
                     "short_desc": "Postal/ZIP code",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Postal or ZIP code of the contact",
@@ -883,7 +883,7 @@ module GoHighLevelDataProvider {
                     "desc": "Description or body text of the task",
                 },
                 "dueDate": <ActionOptionInfo>{
-                    "display_name": "Due Date",
+                    "display_name": "Due date",
                     "short_desc": "Due date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Due date for the task (ISO 8601 format)",
@@ -946,7 +946,7 @@ module GoHighLevelDataProvider {
                     "desc": "Description or body text of the task",
                 },
                 "dueDate": <ActionOptionInfo>{
-                    "display_name": "Due Date",
+                    "display_name": "Due date",
                     "short_desc": "Due date",
                     "type": AbstractDataProviderTypeMap."*date",
                     "desc": "Due date for the task (ISO 8601 format)",
@@ -1015,7 +1015,7 @@ module GoHighLevelDataProvider {
             "action_val": EVENT_NEW_CONTACT,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1038,7 +1038,7 @@ module GoHighLevelDataProvider {
             "action_val": EVENT_NEW_APPOINTMENT,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",
@@ -1061,7 +1061,7 @@ module GoHighLevelDataProvider {
             "action_val": EVENT_NEW_MESSAGE,
             "options": {
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "Polling interval in seconds",
                     "type": AbstractDataProviderTypeMap."*int",
                     "desc": "How often to check for new records (minimum 30 seconds)",

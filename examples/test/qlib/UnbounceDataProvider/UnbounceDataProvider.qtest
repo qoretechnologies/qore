@@ -137,6 +137,9 @@ public class UnbounceDataProviderTest inherits QUnit::Test {
 
     #! Metadata tests
     metadataTests() {
+        assertEq("Sort order",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Unbounce", "list-pages")
+                .options{"sort_order"}.display_name);
         # Verify action catalog app registration
         *hash<auto> app = DataProviderActionCatalog::getApp("Unbounce");
         assertEq(True, app.val(), "Unbounce app registered in action catalog");
@@ -291,7 +294,7 @@ public class UnbounceDataProviderTest inherits QUnit::Test {
 
         # Verify connection scheme info
         hash<auto> scheme = ConnectionSchemeCache::getScheme("unbouncerest");
-        assertEq("Unbounce REST Connection", scheme.display_name);
+        assertEq("Unbounce REST connection", scheme.display_name);
     }
 
     #! Connection ping tests (require Unbounce credentials)

@@ -2,4 +2,4 @@
 # was recorded for: tools/qore-module-api-headers.py checks them (design/module-api-version.md); after a
 # decision about a header change, record them with: tools/qore-module-api-headers.py --update
 api 2.4
-sha256 4622cb20acc2c822f1103096b95ff1d9869500bf7a1e44cee14a1302c99222f3
+sha256 725504d278192cf65e194755ae1d4a99dfbd35fc9871a38b415a027d4d790dc1

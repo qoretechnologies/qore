@@ -8,7 +8,7 @@
           "message": "Spojenie s REST API [Google Gemini](https://ai.google.dev) pre služby generatívnej umelé inteligencie vrátane generovania textu, vektorových reprezentácií a multimodálneho obsahu.\n\nPre overenie je vyžadovaný kľúč API. Ak ho chcete získať, navštívte [Google AI Studio](https://aistudio.google.com/apikey) a vytvorte nový kľúč API"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Google Gemini REST Connection",
+          "source": "Google Gemini REST connection",
           "message": "Spojenie s Google Gemini REST"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

@@ -8,7 +8,7 @@
           "message": "Połączenie z REST API [ElevenLabs](https://elevenlabs.io) do syntezowania głosu AI, przekształcania tekstu na mowę i przetwarzania dźwięku.\n\nDo uwierzytelniania wymagany jest klucz API. Aby go uzyskać, zaloguj się do swojego konta ElevenLabs i przejdź do pozycji **Profil + Klucz API** w menu w lewym dolnym rogu na [elevenlabs.io](https://elevenlabs.io)"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "ElevenLabs REST Connection",
+          "source": "ElevenLabs REST connection",
           "message": "Połączenie REST ElevenLabs"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

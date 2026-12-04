@@ -8,7 +8,7 @@
           "message": "[Mistral AI](https://mistral.ai) のチャット（Mistral Large/Small/Nemo）、埋め込み（mistral-embed）、ドキュメント OCR (`mistral-ocr`) 用 REST API への接続。\n\nBearer 認証には API キーが必要です。[Mistral Console](https://console.mistral.ai/api-keys/) から API キーを取得してください。"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mistral AI REST Connection",
+          "source": "Mistral AI REST connection",
           "message": "Mistral AI REST 接続"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {
@@ -24,11 +24,11 @@
           "message": "Mistral チャットモデル名"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {
-          "source": "V1",
+          "source": "v1",
           "message": "V1"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYy.display_name": {
-          "source": "V2",
+          "source": "v2",
           "message": "V2"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.desc": {

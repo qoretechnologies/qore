@@ -39,19 +39,19 @@ public class ApolloEnrichPersonRequestDataType inherits HashDataType {
             },
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The person's first name",
                 "desc": "The person's first name",
             },
             "last_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The person's last name",
                 "desc": "The person's last name",
             },
             "organization_name": {
                 "type": StringOrNothingType,
-                "display_name": "Organization Name",
+                "display_name": "Organization name",
                 "short_desc": "The person's company name",
                 "desc": "The person's company name",
             },

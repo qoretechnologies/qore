@@ -8,7 +8,7 @@
           "message": "Une connexion à l'API REST Mailgun pour l'envoi et la gestion des e-mails.\n\n**Pour obtenir votre clé API :**\n1. Connectez-vous à votre compte Mailgun sur https://app.mailgun.com\n2. Allez dans Sécurité API dans les paramètres\n3. Créez une nouvelle clé API ou copiez votre clé privée existante\n\n**Sélection de la région :**\n- **US** : Pour les comptes hébergés aux États-Unis (api.mailgun.net)\n- **UE** : Pour les comptes hébergés en Europe avec résidence des données en Europe (api.eu.mailgun.net)"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mailgun REST Connection",
+          "source": "Mailgun REST connection",
           "message": "Connexion REST Mailgun"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

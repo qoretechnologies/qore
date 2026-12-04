@@ -46,6 +46,8 @@
 #ifndef _QORE_SSHUTIL_H
 #define _QORE_SSHUTIL_H
 
+#include <qore/common.h>
+
 class QoreClass;
 
 extern "C" {

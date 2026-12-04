@@ -8,7 +8,7 @@
           "message": "[Together AI](https://www.together.ai) REST API에 대한 연결입니다.\n\nTogether는 OpenAI 호환 API를 통해 OSS 채팅 모델(Llama, Qwen, DeepSeek, Mixtral), 임베딩(`BAAI/bge-*`, `togethercomputer/m2-bert-*`), 이미지 생성(FLUX, Stable Diffusion XL) 모델을 제공합니다.\n\nBearer 인증을 위한 API 키가 필요합니다. API 키는 [Together AI 콘솔](https://api.together.ai/settings/api-keys)에서 발급받을 수 있습니다."
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Together AI REST Connection",
+          "source": "Together AI REST connection",
           "message": "Together AI REST 연결"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {
@@ -24,7 +24,7 @@
           "message": "Together 채팅 모델 이름"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {
-          "source": "V1",
+          "source": "v1",
           "message": "V1"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.YXBp.desc": {

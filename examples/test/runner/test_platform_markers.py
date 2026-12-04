@@ -29,6 +29,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_ci_suites import macos_build_phases  # noqa: E402
 from test_watchdog import STAND_IN_VERSION, stand_in_build  # noqa: E402
 TESTS = ROOT / "examples/test"
 
@@ -143,11 +144,12 @@ class PlatformDeclarationTest(unittest.TestCase):
     def test_ci_selects_only_on_macos(self):
         # the macOS job sets the subset, after its build; no other CI job or script does, so the Linux jobs run every
         # test
-        macos = (ROOT / "examples/test/docker_test/test-macos.sh").read_text()
-        self.assertRegex(macos, r'(?m)^QORE_TEST_PLATFORM_SUBSET="\$\{QORE_TEST_PLATFORM_SUBSET-macos\}"$')
-        self.assertRegex(macos, r"(?m)^export QORE_TEST_PLATFORM_SUBSET$")
-        self.assertLess(macos.index("export QORE_TEST_PLATFORM_SUBSET"), macos.index("./run_tests.sh"))
-        self.assertGreater(macos.index("export QORE_TEST_PLATFORM_SUBSET"), macos.index("make -j"))
+        commands, build, runner = macos_build_phases()
+        default = commands.index('QORE_TEST_PLATFORM_SUBSET="${QORE_TEST_PLATFORM_SUBSET-macos}"')
+        export = commands.index("export QORE_TEST_PLATFORM_SUBSET")
+        self.assertLess(build, default)
+        self.assertLess(default, export)
+        self.assertLess(export, runner)
         self.assertNotIn("QORE_TEST_PLATFORM_SUBSET", (ROOT / ".gitlab-ci.yml").read_text())
         for script in sorted((ROOT / "examples/test/docker_test").glob("*.sh")):
             if script.name != "test-macos.sh":

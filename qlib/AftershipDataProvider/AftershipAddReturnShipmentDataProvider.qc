@@ -36,7 +36,7 @@ public class AftershipAddReturnShipmentRequestDataType inherits HashDataType {
                 "required": True,
             },
             "tracking_number": {
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "Return shipment tracking number",
                 "desc": "Tracking number for the return shipment",
                 "type": AbstractDataProviderTypeMap."string",

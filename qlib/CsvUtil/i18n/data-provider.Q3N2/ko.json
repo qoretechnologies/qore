@@ -52,7 +52,7 @@
           "message": "`true`인 경우 개체는 첫 번째 헤더 행에서 헤더 이름을 파싱하며, 이 경우 `header_lines`이(가) 명시적으로 설정되지 않으면 `1`(으)로 간주됩니다."
         },
         "app.Q3N2.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "날짜 형식"
         },
         "app.Q3N2.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -308,7 +308,7 @@
           "message": "`true`(기본값)이면 따옴표로 묶이지 않은 필드의 앞뒤 공백이 제거되며, 따옴표로 묶인 필드는 변경되지 않습니다"
         },
         "app.Q3N2.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "숫자 형식"
         },
         "app.Q3N2.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -476,7 +476,7 @@
           "message": "`true`인 경우 개체는 첫 번째 헤더 행에서 헤더 이름을 파싱하며, 이 경우 `header_lines`이(가) 명시적으로 설정되지 않으면 `1`(으)로 간주됩니다."
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "날짜 형식"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -732,7 +732,7 @@
           "message": "`true`(기본값)이면 따옴표로 묶이지 않은 필드의 앞뒤 공백이 제거되며, 따옴표로 묶인 필드는 변경되지 않습니다"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "숫자 형식"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "데이터 필드 이름이 다른 경우에 사용하기 위해 실제 데이터 키 이름을 출력 필드 이름에 매핑하는 해시를 설정합니다. 모든 데이터 또는 출력 키를 포함할 필요는 없으며, 존재하지 않는 키는 1:1로 매핑된 것으로 간주됩니다."
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "날짜 형식"
         },
         "app.Q3N2.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "출력 데이터에서 필드를 구분하는 문자열 (기본값: `,`)"
         },
         "app.Q3N2.action.d3JpdGU.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "시간대"
         },
         "app.Q3N2.action.d3JpdGU.option.dGltZXpvbmU.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "데이터 필드 이름이 다른 경우에 사용하기 위해 실제 데이터 키 이름을 출력 필드 이름에 매핑하는 해시를 설정합니다. 모든 데이터 또는 출력 키를 포함할 필요는 없으며, 존재하지 않는 키는 1:1로 매핑된 것으로 간주됩니다."
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "날짜 형식"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "출력 데이터에서 필드를 구분하는 문자열 (기본값: `,`)"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "시간대"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dGltZXpvbmU.short_desc": {

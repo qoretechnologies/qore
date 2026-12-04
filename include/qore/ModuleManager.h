@@ -74,7 +74,8 @@
     QoreObject::setInternalMemberValue() and QoreObject::getReferencedInternalMemberValue() (#6839),
     qore_dbi_method_list::registerOption() with option flags, QDBI_OPT_SENSITIVE and their feature macro
     QORE_HAVE_DBI_SENSITIVE_OPTIONS (#7070), DBI_CAP_SENSITIVE_DBNAME and its feature macro
-    QORE_HAVE_DBI_SENSITIVE_DBNAME (#7275), QoreValue::resolveIndirectRef() (#7231),
+    QORE_HAVE_DBI_SENSITIVE_DBNAME (#7275), QDBI_OPT_DESTINATION, DBI_CAP_DESTINATION_OPTIONS and their feature macro
+    QORE_HAVE_DBI_DESTINATION_OPTIONS (#8343), QoreValue::resolveIndirectRef() (#7231),
     QoreHttpClientObject::getProxyURL(int) (#7236), qore_set_module_cleanup_handover_grace(),
     qore_get_module_cleanup_handover_grace() and qore_cleanup_left_library() with their feature macro
     _QORE_HAS_MODULE_CLEANUP_HANDOVER_GRACE (#7239), the ssl_trust_store member of

@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Stripe REST Connection",
-          "message": "Stripe REST Connection"
+          "source": "Stripe REST connection",
+          "message": "Stripe REST connection"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Stripe REST API",

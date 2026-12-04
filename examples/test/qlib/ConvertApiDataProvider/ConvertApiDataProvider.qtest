@@ -423,6 +423,8 @@ public class ConvertApiDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify request and response type field definitions
     dataTypeTests() {
+        assertEq("File size",
+            ConvertApiFileResultDataType.getFields(){"FileSize"}.getDisplayName());
         ConvertApiDataProvider::ConvertApiConversionResponseDataType resp();
         hash<string, AbstractDataField> fields = resp.getFields();
         assertTrue(fields.hasKey("ConversionCost"));
@@ -468,6 +470,7 @@ public class ConvertApiDataProviderTest inherits QUnit::Test {
     #! Connection tests - verify connection scheme registration
     connectionTests() {
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("convertapi");
+        assertEq("ConvertAPI REST connection", scheme.display_name);
         assertTrue(scheme.options.hasKey("apikey"));
         assertTrue(scheme.options.apikey.sensitive ?? False);
         assertEq("apikey", scheme.required_options);
@@ -911,6 +914,23 @@ public class ConvertApiDataProviderTest inherits QUnit::Test {
         assertEq("https://example.com", pmap.Url.Value);
         assertFalse(pmap.hasKey("File"));
         assertEq("a4", pmap.PageSize.Value);
+
+        # HTML form conversion is optional. New vendor options can also be passed through "parameters".
+        AbstractDataProvider html = provider.getChildProviderEx("convert-html-to-pdf");
+        assertTrue(html.getRequestType().getFields().hasKey("ConvertFormFields"));
+        assertEq("bool", html.getRequestType().getFields().ConvertFormFields.getType().getBaseTypeName());
+        handler.requests = ();
+        foreach bool enabled in ((True, False)) {
+            html.doRequest({"url": "https://example.com", "ConvertFormFields": enabled});
+            assertEq("convert/html/to/pdf", handler.requests.last().path);
+            assertEq((enabled,), map $1.Value, select handler.requests.last().body.Parameters,
+                $1.Name == "ConvertFormFields");
+        }
+        html.doRequest({"url": "https://example.com", "parameters": {"NewVendorOption": "keep"}});
+        pmap = {};
+        map pmap{$1.Name} = $1, handler.requests.last().body.Parameters;
+        assertFalse(pmap.hasKey("ConvertFormFields"));
+        assertEq("keep", pmap.NewVendorOption.Value);
 
         # the image format selects the converter and is not sent as a parameter
         handler.requests = ();
@@ -1519,7 +1539,7 @@ public class ConvertApiDataProviderTest inherits QUnit::Test {
                 }
                 string label = sprintf("%s: %s", converter, p.key);
                 if (!fields{p.key}) {
-                    assertTrue(False, label + " has no field");
+                    assertTrue(False, label + " is reported by ConvertAPI but has no typed request field; pass it in parameters");
                     continue;
                 }
                 AbstractDataProviderType type = fields{p.key}.getType();

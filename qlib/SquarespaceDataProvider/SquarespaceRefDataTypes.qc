@@ -96,7 +96,7 @@ public class SquarespaceFullPricingDataType inherits HashDataType {
             },
             "salePrice": {
                 "type": new SquarespaceMoneyDataType(AutoHashOrNothingType),
-                "display_name": "Sale Price",
+                "display_name": "Sale price",
                 "short_desc": "The sale price of the variant",
                 "desc": "The sale price of the variant (currency + value); "
                     "required if `onSale` is `true`",
@@ -363,25 +363,25 @@ public class SquarespaceAddressDataType inherits HashDataType {
         const Fields = {
             "firstName": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "First name",
                 "desc": "The first name of the recipient",
             },
             "lastName": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Last name",
                 "desc": "The last name of the recipient",
             },
             "address1": {
                 "type": StringOrNothingType,
-                "display_name": "Address Line 1",
+                "display_name": "Address line 1",
                 "short_desc": "Street address line 1",
                 "desc": "The first line of the street address",
             },
             "address2": {
                 "type": StringOrNothingType,
-                "display_name": "Address Line 2",
+                "display_name": "Address line 2",
                 "short_desc": "Street address line 2",
                 "desc": "The second line of the street address",
             },
@@ -399,14 +399,14 @@ public class SquarespaceAddressDataType inherits HashDataType {
             },
             "countryCode": {
                 "type": StringOrNothingType,
-                "display_name": "Country Code",
+                "display_name": "Country code",
                 "short_desc": "ISO country code",
                 "desc": "The ISO country code",
                 "example_value": "US",
             },
             "postalCode": {
                 "type": StringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "Postal or ZIP code",
                 "desc": "The postal or ZIP code",
             },
@@ -464,7 +464,7 @@ public class SquarespaceLineItemDataType inherits HashDataType {
         const Fields = {
             "lineItemType": {
                 "type": StringType,
-                "display_name": "Line Item Type",
+                "display_name": "Line item type",
                 "short_desc": "The type of line item",
                 "desc": "The type of line item (e.g., `PHYSICAL`, `DIGITAL`, `SERVICE`, `GIFT_CARD`)",
                 "required": True,
@@ -498,14 +498,14 @@ public class SquarespaceShipmentDataType inherits HashDataType {
         const Fields = {
             "shipDate": {
                 "type": SoftDateType,
-                "display_name": "Ship Date",
+                "display_name": "Ship date",
                 "short_desc": "The shipment date",
                 "desc": "The date the shipment was sent",
                 "required": True,
             },
             "carrierName": {
                 "type": StringOrNothingType,
-                "display_name": "Carrier Name",
+                "display_name": "Carrier name",
                 "short_desc": "The shipping carrier name",
                 "desc": "The name of the shipping carrier",
             },
@@ -517,7 +517,7 @@ public class SquarespaceShipmentDataType inherits HashDataType {
             },
             "trackingNumber": {
                 "type": StringOrNothingType,
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "The tracking number",
                 "desc": "The shipment tracking number",
             },

@@ -38,7 +38,7 @@ public class AnthropicSkillResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "type": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "Object type",
                 "desc": "Object type, always `skill`",
                 "type": AbstractDataProviderTypeMap."string",
@@ -60,19 +60,19 @@ public class AnthropicSkillResponseDataType inherits HashDataType {
                 ),
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the skill was created",
                 "desc": "RFC 3339 datetime when the skill was created",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "latest_version": {
-                "display_name": "Latest Version",
+                "display_name": "Latest version",
                 "short_desc": "The latest version identifier of the skill",
                 "desc": "The latest version identifier of the skill",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "updated_at": {
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the skill was last updated",
                 "desc": "RFC 3339 datetime when the skill was last updated",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -100,7 +100,7 @@ public class AnthropicSkillListRequestDataType inherits HashDataType {
                 "default_value": 20,
             },
             "page": {
-                "display_name": "Page Token",
+                "display_name": "Page token",
                 "short_desc": "Pagination token from a previous response",
                 "desc": "Pagination token from a previous response's `next_page` field for retrieving the next page "
                     "of results",
@@ -385,7 +385,7 @@ public class AnthropicSkillDeleteResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "type": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "Object type",
                 "desc": "Object type, always `skill_deleted`",
                 "type": AbstractDataProviderTypeMap."string",

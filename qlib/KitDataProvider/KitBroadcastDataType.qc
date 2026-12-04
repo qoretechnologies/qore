@@ -62,7 +62,7 @@ public class KitBroadcastDataType inherits HashDataType {
             },
             "published_at": {
                 "type": DateOrNothingType,
-                "display_name": "Published At",
+                "display_name": "Published at",
                 "short_desc": "When the broadcast was published",
                 "desc": "The timestamp when the broadcast was published",
             },
@@ -74,7 +74,7 @@ public class KitBroadcastDataType inherits HashDataType {
             },
             "created_at": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the broadcast was created",
                 "desc": "The timestamp when the broadcast was created",
             },
@@ -110,7 +110,7 @@ public class KitBroadcastDataType inherits HashDataType {
             },
             "email_address": {
                 "type": EmailOrNothingType,
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "The sender email address",
                 "desc": "The email address used as the sender for the broadcast",
             },

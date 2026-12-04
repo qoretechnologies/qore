@@ -8,7 +8,7 @@
           "message": "URL 단축, 브랜드 링크, QR 코드, 캠페인 및 클릭 분석을 위한 Bitly REST API에 대한 연결"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Bitly REST Connection",
+          "source": "Bitly REST connection",
           "message": "Bitly REST 연결"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

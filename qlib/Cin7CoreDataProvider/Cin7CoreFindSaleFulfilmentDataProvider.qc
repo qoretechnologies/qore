@@ -222,7 +222,7 @@ public class Cin7CoreFulfilmentDataType inherits HashDataType {
             },
             "TrackingNumber": {
                 "type": StringOrNothingType,
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "Tracking number",
                 "desc": "The shipment tracking number",
             },

@@ -104,6 +104,40 @@ static QoreHashNode* h3_set_quic_poll_timeout(QoreHashNode* sock_poll_info_hash,
     return sock_poll_info_hash;
 }
 
+// Dispatches the error of a response (err, desc) in the output resp to its action
+//
+// A streaming response that the peer reset first gets what it received and did not deliver: the data, and the
+// response header if no earlier output delivered it, that the read pass in which the reset arrived took with the
+// stream's error, in one output; the reset closes the stream in that pass, so no later output delivers them.  The
+// consumer then gets every event that was received, then the error, then the end (qore#8140; the HTTP/2 client does
+// the same in queueStreamingUndelivered(), qore#8130).  A request that the peer rejected was not processed, and a
+// local error (a response header or body that is too large) is not a reset: they get the error only, as does a
+// consumer that is not streaming, which has no partial response.
+static void h3_dispatch_error(AbstractAsyncAction* action, const QoreHashNode* resp, const char* err,
+        const char* desc, ExceptionSink* xsink) {
+    if (action->isStreaming() && !strcmp(err, "QUIC-STREAM-RESET")) {
+        QoreValue body = resp->getKeyValue("body");
+        bool has_body = body.getType() == NT_BINARY && body.get<const BinaryNode>()->size();
+        // the header of a response whose header arrived in the pass with the reset (an output without it would look
+        // like the response header again: qore#7285)
+        bool has_header = !resp->getKeyValue("headers_delivered").getAsBool()
+            && resp->getKeyValue("status_code").getAsBigInt() > 0;
+        if (has_body || has_header) {
+            // an intermediate output, as the read pass delivers it: the error that follows ends the stream
+            ReferenceHolder<QoreHashNode> data(resp->copy(), xsink);
+            data->removeKey("err", xsink);
+            data->removeKey("desc", xsink);
+            data->removeKey("headers_delivered", xsink);
+            data->setKeyValue("end_stream", false, xsink);
+            if (!*xsink) {
+                action->execute(data.release(), xsink);
+            }
+        }
+    }
+    // the error is dispatched in any case, so that the consumer's stream ends
+    action->executeError(err, desc, xsink);
+}
+
 // ============================================================
 // Http3ClientPollOperationPriv implementation
 // ============================================================
@@ -655,7 +689,7 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                     QoreStringValueHelper desc_str(desc_val);
                     std::string err_copy = err_str->c_str();
                     std::string desc_copy = desc_val.getType() == NT_STRING ? desc_str->c_str() : "";
-                    action->executeError(err_copy.c_str(), desc_copy.c_str(), xsink);
+                    h3_dispatch_error(action, *resp, err_copy.c_str(), desc_copy.c_str(), xsink);
                 } else {
 #ifdef DEBUG
                     // a test has items without data, status or end dispatched before body data of a streamed
@@ -1568,7 +1602,7 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
         if (err_str) {
             std::string err_copy = err_str.c_str();
             std::string desc_copy = desc_str ? desc_str.c_str() : "";
-            action->executeError(err_copy.c_str(), desc_copy.c_str(), xsink);
+            h3_dispatch_error(action, resp, err_copy.c_str(), desc_copy.c_str(), xsink);
         } else {
             action->execute(v.refSelf(), xsink);
         }
@@ -2786,7 +2820,7 @@ int Http3ClientPollOperationBase::markFrameStateCloseSent(int stream_id) [flags=
     ChannelAction's per-action mutex serialises the install with execute(),
     complete() and executeError(), and the install itself drains any items
     already buffered in the channel into the decoder before publishing the
-    frame state.  No caller-side pre-swap residual is needed.
+    frame state, so the caller does not hand that data over itself.
 
     The end of the stream is pushed to @a message_queue once, after the messages received before it: \c NOTHING
     alone for a stream that the server ended with its \c FIN; for a stream that failed, an untyped hash with the keys

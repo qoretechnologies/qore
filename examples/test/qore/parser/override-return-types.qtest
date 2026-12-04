@@ -48,6 +48,7 @@ class Base {
         addTestCase("generic parent classes", \testGeneric());
         addTestCase("types of the same name", \testSameName());
         addTestCase("final methods and reference parameters", \testFinalReference());
+        addTestCase("exact overrides of every overload", \testExactOverrides());
         set_return_value(main());
     }
 
@@ -268,6 +269,76 @@ string sub get_rcv() { Base b = new C(); return b.rcv(\"a\", \"b\"); }
         # HTTPClient::get() and post() return union<*data, hash<auto>>, so a subclass can return a decoded hash
         parseAccepted("class MyHttp inherits Qore::HTTPClient { hash<auto> get(string path, *hash<auto> headers, "
             "*reference<hash<auto>> info) { return {\"path\": path}; } }", "HTTPClient subclass");
+    }
+
+    #! qore#8272: a child class that overrides every overload of a parent class method exactly is accepted
+    /** A call that the parent class resolves to one of its variants selects the child's exact override of it: the
+        child's variants have the same signatures, so they win the same calls; a variant of the child that overrides
+        no parent class variant is still checked against every parent class variant whose calls it can win
+    */
+    testExactOverrides() {
+        foreach string directive in ("", "%strict-types\n") {
+            string label = directive ? "with %strict-types" : "without %strict-types";
+            # the issue's example, also with the float variants declared first
+            foreach bool float_first in (False, True) {
+                string a_int = "int next(int v) { return v + 1; } ";
+                string a_float = "float next(float v) { return 1.0 - v; } ";
+                string b_int = "int next(int v) { return v + 2; } ";
+                string b_float = "float next(float v) { return 2.0 - v; } ";
+                string code = directive + sprintf("class A { %s } class B inherits A { %s }\n",
+                    float_first ? a_float + a_int : a_int + a_float, float_first ? b_float + b_int : b_int + b_float)
+                    + "int sub i() { A a = new B(); return a.next(1); }\n"
+                    + "float sub f() { A a = new B(); return a.next(1.5); }\n"
+                    + "int sub n() { A a = new B(); return a.next(v: 1); }\n"
+                    + "auto sub d() { auto a = new B(); return a.next(1); }\n";
+                string l = sprintf("%s, %s declared first", label, float_first ? "float" : "int");
+                Program p = parseAccepted(code, l);
+                assertEq(3, p.callFunction("i"), l + ": int");
+                assertEq(0.5, p.callFunction("f"), l + ": float");
+                assertEq(3, p.callFunction("n"), l + ": named");
+                assertEq(3, p.callFunction("d"), l + ": untyped");
+            }
+
+            # every overload of a parent class method with three variants, and a grandchild
+            Program p = parseAccepted(directive + "class A3 { int m(int v) { return 1; } float m(float v) { return 1.5; } "
+                "string m(string v) { return \"a\"; } }\n"
+                "class B3 inherits A3 { int m(int v) { return 2; } float m(float v) { return 2.5; } "
+                "string m(string v) { return \"b\"; } }\n"
+                "class C3 inherits B3 { int m(int v) { return 3; } float m(float v) { return 3.5; } "
+                "string m(string v) { return \"c\"; } }\n"
+                "list<auto> sub t() { A3 a = new C3(); return (a.m(1), a.m(1.0), a.m(\"x\")); }\n",
+                label + ": three variants");
+            assertEq((3, 3.5, "c"), p.callFunction("t"), label + ": three variants");
+
+            # the issue's negative case: B redefines only next(float), which an int argument selects at run time
+            assertRejectedPlain(directive + "class A { int next(int v) { return v + 1; } "
+                "float next(float v) { return 1.0 - v; } }\n"
+                "class B inherits A { float next(float v) { return 2.0 - v; } }\n",
+                "child class method B::next\\(float v\\) returning float cannot overload parent class method "
+                "A::next\\(int v\\) returning int", label + ": only one variant redefined");
+
+            # an exact override with a return type that the parent's does not accept
+            assertRejectedPlain(directive + "class A { int next(int v) { return v + 1; } "
+                "float next(float v) { return 1.0 - v; } }\n"
+                "class B inherits A { string next(int v) { return \"b\"; } float next(float v) { return 2.0 - v; } }\n",
+                "child class method B::next\\(int v\\) returning string cannot override parent class method "
+                "A::next\\(int v\\) returning int", label + ": an override with another return type");
+
+            # a variant of the child that overrides no parent class variant: an int argument selects next(int) over the
+            # exact override of next(number) (the note of the issue)
+            assertRejectedPlain(directive + "class A { number next(number v) { return v; } "
+                "string next(string v) { return v; } }\n"
+                "class B inherits A { number next(number v) { return v; } string next(string v) { return v; } "
+                "string next(int v) { return \"b\"; } }\n",
+                "child class method B::next\\(int v\\) returning string cannot overload parent class method "
+                "A::next\\(number v\\) returning number", label + ": a narrower variant that overrides nothing");
+        }
+    }
+
+    #! asserts that the code, parsed without the hierarchy of the other cases, is refused
+    private assertRejectedPlain(string code, string regex, string label) {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+        assertThrows("PARSE-TYPE-ERROR", regex, \p.parse(), (code, label), label);
     }
 
     #! the issue's example: the compiled modes gave z = 1 for a string returned by the child's variant

@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Voyage AI REST Connection",
-          "message": "Voyage AI REST Connection"
+          "source": "Voyage AI REST connection",
+          "message": "Voyage AI REST connection"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Voyage AI REST API",

@@ -66,7 +66,7 @@ public class GenericApiCallRequestDataType inherits HashDataType {
                 "value": "form",
             },
             <AllowedValueInfo>{
-                "display_name": "Multipart Form",
+                "display_name": "Multipart form",
                 "short_desc": "Upload a file using multipart/form-data",
                 "desc": "Upload a file using `multipart/form-data`. The body must be a "
                     "`FileDataType` structure (filename + content + "
@@ -88,14 +88,14 @@ public class GenericApiCallRequestDataType inherits HashDataType {
                 "value": "yaml",
             },
             <AllowedValueInfo>{
-                "display_name": "Plain Text",
+                "display_name": "Plain text",
                 "short_desc": "Send body as text/plain",
                 "desc": "Send the body as plain text. The body must be a string. Sets "
                     "`Content-Type: text/plain`.",
                 "value": "text",
             },
             <AllowedValueInfo>{
-                "display_name": "Raw Binary",
+                "display_name": "Raw binary",
                 "short_desc": "Send body as raw bytes",
                 "desc": "Send the body as raw bytes. The body must be a binary value. Sets "
                     "`Content-Type: application/octet-stream` unless overridden by `hdr`.",
@@ -106,7 +106,7 @@ public class GenericApiCallRequestDataType inherits HashDataType {
         #! Field descriptions
         const Fields = {
             "method": {
-                "display_name": "HTTP Method",
+                "display_name": "HTTP method",
                 "type": StringType,
                 "desc": "The HTTP method to use for the request",
                 "required": True,
@@ -123,14 +123,14 @@ public class GenericApiCallRequestDataType inherits HashDataType {
                 ),
             },
             "path": {
-                "display_name": "URI Path",
+                "display_name": "URI path",
                 "type": StringType,
                 "desc": "The URI path relative to the connection's API base URL. May contain `{name}` "
                     "placeholders that are replaced from `path_vars`. Example: `/users/{id}/comments`.",
                 "default_value": "/",
             },
             "path_vars": {
-                "display_name": "Path Variables",
+                "display_name": "Path variables",
                 "short_desc": "Values for {name} placeholders in path",
                 "type": AutoHashOrNothingType,
                 "desc": "Hash of values substituted into `{name}` placeholders in the URI path. "
@@ -139,19 +139,19 @@ public class GenericApiCallRequestDataType inherits HashDataType {
                 "example_value": {"id": "123"},
             },
             "query_args": {
-                "display_name": "Query Arguments",
+                "display_name": "Query arguments",
                 "type": AutoHashOrNothingType,
                 "short_desc": "Query string parameters",
                 "desc": "Hash of query string parameters to append to the URI path. Values are URL-encoded; "
                     "list values are joined with `,`.",
             },
             "body_type": {
-                "display_name": "Body Type",
+                "display_name": "Body type",
                 "type": StringType,
                 "short_desc": "How the body is serialized and what Content-Type is sent",
                 "desc": "Selects the body serialization mode and the corresponding `Content-Type` header. "
                     "Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, "
-                    "selecting Multipart Form exposes a file picker, and so on.",
+                    "selecting Multipart form exposes a file picker, and so on.",
                 # NOT marked required at the field level - Qorus's UI bucket-sort would split it
                 # from `body` (which can't be required because GET/DELETE often have no body).
                 # The default_value below means the form is still pre-filled with "auto".
@@ -172,14 +172,14 @@ public class GenericApiCallRequestDataType inherits HashDataType {
                 "depends_on": ("body_type",),
             },
             "hdr": {
-                "display_name": "Custom Headers",
+                "display_name": "Custom headers",
                 "type": AutoHashOrNothingType,
                 "short_desc": "Extra request headers",
                 "desc": "Hash of custom headers added to the request. These override any default headers set "
                     "by `body_type` (e.g. supplying `Content-Type` here wins over the body-type default).",
             },
             "expected_status": {
-                "display_name": "Expected Status Codes",
+                "display_name": "Expected status codes",
                 "type": AutoListOrNothingType,
                 "short_desc": "Response status codes treated as success",
                 "desc": "Optional list of HTTP status codes treated as success. If set and the response "
@@ -188,7 +188,7 @@ public class GenericApiCallRequestDataType inherits HashDataType {
                 "example_value": (200, 201, 204),
             },
             "error_passthru": {
-                "display_name": "Return Errors as Data",
+                "display_name": "Return errors as data",
                 "type": SoftBoolOrNothingType,
                 "short_desc": "Return non-2xx responses normally instead of throwing",
                 "desc": "If `True`, non-2xx HTTP responses return as the normal response hash (with the "
@@ -197,7 +197,7 @@ public class GenericApiCallRequestDataType inherits HashDataType {
                     "connection's `error_passthru` setting for this call only.",
             },
             "include_debug": {
-                "display_name": "Include Debug Info",
+                "display_name": "Include debug info",
                 "type": SoftBoolOrNothingType,
                 "short_desc": "Include request/timing/size debug info in the response",
                 "desc": "If `True`, the response hash includes a `debug` sub-hash containing the request "

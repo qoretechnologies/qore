@@ -111,6 +111,8 @@ class InstallPrefixTest(unittest.TestCase):
         self.assertEqual(1, len(configs), f"one QoreConfig.cmake: {configs}")
         text = configs[0].read_text()
         self.assertIn('get_filename_component(_qore_install_prefix "${CMAKE_CURRENT_LIST_DIR}/', text)
+        # loaded through a linked directory, it looks for its headers to find its real prefix (qore#8403)
+        self.assertIn('/qore/Qore.h")', text)
         for tree in self.project_trees:
             # Match the directory itself or one of its children, allowing similarly named sibling directories.
             tree_path = r"""(?<![^"'(=;\s])""" + re.escape(tree.as_posix()) + r"""(?=[/;"')\s]|$)"""

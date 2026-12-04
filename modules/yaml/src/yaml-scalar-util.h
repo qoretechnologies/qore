@@ -79,6 +79,21 @@ DLLLOCAL void yaml_format_finite_float(QoreString& out, double f);
 DLLLOCAL QoreValue yaml_parse_core_schema_scalar(const char* val, size_t len, yaml_scalar_style_t style,
                                                  ExceptionSink* xsink);
 
+//! Quoted and explicitly string-tagged keys named << are literal keys.
+inline bool yaml_is_merge_key(const yaml_event_t& event) {
+    if (event.type != YAML_SCALAR_EVENT || event.data.scalar.length != 2
+            || memcmp(event.data.scalar.value, "<<", 2)) {
+        return false;
+    }
+    if (event.data.scalar.tag) {
+        return !strcmp(reinterpret_cast<const char*>(event.data.scalar.tag), "tag:yaml.org,2002:merge");
+    }
+    return event.data.scalar.style == YAML_PLAIN_SCALAR_STYLE;
+}
+
+//! Returns true when a plain mapping key could be read as a non-string by YAML 1.1 or 1.2 readers.
+DLLLOCAL bool yaml_key_needs_quotes(const char* key, size_t len, ExceptionSink* xsink);
+
 //! Check if a value looks like an ISO 8601 absolute date/time
 /** @param len the length of the value
     @param val the value string

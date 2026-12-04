@@ -45,7 +45,7 @@ public class ChargebeeCollectInvoicePaymentRequestDataType inherits HashDataType
             },
             "payment_source_id": {
                 "type": StringOrNothingType,
-                "display_name": "Payment Source ID",
+                "display_name": "Payment source ID",
                 "short_desc": "Payment source to use",
                 "desc": "The identifier of the payment source to use for collecting the payment",
             },

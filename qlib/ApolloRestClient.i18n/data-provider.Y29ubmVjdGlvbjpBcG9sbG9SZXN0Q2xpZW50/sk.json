@@ -8,7 +8,7 @@
           "message": "Spojenie s REST API Apollo pre obchodné predajné informácie, kontakty, účty, zmluvy a enrichovanie dát"
         },
         "connection.QXBvbGxvUmVzdENsaWVudA.scheme.QXBvbGxvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Apollo REST Connection",
+          "source": "Apollo REST connection",
           "message": "Spojenie s REST rozhraním Apollo"
         },
         "connection.QXBvbGxvUmVzdENsaWVudA.scheme.QXBvbGxvUmVzdENvbm5lY3Rpb24.short_desc": {

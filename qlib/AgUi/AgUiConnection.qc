@@ -250,7 +250,7 @@ public class AgUiConnection inherits ConnectionProvider::HttpBasedConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("AgUi",
             "AgUiConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "AG-UI Connection",
+            "display_name": "AG-UI connection",
             "short_desc": "A connection to an AG-UI agent endpoint",
             "desc": "A connection to an agent that speaks the AG-UI (Agent User Interaction) "
                 "protocol: a POST of a run input returns a Server-Sent Events stream of "

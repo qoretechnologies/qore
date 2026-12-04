@@ -9,14 +9,14 @@ public class EasyPostCreateShipmentRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "to_address": {
-                "display_name": "To Address",
+                "display_name": "To address",
                 "short_desc": "Destination address (or {id: adr_xxx})",
                 "desc": "Destination address - either a full address object or a reference by `id`",
                 "type": new EasyPostAddressInputType(),
                 "required": True,
             },
             "from_address": {
-                "display_name": "From Address",
+                "display_name": "From address",
                 "short_desc": "Origin address (or {id: adr_xxx})",
                 "desc": "Origin address - either a full address object or a reference by `id`",
                 "type": new EasyPostAddressInputType(),
@@ -36,19 +36,19 @@ public class EasyPostCreateShipmentRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "return_address": {
-                "display_name": "Return Address",
+                "display_name": "Return address",
                 "short_desc": "Return address",
                 "desc": "Return address (used for return shipments)",
                 "type": new EasyPostAddressInputType(AutoHashOrNothingType),
             },
             "buyer_address": {
-                "display_name": "Buyer Address",
+                "display_name": "Buyer address",
                 "short_desc": "Buyer address",
                 "desc": "Buyer address (when different from `to_address`)",
                 "type": new EasyPostAddressInputType(AutoHashOrNothingType),
             },
             "customs_info": {
-                "display_name": "Customs Info",
+                "display_name": "Customs info",
                 "short_desc": "Customs information for international shipments",
                 "desc": "Customs information for international shipments",
                 "type": new EasyPostCustomsInfoInputType(AutoHashOrNothingType),
@@ -60,7 +60,7 @@ public class EasyPostCreateShipmentRequestDataType inherits HashDataType {
                 "type": new EasyPostShipmentOptionsType(AutoHashOrNothingType),
             },
             "is_return": {
-                "display_name": "Is Return",
+                "display_name": "Is return",
                 "short_desc": "Mark as return shipment",
                 "desc": "Set to `True` to mark this as a return shipment",
                 "type": SoftBoolOrNothingType,
@@ -72,13 +72,13 @@ public class EasyPostCreateShipmentRequestDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "tax_identifiers": {
-                "display_name": "Tax Identifiers",
+                "display_name": "Tax identifiers",
                 "short_desc": "Tax identifiers for international shipments",
                 "desc": "List of tax identifiers (e.g. VAT, EIN)",
                 "type": new ListDataType("EasyPostShipmentReqTaxIdList", new EasyPostTaxIdentifierType(), True),
             },
             "carrier_accounts": {
-                "display_name": "Carrier Accounts",
+                "display_name": "Carrier accounts",
                 "short_desc": "Carrier accounts to use for rating",
                 "desc": "List of carrier account IDs to use for rating this shipment",
                 "type": new ListDataType("EasyPostShipmentReqCarrierAccountList", SoftStringType, True),

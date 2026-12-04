@@ -32,6 +32,10 @@ qore_rt_call_static_method_direct_impl QoreJITStackLocation::QoreJITStackLocatio
 qore_rt_call_static_method_direct_consume_impl QoreJITStackLocation::QoreJITStackLocation
 try_dispatch_method_fast_borrow QoreJITStackLocation::QoreJITStackLocation
 try_dispatch_method_fast_consume QoreJITStackLocation::QoreJITStackLocation
+# the switch to the context of the callee of a call of a static method or a function (qore#8186: dropped by GCC when
+# the unit changed elsewhere, +6 instructions per call of the sc row)
+CalleeContextHelper::CalleeContextHelper CalleeContextHelper::switchContext
+CalleeProgramContextHelper::CalleeProgramContextHelper CalleeContextHelper::switchContext
 # the parameters of a fast call (JIT runtime) and of a call of a user variant
 instantiateFastCallParams QoreTypeInfo::acceptInputParam
 instantiateFastCallParams LocalVar::applyNoNarrowContainerType

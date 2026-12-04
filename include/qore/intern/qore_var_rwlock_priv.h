@@ -51,7 +51,7 @@
     still holds the lvalue locks that it held in the parent, which are not initialized again; the QoreRWLock locks that
     the fork handlers hold and initialize again in the child are not counted.
 */
-DLLLOCAL extern thread_local int qore_lvalue_write_locks_held;
+DLLLOCAL extern thread_local constinit int qore_lvalue_write_locks_held;
 #endif
 
 //! Read-write lock with a read path that takes no lock at all
@@ -116,6 +116,11 @@ public:
         // announced before the readers are checked, so the last reader to leave cannot miss it; see unlockRead()
         ++write_waiting;
         while (!tryClaimWriteIntern(tid)) {
+            // only when the lock is contended: read locks held by threads that do not exist in this child of fork()
+            // that the lock can attribute are released first (see qore_rsection_priv::repairVanishedReadersIntern())
+            if (repairVanishedReadersIntern()) {
+                continue;
+            }
             write_cond.wait(l);
         }
         --write_waiting;
@@ -295,6 +300,15 @@ protected:
     }
 
     DLLLOCAL virtual void notifyIntern() {
+    }
+
+    //! Releases read locks held by threads that do not exist in this child of fork(), if the lock can tell them
+    /** Called with l held by a writer that cannot take the lock, before it waits.
+
+        @return true if any read lock was released, so that the writer tries again
+    */
+    DLLLOCAL virtual bool repairVanishedReadersIntern() noexcept {
+        return false;
     }
 
     qore_var_rwlock_priv(const qore_var_rwlock_priv&) = delete;

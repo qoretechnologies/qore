@@ -33,6 +33,11 @@
 
 #define _QORE_QORELIB_H
 
+#include <qore/AbstractQoreNode.h>
+#include <qore/QoreValue.h>
+
+class QoreString;
+
 #include <string>
 
 #include <qore/common.h>
@@ -199,6 +204,30 @@ typedef std::vector<int> sig_vec_t;
     @since %Qore 3.0
 */
 #define _QORE_HAS_QCF_NO_PARTIAL_ARGS 1
+
+#define QCF_CONDITIONAL_ACCESS     (1 << 16) //!< the module of the builtin method variant decides when it is called whether it can be called (see below)
+
+//! QCF_CONDITIONAL_ACCESS is available
+/** @par QCF_CONDITIONAL_ACCESS
+    A builtin method or constructor variant with this flag, of a class whose module registered a check with
+    QoreClass::setVariantCallableCheck(), is not selected by the run-time variant search while the check says that it
+    cannot be called: the search takes the next-best variant that matches the call instead.  If no other variant
+    matches, the best of the variants skipped this way is called, so that its module raises its own error.  The check
+    runs for each run-time search, so a variant that becomes callable (a module that opens access to it at run time)
+    is selected again by the same call site.  The parse-time searches do not commit a call to a variant with the flag:
+    the call is resolved at run time.  A call that no variant matches, of a method with a variant with the flag (in
+    its class or a parent class), is searched twice before its error is raised.  The flag is not part of the class
+    signature, and AOT files do not store it; an AOT module compiled before a variant had the flag keeps the variants
+    its calls were bound to, and is to be compiled again.
+    Only the external builtin variants of a class (QoreClass::addMethod(), addConstMethod(), addStaticMethod() and
+    addConstructor() with a \c ptr argument) are checked; a variant with the flag of a class without a check is always
+    callable.  Modules that map members of another language whose access depends on the run-time state of the other
+    language set it, so that a member that cannot be called does not take a call that another member can take
+    (qore#8285)
+
+    @since %Qore 3.0
+*/
+#define _QORE_HAS_QCF_CONDITIONAL_ACCESS 1
 
 // composite flags
 
@@ -927,6 +956,8 @@ DLLEXPORT void parse_set_time_zone(const char* zone);
 DLLEXPORT int qore_usleep(int64 usecs);
 
 //! this function will cause garbage collection to be disabled
+/** @note call it before qore_init(): Qore::Option::HAVE_DETERMINISTIC_GC is set when the library is initialized
+*/
 DLLEXPORT void qore_disable_gc();
 
 //! returns true if garbage collection is enabled, false if not

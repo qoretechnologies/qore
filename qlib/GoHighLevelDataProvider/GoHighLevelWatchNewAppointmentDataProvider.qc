@@ -56,13 +56,13 @@ public class GoHighLevelAppointmentDataType inherits HashDataType {
             },
             "startTime": {
                 "type": DateOrNothingType,
-                "display_name": "Start Time",
+                "display_name": "Start time",
                 "short_desc": "The appointment start time",
                 "desc": "The appointment start time in ISO 8601 format",
             },
             "endTime": {
                 "type": DateOrNothingType,
-                "display_name": "End Time",
+                "display_name": "End time",
                 "short_desc": "The appointment end time",
                 "desc": "The appointment end time in ISO 8601 format",
             },
@@ -82,7 +82,7 @@ public class GoHighLevelAppointmentDataType inherits HashDataType {
             },
             "assignedUserId": {
                 "type": StringOrNothingType,
-                "display_name": "Assigned User ID",
+                "display_name": "Assigned user ID",
                 "short_desc": "The user assigned to this appointment",
                 "desc": "The user assigned to this appointment",
             },

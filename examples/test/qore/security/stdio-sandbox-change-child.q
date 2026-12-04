@@ -47,8 +47,16 @@ const Changing = (
     ("lock", ()),
     ("lockBlocking", ()),
     ("chown", (-1, -1)),
+    ("openUnnamed", ("/nonexistent-qore-8259",)),
+    ("linkUnnamed", ("/nonexistent-qore-8259/f",)),
     ("setEventQueue", ()),
     ("close", ()),
+);
+
+# changes the mode of the file of the object: only where it is refused (code that no sandbox governs would change the
+# mode of the file that the standard stream of the child is)
+const SandboxedOnly = (
+    ("chmod", (0600,)),
 );
 
 # the methods that read or write through the object, as the terminal I/O permission allows
@@ -62,7 +70,7 @@ const Through = (
 
 list<string> lines;
 foreach string name in ("stdin", "stdout", "stderr") {
-    foreach list<auto> m in (Changing) {
+    foreach list<auto> m in (Changing + (sandboxed ? SandboxedOnly : ())) {
         lines += sprintf("%s %s %s", name, m[0], p.callFunction("call", name, m[0], m[1]));
     }
     # redirect takes a file of its own

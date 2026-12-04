@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu einer [Confluence Cloud](https://www.atlassian.com/software/confluence)-Seite für Seiten, Blog-Beiträge, Räume und Aufgaben.\n\n**Die Site ist die Verbindung.** Bei der OAuth2-Autorisierungscode-Flow-Funktion wird die Site automatisch ausgefüllt – `cloud_id` wird aus dem Zertifikat zurückgelesen, sobald es ausgestellt wurde – und bei einem API-Token ist sie `site` (z. B. `example.atlassian.net`). Die Ziel-URL wird aus dem jeweils gesetzten Wert abgeleitet, und eine gespeicherte URL, die abweicht, wird ignoriert, anstatt zu bestimmen, welche Site erreicht wird.\n\n**Authentifizierung** erfolgt entweder:\n- über ein **API-Token** in `password` mit der Kontoe-Mailadresse in `username`, gesendet als Basis-Authentifizierung – erstellt unter **id.atlassian.com > Sicherheit > API-Tokens**; oder\n- über den **OAuth2-Autorisierungscode-Flow** mit `oauth2_client_id` und `oauth2_client_secret` aus einer App, die im Atlassian-Entwicklerkonsolen erstellt wurde.\n\nDiese Verbindung zielt auf Confluence **Cloud** ab; Confluence Data Center verfügt über eine andere API.\n\nConfluence ist ein Warenzeichen von Atlassian Pty Ltd."
         },
         "connection.Q29uZmx1ZW5jZVJlc3RDbGllbnQ.scheme.Q29uZmx1ZW5jZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Confluence REST Connection",
+          "source": "Confluence REST connection",
           "message": "Confluence REST-Verbindung"
         },
         "connection.Q29uZmx1ZW5jZVJlc3RDbGllbnQ.scheme.Q29uZmx1ZW5jZVJlc3RDb25uZWN0aW9u.option.Y2xvdWRfaWQ.desc": {

@@ -44,8 +44,8 @@ public class MistralManifest {
                 "list_sort_direction_desc": "Descending",
             },
             "#/components/schemas/ListSortField": {
-                "list_sort_field_unspecified": "Default", "list_sort_field_created_at": "Created At",
-                "list_sort_field_last_modified_at": "Last Modified", "list_sort_field_name": "Name",
+                "list_sort_field_unspecified": "Default", "list_sort_field_created_at": "Created at",
+                "list_sort_field_last_modified_at": "Last modified", "list_sort_field_name": "Name",
                 "list_sort_field_title": "Title",
             },
             "#/components/schemas/ShareRelation": {
@@ -61,14 +61,14 @@ public class MistralManifest {
             # the type of each kind of tool and of a connector's authorization: each alternative of a tool, and of
             # an authorization, accepts only its own type, so an overlay of the union could not label them
             "#/components/schemas/FunctionTool/properties/type": {"function": "Function"},
-            "#/components/schemas/WebSearchTool/properties/type": {"web_search": "Web Search"},
-            "#/components/schemas/WebSearchPremiumTool/properties/type": {"web_search_premium": "Web Search Premium"},
-            "#/components/schemas/CodeInterpreterTool/properties/type": {"code_interpreter": "Code Interpreter"},
-            "#/components/schemas/ImageGenerationTool/properties/type": {"image_generation": "Image Generation"},
-            "#/components/schemas/DocumentLibraryTool/properties/type": {"document_library": "Document Library"},
+            "#/components/schemas/WebSearchTool/properties/type": {"web_search": "Web search"},
+            "#/components/schemas/WebSearchPremiumTool/properties/type": {"web_search_premium": "Web search premium"},
+            "#/components/schemas/CodeInterpreterTool/properties/type": {"code_interpreter": "Code interpreter"},
+            "#/components/schemas/ImageGenerationTool/properties/type": {"image_generation": "Image generation"},
+            "#/components/schemas/DocumentLibraryTool/properties/type": {"document_library": "Document library"},
             "#/components/schemas/CustomConnector/properties/type": {"connector": "Connector"},
-            "#/components/schemas/OAuth2TokenAuth/properties/type": {"oauth2-token": "OAuth2 Token"},
-            "#/components/schemas/APIKeyAuth/properties/type": {"api-key": "API Key"},
+            "#/components/schemas/OAuth2TokenAuth/properties/type": {"oauth2-token": "OAuth2 token"},
+            "#/components/schemas/APIKeyAuth/properties/type": {"api-key": "API key"},
         };
 
         #! Account and parent-scoped resource dropdowns
@@ -571,7 +571,7 @@ public class MistralManifest {
                         "desc": "The `store` value for this operation.",
                     },
                     "handoff_execution": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Handoff Execution",
+                        "display_name": "Handoff execution",
                         "short_desc": "Handoff Execution",
                         "desc": "The `handoff_execution` value for this operation.",
                         "allowed_values": (
@@ -609,7 +609,7 @@ public class MistralManifest {
                         },
                     },
                     "completion_args": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Completion Args",
+                        "display_name": "Completion args",
                         "short_desc": "White-listed arguments from the completion API",
                         "fields": {
                             "response_format": <RestSchemaFieldOverlayInfo>{
@@ -622,11 +622,11 @@ public class MistralManifest {
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "json_object",
-                                                "display_name": "Json Object",
+                                                "display_name": "JSON object",
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "json_schema",
-                                                "display_name": "Json Schema",
+                                                "display_name": "JSON Schema",
                                             },
                                         ),
                                     },
@@ -728,7 +728,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "agent_version": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Agent Version",
+                        "display_name": "Agent version",
                         "short_desc": "Agent Version",
                         "desc": "The `agent_version` value for this operation.",
                     },
@@ -759,7 +759,7 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Page Size",
                         "desc": "The `page_size` value for this operation.",
                         "preselected": True,
@@ -848,7 +848,7 @@ public class MistralManifest {
                         "short_desc": "Whether to store the results into our servers or not.",
                     },
                     "handoff_execution": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Handoff Execution",
+                        "display_name": "Handoff execution",
                         "short_desc": "Handoff Execution",
                         "desc": "The `handoff_execution` value for this operation.",
                         "allowed_values": (
@@ -863,7 +863,7 @@ public class MistralManifest {
                         ),
                     },
                     "completion_args": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Completion Args",
+                        "display_name": "Completion args",
                         "short_desc": "Completion arguments that will be used to generate assistant responses",
                         "fields": {
                             "response_format": <RestSchemaFieldOverlayInfo>{
@@ -876,11 +876,11 @@ public class MistralManifest {
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "json_object",
-                                                "display_name": "Json Object",
+                                                "display_name": "JSON object",
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "json_schema",
-                                                "display_name": "Json Schema",
+                                                "display_name": "JSON Schema",
                                             },
                                         ),
                                     },
@@ -921,7 +921,7 @@ public class MistralManifest {
                         },
                     },
                     "tool_confirmations": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Tool Confirmations",
+                        "display_name": "Tool confirmations",
                         "short_desc": "Tool Confirmations",
                         "desc": "The `tool_confirmations` value for this operation.",
                         "fields": {
@@ -1006,7 +1006,7 @@ public class MistralManifest {
                         "short_desc": "Whether to store the results into our servers or not.",
                     },
                     "handoff_execution": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Handoff Execution",
+                        "display_name": "Handoff execution",
                         "short_desc": "Handoff Execution",
                         "desc": "The `handoff_execution` value for this operation.",
                         "allowed_values": (
@@ -1021,7 +1021,7 @@ public class MistralManifest {
                         ),
                     },
                     "completion_args": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Completion Args",
+                        "display_name": "Completion args",
                         "short_desc": "Completion arguments that will be used to generate assistant responses",
                         "fields": {
                             "response_format": <RestSchemaFieldOverlayInfo>{
@@ -1034,11 +1034,11 @@ public class MistralManifest {
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "json_object",
-                                                "display_name": "Json Object",
+                                                "display_name": "JSON object",
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "json_schema",
-                                                "display_name": "Json Schema",
+                                                "display_name": "JSON Schema",
                                             },
                                         ),
                                     },
@@ -1123,14 +1123,14 @@ public class MistralManifest {
                     },
                     "from_entry_id": <RestSchemaFieldOverlayInfo>{
                         "depends_on": ("conversation_id",),
-                        "display_name": "From Entry ID",
+                        "display_name": "From entry ID",
                         "short_desc": "From Entry ID",
                         "desc": "The `from_entry_id` value for this operation.",
                         "ref_data": "conversation-entries",
                         "supports_custom_values": True,
                     },
                     "agent_version": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Agent Version",
+                        "display_name": "Agent version",
                         "short_desc": "Specific version of the agent to use when restarting",
                     },
                     "conversation_id": <RestSchemaFieldOverlayInfo>{
@@ -1173,7 +1173,7 @@ public class MistralManifest {
                         },
                     },
                     "completion_args": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Completion Args",
+                        "display_name": "Completion args",
                         "short_desc": "Completion arguments that will be used to generate assistant responses",
                         "fields": {
                             "response_format": <RestSchemaFieldOverlayInfo>{
@@ -1186,11 +1186,11 @@ public class MistralManifest {
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "json_object",
-                                                "display_name": "Json Object",
+                                                "display_name": "JSON object",
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "json_schema",
-                                                "display_name": "Json Schema",
+                                                "display_name": "JSON Schema",
                                             },
                                         ),
                                     },
@@ -1298,7 +1298,7 @@ public class MistralManifest {
                         "short_desc": "Custom type for metadata with embedded validation.",
                     },
                     "version_message": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Version Message",
+                        "display_name": "Version message",
                         "short_desc": "Version Message",
                         "desc": "The `version_message` value for this operation.",
                     },
@@ -1329,12 +1329,12 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Number of agents per page",
                         "preselected": True,
                     },
                     "deployment_chat": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Deployment Chat",
+                        "display_name": "Deployment chat",
                         "short_desc": "Deployment Chat",
                         "desc": "The `deployment_chat` value for this operation.",
                     },
@@ -1345,7 +1345,7 @@ public class MistralManifest {
                         "element_allowed_values": (
                             <AllowedValueInfo>{
                                 "value": "api",
-                                "display_name": "Api",
+                                "display_name": "API",
                             },
                             <AllowedValueInfo>{
                                 "value": "playground",
@@ -1368,7 +1368,7 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Id",
+                        "display_name": "ID",
                         "short_desc": "Id",
                         "desc": "The `id` value for this operation.",
                     },
@@ -1406,7 +1406,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "agent_version": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Agent Version",
+                        "display_name": "Agent version",
                         "short_desc": "Agent Version",
                         "desc": "The `agent_version` value for this operation.",
                     },
@@ -1453,7 +1453,7 @@ public class MistralManifest {
                         },
                     },
                     "completion_args": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Completion Args",
+                        "display_name": "Completion args",
                         "short_desc": "Completion arguments that will be used to generate assistant responses",
                         "fields": {
                             "response_format": <RestSchemaFieldOverlayInfo>{
@@ -1466,11 +1466,11 @@ public class MistralManifest {
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "json_object",
-                                                "display_name": "Json Object",
+                                                "display_name": "JSON object",
                                             },
                                             <AllowedValueInfo>{
                                                 "value": "json_schema",
-                                                "display_name": "Json Schema",
+                                                "display_name": "JSON Schema",
                                             },
                                         ),
                                     },
@@ -1574,7 +1574,7 @@ public class MistralManifest {
                         "desc": "The `handoffs` value for this operation.",
                     },
                     "deployment_chat": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Deployment Chat",
+                        "display_name": "Deployment chat",
                         "short_desc": "Deployment Chat",
                         "desc": "The `deployment_chat` value for this operation.",
                     },
@@ -1583,7 +1583,7 @@ public class MistralManifest {
                         "short_desc": "Custom type for metadata with embedded validation.",
                     },
                     "version_message": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Version Message",
+                        "display_name": "Version message",
                         "short_desc": "Version Message",
                         "desc": "The `version_message` value for this operation.",
                     },
@@ -1635,12 +1635,12 @@ public class MistralManifest {
                 "groups": ("Agents",),
                 "fields": {
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Number of agents per page",
                         "preselected": True,
                     },
                     "deployment_chat": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Deployment Chat",
+                        "display_name": "Deployment chat",
                         "short_desc": "Deployment Chat",
                         "desc": "The `deployment_chat` value for this operation.",
                     },
@@ -1651,7 +1651,7 @@ public class MistralManifest {
                         "element_allowed_values": (
                             <AllowedValueInfo>{
                                 "value": "api",
-                                "display_name": "Api",
+                                "display_name": "API",
                             },
                             <AllowedValueInfo>{
                                 "value": "playground",
@@ -1674,7 +1674,7 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Id",
+                        "display_name": "ID",
                         "short_desc": "Id",
                         "desc": "The `id` value for this operation.",
                     },
@@ -1684,7 +1684,7 @@ public class MistralManifest {
                         "desc": "The `metadata` value for this operation.",
                     },
                     "page_token": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "short_desc": "Opaque cursor from a previous response's next_page_token",
                     },
                 },
@@ -1763,7 +1763,7 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Number of versions per page",
                         "preselected": True,
                     },
@@ -1938,7 +1938,7 @@ public class MistralManifest {
                         "allowed_values": (
                             <AllowedValueInfo>{
                                 "value": "fine-tune",
-                                "display_name": "Fine Tune",
+                                "display_name": "Fine tune",
                             },
                             <AllowedValueInfo>{
                                 "value": "batch",
@@ -1946,7 +1946,7 @@ public class MistralManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "ocr",
-                                "display_name": "Ocr",
+                                "display_name": "OCR",
                             },
                         ),
                     },
@@ -1973,18 +1973,18 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Page Size",
                         "desc": "The `page_size` value for this operation.",
                         "preselected": True,
                     },
                     "include_total": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Total",
+                        "display_name": "Include total",
                         "short_desc": "Include Total",
                         "desc": "The `include_total` value for this operation.",
                     },
                     "sample_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sample Type",
+                        "display_name": "Sample type",
                         "short_desc": "Sample Type",
                         "desc": "The `sample_type` value for this operation.",
                         "element_allowed_values": (
@@ -1998,15 +1998,15 @@ public class MistralManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "batch_request",
-                                "display_name": "Batch Request",
+                                "display_name": "Batch request",
                             },
                             <AllowedValueInfo>{
                                 "value": "batch_result",
-                                "display_name": "Batch Result",
+                                "display_name": "Batch result",
                             },
                             <AllowedValueInfo>{
                                 "value": "batch_error",
-                                "display_name": "Batch Error",
+                                "display_name": "Batch error",
                             },
                         ),
                     },
@@ -2042,7 +2042,7 @@ public class MistralManifest {
                         "allowed_values": (
                             <AllowedValueInfo>{
                                 "value": "fine-tune",
-                                "display_name": "Fine Tune",
+                                "display_name": "Fine tune",
                             },
                             <AllowedValueInfo>{
                                 "value": "batch",
@@ -2050,12 +2050,12 @@ public class MistralManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "ocr",
-                                "display_name": "Ocr",
+                                "display_name": "OCR",
                             },
                         ),
                     },
                     "mimetypes": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Mimetypes",
+                        "display_name": "MIME types",
                         "short_desc": "Mimetypes",
                         "desc": "The `mimetypes` value for this operation.",
                     },
@@ -2226,7 +2226,7 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Page Size",
                         "desc": "The `page_size` value for this operation.",
                         "preselected": True,
@@ -2252,12 +2252,12 @@ public class MistralManifest {
                         "desc": "The `metadata` value for this operation.",
                     },
                     "created_after": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Created After",
+                        "display_name": "Created after",
                         "short_desc": "Created After",
                         "desc": "The `created_after` value for this operation.",
                     },
                     "created_by_me": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Created By Me",
+                        "display_name": "Created by me",
                         "short_desc": "Created By Me",
                         "desc": "The `created_by_me` value for this operation.",
                     },
@@ -2285,11 +2285,11 @@ public class MistralManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "TIMEOUT_EXCEEDED",
-                                "display_name": "Timeout Exceeded",
+                                "display_name": "Timeout exceeded",
                             },
                             <AllowedValueInfo>{
                                 "value": "CANCELLATION_REQUESTED",
-                                "display_name": "Cancellation Requested",
+                                "display_name": "Cancellation requested",
                             },
                             <AllowedValueInfo>{
                                 "value": "CANCELLED",
@@ -2298,7 +2298,7 @@ public class MistralManifest {
                         ),
                     },
                     "order_by": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "short_desc": "Order By",
                         "desc": "The `order_by` value for this operation.",
                         "allowed_values": (
@@ -2325,7 +2325,7 @@ public class MistralManifest {
                 "groups": ("Batch",),
                 "fields": {
                     "input_files": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Input Files",
+                        "display_name": "Input files",
                         "short_desc": "Input Files",
                         "element_ref_data": "files",
                         "supports_custom_values": True,
@@ -2341,43 +2341,43 @@ public class MistralManifest {
                         "allowed_values": (
                             <AllowedValueInfo>{
                                 "value": "/v1/chat/completions",
-                                "display_name": "/V1/Chat/Completions",
+                                "display_name": "/v1/chat/completions",
                             },
                             <AllowedValueInfo>{
                                 "value": "/v1/embeddings",
-                                "display_name": "/V1/Embeddings",
+                                "display_name": "/v1/embeddings",
                             },
                             <AllowedValueInfo>{
                                 "value": "/v1/fim/completions",
-                                "display_name": "/V1/Fim/Completions",
+                                "display_name": "/v1/fim/completions",
                             },
                             <AllowedValueInfo>{
                                 "value": "/v1/moderations",
-                                "display_name": "/V1/Moderations",
+                                "display_name": "/v1/moderations",
                             },
                             <AllowedValueInfo>{
                                 "value": "/v1/chat/moderations",
-                                "display_name": "/V1/Chat/Moderations",
+                                "display_name": "/v1/chat/moderations",
                             },
                             <AllowedValueInfo>{
                                 "value": "/v1/ocr",
-                                "display_name": "/V1/Ocr",
+                                "display_name": "/v1/ocr",
                             },
                             <AllowedValueInfo>{
                                 "value": "/v1/classifications",
-                                "display_name": "/V1/Classifications",
+                                "display_name": "/v1/classifications",
                             },
                             <AllowedValueInfo>{
                                 "value": "/v1/chat/classifications",
-                                "display_name": "/V1/Chat/Classifications",
+                                "display_name": "/v1/chat/classifications",
                             },
                             <AllowedValueInfo>{
                                 "value": "/v1/conversations",
-                                "display_name": "/V1/Conversations",
+                                "display_name": "/v1/conversations",
                             },
                             <AllowedValueInfo>{
                                 "value": "/v1/audio/transcriptions",
-                                "display_name": "/V1/Audio/Transcriptions",
+                                "display_name": "/v1/audio/transcriptions",
                             },
                         ),
                     },
@@ -2399,7 +2399,7 @@ public class MistralManifest {
                         "short_desc": "The metadata of your choice to be associated with the batch inference job.",
                     },
                     "timeout_hours": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Timeout Hours",
+                        "display_name": "Timeout hours",
                         "short_desc": "The timeout in hours for the batch inference job.",
                     },
                 },
@@ -2473,11 +2473,11 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "top_p": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Top P",
+                        "display_name": "Top-p",
                         "short_desc": "Top P",
                     },
                     "max_tokens": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Max Tokens",
+                        "display_name": "Max tokens",
                         "short_desc": "The maximum number of tokens to generate in the completion",
                         "preselected": True,
                         "example_value": 256,
@@ -2490,7 +2490,7 @@ public class MistralManifest {
                         "short_desc": "Stop generation if this token is detected",
                     },
                     "random_seed": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Random Seed",
+                        "display_name": "Random seed",
                         "short_desc": "The seed to use for random sampling",
                     },
                     "metadata": <RestSchemaFieldOverlayInfo>{
@@ -2509,7 +2509,7 @@ public class MistralManifest {
                         ),
                     },
                     "response_format": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Response Format",
+                        "display_name": "Response format",
                         "short_desc": "Specify the format that the model must output",
                         "fields": {
                             "type": <RestSchemaFieldOverlayInfo>{
@@ -2520,11 +2520,11 @@ public class MistralManifest {
                                     },
                                     <AllowedValueInfo>{
                                         "value": "json_object",
-                                        "display_name": "Json Object",
+                                        "display_name": "JSON object",
                                     },
                                     <AllowedValueInfo>{
                                         "value": "json_schema",
-                                        "display_name": "Json Schema",
+                                        "display_name": "JSON Schema",
                                     },
                                 ),
                             },
@@ -2535,7 +2535,7 @@ public class MistralManifest {
                         "short_desc": "A list of tools the model may call",
                     },
                     "tool_choice": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Tool Choice",
+                        "display_name": "Tool choice",
                         "short_desc": "Controls which (if any) tool is called by the model",
                         "allowed_values": (
                             <AllowedValueInfo>{
@@ -2558,11 +2558,11 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "presence_penalty": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Presence Penalty",
+                        "display_name": "Presence penalty",
                         "short_desc": "Presence Penalty",
                     },
                     "frequency_penalty": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Frequency Penalty",
+                        "display_name": "Frequency penalty",
                         "short_desc": "Frequency Penalty",
                     },
                     "n": <RestSchemaFieldOverlayInfo>{
@@ -2574,11 +2574,11 @@ public class MistralManifest {
                         "short_desc": "Prediction",
                     },
                     "parallel_tool_calls": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Parallel Tool Calls",
+                        "display_name": "Parallel tool calls",
                         "short_desc": "Parallel Tool Calls",
                     },
                     "prompt_mode": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Prompt Mode",
+                        "display_name": "Prompt mode",
                         "short_desc": "Allows toggling between the reasoning mode and no system prompt",
                         "allowed_values": (
                             <AllowedValueInfo>{
@@ -2588,7 +2588,7 @@ public class MistralManifest {
                         ),
                     },
                     "reasoning_effort": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Reasoning Effort",
+                        "display_name": "Reasoning effort",
                         "short_desc": "Controls the reasoning effort level for reasoning models",
                         "allowed_values": (
                             <AllowedValueInfo>{
@@ -2640,11 +2640,11 @@ public class MistralManifest {
                         },
                     },
                     "prompt_cache_key": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Prompt Cache Key",
+                        "display_name": "Prompt cache key",
                         "short_desc": "A cache key to enable prompt caching",
                     },
                     "safe_prompt": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Safe Prompt",
+                        "display_name": "Safe prompt",
                         "short_desc": "Whether to inject a safety prompt before all conversations.",
                     },
                 },
@@ -2680,11 +2680,11 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "top_p": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Top P",
+                        "display_name": "Top-p",
                         "short_desc": "Top P",
                     },
                     "max_tokens": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Max Tokens",
+                        "display_name": "Max tokens",
                         "short_desc": "The maximum number of tokens to generate in the completion",
                         "preselected": True,
                     },
@@ -2696,7 +2696,7 @@ public class MistralManifest {
                         "short_desc": "Stop generation if this token is detected",
                     },
                     "random_seed": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Random Seed",
+                        "display_name": "Random seed",
                         "short_desc": "The seed to use for random sampling",
                     },
                     "metadata": <RestSchemaFieldOverlayInfo>{
@@ -2714,11 +2714,11 @@ public class MistralManifest {
                         "short_desc": "Optional text/code that adds more context for the model",
                     },
                     "min_tokens": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Min Tokens",
+                        "display_name": "Min tokens",
                         "short_desc": "The minimum number of tokens to generate in the completion.",
                     },
                     "prompt_cache_key": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Prompt Cache Key",
+                        "display_name": "Prompt cache key",
                         "short_desc": "A cache key to enable prompt caching",
                     },
                 },
@@ -2753,11 +2753,11 @@ public class MistralManifest {
                         "example_value": ("The customer needs an updated invoice.",),
                     },
                     "output_dimension": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Output Dimension",
+                        "display_name": "Output dimension",
                         "short_desc": "The dimension of the output embeddings when feature available",
                     },
                     "output_dtype": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Output Dtype",
+                        "display_name": "Output dtype",
                         "short_desc": "The data type of the output embeddings when feature available",
                         "allowed_values": (
                             <AllowedValueInfo>{
@@ -2766,11 +2766,11 @@ public class MistralManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "int8",
-                                "display_name": "Int8",
+                                "display_name": "int8",
                             },
                             <AllowedValueInfo>{
                                 "value": "uint8",
-                                "display_name": "Uint8",
+                                "display_name": "uint8",
                             },
                             <AllowedValueInfo>{
                                 "value": "binary",
@@ -2778,12 +2778,12 @@ public class MistralManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "ubinary",
-                                "display_name": "Ubinary",
+                                "display_name": "ubinary",
                             },
                         ),
                     },
                     "encoding_format": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Encoding Format",
+                        "display_name": "Encoding format",
                         "short_desc": "The format of embeddings in the response.",
                         "allowed_values": (
                             <AllowedValueInfo>{
@@ -2911,19 +2911,19 @@ public class MistralManifest {
                         "short_desc": "Specific pages to process",
                     },
                     "include_image_base64": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Image Base64",
+                        "display_name": "Include image Base64",
                         "short_desc": "Include image URLs in response",
                     },
                     "image_limit": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Image Limit",
+                        "display_name": "Image limit",
                         "short_desc": "Max images to extract",
                     },
                     "image_min_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Image Min Size",
+                        "display_name": "Image min size",
                         "short_desc": "Minimum height and width of image to extract",
                     },
                     "bbox_annotation_format": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Bbox Annotation Format",
+                        "display_name": "Bbox annotation format",
                         "short_desc": "Bbox Annotation Format",
                         "fields": {
                             "type": <RestSchemaFieldOverlayInfo>{
@@ -2934,18 +2934,18 @@ public class MistralManifest {
                                     },
                                     <AllowedValueInfo>{
                                         "value": "json_object",
-                                        "display_name": "Json Object",
+                                        "display_name": "JSON object",
                                     },
                                     <AllowedValueInfo>{
                                         "value": "json_schema",
-                                        "display_name": "Json Schema",
+                                        "display_name": "JSON Schema",
                                     },
                                 ),
                             },
                         },
                     },
                     "document_annotation_format": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Document Annotation Format",
+                        "display_name": "Document annotation format",
                         "short_desc": "Document Annotation Format",
                         "fields": {
                             "type": <RestSchemaFieldOverlayInfo>{
@@ -2956,22 +2956,22 @@ public class MistralManifest {
                                     },
                                     <AllowedValueInfo>{
                                         "value": "json_object",
-                                        "display_name": "Json Object",
+                                        "display_name": "JSON object",
                                     },
                                     <AllowedValueInfo>{
                                         "value": "json_schema",
-                                        "display_name": "Json Schema",
+                                        "display_name": "JSON Schema",
                                     },
                                 ),
                             },
                         },
                     },
                     "document_annotation_prompt": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Document Annotation Prompt",
+                        "display_name": "Document annotation prompt",
                         "short_desc": "Document Annotation Prompt",
                     },
                     "table_format": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Table Format",
+                        "display_name": "Table format",
                         "short_desc": "Table Format",
                         "desc": "The `table_format` value for this operation.",
                         "allowed_values": (
@@ -2981,26 +2981,26 @@ public class MistralManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "html",
-                                "display_name": "Html",
+                                "display_name": "HTML",
                             },
                         ),
                     },
                     "extract_header": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Extract Header",
+                        "display_name": "Extract header",
                         "short_desc": "Extract Header",
                         "desc": "The `extract_header` value for this operation.",
                     },
                     "extract_footer": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Extract Footer",
+                        "display_name": "Extract footer",
                         "short_desc": "Extract Footer",
                         "desc": "The `extract_footer` value for this operation.",
                     },
                     "include_blocks": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Blocks",
+                        "display_name": "Include blocks",
                         "short_desc": "Return paragraph-level bounding boxes for all content blocks in the response",
                     },
                     "confidence_scores_granularity": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Confidence Scores Granularity",
+                        "display_name": "Confidence scores granularity",
                         "short_desc": "Confidence Scores Granularity",
                         "allowed_values": (
                             <AllowedValueInfo>{
@@ -3130,12 +3130,12 @@ public class MistralManifest {
                         "desc": "The `diarize` value for this operation.",
                     },
                     "context_bias": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Context Bias",
+                        "display_name": "Context bias",
                         "short_desc": "Context Bias",
                         "desc": "The `context_bias` value for this operation.",
                     },
                     "timestamp_granularities": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Timestamp Granularities",
+                        "display_name": "Timestamp granularities",
                         "short_desc": "Granularities of timestamps to include in the response.",
                         "element_allowed_values": (
                             <AllowedValueInfo>{
@@ -3180,7 +3180,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "ref_audio": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Ref Audio",
+                        "display_name": "Ref audio",
                         "short_desc": "The base64-encoded audio reference for zero-shot voice cloning.",
                     },
                     "input": <RestSchemaFieldOverlayInfo>{
@@ -3188,24 +3188,24 @@ public class MistralManifest {
                         "short_desc": "Text to generate speech from.",
                     },
                     "response_format": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Response Format",
+                        "display_name": "Response format",
                         "short_desc": "Output audio format",
                         "allowed_values": (
                             <AllowedValueInfo>{
                                 "value": "pcm",
-                                "display_name": "Pcm",
+                                "display_name": "PCM",
                             },
                             <AllowedValueInfo>{
                                 "value": "wav",
-                                "display_name": "Wav",
+                                "display_name": "WAV",
                             },
                             <AllowedValueInfo>{
                                 "value": "mp3",
-                                "display_name": "Mp3",
+                                "display_name": "MP3",
                             },
                             <AllowedValueInfo>{
                                 "value": "flac",
-                                "display_name": "Flac",
+                                "display_name": "FLAC",
                             },
                             <AllowedValueInfo>{
                                 "value": "opus",
@@ -3278,16 +3278,16 @@ public class MistralManifest {
                         "desc": "The `color` value for this operation.",
                     },
                     "retention_notice": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Retention Notice",
+                        "display_name": "Retention notice",
                         "short_desc": "Retention Notice",
                         "desc": "The `retention_notice` value for this operation.",
                     },
                     "sample_audio": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sample Audio",
+                        "display_name": "Sample audio",
                         "short_desc": "Base64-encoded audio file",
                     },
                     "sample_filename": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sample Filename",
+                        "display_name": "Sample filename",
                         "short_desc": "Original filename for extension detection",
                     },
                 },
@@ -3427,7 +3427,7 @@ public class MistralManifest {
                         "desc": "The `description` value for this operation.",
                     },
                     "chunk_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Chunk Size",
+                        "display_name": "Chunk size",
                         "short_desc": "Chunk Size",
                         "desc": "The `chunk_size` value for this operation.",
                     },
@@ -3525,7 +3525,7 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Page Size",
                         "desc": "The `page_size` value for this operation.",
                         "preselected": True,
@@ -3537,17 +3537,17 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "filters_attributes": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Filters Attributes",
+                        "display_name": "Filters attributes",
                         "short_desc": "Filters Attributes",
                         "desc": "The `filters_attributes` value for this operation.",
                     },
                     "sort_by": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sort By",
+                        "display_name": "Sort by",
                         "short_desc": "Sort By",
                         "desc": "The `sort_by` value for this operation.",
                     },
                     "sort_order": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sort Order",
+                        "display_name": "Sort order",
                         "short_desc": "Sort Order",
                         "desc": "The `sort_order` value for this operation.",
                     },
@@ -3870,11 +3870,11 @@ public class MistralManifest {
                         ),
                     },
                     "share_with_uuid": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Share With UUID",
+                        "display_name": "Share with UUID",
                         "short_desc": "The id of the entity (user, workspace or organization) to share with",
                     },
                     "share_with_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Share With Type",
+                        "display_name": "Share with type",
                         "short_desc": "The type of entity, used to share a library.",
                         "allowed_values": (
                             <AllowedValueInfo>{
@@ -3912,11 +3912,11 @@ public class MistralManifest {
                         "desc": "The `org_id` value for this operation.",
                     },
                     "share_with_uuid": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Share With UUID",
+                        "display_name": "Share with UUID",
                         "short_desc": "The id of the entity (user, workspace or organization) to share with",
                     },
                     "share_with_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Share With Type",
+                        "display_name": "Share with type",
                         "short_desc": "The type of entity, used to share a library.",
                         "allowed_values": (
                             <AllowedValueInfo>{
@@ -3972,7 +3972,7 @@ public class MistralManifest {
                 "groups": ("Observability Datasets",),
                 "fields": {
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Page Size",
                         "desc": "The `page_size` value for this operation.",
                         "preselected": True,
@@ -4076,7 +4076,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Page Size",
                         "desc": "The `page_size` value for this operation.",
                         "preselected": True,
@@ -4181,7 +4181,7 @@ public class MistralManifest {
                 "groups": ("Observability Datasets",),
                 "fields": {
                     "dataset_record_ids": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Dataset Record IDs",
+                        "display_name": "Dataset record IDs",
                         "short_desc": "Dataset Record IDs",
                         "desc": "The `dataset_record_ids` value for this operation.",
                         "element_ref_data": "dataset-records",
@@ -4201,7 +4201,7 @@ public class MistralManifest {
                 "method": "GET",
                 "path": "/v1/observability/datasets/{dataset_id}/exports/to-jsonl",
                 "operation_id": "export_dataset_to_jsonl_v1_observability_datasets__dataset_id__exports_to_jsonl_get",
-                "display_name": "Export dataset JSONl",
+                "display_name": "Export dataset JSONL",
                 "short_desc": "Export Dataset JSONl",
                 "desc": "Export to the Files API and retrieve presigned URL to download the resulting JSONL file. Inspect AI activity and evaluate response quality.\n\n**Public preview:** Availability depends on your account and permissions.",
                 "groups": ("Observability Datasets",),
@@ -4260,7 +4260,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Page Size",
                         "desc": "The `page_size` value for this operation.",
                         "preselected": True,
@@ -4284,7 +4284,7 @@ public class MistralManifest {
                 "groups": ("Observability Datasets Records",),
                 "fields": {
                     "dataset_record_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Dataset Record ID",
+                        "display_name": "Dataset record ID",
                         "short_desc": "Dataset Record ID",
                         "desc": "The `dataset_record_id` value for this operation.",
                         "ref_data": "dataset-records",
@@ -4303,7 +4303,7 @@ public class MistralManifest {
                 "groups": ("Observability Datasets Records",),
                 "fields": {
                     "dataset_record_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Dataset Record ID",
+                        "display_name": "Dataset record ID",
                         "short_desc": "Dataset Record ID",
                         "desc": "The `dataset_record_id` value for this operation.",
                         "ref_data": "dataset-records",
@@ -4322,7 +4322,7 @@ public class MistralManifest {
                 "groups": ("Observability Datasets Records",),
                 "fields": {
                     "dataset_record_ids": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Dataset Record IDs",
+                        "display_name": "Dataset record IDs",
                         "short_desc": "Dataset Record IDs",
                         "desc": "The `dataset_record_ids` value for this operation.",
                         "element_ref_data": "dataset-records",
@@ -4346,7 +4346,7 @@ public class MistralManifest {
                         "desc": "The `payload` value for this operation.",
                     },
                     "dataset_record_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Dataset Record ID",
+                        "display_name": "Dataset record ID",
                         "short_desc": "Dataset Record ID",
                         "desc": "The `dataset_record_id` value for this operation.",
                         "ref_data": "dataset-records",
@@ -4370,7 +4370,7 @@ public class MistralManifest {
                         "desc": "The `properties` value for this operation.",
                     },
                     "dataset_record_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Dataset Record ID",
+                        "display_name": "Dataset record ID",
                         "short_desc": "Dataset Record ID",
                         "desc": "The `dataset_record_id` value for this operation.",
                         "ref_data": "dataset-records",
@@ -4415,7 +4415,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "decode_payloads": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Decode Payloads",
+                        "display_name": "Decode payloads",
                         "short_desc": "Decode Payloads",
                         "desc": "The `decode_payloads` value for this operation.",
                     },
@@ -4452,7 +4452,7 @@ public class MistralManifest {
                                     },
                                     <AllowedValueInfo>{
                                         "value": "encrypted-partial",
-                                        "display_name": "Encrypted Partial",
+                                        "display_name": "Encrypted partial",
                                     },
                                 ),
                             },
@@ -4499,7 +4499,7 @@ public class MistralManifest {
                                     },
                                     <AllowedValueInfo>{
                                         "value": "encrypted-partial",
-                                        "display_name": "Encrypted Partial",
+                                        "display_name": "Encrypted partial",
                                     },
                                 ),
                             },
@@ -4607,11 +4607,11 @@ public class MistralManifest {
                         "short_desc": "Reason for resetting the workflow execution",
                     },
                     "exclude_signals": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Exclude Signals",
+                        "display_name": "Exclude signals",
                         "short_desc": "Whether to exclude signals that happened after the reset point",
                     },
                     "exclude_updates": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Exclude Updates",
+                        "display_name": "Exclude updates",
                         "short_desc": "Whether to exclude updates that happened after the reset point",
                     },
                     "execution_id": <RestSchemaFieldOverlayInfo>{
@@ -4654,7 +4654,7 @@ public class MistralManifest {
                                     },
                                     <AllowedValueInfo>{
                                         "value": "encrypted-partial",
-                                        "display_name": "Encrypted Partial",
+                                        "display_name": "Encrypted partial",
                                     },
                                 ),
                             },
@@ -4725,12 +4725,12 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "merge_same_id_events": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Merge Same ID Events",
+                        "display_name": "Merge same ID events",
                         "short_desc": "Merge Same ID Events",
                         "desc": "The `merge_same_id_events` value for this operation.",
                     },
                     "include_internal_events": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Internal Events",
+                        "display_name": "Include internal events",
                         "short_desc": "Include Internal Events",
                         "desc": "The `include_internal_events` value for this operation.",
                     },
@@ -4747,18 +4747,18 @@ public class MistralManifest {
                 "groups": ("Workflows Metrics",),
                 "fields": {
                     "workflow_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Name",
+                        "display_name": "Workflow name",
                         "short_desc": "Workflow Name",
                         "desc": "The `workflow_name` value for this operation.",
                         "ref_data": "workflow-names",
                         "supports_custom_values": True,
                     },
                     "start_time": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Start Time",
+                        "display_name": "Start time",
                         "short_desc": "Filter workflows started after this time (ISO 8601)",
                     },
                     "end_time": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "End Time",
+                        "display_name": "End time",
                         "short_desc": "Filter workflows started before this time (ISO 8601)",
                     },
                 },
@@ -4774,7 +4774,7 @@ public class MistralManifest {
                 "groups": ("Workflows Runs",),
                 "fields": {
                     "workflow_identifier": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Identifier",
+                        "display_name": "Workflow identifier",
                         "short_desc": "Filter by workflow name or id",
                         "ref_data": "workflows",
                         "supports_custom_values": True,
@@ -4811,26 +4811,26 @@ public class MistralManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "CONTINUED_AS_NEW",
-                                "display_name": "Continued As New",
+                                "display_name": "Continued as new",
                             },
                             <AllowedValueInfo>{
                                 "value": "TIMED_OUT",
-                                "display_name": "Timed Out",
+                                "display_name": "Timed out",
                             },
                             <AllowedValueInfo>{
                                 "value": "RETRYING_AFTER_ERROR",
-                                "display_name": "Retrying After Error",
+                                "display_name": "Retrying after error",
                             },
                         ),
                         "supports_custom_values": True,
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Number of items per page",
                         "preselected": True,
                     },
                     "next_page_token": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Next Page Token",
+                        "display_name": "Next page token",
                         "short_desc": "Token for the next page of results",
                     },
                 },
@@ -4872,7 +4872,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "decode_payloads": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Decode Payloads",
+                        "display_name": "Decode payloads",
                         "short_desc": "Decode Payloads",
                         "desc": "The `decode_payloads` value for this operation.",
                     },
@@ -4941,25 +4941,25 @@ public class MistralManifest {
                         },
                     },
                     "workflow_registration_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Registration ID",
+                        "display_name": "Workflow registration ID",
                         "short_desc": "The ID of the workflow registration to schedule",
                         "ref_data": "workflow-registrations",
                         "supports_custom_values": True,
                     },
                     "workflow_version_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Version ID",
+                        "display_name": "Workflow version ID",
                         "short_desc": "Deprecated: use workflow_registration_id",
                         "ref_data": "workflow-registrations",
                         "supports_custom_values": True,
                     },
                     "workflow_identifier": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Identifier",
+                        "display_name": "Workflow identifier",
                         "short_desc": "The name or ID of the workflow to schedule",
                         "ref_data": "workflows",
                         "supports_custom_values": True,
                     },
                     "workflow_task_queue": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Task Queue",
+                        "display_name": "Workflow task queue",
                         "short_desc": "Deprecated",
                     },
                     "schedule_id": <RestSchemaFieldOverlayInfo>{
@@ -4969,7 +4969,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "deployment_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Deployment Name",
+                        "display_name": "Deployment name",
                         "short_desc": "Name of the deployment to route this schedule to",
                     },
                 },
@@ -5004,19 +5004,19 @@ public class MistralManifest {
                 "groups": ("Workflows Events",),
                 "fields": {
                     "root_workflow_exec_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Root Workflow Exec ID",
+                        "display_name": "Root workflow exec ID",
                         "short_desc": "Execution ID of the root workflow that initiated this execution chain.",
                         "ref_data": "workflow-runs",
                         "supports_custom_values": True,
                     },
                     "workflow_exec_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Exec ID",
+                        "display_name": "Workflow exec ID",
                         "short_desc": "Execution ID of the workflow that emitted this event.",
                         "ref_data": "workflow-runs",
                         "supports_custom_values": True,
                     },
                     "workflow_run_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Run ID",
+                        "display_name": "Workflow run ID",
                         "short_desc": "Run ID of the workflow that emitted this event.",
                         "ref_data": "workflow-runs",
                         "supports_custom_values": True,
@@ -5043,12 +5043,12 @@ public class MistralManifest {
                 "groups": ("Workflows Deployments",),
                 "fields": {
                     "active_only": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Active Only",
+                        "display_name": "Active only",
                         "short_desc": "Active Only",
                         "desc": "The `active_only` value for this operation.",
                     },
                     "workflow_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Name",
+                        "display_name": "Workflow name",
                         "short_desc": "Workflow Name",
                         "desc": "The `workflow_name` value for this operation.",
                         "ref_data": "workflow-names",
@@ -5093,19 +5093,19 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "task_queue": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Task Queue",
+                        "display_name": "Task queue",
                         "short_desc": "The task queue to filter by",
                     },
                     "active_only": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Active Only",
+                        "display_name": "Active only",
                         "short_desc": "Whether to only return active workflows versions",
                     },
                     "include_shared": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Shared",
+                        "display_name": "Include shared",
                         "short_desc": "Whether to include shared workflow versions",
                     },
                     "workflow_search": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Search",
+                        "display_name": "Workflow search",
                         "short_desc": "The workflow name to filter by",
                     },
                     "archived": <RestSchemaFieldOverlayInfo>{
@@ -5113,11 +5113,11 @@ public class MistralManifest {
                         "short_desc": "Filter by archived state",
                     },
                     "with_workflow": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "With Workflow",
+                        "display_name": "With workflow",
                         "short_desc": "Whether to include the workflow definition",
                     },
                     "available_in_chat_assistant": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Available In Chat Assistant",
+                        "display_name": "Available in chat assistant",
                         "short_desc": "Whether to only return workflows compatible with chat assistant",
                     },
                     "limit": <RestSchemaFieldOverlayInfo>{
@@ -5152,28 +5152,28 @@ public class MistralManifest {
                         "short_desc": "The input to the workflow",
                     },
                     "wait_for_result": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Wait For Result",
+                        "display_name": "Wait for result",
                         "short_desc": "If true, wait for the workflow to complete and return the result directly.",
                     },
                     "timeout_seconds": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Timeout Seconds",
+                        "display_name": "Timeout seconds",
                         "short_desc": "Maximum time to wait for completion when wait_for_result is true.",
                     },
                     "custom_tracing_attributes": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Custom Tracing Attributes",
+                        "display_name": "Custom tracing attributes",
                         "short_desc": "Custom Tracing Attributes",
                         "desc": "The `custom_tracing_attributes` value for this operation.",
                     },
                     "task_queue": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Task Queue",
+                        "display_name": "Task queue",
                         "short_desc": "Deprecated",
                     },
                     "deployment_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Deployment Name",
+                        "display_name": "Deployment name",
                         "short_desc": "Name of the deployment to route this execution to",
                     },
                     "workflow_identifier": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Identifier",
+                        "display_name": "Workflow identifier",
                         "short_desc": "Workflow Identifier",
                         "desc": "The `workflow_identifier` value for this operation.",
                         "ref_data": "workflows",
@@ -5202,28 +5202,28 @@ public class MistralManifest {
                         "short_desc": "The input to the workflow",
                     },
                     "wait_for_result": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Wait For Result",
+                        "display_name": "Wait for result",
                         "short_desc": "If true, wait for the workflow to complete and return the result directly.",
                     },
                     "timeout_seconds": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Timeout Seconds",
+                        "display_name": "Timeout seconds",
                         "short_desc": "Maximum time to wait for completion when wait_for_result is true.",
                     },
                     "custom_tracing_attributes": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Custom Tracing Attributes",
+                        "display_name": "Custom tracing attributes",
                         "short_desc": "Custom Tracing Attributes",
                         "desc": "The `custom_tracing_attributes` value for this operation.",
                     },
                     "task_queue": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Task Queue",
+                        "display_name": "Task queue",
                         "short_desc": "Deprecated",
                     },
                     "deployment_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Deployment Name",
+                        "display_name": "Deployment name",
                         "short_desc": "Name of the deployment to route this execution to",
                     },
                     "workflow_registration_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Registration ID",
+                        "display_name": "Workflow registration ID",
                         "short_desc": "Workflow Registration ID",
                         "desc": "The `workflow_registration_id` value for this operation.",
                         "ref_data": "workflow-registrations",
@@ -5242,7 +5242,7 @@ public class MistralManifest {
                 "groups": ("Workflows",),
                 "fields": {
                     "workflow_identifier": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Identifier",
+                        "display_name": "Workflow identifier",
                         "short_desc": "Workflow Identifier",
                         "desc": "The `workflow_identifier` value for this operation.",
                         "ref_data": "workflows",
@@ -5261,7 +5261,7 @@ public class MistralManifest {
                 "groups": ("Workflows",),
                 "fields": {
                     "display_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Display Name",
+                        "display_name": "Display name",
                         "short_desc": "New display name value",
                     },
                     "description": <RestSchemaFieldOverlayInfo>{
@@ -5269,11 +5269,11 @@ public class MistralManifest {
                         "short_desc": "New description value",
                     },
                     "available_in_chat_assistant": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Available In Chat Assistant",
+                        "display_name": "Available in chat assistant",
                         "short_desc": "Whether to make the workflow available in the chat assistant",
                     },
                     "workflow_identifier": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Identifier",
+                        "display_name": "Workflow identifier",
                         "short_desc": "Workflow Identifier",
                         "desc": "The `workflow_identifier` value for this operation.",
                         "ref_data": "workflows",
@@ -5292,18 +5292,18 @@ public class MistralManifest {
                 "groups": ("Workflows",),
                 "fields": {
                     "workflow_registration_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Registration ID",
+                        "display_name": "Workflow registration ID",
                         "short_desc": "Workflow Registration ID",
                         "desc": "The `workflow_registration_id` value for this operation.",
                         "ref_data": "workflow-registrations",
                         "supports_custom_values": True,
                     },
                     "with_workflow": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "With Workflow",
+                        "display_name": "With workflow",
                         "short_desc": "Whether to include the workflow definition",
                     },
                     "include_shared": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Shared",
+                        "display_name": "Include shared",
                         "short_desc": "Whether to include shared workflow versions",
                     },
                 },
@@ -5319,7 +5319,7 @@ public class MistralManifest {
                 "groups": ("Workflows",),
                 "fields": {
                     "workflow_identifier": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Identifier",
+                        "display_name": "Workflow identifier",
                         "short_desc": "Workflow Identifier",
                         "desc": "The `workflow_identifier` value for this operation.",
                         "ref_data": "workflows",
@@ -5338,7 +5338,7 @@ public class MistralManifest {
                 "groups": ("Workflows",),
                 "fields": {
                     "workflow_identifier": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workflow Identifier",
+                        "display_name": "Workflow identifier",
                         "short_desc": "Workflow Identifier",
                         "desc": "The `workflow_identifier` value for this operation.",
                         "ref_data": "workflows",
@@ -5375,11 +5375,11 @@ public class MistralManifest {
                         "allowed_values": (
                             <AllowedValueInfo>{
                                 "value": "shared_org",
-                                "display_name": "Shared Org",
+                                "display_name": "Shared org",
                             },
                             <AllowedValueInfo>{
                                 "value": "shared_workspace",
-                                "display_name": "Shared Workspace",
+                                "display_name": "Shared workspace",
                             },
                             <AllowedValueInfo>{
                                 "value": "private",
@@ -5397,7 +5397,7 @@ public class MistralManifest {
                         "short_desc": "Headers",
                     },
                     "system_prompt": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "System Prompt",
+                        "display_name": "System prompt",
                         "short_desc": "Optional system prompt for the connector.",
                     },
                 },
@@ -5413,7 +5413,7 @@ public class MistralManifest {
                 "groups": ("Connectors",),
                 "fields": {
                     "query_filters": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Query Filters",
+                        "display_name": "Query filters",
                         "short_desc": "Query Filters",
                         "desc": "The `query_filters` value for this operation.",
                     },
@@ -5423,7 +5423,7 @@ public class MistralManifest {
                         "desc": "The `cursor` value for this operation.",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Page Size",
                         "desc": "The `page_size` value for this operation.",
                         "preselected": True,
@@ -5441,17 +5441,17 @@ public class MistralManifest {
                 "groups": ("Connectors",),
                 "fields": {
                     "app_return_url": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "App Return URL",
+                        "display_name": "App return URL",
                         "short_desc": "App Return URL",
                         "desc": "The `app_return_url` value for this operation.",
                     },
                     "credentials_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Credentials Name",
+                        "display_name": "Credentials name",
                         "short_desc": "Credentials Name",
                         "desc": "The `credentials_name` value for this operation.",
                     },
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
@@ -5475,17 +5475,17 @@ public class MistralManifest {
                         "desc": "The `arguments` value for this operation.",
                     },
                     "tool_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Tool Name",
+                        "display_name": "Tool name",
                         "short_desc": "Tool Name",
                         "desc": "The `tool_name` value for this operation.",
                     },
                     "credentials_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Credentials Name",
+                        "display_name": "Credentials name",
                         "short_desc": "Credentials Name",
                         "desc": "The `credentials_name` value for this operation.",
                     },
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
@@ -5504,7 +5504,7 @@ public class MistralManifest {
                 "groups": ("Connectors",),
                 "fields": {
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Page Size",
                         "desc": "The `page_size` value for this operation.",
                         "preselected": True,
@@ -5519,12 +5519,12 @@ public class MistralManifest {
                         "short_desc": "Pretty",
                     },
                     "credentials_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Credentials Name",
+                        "display_name": "Credentials name",
                         "short_desc": "Credentials Name",
                         "desc": "The `credentials_name` value for this operation.",
                     },
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
@@ -5543,7 +5543,7 @@ public class MistralManifest {
                 "groups": ("Connectors",),
                 "fields": {
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
@@ -5562,13 +5562,13 @@ public class MistralManifest {
                 "groups": ("Connectors",),
                 "fields": {
                     "auth_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Auth Type",
+                        "display_name": "Auth type",
                         "short_desc": "Auth Type",
                         "desc": "The `auth_type` value for this operation.",
                         "allowed_values": (
                             <AllowedValueInfo>{
                                 "value": "oauth2",
-                                "display_name": "Oauth2",
+                                "display_name": "OAuth2",
                             },
                             <AllowedValueInfo>{
                                 "value": "bearer",
@@ -5581,12 +5581,12 @@ public class MistralManifest {
                         ),
                     },
                     "fetch_default": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Fetch Default",
+                        "display_name": "Fetch default",
                         "short_desc": "Fetch Default",
                         "desc": "The `fetch_default` value for this operation.",
                     },
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
@@ -5605,7 +5605,7 @@ public class MistralManifest {
                 "groups": ("Connectors",),
                 "fields": {
                     "consumer_scope": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Consumer Scope",
+                        "display_name": "Consumer scope",
                         "short_desc": "Always \"organization\" for this action",
                         "desc": "Fixed to `organization`: this action manages the organization credentials of the connector.",
                         "required": True,
@@ -5619,7 +5619,7 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "is_default": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Is Default",
+                        "display_name": "Is default",
                         "short_desc": "Controls whether this credential is the default for its auth method",
                     },
                     "credentials": <RestSchemaFieldOverlayInfo>{
@@ -5640,7 +5640,7 @@ public class MistralManifest {
                         },
                     },
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
@@ -5659,13 +5659,13 @@ public class MistralManifest {
                 "groups": ("Connectors",),
                 "fields": {
                     "auth_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Auth Type",
+                        "display_name": "Auth type",
                         "short_desc": "Auth Type",
                         "desc": "The `auth_type` value for this operation.",
                         "allowed_values": (
                             <AllowedValueInfo>{
                                 "value": "oauth2",
-                                "display_name": "Oauth2",
+                                "display_name": "OAuth2",
                             },
                             <AllowedValueInfo>{
                                 "value": "bearer",
@@ -5678,12 +5678,12 @@ public class MistralManifest {
                         ),
                     },
                     "fetch_default": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Fetch Default",
+                        "display_name": "Fetch default",
                         "short_desc": "Fetch Default",
                         "desc": "The `fetch_default` value for this operation.",
                     },
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
@@ -5703,7 +5703,7 @@ public class MistralManifest {
                 "groups": ("Connectors",),
                 "fields": {
                     "consumer_scope": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Consumer Scope",
+                        "display_name": "Consumer scope",
                         "short_desc": "Always \"workspace\" for this action",
                         "desc": "Fixed to `workspace`: this action manages the workspace credentials of the connector.",
                         "required": True,
@@ -5717,7 +5717,7 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "is_default": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Is Default",
+                        "display_name": "Is default",
                         "short_desc": "Controls whether this credential is the default for its auth method",
                     },
                     "credentials": <RestSchemaFieldOverlayInfo>{
@@ -5738,7 +5738,7 @@ public class MistralManifest {
                         },
                     },
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
@@ -5757,13 +5757,13 @@ public class MistralManifest {
                 "groups": ("Connectors",),
                 "fields": {
                     "auth_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Auth Type",
+                        "display_name": "Auth type",
                         "short_desc": "Auth Type",
                         "desc": "The `auth_type` value for this operation.",
                         "allowed_values": (
                             <AllowedValueInfo>{
                                 "value": "oauth2",
-                                "display_name": "Oauth2",
+                                "display_name": "OAuth2",
                             },
                             <AllowedValueInfo>{
                                 "value": "bearer",
@@ -5776,12 +5776,12 @@ public class MistralManifest {
                         ),
                     },
                     "fetch_default": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Fetch Default",
+                        "display_name": "Fetch default",
                         "short_desc": "Fetch Default",
                         "desc": "The `fetch_default` value for this operation.",
                     },
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
@@ -5801,7 +5801,7 @@ public class MistralManifest {
                 "groups": ("Connectors",),
                 "fields": {
                     "consumer_scope": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Consumer Scope",
+                        "display_name": "Consumer scope",
                         "short_desc": "Always \"user\" for this action",
                         "desc": "Fixed to `user`: this action manages the user credentials of the connector.",
                         "required": True,
@@ -5815,7 +5815,7 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "is_default": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Is Default",
+                        "display_name": "Is default",
                         "short_desc": "Controls whether this credential is the default for its auth method",
                     },
                     "credentials": <RestSchemaFieldOverlayInfo>{
@@ -5836,7 +5836,7 @@ public class MistralManifest {
                         },
                     },
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
@@ -5855,7 +5855,7 @@ public class MistralManifest {
                 "groups": ("Connectors",),
                 "fields": {
                     "consumer_scope": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Consumer Scope",
+                        "display_name": "Consumer scope",
                         "short_desc": "Always \"organization\" for this action",
                         "desc": "Fixed to `organization`: this action manages the organization credentials of the connector.",
                         "required": True,
@@ -5864,12 +5864,12 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "credentials_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Credentials Name",
+                        "display_name": "Credentials name",
                         "short_desc": "Credentials Name",
                         "desc": "The `credentials_name` value for this operation.",
                     },
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
@@ -5889,7 +5889,7 @@ public class MistralManifest {
                 "groups": ("Connectors",),
                 "fields": {
                     "consumer_scope": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Consumer Scope",
+                        "display_name": "Consumer scope",
                         "short_desc": "Always \"workspace\" for this action",
                         "desc": "Fixed to `workspace`: this action manages the workspace credentials of the connector.",
                         "required": True,
@@ -5898,12 +5898,12 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "credentials_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Credentials Name",
+                        "display_name": "Credentials name",
                         "short_desc": "Credentials Name",
                         "desc": "The `credentials_name` value for this operation.",
                     },
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
@@ -5923,7 +5923,7 @@ public class MistralManifest {
                 "groups": ("Connectors",),
                 "fields": {
                     "consumer_scope": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Consumer Scope",
+                        "display_name": "Consumer scope",
                         "short_desc": "Always \"user\" for this action",
                         "desc": "Fixed to `user`: this action manages the user credentials of the connector.",
                         "required": True,
@@ -5932,12 +5932,12 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "credentials_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Credentials Name",
+                        "display_name": "Credentials name",
                         "short_desc": "Credentials Name",
                         "desc": "The `credentials_name` value for this operation.",
                     },
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
@@ -5956,11 +5956,11 @@ public class MistralManifest {
                 "groups": ("Connectors",),
                 "fields": {
                     "fetch_user_data": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Fetch User Data",
+                        "display_name": "Fetch user data",
                         "short_desc": "Fetch the user-level data associated with the connector, such as connection credentials",
                     },
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
@@ -5992,7 +5992,7 @@ public class MistralManifest {
                         "short_desc": "The optional url of the icon you want to associate to the connector.",
                     },
                     "system_prompt": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "System Prompt",
+                        "display_name": "System prompt",
                         "short_desc": "Optional system prompt for the connector.",
                     },
                     "server": <RestSchemaFieldOverlayInfo>{
@@ -6000,7 +6000,7 @@ public class MistralManifest {
                         "short_desc": "New server url for your mcp connector.",
                     },
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
@@ -6019,7 +6019,7 @@ public class MistralManifest {
                 "groups": ("Connectors",),
                 "fields": {
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
@@ -6049,7 +6049,7 @@ public class MistralManifest {
                         "desc": "The end of the time range.",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Maximum number of results per page",
                         "desc": "The maximum number of results to return in one page.",
                         "preselected": True,
@@ -6082,7 +6082,7 @@ public class MistralManifest {
                 "groups": ("Observability Logs",),
                 "fields": {
                     "field_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Field Name",
+                        "display_name": "Field name",
                         "short_desc": "Name of the field",
                         "desc": "The name of the field, as listed by the field listing action.",
                         "ref_data": "log-fields",
@@ -6123,7 +6123,7 @@ public class MistralManifest {
                         "desc": "The end of the time range.",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Maximum number of results per page",
                         "desc": "The maximum number of results to return in one page.",
                         "preselected": True,
@@ -6179,7 +6179,7 @@ public class MistralManifest {
                 "groups": ("Observability Traces",),
                 "fields": {
                     "field_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Field Name",
+                        "display_name": "Field name",
                         "short_desc": "Name of the field",
                         "desc": "The name of the field, as listed by the field listing action.",
                         "ref_data": "trace-fields",
@@ -6243,7 +6243,7 @@ public class MistralManifest {
                         "desc": "The end of the time range.",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Maximum number of results per page",
                         "desc": "The maximum number of results to return in one page.",
                         "preselected": True,
@@ -6311,7 +6311,7 @@ public class MistralManifest {
                         "desc": "The end of the time range.",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Maximum number of results per page",
                         "desc": "The maximum number of results to return in one page.",
                         "preselected": True,
@@ -6367,7 +6367,7 @@ public class MistralManifest {
                 "groups": ("Observability Spans",),
                 "fields": {
                     "field_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Field Name",
+                        "display_name": "Field name",
                         "short_desc": "Name of the field",
                         "desc": "The name of the field, as listed by the field listing action.",
                         "ref_data": "span-fields",
@@ -6408,7 +6408,7 @@ public class MistralManifest {
                         "desc": "The end of the time range.",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Maximum number of results per page",
                         "desc": "The maximum number of results to return in one page.",
                         "preselected": True,
@@ -6442,7 +6442,7 @@ public class MistralManifest {
                         "desc": "The end of the time range.",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Maximum number of results per page",
                         "desc": "The maximum number of results to return in one page.",
                         "preselected": True,
@@ -6498,7 +6498,7 @@ public class MistralManifest {
                 "groups": ("Observability Span Evaluations",),
                 "fields": {
                     "field_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Field Name",
+                        "display_name": "Field name",
                         "short_desc": "Name of the field",
                         "desc": "The name of the field, as listed by the field listing action.",
                         "ref_data": "span-evaluation-fields",
@@ -6543,7 +6543,7 @@ public class MistralManifest {
                         "desc": "The end of the time range.",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Maximum number of results per page",
                         "desc": "The maximum number of results to return in one page.",
                         "preselected": True,
@@ -6555,7 +6555,7 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "q": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Search Text",
+                        "display_name": "Search text",
                         "short_desc": "Text to filter by",
                         "desc": "Text to filter the listed pipelines by.",
                     },
@@ -6663,7 +6663,7 @@ public class MistralManifest {
                 "groups": ("Observability Pipelines",),
                 "fields": {
                     "pipeline_config_slugs": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Pipeline Config Slugs",
+                        "display_name": "Pipeline config slugs",
                         "short_desc": "Slugs of the pipeline configurations to search",
                         "desc": "The slugs of the pipeline configurations whose results to search, as listed under `pipeline_configs` of a pipeline; at least one is required.",
                         "preselected": True,
@@ -6679,7 +6679,7 @@ public class MistralManifest {
                         "desc": "The end of the time range.",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Maximum number of results per page",
                         "desc": "The maximum number of results to return in one page.",
                         "preselected": True,
@@ -6858,16 +6858,16 @@ public class MistralManifest {
                 "groups": ("Prompts",),
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                     },
                     "sort.field": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sort Field",
+                        "display_name": "Sort field",
                     },
                     "sort.direction": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sort Direction",
+                        "display_name": "Sort direction",
                     },
                 },
             },
@@ -6888,10 +6888,10 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "sharingScope": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sharing Scope",
+                        "display_name": "Sharing scope",
                     },
                     "workspaceRelation": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workspace Relation",
+                        "display_name": "Workspace relation",
                     },
                 },
             },
@@ -6946,10 +6946,10 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "sharingScope": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sharing Scope",
+                        "display_name": "Sharing scope",
                     },
                     "workspaceRelation": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workspace Relation",
+                        "display_name": "Workspace relation",
                     },
                 },
             },
@@ -7039,16 +7039,16 @@ public class MistralManifest {
                 "groups": ("Skills",),
                 "fields": {
                     "pageSize": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                     },
                     "pageToken": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                     },
                     "sort.field": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sort Field",
+                        "display_name": "Sort field",
                     },
                     "sort.direction": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sort Direction",
+                        "display_name": "Sort direction",
                     },
                 },
             },
@@ -7069,10 +7069,10 @@ public class MistralManifest {
                         "preselected": True,
                     },
                     "sharingScope": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sharing Scope",
+                        "display_name": "Sharing scope",
                     },
                     "workspaceRelation": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workspace Relation",
+                        "display_name": "Workspace relation",
                     },
                 },
             },
@@ -7127,10 +7127,10 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "sharingScope": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sharing Scope",
+                        "display_name": "Sharing scope",
                     },
                     "workspaceRelation": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Workspace Relation",
+                        "display_name": "Workspace relation",
                     },
                 },
             },
@@ -8459,7 +8459,7 @@ public class MistralManifest {
                         "desc": "The `model` value for this operation.",
                     },
                     "ttl_seconds": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Ttl Seconds",
+                        "display_name": "TTL seconds",
                         "short_desc": "Ttl Seconds",
                         "desc": "The `ttl_seconds` value for this operation.",
                     },
@@ -8529,7 +8529,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "include_deleted": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Deleted",
+                        "display_name": "Include deleted",
                         "short_desc": "Include Deleted",
                         "desc": "The `include_deleted` value for this operation.",
                     },
@@ -8595,7 +8595,7 @@ public class MistralManifest {
                 "groups": ("Service Accounts",),
                 "fields": {
                     "service_account_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Service Account ID",
+                        "display_name": "Service account ID",
                         "short_desc": "Service Account ID",
                         "desc": "The `service_account_id` value for this operation.",
                         "ref_data": "service-accounts",
@@ -8614,7 +8614,7 @@ public class MistralManifest {
                 "groups": ("Service Accounts",),
                 "fields": {
                     "service_account_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Service Account ID",
+                        "display_name": "Service account ID",
                         "short_desc": "Service Account ID",
                         "desc": "The `service_account_id` value for this operation.",
                         "ref_data": "service-accounts",
@@ -8638,7 +8638,7 @@ public class MistralManifest {
                 "groups": ("Service Accounts",),
                 "fields": {
                     "service_account_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Service Account ID",
+                        "display_name": "Service account ID",
                         "short_desc": "Service Account ID",
                         "desc": "The `service_account_id` value for this operation.",
                         "ref_data": "service-accounts",
@@ -8657,7 +8657,7 @@ public class MistralManifest {
                 "groups": ("Service Accounts",),
                 "fields": {
                     "service_account_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Service Account ID",
+                        "display_name": "Service account ID",
                         "short_desc": "Service Account ID",
                         "desc": "The `service_account_id` value for this operation.",
                         "ref_data": "service-accounts",
@@ -8680,7 +8680,7 @@ public class MistralManifest {
                 "groups": ("Service Accounts",),
                 "fields": {
                     "service_account_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Service Account ID",
+                        "display_name": "Service account ID",
                         "short_desc": "Service Account ID",
                         "desc": "The `service_account_id` value for this operation.",
                         "ref_data": "service-accounts",
@@ -8782,7 +8782,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "consumer_scope": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Consumer Scope",
+                        "display_name": "Consumer scope",
                         "short_desc": "Always \"organization\" for this action",
                         "desc": "Fixed to `organization`: this action applies to the organization.",
                         "required": True,
@@ -8811,7 +8811,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "consumer_scope": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Consumer Scope",
+                        "display_name": "Consumer scope",
                         "short_desc": "Always \"workspace\" for this action",
                         "desc": "Fixed to `workspace`: this action applies to the current workspace.",
                         "required": True,
@@ -8840,7 +8840,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "consumer_scope": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Consumer Scope",
+                        "display_name": "Consumer scope",
                         "short_desc": "Always \"user\" for this action",
                         "desc": "Fixed to `user`: this action applies to the calling user.",
                         "required": True,
@@ -8868,7 +8868,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "consumer_scope": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Consumer Scope",
+                        "display_name": "Consumer scope",
                         "short_desc": "Always \"organization\" for this action",
                         "desc": "Fixed to `organization`: this action applies to the organization.",
                         "required": True,
@@ -8897,7 +8897,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "consumer_scope": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Consumer Scope",
+                        "display_name": "Consumer scope",
                         "short_desc": "Always \"workspace\" for this action",
                         "desc": "Fixed to `workspace`: this action applies to the current workspace.",
                         "required": True,
@@ -8926,7 +8926,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "consumer_scope": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Consumer Scope",
+                        "display_name": "Consumer scope",
                         "short_desc": "Always \"user\" for this action",
                         "desc": "Fixed to `user`: this action applies to the calling user.",
                         "required": True,
@@ -8947,7 +8947,7 @@ public class MistralManifest {
                 "groups": ("Connectors",),
                 "fields": {
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
@@ -8966,14 +8966,14 @@ public class MistralManifest {
                 "groups": ("Connectors",),
                 "fields": {
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
                         "supports_custom_values": True,
                     },
                     "consumer_scope": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Consumer Scope",
+                        "display_name": "Consumer scope",
                         "short_desc": "Always \"workspace\" for this action",
                         "desc": "Fixed to `workspace`: this action applies to the current workspace.",
                         "required": True,
@@ -8990,7 +8990,7 @@ public class MistralManifest {
                         "short_desc": "Human-readable title for the credentials.",
                     },
                     "is_default": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Is Default",
+                        "display_name": "Is default",
                         "short_desc": "Controls whether this credential is the default for its auth method. On creation: if no credential exists yet for this auth method, the credential is automatically set as default when is_default is true or omitted; setting is_default to false is rejected because a default must exist. If other credentials already exist, setting is_default to true promotes this credential (demoting the previous default); false or omitted creates it as non-default. On update: true promotes this credential, false is rejected if it is currently the default (promote another credential first), omitted leaves the default status unchanged.",
                     },
                     "credentials": <RestSchemaFieldOverlayInfo>{
@@ -9024,14 +9024,14 @@ public class MistralManifest {
                 "groups": ("Connectors",),
                 "fields": {
                     "connector_id_or_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Connector ID Or Name",
+                        "display_name": "Connector ID or name",
                         "short_desc": "Connector ID Or Name",
                         "desc": "The `connector_id_or_name` value for this operation.",
                         "ref_data": "connectors",
                         "supports_custom_values": True,
                     },
                     "consumer_scope": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Consumer Scope",
+                        "display_name": "Consumer scope",
                         "short_desc": "Always \"user\" for this action",
                         "desc": "Fixed to `user`: this action applies to the calling user.",
                         "required": True,
@@ -9048,7 +9048,7 @@ public class MistralManifest {
                         "short_desc": "Human-readable title for the credentials.",
                     },
                     "is_default": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Is Default",
+                        "display_name": "Is default",
                         "short_desc": "Controls whether this credential is the default for its auth method. On creation: if no credential exists yet for this auth method, the credential is automatically set as default when is_default is true or omitted; setting is_default to false is rejected because a default must exist. If other credentials already exist, setting is_default to true promotes this credential (demoting the previous default); false or omitted creates it as non-default. On update: true promotes this credential, false is rejected if it is currently the default (promote another credential first), omitted leaves the default status unchanged.",
                     },
                     "credentials": <RestSchemaFieldOverlayInfo>{
@@ -9150,7 +9150,7 @@ public class MistralManifest {
                         ),
                     },
                     "index_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Index Name",
+                        "display_name": "Index name",
                         "short_desc": "Index Name",
                         "desc": "The `index_name` value for this operation.",
                         "ref_data": "search-indexes",
@@ -9231,7 +9231,7 @@ public class MistralManifest {
                         ),
                     },
                     "owner_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Owner Type",
+                        "display_name": "Owner type",
                         "short_desc": "Owner Type",
                         "desc": "The `owner_type` value for this operation.",
                         "allowed_values": (
@@ -9255,22 +9255,22 @@ public class MistralManifest {
                         "sensitive": True,
                     },
                     "encryption_key": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Encryption Key",
+                        "display_name": "Encryption key",
                         "short_desc": "Encryption key used to decrypt webhook payloads",
                         "sensitive": True,
                     },
                     "url_verification_token": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "URL Verification Token",
+                        "display_name": "URL verification token",
                         "short_desc": "Token the provider echoes back when verifying the URL. Required for WhatsApp (paste the same value in the Verify token field of the Meta App Dashboard), forbidden for other providers",
                         "sensitive": True,
                     },
                     "expires_at": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Expires At",
+                        "display_name": "Expires at",
                         "short_desc": "Expires At",
                         "desc": "The `expires_at` value for this operation.",
                     },
                     "signature_hash_algorithm": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Signature Hash Algorithm",
+                        "display_name": "Signature hash algorithm",
                         "short_desc": "Signature Hash Algorithm",
                         "desc": "The `signature_hash_algorithm` value for this operation.",
                         "allowed_values": (
@@ -9285,28 +9285,28 @@ public class MistralManifest {
                         ),
                     },
                     "signature_header_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Signature Header Name",
+                        "display_name": "Signature header name",
                         "short_desc": "Signature Header Name",
                         "desc": "The `signature_header_name` value for this operation.",
                     },
                     "validity_period_second": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Validity Period Second",
+                        "display_name": "Validity period second",
                         "short_desc": "Maximum allowed drift in seconds between the signed timestamp and reception time, eg 300",
                     },
                     "signature_extractor_regex": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Signature Extractor Regex",
+                        "display_name": "Signature extractor regex",
                         "short_desc": "Regex to extract signature, eg sha256=(.*)",
                     },
                     "timestamp_extractor_regex": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Timestamp Extractor Regex",
+                        "display_name": "Timestamp extractor regex",
                         "short_desc": "Regex to extract the timestamp from the signature header, used as {timestamp}, eg t=([^,]+)",
                     },
                     "signature_payload_pattern": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Signature Payload Pattern",
+                        "display_name": "Signature payload pattern",
                         "short_desc": "Pattern for signature payload, eg {body} or {timestamp}.{body}",
                     },
                     "signature_encoding": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Signature Encoding",
+                        "display_name": "Signature encoding",
                         "short_desc": "Signature Encoding",
                         "desc": "The `signature_encoding` value for this operation.",
                         "allowed_values": (
@@ -9321,16 +9321,16 @@ public class MistralManifest {
                         ),
                     },
                     "success_status_code": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Success Status Code",
+                        "display_name": "Success status code",
                         "short_desc": "Success Status Code",
                         "desc": "The `success_status_code` value for this operation.",
                     },
                     "event_type_pattern": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Event Type Pattern",
+                        "display_name": "Event type pattern",
                         "short_desc": "Pattern for the event type, with {body.<path>} and {headers.<Header-Name>} placeholders, eg {body.type} or {headers.X-GitHub-Event}",
                     },
                     "event_id_pattern": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Event ID Pattern",
+                        "display_name": "Event ID pattern",
                         "short_desc": "Pattern for a unique event identifier used to deduplicate deliveries, with {body.<path>} and {headers.<Header-Name>} placeholders, eg {body.id} or {body.event_id}.{headers.X-Delivery-Id}. Defaults to a hash of the request body",
                     },
                 },
@@ -9505,19 +9505,19 @@ public class MistralManifest {
                 "groups": ("Admin Billing",),
                 "fields": {
                     "usage_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Usage Type",
+                        "display_name": "Usage type",
                         "short_desc": "Usage event types to include.",
                     },
                     "billing_metric": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Billing Metric",
+                        "display_name": "Billing metric",
                         "short_desc": "Billing metric identifiers to include.",
                     },
                     "billing_display_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Billing Display Name",
+                        "display_name": "Billing display name",
                         "short_desc": "Customer-facing billing metric names to include.",
                     },
                     "billing_group": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Billing Group",
+                        "display_name": "Billing group",
                         "short_desc": "Billing metric components to include.",
                     },
                     "workspace_ids": <RestSchemaFieldOverlayInfo>{
@@ -9539,23 +9539,23 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "service_account_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Service Account ID",
+                        "display_name": "Service account ID",
                         "short_desc": "Service account IDs to include.",
                         "element_ref_data": "service-accounts",
                         "supports_custom_values": True,
                     },
                     "api_key_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "API Key ID",
+                        "display_name": "API key ID",
                         "short_desc": "API key IDs to include.",
                         "element_ref_data": "admin-api-keys",
                         "supports_custom_values": True,
                     },
                     "api_zone": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "API Zone",
+                        "display_name": "API zone",
                         "short_desc": "Inference regions to include.",
                     },
                     "service_tier": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Service Tier",
+                        "display_name": "Service tier",
                         "short_desc": "Service tiers to include.",
                     },
                     "start": <RestSchemaFieldOverlayInfo>{
@@ -9571,11 +9571,11 @@ public class MistralManifest {
                         "short_desc": "Additional inclusion or exclusion filters applied alongside the dimension fields.",
                     },
                     "group_by": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Group By",
+                        "display_name": "Group by",
                         "short_desc": "Dimensions used to group the returned usage rows.",
                     },
                     "time_bucket": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Time Bucket",
+                        "display_name": "Time bucket",
                         "short_desc": "Time interval used to bucket grouped rows.",
                         "allowed_values": (
                             <AllowedValueInfo>{
@@ -9584,19 +9584,19 @@ public class MistralManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "1min",
-                                "display_name": "1 Minute",
+                                "display_name": "1 minute",
                             },
                             <AllowedValueInfo>{
                                 "value": "5min",
-                                "display_name": "5 Minutes",
+                                "display_name": "5 minutes",
                             },
                             <AllowedValueInfo>{
                                 "value": "15min",
-                                "display_name": "15 Minutes",
+                                "display_name": "15 minutes",
                             },
                             <AllowedValueInfo>{
                                 "value": "30min",
-                                "display_name": "30 Minutes",
+                                "display_name": "30 minutes",
                             },
                             <AllowedValueInfo>{
                                 "value": "hour",
@@ -9604,7 +9604,7 @@ public class MistralManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "4hours",
-                                "display_name": "4 Hours",
+                                "display_name": "4 hours",
                             },
                             <AllowedValueInfo>{
                                 "value": "day",
@@ -9633,11 +9633,11 @@ public class MistralManifest {
                         "short_desc": "Number of grouped rows to skip.",
                     },
                     "include_aggregates": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Aggregates",
+                        "display_name": "Include aggregates",
                         "short_desc": "Return aggregates computed over the complete filtered result set.",
                     },
                     "include_nb_api_calls": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Nb API Calls",
+                        "display_name": "Include nb API calls",
                         "short_desc": "Include the number of distinct API calls in grouped rows and aggregates.",
                     },
                 },
@@ -9657,7 +9657,7 @@ public class MistralManifest {
                         "short_desc": "Page number to return.",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Maximum number of results per page.",
                     },
                     "email": <RestSchemaFieldOverlayInfo>{
@@ -9665,7 +9665,7 @@ public class MistralManifest {
                         "short_desc": "Email address to filter users and invitations.",
                     },
                     "include_inactive": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Inactive",
+                        "display_name": "Include inactive",
                         "short_desc": "Also return deactivated and blocked members.",
                     },
                 },
@@ -9697,7 +9697,7 @@ public class MistralManifest {
                 "groups": ("Admin Users",),
                 "fields": {
                     "role_names": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Role Names",
+                        "display_name": "Role names",
                         "short_desc": "Simplified role names to assign. Mutually exclusive with 'roles'.",
                     },
                     "roles": <RestSchemaFieldOverlayInfo>{
@@ -9705,7 +9705,7 @@ public class MistralManifest {
                         "short_desc": "Role values to assign. Mutually exclusive with 'role_names'.",
                     },
                     "role_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Role Name",
+                        "display_name": "Role name",
                         "short_desc": "Deprecated single role name, kept for backward compatibility. Mutually exclusive with 'role'.",
                         "allowed_values": (
                             <AllowedValueInfo>{
@@ -9714,11 +9714,11 @@ public class MistralManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "billing_manager",
-                                "display_name": "Billing Manager",
+                                "display_name": "Billing manager",
                             },
                             <AllowedValueInfo>{
                                 "value": "organization_admin",
-                                "display_name": "Organization Admin",
+                                "display_name": "Organization admin",
                             },
                         ),
                     },
@@ -9731,7 +9731,7 @@ public class MistralManifest {
                         "short_desc": "Email address, comma-separated emails, or newline-separated emails to invite.",
                     },
                     "subscription_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Subscription Type",
+                        "display_name": "Subscription type",
                         "short_desc": "Deprecated single product seat to assign.",
                         "allowed_values": (
                             <AllowedValueInfo>{
@@ -9744,7 +9744,7 @@ public class MistralManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "ON_PREMISE",
-                                "display_name": "On-Premises",
+                                "display_name": "On-premises",
                             },
                             <AllowedValueInfo>{
                                 "value": "LICENSE",
@@ -9757,15 +9757,15 @@ public class MistralManifest {
                         ),
                     },
                     "subscription_types": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Subscription Types",
+                        "display_name": "Subscription types",
                         "short_desc": "Product seats to assign to invited users.",
                     },
                     "subscription_seat_automatic_granting": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Subscription Seat Automatic Granting",
+                        "display_name": "Subscription seat automatic granting",
                         "short_desc": "Whether to grant subscription seats automatically.",
                     },
                     "email_language": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Email Language",
+                        "display_name": "Email language",
                         "short_desc": "Language used for invitation emails.",
                         "allowed_values": (
                             <AllowedValueInfo>{
@@ -9863,7 +9863,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "role_names": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Role Names",
+                        "display_name": "Role names",
                         "short_desc": "Simplified role names to assign. Mutually exclusive with 'roles'.",
                     },
                     "roles": <RestSchemaFieldOverlayInfo>{
@@ -9871,7 +9871,7 @@ public class MistralManifest {
                         "short_desc": "Role values to assign. Mutually exclusive with 'role_names'.",
                     },
                     "role_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Role Name",
+                        "display_name": "Role name",
                         "short_desc": "Deprecated single role name, kept for backward compatibility. Mutually exclusive with 'role'.",
                         "allowed_values": (
                             <AllowedValueInfo>{
@@ -9880,11 +9880,11 @@ public class MistralManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "billing_manager",
-                                "display_name": "Billing Manager",
+                                "display_name": "Billing manager",
                             },
                             <AllowedValueInfo>{
                                 "value": "organization_admin",
-                                "display_name": "Organization Admin",
+                                "display_name": "Organization admin",
                             },
                         ),
                     },
@@ -9893,7 +9893,7 @@ public class MistralManifest {
                         "short_desc": "Deprecated legacy single role value, kept for backward compatibility. Mutually exclusive with 'role_name'.",
                     },
                     "subscription_types": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Subscription Types",
+                        "display_name": "Subscription types",
                         "short_desc": "Product seats to assign to the member.",
                     },
                 },
@@ -9991,7 +9991,7 @@ public class MistralManifest {
                         "short_desc": "Page number to return.",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Maximum number of results per page.",
                     },
                 },
@@ -10017,7 +10017,7 @@ public class MistralManifest {
                 "groups": ("Admin Workspaces",),
                 "fields": {
                     "is_archived": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Is Archived",
+                        "display_name": "Is archived",
                         "short_desc": "Whether to include archived Workspaces.",
                     },
                     "page": <RestSchemaFieldOverlayInfo>{
@@ -10025,7 +10025,7 @@ public class MistralManifest {
                         "short_desc": "Page number to return.",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Maximum number of results per page.",
                     },
                     "search": <RestSchemaFieldOverlayInfo>{
@@ -10057,11 +10057,11 @@ public class MistralManifest {
                         "short_desc": "Workspace icon.",
                     },
                     "add_all_org_members": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Add All Org Members",
+                        "display_name": "Add all org members",
                         "short_desc": "Whether to add all Organization members to the Workspace.",
                     },
                     "admin_user_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Admin User ID",
+                        "display_name": "Admin user ID",
                         "short_desc": "User ID to grant the Workspace Admin role to.",
                         "ref_data": "admin-users",
                         "supports_custom_values": True,
@@ -10217,7 +10217,7 @@ public class MistralManifest {
                         "short_desc": "New monthly usage limit amount.",
                     },
                     "no_monthly_limit": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "No Monthly Limit",
+                        "display_name": "No monthly limit",
                         "short_desc": "Whether to remove the monthly usage limit.",
                     },
                 },
@@ -10247,7 +10247,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "api_zone": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "API Zone",
+                        "display_name": "API zone",
                         "short_desc": "Regional inference zone to filter results.",
                         "allowed_values": (
                             <AllowedValueInfo>{
@@ -10277,19 +10277,19 @@ public class MistralManifest {
                 "groups": ("Admin Audit Logs",),
                 "fields": {
                     "actor_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Actor Type",
+                        "display_name": "Actor type",
                         "short_desc": "Actor types to include in the audit log results.",
                     },
                     "event_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Event Type",
+                        "display_name": "Event type",
                         "short_desc": "Event types to include in the audit log results.",
                     },
                     "target_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Target Type",
+                        "display_name": "Target type",
                         "short_desc": "Target resource types to include in the audit log results.",
                     },
                     "actor_user_uuid": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Actor User UUID",
+                        "display_name": "Actor user UUID",
                         "short_desc": "Filter logs by the UUID of the user who performed the action.",
                         "ref_data": "admin-users",
                         "supports_custom_values": True,
@@ -10327,7 +10327,7 @@ public class MistralManifest {
                         "short_desc": "Page number to return.",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Maximum number of results per page.",
                     },
                     "search": <RestSchemaFieldOverlayInfo>{
@@ -10362,35 +10362,35 @@ public class MistralManifest {
                             },
                             <AllowedValueInfo>{
                                 "value": "dev_contributor",
-                                "display_name": "Dev Contributor",
+                                "display_name": "Dev contributor",
                             },
                             <AllowedValueInfo>{
                                 "value": "mistral_code_user",
-                                "display_name": "Mistral Code User",
+                                "display_name": "Mistral Code user",
                             },
                             <AllowedValueInfo>{
                                 "value": "vibe_code_cli_user",
-                                "display_name": "Vibe Code CLI User",
+                                "display_name": "Vibe Code CLI user",
                             },
                             <AllowedValueInfo>{
                                 "value": "cloud_user",
-                                "display_name": "Cloud User",
+                                "display_name": "Cloud user",
                             },
                             <AllowedValueInfo>{
                                 "value": "workspace_contributor",
-                                "display_name": "Workspace Contributor",
+                                "display_name": "Workspace contributor",
                             },
                             <AllowedValueInfo>{
                                 "value": "workspace_admin",
-                                "display_name": "Workspace Admin",
+                                "display_name": "Workspace admin",
                             },
                             <AllowedValueInfo>{
                                 "value": "observability_viewer",
-                                "display_name": "Observability Viewer",
+                                "display_name": "Observability viewer",
                             },
                             <AllowedValueInfo>{
                                 "value": "workflow_executor",
-                                "display_name": "Workflow Executor",
+                                "display_name": "Workflow executor",
                             },
                             <AllowedValueInfo>{
                                 "value": "member",
@@ -10504,7 +10504,7 @@ public class MistralManifest {
                         "short_desc": "Page number to return.",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Maximum number of results per page.",
                     },
                 },
@@ -10580,7 +10580,7 @@ public class MistralManifest {
                         "short_desc": "Page number to return.",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Maximum number of results per page.",
                     },
                 },
@@ -10602,7 +10602,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "role_names": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Role Names",
+                        "display_name": "Role names",
                         "short_desc": "Simplified role names to assign. Mutually exclusive with 'roles'.",
                     },
                     "roles": <RestSchemaFieldOverlayInfo>{
@@ -10645,7 +10645,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "role_names": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Role Names",
+                        "display_name": "Role names",
                         "short_desc": "Simplified role names to assign. Mutually exclusive with 'roles'.",
                     },
                     "roles": <RestSchemaFieldOverlayInfo>{
@@ -10699,7 +10699,7 @@ public class MistralManifest {
                         "supports_custom_values": True,
                     },
                     "organization_role": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Organization Role",
+                        "display_name": "Organization role",
                         "short_desc": "Organization role to assign to the group: a role name (`member`, `billing_manager`, `organization_admin`) or a role UUID.",
                     },
                 },
@@ -10803,11 +10803,11 @@ public class MistralManifest {
                 "groups": ("Admin SCIM",),
                 "fields": {
                     "dry_run": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Dry Run",
+                        "display_name": "Dry run",
                         "short_desc": "Preview all synchronization changes without applying them.",
                     },
                     "sync_config": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sync Config",
+                        "display_name": "Sync config",
                         "short_desc": "Categories to synchronize. Required when dry_run is false; ignored for dry runs.",
                     },
                 },
@@ -10839,11 +10839,11 @@ public class MistralManifest {
                 "groups": ("Admin Analytics",),
                 "fields": {
                     "start_time": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Start Time",
+                        "display_name": "Start time",
                         "short_desc": "Start of the queried window, as a Unix timestamp in seconds.",
                     },
                     "end_time": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "End Time",
+                        "display_name": "End time",
                         "short_desc": "End of the queried window, as a Unix timestamp in seconds.",
                     },
                 },
@@ -10859,11 +10859,11 @@ public class MistralManifest {
                 "groups": ("Admin Analytics",),
                 "fields": {
                     "start_time": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Start Time",
+                        "display_name": "Start time",
                         "short_desc": "Start of the queried window, as a Unix timestamp in seconds.",
                     },
                     "end_time": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "End Time",
+                        "display_name": "End time",
                         "short_desc": "End of the queried window, as a Unix timestamp in seconds.",
                     },
                 },
@@ -10879,11 +10879,11 @@ public class MistralManifest {
                 "groups": ("Admin Analytics",),
                 "fields": {
                     "start_time": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Start Time",
+                        "display_name": "Start time",
                         "short_desc": "Start of the queried window, as a Unix timestamp in seconds.",
                     },
                     "end_time": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "End Time",
+                        "display_name": "End time",
                         "short_desc": "End of the queried window, as a Unix timestamp in seconds.",
                     },
                     "granularity": <RestSchemaFieldOverlayInfo>{
@@ -10921,11 +10921,11 @@ public class MistralManifest {
                 "groups": ("Admin Analytics",),
                 "fields": {
                     "start_time": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Start Time",
+                        "display_name": "Start time",
                         "short_desc": "Start of the queried window, as a Unix timestamp in seconds.",
                     },
                     "end_time": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "End Time",
+                        "display_name": "End time",
                         "short_desc": "End of the queried window, as a Unix timestamp in seconds.",
                     },
                     "workspace_id": <RestSchemaFieldOverlayInfo>{
@@ -10947,11 +10947,11 @@ public class MistralManifest {
                 "groups": ("Admin Analytics",),
                 "fields": {
                     "start_time": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Start Time",
+                        "display_name": "Start time",
                         "short_desc": "Start of the queried window, as a Unix timestamp in seconds.",
                     },
                     "end_time": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "End Time",
+                        "display_name": "End time",
                         "short_desc": "End of the queried window, as a Unix timestamp in seconds.",
                     },
                 },

@@ -46,7 +46,7 @@ public class CustomerIoCollectionDataType inherits HashDataType {
             },
             "data_type": {
                 "type": StringOrNothingType,
-                "display_name": "Data Type",
+                "display_name": "Data type",
                 "short_desc": "Data type",
                 "desc": "The data type of the collection (e.g., `json`, `csv`, `url`)",
             },
@@ -58,13 +58,13 @@ public class CustomerIoCollectionDataType inherits HashDataType {
             },
             "created_at": {
                 "type": IntOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Created timestamp",
                 "desc": "Unix timestamp when the collection was created",
             },
             "updated_at": {
                 "type": IntOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Updated timestamp",
                 "desc": "Unix timestamp when the collection was last updated",
             },

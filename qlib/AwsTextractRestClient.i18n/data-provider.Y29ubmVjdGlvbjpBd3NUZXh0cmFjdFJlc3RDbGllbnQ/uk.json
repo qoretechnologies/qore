@@ -8,7 +8,7 @@
           "message": "Підключення до [AWS Textract](https://aws.amazon.com/textract/) для витягування тексту та структури документів через REST-виклики з підписом SigV4. Наслідує всі режими автентифікації AWS від AwsRestConnection (статичні ключі, змінні середовища, роль завдання ECS, IMDSv2, STS AssumeRole). Пінг аутентифікується за допомогою `ListAdapters` і вимагає `textract:ListAdapters`; відмова у доступі повідомляється як помилка."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "AWS Textract Connection",
+          "source": "AWS Textract connection",
           "message": "Підключення AWS Textract"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2V4dGVybmFsX2lk.desc": {

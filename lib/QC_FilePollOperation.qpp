@@ -34,6 +34,7 @@
 #include "qore/Qore.h"
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/intern/QC_FilePollOperation.h"
+#include "qore/intern/QC_File.h"
 
 //! File poll operation object returned by File polling methods
 /** This class implements the polling logic for Files and the state machine behind it
@@ -44,7 +45,7 @@
 
     @since %Qore 1.19
 */
-qclass FilePollOperation [arg=SocketPollOperationBase* op; vparent=SocketPollOperationBase<auto>];
+qclass FilePollOperation [dom=FILESYSTEM; arg=SocketPollOperationBase* op; vparent=SocketPollOperationBase<auto>];
 
 //! Creates the object with the given goal
 /** @param file the File object to poll
@@ -56,9 +57,19 @@ qclass FilePollOperation [arg=SocketPollOperationBase* op; vparent=SocketPollOpe
     @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow the file to
     be read
     @throw FILE-OPEN-ERROR the path contains a NUL character; see @ref path_nul_characters
+    @throw ILLEGAL-EXPRESSION called with a system constant object (@ref Qore::stdin "stdin",
+    @ref Qore::stdout "stdout", @ref Qore::stderr "stderr") for code that is restricted from
+    @ref no-terminal-io "terminal I/O"
+    @throw SHARED-OBJECT-ERROR called with a system constant object by code that a restricting sandbox or a sandbox
+    with an isolation domain governs, as for @ref Qore::File::open() "File::open()" (see @ref Qore::File "File")
 */
 FilePollOperation::constructor(ReadOnlyFile[File] file, string path, bool as_string, int num_bytes = -1)
         [flags=NAMED_ARGS] {
+    // the file is reopened as by File::open() (qore#8338)
+    if (check_terminal_io(obj_file, "FilePollOperation::constructor", xsink)
+        || check_standard_descriptor_change(obj_file, **file, "FilePollOperation::constructor", xsink)) {
+        return;
+    }
     TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
     if (*xsink || q_check_path(**npath, "FILE-OPEN-ERROR", xsink)) {
         return;

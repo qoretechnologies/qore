@@ -8,7 +8,7 @@
           "message": "與 [Cohere](https://cohere.com) REST API 的連接，支援對話、嵌入、重排序與分類。\n\n需要 Bearer 認證的 API 金鑰。請至 [Cohere 控制台](https://dashboard.cohere.com/api-keys) 取得您的 API 金鑰。\n\n當此連接被選用於對話、嵌入或重排序時，所使用的模型由 `chat-model`、`embedding-model` 和 `rerank-model` 選項獨立設定。\n\nPing 測試可驗證 API 金鑰有效性，但不會產生內容。成功的 Ping 不代表試用金鑰仍有剩餘的推論配額。"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Cohere REST Connection",
+          "source": "Cohere REST connection",
           "message": "Cohere REST 連接"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

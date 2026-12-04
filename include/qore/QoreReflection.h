@@ -32,6 +32,22 @@
 
 #define _QORE_QOREREFLECTION_H
 
+#include <qore/QoreParseOptions.h>
+
+class QoreExternalProgramLocation;
+class QoreClass;
+class QoreNamespace;
+class QoreProgram;
+class QoreTypeInfo;
+class QoreValue;
+class QoreString;
+class QoreStringNode;
+class QoreHashNode;
+class QoreListNode;
+class ExceptionSink;
+
+#include <qore/common.h>
+
 //! external wrapper class for function and call variants
 /** @since %Qore 0.9
 */
@@ -1012,9 +1028,11 @@ public:
         class reaches only through a class inherited with \c private:internal below the object's own class is
         reachable as the language makes it reachable: for callers to which the language's member access applies
         (appliesMemberAccess()), only from the class context of the class on that \c private:internal path (the
-        class that inherits \a cls with \c private:internal, or a class between it and \a cls); other callers may
-        use every element of the object's hierarchy, as they may use every element whatever its access (issue
-        #6644)
+        class that inherits \a cls with \c private:internal, or a class between it and \a cls); an element of a class
+        that the object's class inherits privately (\c private, directly or through a class that it inherits) is
+        reachable for those callers only from a class context in the object's hierarchy, as the language refuses it
+        outside (\c BASE-CLASS-IS-PRIVATE; issue #6613); other callers may use every element of the object's
+        hierarchy, as they may use every element whatever its access (issue #6644)
 
         @param obj the object
         @param cls the class that declares the element

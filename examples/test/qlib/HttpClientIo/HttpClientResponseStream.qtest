@@ -147,9 +147,9 @@ class HookedManager inherits HttpClientConnectionManager {
     }
 
     HttpClientStreamHandle acquireAndStartStreaming(string url, string method, string path, *hash<auto> headers,
-            bool body_streaming = False, *data body) {
+            bool body_streaming = False, *data body, *int deadline_us) {
         return new HookedStreamHandle(self, HttpClientConnectionManager::acquireAndStartStreaming(url, method, path,
-            headers, body_streaming, body));
+            headers, body_streaming, body, deadline_us));
     }
 
     setBeforeRead(code c) {
@@ -307,6 +307,7 @@ public class HttpClientResponseStreamTest inherits QUnit::Test {
         addTestCase("chunk data delivered as it is received", \chunkReceiveTest());
         addTestCase("connection closed in a body", \closedBodyTest());
         addTestCase("chunk framing", \chunkFramingTest());
+        addTestCase("hooked manager receives deadline_us", \deadlineHookTest());
         set_return_value(main());
     }
 
@@ -675,5 +676,37 @@ public class HttpClientResponseStreamTest inherits QUnit::Test {
             assertEq(Type::String, err.err.type(), "no error");
             assertRegex("not followed by CRLF", err.desc);
         }
+    }
+
+    #! qore#8400: HookedManager::acquireAndStartStreaming() must match the base signature (including trailing
+    #! *int deadline_us) so calls that pass a non-NOTHING deadline do not bypass the override
+    deadlineHookTest() {
+        RawServer server((RawServer::getLengthHeader(2) + "ok",));
+        HookedManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+        });
+        on_exit mgr.closeAll();
+        bool hook_ran = False;
+        mgr.setBeforeRead(sub () {
+            hook_ran = True;
+        });
+        int deadline_us = clock_get_monotonic_us() + 30 * 1000000;
+        HttpClientStreamHandle sh = mgr.acquireAndStartStreaming(server.getUrl(), "GET", "/deadline", NOTHING,
+            False, NOTHING, deadline_us);
+        on_exit sh.cancel();
+        assertTrue(sh instanceof HookedStreamHandle,
+            "acquireAndStartStreaming with deadline_us ran HookedManager override");
+        # read once to trigger before_read on the HookedStreamHandle
+        sh.readData(10s);
+        assertTrue(hook_ran, "before_read hook ran when deadline_us was passed");
+
+        # prove deadline_us is forwarded to the base: an already-expired deadline raises a timeout error
+        int expired_deadline_us = clock_get_monotonic_us() - 1000000;
+        assertThrows("HTTPCLIENT-TIMEOUT", sub () {
+            mgr.acquireAndStartStreaming(server.getUrl(), "GET", "/expired", NOTHING, False, NOTHING,
+                expired_deadline_us);
+        });
     }
 }

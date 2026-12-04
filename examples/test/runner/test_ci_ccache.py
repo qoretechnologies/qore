@@ -15,11 +15,14 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
 import time
 import unittest
+
+from test_ci_suites import macos_build_phases
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -235,17 +238,18 @@ class CiCcacheTest(unittest.TestCase):
         self.assertEqual([own], self.key_dirs())
 
     def test_test_macos_uses_it_around_the_build(self):
-        text = (ROOT / "examples/test/docker_test/test-macos.sh").read_text()
-        setup = text.index("qore_ccache_setup")
-        cmake = text.index("cmake .. \\")
-        make = text.index("make -j${MAKE_JOBS}")
-        finish = text.index("qore_ccache_finish")
-        self.assertLess(text.index('. "${QORE_SRC_DIR}/test/docker_test/ccache-ci.sh"'), setup)
-        self.assertLess(setup, cmake)
-        self.assertLess(cmake, text.index("${CCACHE_CMAKE_ARGS}"))
-        self.assertLess(text.index("${CCACHE_CMAKE_ARGS}"), make)
-        self.assertLess(make, finish)
-        self.assertLess(finish, text.index("./run_tests.sh"))
+        commands, build, runner = macos_build_phases()
+        setup = commands.index("qore_ccache_setup")
+        finish = commands.index("qore_ccache_finish")
+        self.assertLess(commands.index('. "${QORE_SRC_DIR}/test/docker_test/ccache-ci.sh"'), setup)
+        self.assertLess(setup, build)
+        # Inspect the configure arguments as a single command, including all its continuations.
+        configures = [shlex.split(cmd, comments=True) for cmd in commands[setup + 1:build] if cmd.startswith("cmake ")]
+        self.assertEqual(1, len(configures), "ccache setup must precede CMake configuration")
+        self.assertIn("..", configures[0])
+        self.assertIn("${CCACHE_CMAKE_ARGS}", configures[0])
+        self.assertLess(build, finish)
+        self.assertLess(finish, runner)
         # no other CI script uses the compiler cache
         for script in sorted((ROOT / "examples/test/docker_test").glob("*.sh")):
             if script.name not in ("test-macos.sh", "ccache-ci.sh"):

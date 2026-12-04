@@ -8,7 +8,7 @@
           "message": "Připojení k REST API ClickFunnels pro správu kontaktů, objednávek, produktů, funnelů, kurzů, formulářů a splnění\n\n**Ověřování** probíhá přes OAuth2 s platformní aplikací ClickFunnels, které nastaví URL API na pracovní prostor, jejž autorizujete, nebo jako záložní možnost přes **token API** s poddoménou vašeho týmu."
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "ClickFunnels REST Connection",
+          "source": "ClickFunnels REST connection",
           "message": "Připojení REST ClickFunnels"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

@@ -8,7 +8,7 @@
           "message": "З’єднання з REST API xAI Grok.\n\nВимагає ключ API для автентифікації Bearer. Отримайте свій ключ у [консолі xAI](https://console.x.ai/"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "xAI Grok REST Connection",
+          "source": "xAI Grok REST connection",
           "message": "З’єднання xAI Grok REST"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {

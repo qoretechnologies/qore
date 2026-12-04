@@ -37,6 +37,13 @@ class JITLargeBodyCleanupTest inherits QUnit::Test {
             the array form is first selected somewhere between 16 and 24.
         */
         const BodySize = 40;
+
+        #! Statement groups of the medium body: its locals x exit edges (8 x 62) is over the JIT's exit budget of
+        #! 192 and under the 4096 of QORE_JIT_CLEANUP_PHI_BUDGET's default (qore#8186)
+        const MediumBodySize = 4;
+
+        #! the largest value of QORE_JIT_CLEANUP_PHI_BUDGET on a 64-bit platform: no limit for the inline form
+        const SizeMaxBudget = "18446744073709551615";
     }
 
     private {
@@ -50,9 +57,16 @@ class JITLargeBodyCleanupTest inherits QUnit::Test {
         addTestCase("large body exception exit", \testLargeBodyExceptionExit());
         addTestCase("large body destruction order", \testLargeBodyDestructionOrder());
         addTestCase("small body keeps inline cleanup", \testSmallBodyKeepsInlineCleanup());
+        addTestCase("medium body uses array cleanup with the JIT's exit budget", \testMediumBodyExitBudget());
+        addTestCase("the largest budget keeps inline cleanup", \testSizeMaxBudget());
         addTestCase("many iterators use array cleanup", \testIteratorCleanupArray());
         addTestCase("many locals use reload-chain helpers", \testReloadChainHelpers());
         set_return_value(main());
+    }
+
+    #! Builds the code of getCode() with the function named \a name instead of big()
+    private string getNamedCode(string name, int size) {
+        return replace(getCode(size, -1), "big(", name + "(");
     }
 
     #! Builds a function whose body has many IR-only locals and many exit edges.
@@ -119,10 +133,57 @@ printf(\"rv:%d destroyed:%d order:%s\\n\", rv, destroyed.size(),
     }
 
     #! A body that never trips the budget must keep the inline per-local cleanup.
+    /** The statistics name the function: the top-level code of the script, which has more locals and exit edges
+        than the small body, uses the table form with the JIT's budget (qore#8186)
+    */
     testSmallBodyKeepsInlineCleanup() {
         string out = runScript(getCode(2, -1), "jit", "QORE_IR_OPT_STATS=1");
-        assertFalse(out =~ /array-exit-cleanup/,
+        # the statistics of the function with the large body are printed when it is compiled
+        assertRegex("IR-OPT-LLVM: temp-exit-cleanup function=big@", out, "the small body is compiled");
+        assertFalse(out =~ /array-exit-cleanup slots=[0-9]+ exit-edges=[0-9]+ function=big@/,
             "a small body keeps its locals promotable to SSA");
+    }
+
+    #! A medium body takes the array cleanup with the JIT's exit budget, and keeps the inline cleanup with the
+    #! default budget of QORE_JIT_CLEANUP_PHI_BUDGET (qore#8186)
+    testMediumBodyExitBudget() {
+        string code = getNamedCode("medium", MediumBodySize);
+        # the product of the locals and the exit edges, which the statistics of the forced array cleanup report
+        string out = runScript(code, "jit", "QORE_IR_OPT_STATS=1 QORE_JIT_CLEANUP_PHI_BUDGET=1");
+        *list<*string> m = out.regexExtract("IR-OPT-LLVM: array-exit-cleanup slots=([0-9]+) exit-edges=([0-9]+) "
+            + "function=medium@");
+        assertTrue(exists m, "the forced array cleanup reports the function's locals and exit edges: " + out);
+        if (!m) {
+            return;
+        }
+        int product = m[0].toInt() * m[1].toInt();
+        assertGt(192, product, "the product is over the JIT's exit budget");
+        assertLe(4096, product, "the product is within the default budget");
+        string expected = runResult(code, "ast");
+        # the JIT's budget: the array cleanup
+        out = runScript(code, "jit", "QORE_IR_OPT_STATS=1");
+        assertRegex("IR-OPT-LLVM: temp-exit-cleanup function=medium@", out, "compiled with the JIT's budget");
+        assertRegex("IR-OPT-LLVM: array-exit-cleanup slots=[0-9]+ exit-edges=[0-9]+ function=medium@", out,
+            "the JIT's budget routes the medium body's cleanup through the runtime helper");
+        assertEq(expected, runResult(code, "jit"), "array cleanup matches the AST tier");
+        # the default of QORE_JIT_CLEANUP_PHI_BUDGET, set explicitly: the inline cleanup
+        out = runScript(code, "jit", "QORE_IR_OPT_STATS=1 QORE_JIT_CLEANUP_PHI_BUDGET=4096");
+        assertRegex("IR-OPT-LLVM: temp-exit-cleanup function=medium@", out, "compiled with the budget 4096");
+        assertFalse(out =~ /array-exit-cleanup slots=[0-9]+ exit-edges=[0-9]+ function=medium@/,
+            "a budget of 4096 keeps the medium body's locals promotable to SSA");
+        assertEq(expected, runResult(code, "jit", "QORE_JIT_CLEANUP_PHI_BUDGET=4096"),
+            "inline cleanup matches the AST tier");
+    }
+
+    #! The largest value of QORE_JIT_CLEANUP_PHI_BUDGET is a valid budget: the large body keeps the inline cleanup
+    testSizeMaxBudget() {
+        string code = getCode(BodySize, -1);
+        string out = runScript(code, "jit", "QORE_IR_OPT_STATS=1 QORE_JIT_CLEANUP_PHI_BUDGET=" + SizeMaxBudget);
+        assertRegex("IR-OPT-LLVM: temp-exit-cleanup function=big@", out, "compiled");
+        assertFalse(out =~ /array-exit-cleanup slots=[0-9]+ exit-edges=[0-9]+ function=big@/,
+            "the largest budget keeps the inline cleanup");
+        assertEq(runResult(code, "ast"), runResult(code, "jit", "QORE_JIT_CLEANUP_PHI_BUDGET=" + SizeMaxBudget),
+            "inline cleanup matches the AST tier");
     }
 
     #! Normal exit: array cleanup, inline cleanup and the AST tier must agree.

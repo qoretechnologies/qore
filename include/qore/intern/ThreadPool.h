@@ -269,7 +269,7 @@ protected:
 
 public:
     //! The worker whose task runs in the current thread, or nullptr
-    DLLLOCAL static thread_local ThreadPoolThread* current;
+    DLLLOCAL static thread_local constinit ThreadPoolThread* current;
 
     DLLLOCAL ThreadPoolThread(ThreadPool& n_tp, ExceptionSink* xsink);
 

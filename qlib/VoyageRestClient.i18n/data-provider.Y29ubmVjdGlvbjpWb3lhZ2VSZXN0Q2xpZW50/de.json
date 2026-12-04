@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zum Voyage AI REST-API für Text-Embeddings und Reranking.\n\nBenötigt einen API-Schlüssel (als `apikey` festgelegt) vom [Voyage AI Dashboard](https://dash.voyageai.com/). Die Verbindung verwendet das `voyage://`-Protokoll.\n\nDie Modelle, die bei Auswahl dieser Verbindung für Embeddings und Reranking verwendet werden, werden unabhängig über die Optionen `embedding-model` und `rerank-model` festgelegt"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Voyage AI REST Connection",
+          "source": "Voyage AI REST connection",
           "message": "Voyage AI REST-Verbindung"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.desc": {

@@ -246,6 +246,7 @@ class QoreAnalyticsProcessorsTest inherits QUnit::Test {
 
     runningStatsCapabilities() {
         QoreRunningStatsProcessor proc({"fields": "val", "window_size": 5});
+        assertEq("Window size", QoreRunningStatsProcessor::ConstructorOptions.window_size.display_name);
         assertEq(DPC_ANALYTICS, proc.getProcessorCapabilities());
     }
 

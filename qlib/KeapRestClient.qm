@@ -233,7 +233,7 @@ public class KeapRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("KeapRestClient",
             "KeapRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Keap REST Connection",
+            "display_name": "Keap REST connection",
             "short_desc": "A connection to the Keap REST API",
             "desc": "A connection to the Keap REST API for CRM, contacts, companies, "
                 "opportunities, orders, tags, tasks, and marketing automation",

@@ -8,7 +8,7 @@
           "message": "Spojenie s lokálnym [Ollama](https://ollama.com) behom poskytujúcim otvorené modely LLM z lokálneho počítača.\n\nOllama beží prednastavené lokálne na `http://localhost:11434`. Pre lokálne nasadenia nie je vyžadované žiadne overenie; poskytnite `apikey` iba pre hostované nasadenia Ollama Cloud alebo pre reverzné proxy.\n\nSpojenie používa schému URL `ollama://` pre bežný HTTP a `ollamas://` pre servery za TLS."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Ollama Local LLM Connection",
+          "source": "Ollama local LLM connection",
           "message": "Lokálne spojenie Ollama s LLM"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

@@ -8,7 +8,7 @@
           "message": "배송 자동화를 위한 SendCloud REST API로의 연결.\n\nSendCloud는 유럽 전자상거래 판매자가 운송 상자, 운송사, 배송 라벨, 반품 및 추적을 관리하는 데 사용하는 배송 플랫폼입니다. SendCloud 공개 API는 **HTTP Basic 인증**을 사용하며, 사용자 이름으로 통합의 **public_key**를, 비밀번호로 관련된 **secret_key**를 사용합니다.\n\n**중요:** SendCloud는 **샌드박스 환경을 제공하지 않습니다.** 통합 테스트를 작성할 때는 실제 운송 상자가 생성되거나 청구되지 않는 `8` (* unstamped letter *) 운송 방법 ID를 사용하세요.\n\nHTTP Basic 인증 대신 **OAuth2**(클라이언트 자격 증명)로 인증할 수도 있습니다. OAuth2 클라이언트 ID와 시크릿을 통합의 공개 키와 비밀 키로 설정하세요. 액세스 토큰은 `api` 범위로 요청되며 만료되면 갱신됩니다."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "SendCloud REST Connection",
+          "source": "SendCloud REST connection",
           "message": "SendCloud REST 연결"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

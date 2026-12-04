@@ -560,11 +560,14 @@ public:
     /** @param timeout_ms wait budget in milliseconds; 0 returns at once if the connection is not ready yet, and a
             negative value waits without a limit
         @param xsink exception sink — set with a connection error if the
-            connection transitioned to CLOSED with an error during the wait
+            connection transitioned to CLOSED with an error during the wait,
+            or with \c THREAD-CANCELLED or \c PROGRAM-INTERRUPTED if the
+            thread was cancelled or its program interrupted, which ends the
+            wait at once
 
         @return @c true if the connection is READY; @c false if the wait
-            timed out (no exception raised) or the connection is CLOSED
-            (exception raised via @a xsink)
+            timed out (no exception raised), the connection is CLOSED or the
+            wait was interrupted (exception raised via @a xsink)
     */
     DLLEXPORT bool waitForReadyOrError(int64_t timeout_ms, ExceptionSink* xsink);
 

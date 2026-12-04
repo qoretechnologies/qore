@@ -63,7 +63,7 @@ public class CloseContactDataType inherits HashDataType {
             },
             "phones": {
                 "type": new SoftListDataType("Phones", new ClosePhoneEntryDataType(), True),
-                "display_name": "Phone Numbers",
+                "display_name": "Phone numbers",
                 "short_desc": "The contact phone numbers",
                 "desc": "A list of phone number objects for the contact, each with `type` and "
                     "`phone` fields",
@@ -82,25 +82,25 @@ public class CloseContactDataType inherits HashDataType {
             },
             "created_by": {
                 "type": StringOrNothingType,
-                "display_name": "Created By",
+                "display_name": "Created by",
                 "short_desc": "The user ID who created the contact",
                 "desc": "The unique identifier of the user who created this contact",
             },
             "updated_by": {
                 "type": StringOrNothingType,
-                "display_name": "Updated By",
+                "display_name": "Updated by",
                 "short_desc": "The user ID who last updated the contact",
                 "desc": "The unique identifier of the user who last updated this contact",
             },
             "date_created": {
                 "type": StringOrNothingType,
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "short_desc": "When the contact was created",
                 "desc": "The timestamp when the contact was created (ISO 8601 format)",
             },
             "date_updated": {
                 "type": StringOrNothingType,
-                "display_name": "Date Updated",
+                "display_name": "Date updated",
                 "short_desc": "When the contact was last updated",
                 "desc": "The timestamp when the contact was last updated (ISO 8601 format)",
             },

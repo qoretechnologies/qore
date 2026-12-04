@@ -1,0 +1,107 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class DirectParamsTest
+
+#! Tests the calls that bind their arguments to the parameter slots of the callee (direct parameters, qore#8300)
+/** A function whose parameters the IR interpreter keeps only in its frame's slots, and that does not use argv, takes
+    the arguments of a call in those slots, instead of variables on the runtime stack, when they need nothing else.
+    DirectParams.q makes such calls (typed and auto parameters, parameters assigned in the callee, containers changed
+    in it, methods, private and static methods, recursion, exceptions, objects with their destructors' order, the call
+    stack, loops and threads) and the calls that bind on the runtime stack instead (argv users, reference parameters,
+    default arguments, parameters captured by a closure or given by reference, overloaded variants, arguments that need
+    a conversion or a type check, references and weak references given to auto parameters, variadic functions).  Its
+    output must be the one in DirectParams.expected, which the AST interpreter prints, in every execution mode, on the
+    IR tier and in programs compiled with qcc -O0 and -O3.
+
+    DirectParamsCounter.q counts the calls that took direct parameters with dbg_ir_direct_param_calls() in the IR
+    interpreter: the calls of the first kind take them, those of the second kind do not; in the AST interpreter, none
+    does (a debug build only).
+*/
+class DirectParamsTest inherits QUnit::Test {
+    public {
+        const Fixture = "DirectParams";
+        const CounterFixture = "DirectParamsCounter";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+    }
+
+    constructor() : QUnit::Test("direct parameters", "1.0", \ARGV) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("execution mode " + mode, sub () {
+                assertEq(expected(Fixture), ExecModeHarness::run(command(Fixture, execution_mode)));
+            });
+        }
+        addTestCase("IR tier", sub () {
+            assertEq(expected(Fixture), ExecModeHarness::run_ir_tier(command(Fixture, "tiered")));
+        });
+        addTestCase("qcc -O0", sub () { checkQcc(0); });
+        addTestCase("qcc -O3", sub () { checkQcc(3); });
+        addTestCase("direct parameter calls", \directParamCalls());
+
+        set_return_value(main());
+    }
+
+    #! the calls that took direct parameters in the IR interpreter, and none in the AST interpreter
+    #! (dbg_ir_direct_param_calls())
+    directParamCalls() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_ir_direct_param_calls() is a builtin of a debug build only");
+        }
+        assertEq(expected(CounterFixture), ExecModeHarness::run(command(CounterFixture, "ir")));
+        # the AST interpreter binds no parameter in slots: the counter counts only the IR interpreter's direct calls
+        string none = replace(expected(CounterFixture), ": all\n", ": none\n");
+        assertEq(none, ExecModeHarness::run(command(CounterFixture, "ast")));
+    }
+
+    private string path(string fixture) {
+        return get_script_dir() + "/" + fixture + ".q";
+    }
+
+    private string expected(string fixture) {
+        return ReadOnlyFile::readTextFile(get_script_dir() + "/" + fixture + ".expected");
+    }
+
+    private string command(string fixture, string mode) {
+        return sprintf("%s --exec-mode=%s %s", shellQuote(qore_bin), mode, shellQuote(path(fixture)));
+    }
+
+    private string qccBin() {
+        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
+        return is_file(qcc_bin) ? qcc_bin : "qcc";
+    }
+
+    #! compiles the fixture with qcc and compares the output of the program
+    private checkQcc(int opt) {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string program = dir + "/" + Fixture.lwr();
+        string output = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qccBin()), opt, shellQuote(program),
+            shellQuote(path(Fixture))));
+        assertTrue(is_file(program), "the fixture compiled: " + output);
+        # the program runs in its default environment; a warning of the module loader on stderr is not its output
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program), NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, "exit status: " + r.out);
+        assertEq(expected(Fixture), r.stdout);
+        assertEq("", r.stderr, "stderr");
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}
