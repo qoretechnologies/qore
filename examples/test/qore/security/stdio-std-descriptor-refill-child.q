@@ -74,6 +74,19 @@ list<int> closed = ARGV[2] == "all" ? (0, 1, 2) : (ARGV[2].toInt(),);
 
 list<string> lines;
 
+#! ends the process if the library is not a debug build, whose debug builtins the debug contexts call
+/** The results file then has only the line \c "skip - no-debug-build"; the parent skips the test cases of these
+    contexts without a debug build, so this is reached only when the child runs on its own
+*/
+sub need_debug_build() {
+    if (!Option::HAVE_LIBRARY_DEBUGGING) {
+        File sf();
+        sf.open2(out_path, O_CREAT | O_WRONLY | O_TRUNC);
+        sf.write("skip - no-debug-build\n");
+        exit(0);
+    }
+}
+
 #! returns a new manager for the context
 SandboxManager sub new_manager() {
     SandboxManager sm();
@@ -161,6 +174,7 @@ string sub std_fd_flags() {
 
 #! returns the result of running the reopening with a plan, as result lines
 list<string> sub run_branch(hash<auto> plan) {
+    need_debug_build();
     hash<auto> r = call_function("dbg_standard_refill_run", plan);
     list<string> rv = (
         sprintf("branch rc %d", r.rc),
@@ -207,6 +221,7 @@ try {
     }
 
     if (run_ctx == "failure") {
+        need_debug_build();
         # the activation while the null device cannot be opened is refused, and the Program has no manager
         try {
             call_function("dbg_standard_refill_fail", sub () {
@@ -248,9 +263,11 @@ try {
         switch (run_ctx) {
             # the C++ API variants
             case "cpp":
+                need_debug_build();
                 call_function("dbg_standard_refill_set_manager", p, sm, "void", False);
                 break;
             case "cpp-xsink":
+                need_debug_build();
                 call_function("dbg_standard_refill_set_manager", p, sm, "xsink", False);
                 break;
             default:
