@@ -1390,10 +1390,11 @@ static DataFrame DataFrame::readCSV(string path, *hash<CsvOptions> options) [dom
     @param options optional CsvOptions hash controlling separator
 
     A float value is written as the shortest text that
-    @ref Qore::DataFrame::DataFrame::readCSV() "DataFrame::readCSV()" reads back as the same value, with \c "." as the
-    decimal point whatever the locale, and with \c ".0" added to an integral value written without an exponent, so
-    that the column is read back as a float column (ex: \c -123456.789, \c 0.30000000000000004, \c 2.0,
-    \c 1e+300); NaN is written as \c nan (\c -nan with its sign bit set) and the infinities as \c inf and \c -inf.
+    @ref Qore::DataFrame::DataFrame::readCSV() "DataFrame::readCSV()" reads back as the same value (the text of
+    \c std::to_chars()), with \c "." as the decimal point whatever the locale, and with \c ".0" appended to an
+    integral value written without an exponent, so that the column is read back as a float column (ex:
+    \c -123456.789, \c 0.30000000000000004, \c 2.0, \c 10000.0, \c 1e+300); NaN is written as \c nan (\c -nan
+    with its sign bit set) and the infinities as \c inf and \c -inf.
     A null value is written as an empty field, which is quoted when it is the only field of its row, as
     @ref Qore::DataFrame::DataFrame::readCSV() "DataFrame::readCSV()" skips an empty line.
 
