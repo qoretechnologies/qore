@@ -20668,17 +20668,32 @@ QoreIRValue QoreIRLowering::lowerWithSourceRelease(const QoreValue& expr, const 
     enclosing statement ended, after the handler of an exception (qore#5830).  A body that created none keeps its
     layout (qore#5680).
 
-    @param body_block_count the number of blocks of the function when the body's lowering started
+    A block moved from before the body's blocks moves them down by one, and \a body_block_count with them, so that the
+    blocks from \a body_block_count on remain the body's blocks (and the loop's blocks moved after them) for the code
+    that looks for the body's values there after the move, such as qore_ir_release_element_phis(): when a map-select
+    over an iterator had moved its append and continue blocks, the first blocks of its predicate were below the count,
+    and the Phi there that gives the element (<tt>($2 ?? $1).n</tt>) was not found and held the element until the next
+    element had been made.
+
+    @param body_block_count the index of the first block that the body's lowering created: the number of blocks of the
+    function when the body's lowering started, less the blocks moved from before it
 */
-static void qore_ir_move_loop_exit_blocks(QoreIRFunction* func, size_t body_block_count,
+static void qore_ir_move_loop_exit_blocks(QoreIRFunction* func, size_t& body_block_count,
         std::initializer_list<QoreIRBasicBlock*> blocks) {
     if (func->blocks.size() <= body_block_count) {
         return;
     }
     for (QoreIRBasicBlock* block : blocks) {
-        if (block) {
-            func->moveBlockToEnd(block);
+        if (!block) {
+            continue;
         }
+        for (size_t i = 0; i < body_block_count; ++i) {
+            if (func->blocks[i].get() == block) {
+                --body_block_count;
+                break;
+            }
+        }
+        func->moveBlockToEnd(block);
     }
 }
 
