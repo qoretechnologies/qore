@@ -318,6 +318,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   as the binding of the symbols of a library is fixed when the process loads it
         # - caller-ambient-repeated (#8154): its checks run in child interpreters whose script makes the calls in each
         #   execution mode itself, as the answers of a lent object's method are compared over repeated calls
+        # - HttpServerUtilMaskNoJit (#8498): its checks run in a child process of the qore interpreter started without
+        #   an execution mode and without PCRE2 JIT, which a process can turn off only from its start
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
@@ -436,6 +438,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qlib/WebSocketHandler/WebSocketHandlerRestrictedTimers.qtest",
                                  "examples/test/qlib/WebSocketHandler/WebSocketProgramEnd.qtest",
                                  "examples/test/qore/classes/Program/entry-cpp-exception/entry-cpp-exception.qtest",
+                                 "examples/test/qlib/HttpServerUtil/HttpServerUtilMaskNoJit.qtest",
                                  "examples/test/qlib/QUnit/global-error-label.qtest",
                                  "examples/test/qlib/QUnit/globalsetup-stop.qtest",
                                  "examples/test/qlib/QUnit/result-counts.qtest",
