@@ -227,6 +227,11 @@ set(df_module_name "dataframe")
 
 add_library(${df_module_name} MODULE ${DF_CPP_SRC} ${DF_QPP_SOURCES})
 target_link_libraries(${df_module_name} Eigen3::Eigen)
+# POSIX.1-2008 per-thread locales (checked by the library's configuration), with which CSV files are parsed in the C
+# locale whatever numeric locale the process has (qore#8471)
+if (HAVE_USELOCALE)
+    target_compile_definitions(${df_module_name} PRIVATE QORE_DF_HAVE_USELOCALE)
+endif()
 target_link_libraries(${df_module_name} ${QORE_ARROW_TARGETS})
 target_include_directories(${df_module_name} PRIVATE ${LLVM_INCLUDE_DIRS} ${QORE_ARROW_INCLUDE_DIRS})
 add_dependencies(${df_module_name} libqore DF_QPP_GENERATED_FILES)

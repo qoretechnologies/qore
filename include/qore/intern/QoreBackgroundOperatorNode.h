@@ -38,7 +38,7 @@ class RuntimeConfig;
 
 class QoreBackgroundOperatorNode : public QoreSingleExpressionOperatorNode<> {
 protected:
-    static QoreString name;
+    static QoreString& name;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
     DLLLOCAL virtual QoreValue evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const;

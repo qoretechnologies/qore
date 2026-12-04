@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+%requires ../TestInterpreter.qm
 %exec-class BenchmarkRunner
 
 # Copyright (c) 2026 Qore Technologies, s.r.o.
@@ -41,7 +42,7 @@ hash<auto> sub run_benchmark(string name, string code, string mode, string qore_
 
     if (mode == "aot") {
         # For AOT, measure compilation and execution separately
-        string qcc_bin = regex_subst(qore_bin, "qore$", "qcc");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string aot_exe = sprintf("/tmp/bench_%s_aot", name);
         string compile_cmd = sprintf("LD_LIBRARY_PATH=%s %s -o %s %s 2>/dev/null",
             ld_path, qcc_bin, aot_exe, tmp);
@@ -740,7 +741,7 @@ printf(\"%%d\\n\", run(%d, (1, 2, 3)));
         "closure_native_mixed": closure_native_mixed_code,
     };
 
-    string qore_bin = ENV.QORE_BIN ?? QORE_ARGV[0] ?? "qore";
+    string qore_bin = TestInterpreter::qore_interpreter();
     string ld_path = ENV.LD_LIBRARY_PATH ?? "";
 
     # Parse modes from environment or use default

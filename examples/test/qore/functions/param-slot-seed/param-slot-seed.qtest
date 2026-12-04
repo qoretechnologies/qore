@@ -66,17 +66,13 @@ class ParamSlotSeedTest inherits QUnit::Test {
         return sprintf("%s --enable-debug --exec-mode=%s %s", shellQuote(qore_bin), mode, shellQuote(path()));
     }
 
-    private string qccBin() {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        return is_file(qcc_bin) ? qcc_bin : "qcc";
-    }
-
     #! compiles the fixture with qcc and compares the output of the program
     private checkQcc(int opt) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         string program = dir + "/" + Fixture.lwr();
-        string output = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qccBin()), opt, shellQuote(program),
+        string output = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qcc_bin), opt, shellQuote(program),
             shellQuote(path())));
         assertTrue(is_file(program), "the fixture compiled: " + output);
         # the program runs in its default environment; a warning of the module loader on stderr is not its output

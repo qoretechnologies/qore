@@ -2,7 +2,8 @@
 #
 # Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 #
-# Use: QORE_PCRE2_NO_JIT=1 valgrind --suppressions=qore.supp ... qore -b ...
+# Use: valgrind --suppressions=qore.supp ... qore -b ...
+# (PCRE2 JIT is disabled automatically under Valgrind; set QORE_PCRE2_NO_JIT=0 to force it on.)
 #
 # Every entry here is either a leak in an external library that Qore cannot
 # free, or a false positive in an external library that has been proven (the
@@ -74,7 +75,7 @@
 }
 
 # ============================================================================
-# PCRE2 JIT-generated code: not suppressed; run with QORE_PCRE2_NO_JIT=1
+# PCRE2 JIT-generated code: not suppressed; disabled automatically under Valgrind
 # ============================================================================
 # Regular expressions are compiled with the PCRE2 just-in-time compiler (see
 # QoreRegexBase::jitCompile()).  The JIT emits machine code into anonymous
@@ -87,16 +88,19 @@
 # is 'obj:*' matches every error: the entries that were here suppressed every
 # uninitialised-value report of a run, also a deliberate read of uninitialised
 # heap memory in a plain C++ program (qore#7296).  So there is no entry for
-# them: run valgrind with QORE_PCRE2_NO_JIT=1 (see README.md and AGENTS.md),
-# which makes Qore use PCRE2's interpreter.  The JIT is what keeps matching
-# linear on subjects over 5,000,000 bytes (PCRE2's interpreter disables its
-# required-code-unit start-of-match optimization past that size), so a test
-# that matches such subjects runs much longer under valgrind without it.
+# them: libqore disables PCRE2 JIT automatically under any Valgrind tool
+# (qore_pcre2_jit_enabled(), qore#8475), with QORE_PCRE2_NO_JIT=0 to force JIT
+# on (e.g. against a PCRE2 built with --enable-valgrind) and QORE_PCRE2_NO_JIT=1
+# to force the interpreter explicitly (see README.md and AGENTS.md).  The JIT is
+# what keeps matching linear on subjects over 5,000,000 bytes (PCRE2's
+# interpreter disables its required-code-unit start-of-match optimization past
+# that size), so a test that matches such subjects runs much longer under
+# valgrind without it.
 #
 # ============================================================================
 # libLLVM: speculative reads of values that do not decide the outcome (qore#7296)
 # ============================================================================
-# Use: valgrind --suppressions=qore.supp ... (with QORE_PCRE2_NO_JIT=1, above)
+# Use: valgrind --suppressions=qore.supp ... (PCRE2 JIT is disabled automatically under Valgrind, above)
 #
 # The distribution's libLLVM (seen with Ubuntu's LLVM 21.1 on aarch64,
 # valgrind 3.22.0) is compiled with optimizations that read a value before the

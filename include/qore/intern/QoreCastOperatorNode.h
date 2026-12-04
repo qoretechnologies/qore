@@ -66,7 +66,7 @@ public:
     }
 
 protected:
-    DLLLOCAL static QoreString cast_str;
+    DLLLOCAL static QoreString& cast_str;
     QoreParseTypeInfo* pti;
     bool explicit_cast;
 

@@ -35,7 +35,7 @@
 
 class QoreExistsOperatorNode : public QoreSingleValueExpressionOperatorNode<QoreOperatorNode> {
 protected:
-    DLLLOCAL static QoreString Exists_str;
+    DLLLOCAL static QoreString& Exists_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

@@ -1,0 +1,276 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+# the Programs of the cases are parsed without the strict arguments of %modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class VariantExtraArgsTest
+
+#! Without strict arguments, a variant that would leave an argument with a value unused ranks below every variant that
+#! takes all the arguments (qore#8433)
+/** A call that gives more arguments than a variant has parameters matched that variant, which ignored the extra
+    arguments, also when another variant took all of them: the variant of a child class whose parameter is \c auto was
+    selected over the parent's variant that takes the arguments, and of two variants with the same score the one with
+    fewer parameters was selected.  The run-time search also discarded a variant whose parameters without a type could
+    reach the best score, as it counted only its typed parameters.
+
+    The code of each case is parsed in a Program without strict arguments (%new-style); the variants are called with a
+    receiver or arguments whose types are known at parse time (the variant is selected at parse time), and with an
+    \c auto receiver, call_function() and the like or a call reference (the variant is selected at run time).  A
+    variant that leaves an argument unused is still selected when no other variant matches, and strict arguments still
+    refuse it.
+*/
+class VariantExtraArgsTest inherits QUnit::Test {
+    public {
+        #! the classes and functions of the cases (see the class comment)
+        const Code = "
+class B {
+    string m(int i, string s) { return \"B.m(int,string)\"; }
+}
+class S inherits B {
+    string m(auto s) { return \"S.m(auto)\"; }
+}
+class C {
+    # s(string, int) scores more than s(auto, auto, auto, string) for (\"a\", 1, 2, \"b\"), but drops two arguments
+    static string s(string a, int b) { return \"C::s(2)\"; }
+    static string s(auto a, auto b, auto c, string d) { return \"C::s(4)\"; }
+    string m(string a) { return \"C.m(string)\"; }
+    string m(auto a, auto b, auto c) { return \"C.m(3)\"; }
+}
+class K {
+    public { string v; }
+    constructor(string a) { v = \"K(string)\"; }
+    constructor(auto a, auto b, auto c) { v = \"K(3)\"; }
+}
+# both take 3 arguments with the same score (6); the second, which has fewer parameters, was discarded at run time,
+# as its bound counted only its typed parameter (4 < 6)
+string sub bound(auto a, int b, auto c, auto d = 1) { return \"bound(4)\"; }
+string sub bound(int a, auto b, auto c) { return \"bound(3)\"; }
+string sub tie(string s) { return \"tie(string)\"; }
+string sub tie(auto a, auto b, auto c, auto d) { return \"tie(4)\"; }
+string sub va(int a) { return \"va(int)\"; }
+string sub va(auto a, ...) { return \"va(...)\"; }
+string sub nf(string s) { return \"nf(string)\"; }
+string sub nf(int a, int b) { return \"nf(int,int)\"; }
+# the variant of the parent returns another type than that of the child
+class B2 {
+    int m(int i, string s) { return 1; }
+}
+class S2 inherits B2 {
+    string m(auto s) { return \"S2.m(auto)\"; }
+}
+# classes and a function for code with strict arguments (see strict_child())
+public class PB {
+    string m(int i, string s) { return \"PB.m(int,string)\"; }
+}
+public class PS inherits PB {
+    string m(auto s) { return \"PS.m(auto)\"; }
+}
+# parses the code in a child Program with the parse options (strict arguments by default) and calls its function t()
+# with the arguments
+auto sub strict_child(string code, *list<auto> args, int opts = PO_NEW_STYLE | PO_STRICT_ARGS) {
+    Program c(opts);
+    c.parse(code, \"strict-child\");
+    return c.callFunctionArgs(\"t\", args);
+}
+
+# the variant is selected at parse time
+string sub p_bs() { S s(); return s.m(1, \"x\"); }
+string sub p_bs_one() { S s(); return s.m(1); }
+string sub p_bs_nothing_else() { S s(); return s.m(\"x\", \"y\"); }
+string sub p_static() { return C::s(\"a\", 1, 2, \"b\"); }
+string sub p_method() { C c(); return c.m(\"a\", 1, 2); }
+string sub p_ctor() { K k(\"a\", 1, 2); return k.v; }
+string sub p_bound() { return bound(1, 2, 3); }
+string sub p_tie() { return tie(\"x\", 1, 2, 3); }
+string sub p_va() { return va(1, 2); }
+string sub p_nf() { return nf(\"x\", 2); }
+string sub p_nf_takes() { return nf(1, 2); }
+# an argument that can have no value: the variant is selected at run time
+string sub p_maybe(*string x) { S s(); return s.m(1, x); }
+string sub p_nothing() { S s(); return s.m(1, NOTHING); }
+
+# the variant is selected at run time
+string sub r_bs() { auto a = new S(); return a.m(1, \"x\"); }
+string sub r_bs_one() { auto a = new S(); return a.m(1); }
+string sub r_bs_nothing_else() { auto a = new S(); return a.m(\"x\", \"y\"); }
+string sub r_bs_com() { return call_object_method(new S(), \"m\", 1, \"x\"); }
+string sub r_static() { return call_static_method(\"C\", \"s\", \"a\", 1, 2, \"b\"); }
+string sub r_method() { auto c = new C(); return c.m(\"a\", 1, 2); }
+string sub r_ctor() { auto k = create_object(\"K\", \"a\", 1, 2); return k.v; }
+string sub r_bound() { return call_function(\"bound\", 1, 2, 3); }
+string sub r_tie() { return call_function(\"tie\", \"x\", 1, 2, 3); }
+string sub r_va() { return call_function(\"va\", 1, 2); }
+string sub r_nf() { return call_function(\"nf\", \"x\", 2); }
+string sub r_nf_takes() { return call_function(\"nf\", 1, 2); }
+string sub r_callref() { code c = \\tie(); return c(\"x\", 1, 2, 3); }
+string sub r_methodref() { S s(); code c = \\s.m(); return c(1, \"x\"); }
+string sub r_args(softlist<auto> l) { return call_function_args(\"tie\", l); }
+string sub r_nomatch() { return call_function(\"nf\", {}, 2); }
+";
+
+        #! the cases with strict arguments
+        const StrictCode = "
+class B {
+    string m(int i, string s) { return \"B.m(int,string)\"; }
+}
+class S inherits B {
+    string m(auto s) { return \"S.m(auto)\"; }
+}
+string sub nf(string s) { return \"nf(string)\"; }
+string sub nf(int a, int b) { return \"nf(int,int)\"; }
+string sub p_bs() { S s(); return s.m(1, \"x\"); }
+string sub r_bs() { auto a = new S(); return a.m(1, \"x\"); }
+string sub r_nf() { return call_function(\"nf\", \"x\", 2); }
+";
+    }
+
+    private {
+        #! the Program of the cases, without strict arguments
+        Program p;
+    }
+
+    constructor() : QUnit::Test("VariantExtraArgs", "1.0", \ARGV) {
+        addTestCase("a child's variant that drops an argument does not hide the parent's that takes it",
+            \childParentTest());
+        addTestCase("static methods, methods and constructors", \classTest());
+        addTestCase("a variant with parameters without a type is not discarded below its score", \boundTest());
+        addTestCase("a tie goes to the variant that takes all the arguments", \tieTest());
+        addTestCase("a variant with variable arguments takes all the arguments", \varargsTest());
+        addTestCase("a variant that drops an argument is selected when nothing else matches", \nothingElseTest());
+        addTestCase("an argument that can have no value", \maybeTest());
+        addTestCase("the type of a call resolved at run time", \typeTest());
+        addTestCase("call references and argument lists", \callRefTest());
+        addTestCase("negative: no variant matches", \noMatchTest());
+        addTestCase("negative: strict arguments refuse a variant that drops an argument", \strictTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        p = new Program(PO_NEW_STYLE);
+        p.parse(Code, "variant-extra-args");
+    }
+
+    private string c(string f) {
+        return p.callFunction(f);
+    }
+
+    childParentTest() {
+        assertEq("B.m(int,string)", c("p_bs"), "parse time");
+        assertEq("B.m(int,string)", c("r_bs"), "run time");
+        assertEq("B.m(int,string)", c("r_bs_com"), "call_object_method()");
+        # one argument: the child's variant takes it, the parent's needs two
+        assertEq("S.m(auto)", c("p_bs_one"), "one argument, parse time");
+        assertEq("S.m(auto)", c("r_bs_one"), "one argument, run time");
+    }
+
+    classTest() {
+        assertEq("C::s(4)", c("p_static"), "static method, parse time");
+        assertEq("C::s(4)", c("r_static"), "static method, run time");
+        # C.m(string) scores more than C.m(auto, auto, auto) but drops two arguments
+        assertEq("C.m(3)", c("p_method"), "method, parse time");
+        assertEq("C.m(3)", c("r_method"), "method, run time");
+        assertEq("K(3)", c("p_ctor"), "constructor, parse time");
+        assertEq("K(3)", c("r_ctor"), "constructor, run time");
+    }
+
+    boundTest() {
+        # both take the 3 arguments with the same score; the one with fewer parameters is selected, at parse time and
+        # at run time alike
+        assertEq("bound(3)", c("p_bound"), "parse time");
+        assertEq("bound(3)", c("r_bound"), "run time");
+    }
+
+    tieTest() {
+        # tie(string) and tie(auto, auto, auto, auto) have the same score: the one that drops 3 arguments was selected
+        # as it has fewer parameters
+        assertEq("tie(4)", c("p_tie"), "parse time");
+        assertEq("tie(4)", c("r_tie"), "run time");
+    }
+
+    varargsTest() {
+        assertEq("va(...)", c("p_va"), "parse time");
+        assertEq("va(...)", c("r_va"), "run time");
+    }
+
+    nothingElseTest() {
+        # nf(int, int) does not take a string: nf(string) is selected, and drops the second argument, as before
+        assertEq("nf(string)", c("p_nf"), "parse time");
+        assertEq("nf(string)", c("r_nf"), "run time");
+        assertEq("nf(int,int)", c("p_nf_takes"), "a variant that takes all, parse time");
+        assertEq("nf(int,int)", c("r_nf_takes"), "a variant that takes all, run time");
+        # B.m(int, string) does not take a string as its first argument
+        assertEq("S.m(auto)", c("p_bs_nothing_else"), "child and parent, parse time");
+        assertEq("S.m(auto)", c("r_bs_nothing_else"), "child and parent, run time");
+    }
+
+    maybeTest() {
+        # an argument with no value is not dropped: B.m(int, string) does not take NOTHING as its string
+        assertEq("S.m(auto)", p.callFunction("p_maybe"), "no value");
+        assertEq("B.m(int,string)", p.callFunction("p_maybe", "y"), "a value");
+        # the same call site again, in the other order
+        assertEq("S.m(auto)", p.callFunction("p_maybe"), "no value again");
+        assertEq("S.m(auto)", c("p_nothing"), "NOTHING");
+    }
+
+    typeTest() {
+        # the call has the type of a value of either variant, so it can be assigned to an int at parse time
+        Program pt(PO_NEW_STYLE);
+        pt.parse(Code + "auto sub t(*string x) { S2 s(); int v = s.m(1, x); return v; }", "variant-extra-args");
+        # B2.m(int, string) is selected when the argument has a value, and returns an int
+        assertEq(1, pt.callFunction("t", "y"), "a value");
+        # S2.m(auto) is selected when it has none, and returns a string, which the int variable does not take
+        assertThrows("RUNTIME-TYPE-ERROR", \pt.callFunction(), ("t",), "no value");
+        # no other variant can take the arguments: nf(string) is selected at parse time, with its return type
+        Program p1(PO_NEW_STYLE);
+        assertThrows("PARSE-TYPE-ERROR", "string",
+            \p1.parse(), (Code + "sub t(*string x) { int v = nf(\"x\", x); }", "variant-extra-args"));
+    }
+
+    callRefTest() {
+        assertEq("tie(4)", c("r_callref"), "function call reference");
+        assertEq("B.m(int,string)", c("r_methodref"), "method call reference");
+        assertEq("tie(4)", p.callFunction("r_args", ("x", 1, 2, 3)), "argument list");
+        # the same call site with one argument: tie(string) takes it
+        assertEq("tie(string)", p.callFunction("r_args", "x"), "argument list with one argument");
+    }
+
+    noMatchTest() {
+        # nothing takes a hash as the first argument, at parse time and at run time
+        Program p1(PO_NEW_STYLE);
+        assertThrows("PARSE-TYPE-ERROR", "no variant matching 'nf\\(hash<auto>, int\\)'",
+            \p1.parse(), (Code + "string sub t() { return nf({}, 2); }", "variant-extra-args"));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", "no variant matching 'nf\\(hash<auto>, integer\\)'",
+            \p.callFunction(), ("r_nomatch",));
+    }
+
+    strictTest() {
+        # calling code with strict arguments: a variant that may leave an argument with a value unused is selected at
+        # parse time, and the excess argument is an error, also when the variant is declared without strict arguments
+        assertThrows("CALL-WITH-TYPE-ERRORS", "excess argument", \p.callFunction(),
+            ("strict_child", "string sub t(*string x) { PS s(); return s.m(1, x); }"));
+        # required types are strict arguments as well
+        assertThrows("CALL-WITH-TYPE-ERRORS", "excess argument", \p.callFunction(),
+            ("strict_child", "string sub t(*string x) { PS s(); return s.m(1, x); }", NOTHING,
+            PO_NEW_STYLE | PO_REQUIRE_TYPES));
+        # an argument that always has a value: the parent's variant takes it
+        assertEq("PB.m(int,string)", p.callFunction("strict_child",
+            "string sub t() { PS s(); return s.m(1, \"x\"); }"));
+        Program ps(PO_NEW_STYLE | PO_STRICT_ARGS);
+        ps.parse(StrictCode, "variant-extra-args-strict");
+        # the parent's variant is selected, as without strict arguments
+        assertEq("B.m(int,string)", ps.callFunction("p_bs"));
+        assertEq("B.m(int,string)", ps.callFunction("r_bs"));
+        # the variant that drops an argument is not a candidate
+        assertThrows("RUNTIME-OVERLOAD-ERROR", "no variant matching", \ps.callFunction(), ("r_nf",));
+        Program ps2(PO_NEW_STYLE | PO_STRICT_ARGS);
+        assertThrows("PARSE-TYPE-ERROR", "no variant matching", \ps2.parse(),
+            ("string sub nf(string s) { return \"one\"; } string sub nf(int a, int b) { return \"two\"; } "
+            "string sub t() { return nf(\"x\", 2); }", "t"));
+    }
+}

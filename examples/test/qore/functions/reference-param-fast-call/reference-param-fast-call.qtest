@@ -92,6 +92,7 @@ class ReferenceParamFastCallTest inherits QUnit::Test {
     }
 
     testModule() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-ref-param-mod-");
         string src = tmp.path + DirSep + "src";
         string mod = src + DirSep + "RefParamMod";
@@ -107,7 +108,7 @@ class ReferenceParamFastCallTest inherits QUnit::Test {
         foreach int opt in ((0, 3)) {
             string out = sprintf("%s%sout%d", tmp.path, DirSep, opt);
             mkdir(out);
-            string log = backquote(sprintf("%s -m -O%d -o %s %s 2>&1", shellQuote(qccBin()), opt,
+            string log = backquote(sprintf("%s -m -O%d -o %s %s 2>&1", shellQuote(qcc_bin), opt,
                 shellQuote(out + DirSep + "RefParamMod.qmod"), shellQuote(mod)));
             assertTrue(is_file(out + DirSep + "RefParamMod.qmod"), "compiled the module with -O" + opt + ": " + log);
             foreach string mode in (ExecModeHarness::ExecModes) {
@@ -130,17 +131,13 @@ class ReferenceParamFastCallTest inherits QUnit::Test {
         return sprintf("%s --enable-debug --exec-mode=%s %s", shellQuote(qore_bin), mode, shellQuote(script));
     }
 
-    private string qccBin() {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        return is_file(qcc_bin) ? qcc_bin : "qcc";
-    }
-
     #! compiles a fixture with qcc and compares the output of the program
     private checkQcc(string name, int opt) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         string program = dir + "/" + name.lwr();
-        string output = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qccBin()), opt, shellQuote(program),
+        string output = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qcc_bin), opt, shellQuote(program),
             shellQuote(path(name))));
         assertTrue(is_file(program), "the fixture compiled: " + output);
         # the program runs in its default environment; a warning of the module loader on stderr is not its output
