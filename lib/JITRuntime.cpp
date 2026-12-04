@@ -54,6 +54,7 @@
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/ql_debug.h"
+#include "qore/intern/QoreTeardownSafeTls.h"
 
 // Macro for JIT runtime functions: check xsink and throw C++ exception
 // if a Qore exception was raised. Used at return points of qore_rt_*
@@ -93,6 +94,7 @@ static __attribute__((noinline, cold)) void qore_rt_raise_allocation_failure(Exc
     return rv; \
 }
 
+#include <type_traits>
 #include <cstring>
 #include <algorithm>
 #include <atomic>
@@ -2223,7 +2225,18 @@ struct CatchEntry {
     QoreException* caught;  // the caught exception
     QoreException* saved;   // the previous td->catchException value
 };
-static thread_local std::vector<CatchEntry> catch_stack;
+namespace {
+struct catch_stack_tag {};
+//! the catch stack of the thread; not a thread_local object with a destructor, as code run at exit by the static
+//! objects can catch exceptions after exit() destroyed the thread-local objects of its thread (qore#8448)
+using catch_stack_tls = QoreTeardownSafeTls<std::vector<CatchEntry>, catch_stack_tag>;
+}
+
+//! returns the number of catch scopes open on the thread
+static size_t qore_catch_stack_depth() {
+    std::vector<CatchEntry>* catch_stack = catch_stack_tls::getIfExists();
+    return catch_stack ? catch_stack->size() : 0;
+}
 
 extern "C" DLLEXPORT uint64_t qore_rt_catch_thread_exit(ExceptionSink* xsink) {
     return qore_catch_thread_exit(xsink) ? 1 : 0;
@@ -2233,6 +2246,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_catch_exception(ExceptionSink* xsink) {
     // a thread_exit never reaches here: CatchException branches past the catch block (qore_rt_catch_thread_exit());
     // with no exception to catch, the catch value is NOTHING
     assert(!xsink || !xsink->isThreadExit());
+    std::vector<CatchEntry>& catch_stack = catch_stack_tls::get();
     if (!xsink || !xsink->isException()) {
         catch_stack.push_back({nullptr, nullptr});
         return toBits(QoreValue());
@@ -2245,11 +2259,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_catch_exception(ExceptionSink* xsink) {
 }
 
 extern "C" DLLEXPORT void qore_rt_catch_end(ExceptionSink* xsink) {
-    if (catch_stack.empty()) {
+    std::vector<CatchEntry>* catch_stack = catch_stack_tls::getIfExists();
+    if (!catch_stack || catch_stack->empty()) {
         return;
     }
-    auto entry = catch_stack.back();
-    catch_stack.pop_back();
+    auto entry = catch_stack->back();
+    catch_stack->pop_back();
     if (entry.caught) {
         catch_swap_exception(entry.saved);
         entry.caught->del(xsink);
@@ -2257,7 +2272,7 @@ extern "C" DLLEXPORT void qore_rt_catch_end(ExceptionSink* xsink) {
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_catch_depth() {
-    return catch_stack.size();
+    return qore_catch_stack_depth();
 }
 
 extern "C" DLLEXPORT void qore_rt_catch_unwind(uint64_t depth, ExceptionSink* xsink) {
@@ -2266,7 +2281,7 @@ extern "C" DLLEXPORT void qore_rt_catch_unwind(uint64_t depth, ExceptionSink* xs
     // Called on exception-exit paths (error return, unwind landing pad,
     // deopt) where a call inside a catch block raised and control leaves
     // the function without reaching the catch block's CatchCleanup.
-    while (catch_stack.size() > depth) {
+    while (qore_catch_stack_depth() > depth) {
         qore_rt_catch_end(xsink);
     }
 }
@@ -7158,16 +7173,19 @@ static void qore_rt_aot_path_cache_add(M& cache, QoreAOTPathCacheOrder& order, Q
 //! nullptr if it cannot be allocated (the caller then does not use a front cache)
 /** The cache is on the heap, with only its pointer in thread-local storage: a thread_local array of the cache's size
     would be in libqore's static TLS block, which glibc takes from the stack of every thread, also of threads that
-    never run Qore code (examples/test/qore/threads/small-thread-stack.qtest); the cache is freed when the thread ends,
-    by the destructor of its thread_local holder (qore#7765)
+    never run Qore code (examples/test/qore/threads/small-thread-stack.qtest); the cache is freed when the thread ends
+    (qore#7765), by QoreTeardownSafeTls, as code run at exit by the static objects can use it after exit() destroyed
+    the thread-local objects of its thread (qore#8448)
 */
 template <typename T, size_t N>
 static T* qore_rt_thread_front_cache() {
-    thread_local std::unique_ptr<T[]> cache;
-    if (!cache) {
-        cache.reset(new (std::nothrow) T[N]());
-    }
-    return cache.get();
+    struct FrontCache {
+        T entries[N] = {};
+    };
+    // a class local to the instantiation: each front cache has its own thread-local storage
+    struct front_cache_tag {};
+    FrontCache* cache = QoreTeardownSafeTls<FrontCache, front_cache_tag>::tryGet();
+    return cache ? cache->entries : nullptr;
 }
 
 //! The number of entries of a set of the front caches of the AOT path resolution (qore#8150)
@@ -9399,6 +9417,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_instanceof_by_type_path(uint64_t val_bits,
     // 64 sets of 4 ways, the most recently used first
     static constexpr unsigned INSTANCEOF_TYPE_CACHE_SET_BITS = 6;
     static constexpr unsigned INSTANCEOF_TYPE_CACHE_WAYS = 4;
+    static_assert(std::is_trivially_destructible_v<InstanceOfTypeCacheEntry>,
+        "code run at exit can use the object: it must have no destructor (qore#8448)");
     thread_local InstanceOfTypeCacheEntry cache[1u << INSTANCEOF_TYPE_CACHE_SET_BITS][INSTANCEOF_TYPE_CACHE_WAYS];
     const qore_program_id_t pgm_id = pgm->getProgramId();
     // the paths of related types are adjacent in the image (the path of T can be the end of the path of *T, one byte
@@ -11963,8 +11983,16 @@ static bool tryExecClosureNativeLeaf(const AbstractQoreNode* node,
     // descriptor, derived from the IR of the freed variant, was used for another closure then.  The cache is
     // therefore keyed by the serial of the variant, which is never reused (UserVariantBase::serial): the variant with
     // the serial cached is the variant cached, and its IR, which is never replaced (UserVariantBase::setCachedIR()),
-    // the IR cached
-    static thread_local NativeClosureLeafCache cache;
+    // the IR cached.  It is held by QoreTeardownSafeTls, as code run at exit by the static objects can call closures
+    // after exit() destroyed the thread-local objects of its thread (qore#8448); without it, the call takes the call
+    // path
+    struct native_closure_leaf_cache_tag {};
+    using native_closure_leaf_cache_tls = QoreTeardownSafeTls<NativeClosureLeafCache, native_closure_leaf_cache_tag>;
+    NativeClosureLeafCache* cachep = native_closure_leaf_cache_tls::tryGet();
+    if (!cachep) {
+        return false;
+    }
+    NativeClosureLeafCache& cache = *cachep;
 #ifdef DEBUG
     // a variant at the address of the one cached with another serial is another variant; counted for tests that
     // reproduce the reuse of a freed closure's addresses (dbg_closure_call_cache_program_misses())
@@ -19990,7 +20018,13 @@ struct JITOnBlockExitHandler {
     size_t catch_depth = 0;
 };
 
-static thread_local std::vector<JITOnBlockExitHandler> jit_obe_handlers;
+namespace {
+struct jit_obe_handlers_tag {};
+//! the on_block_exit handlers that native code registered on the thread; not a thread_local object with a destructor,
+//! as code run at exit by the static objects can register and run handlers after exit() destroyed the thread-local
+//! objects of its thread (qore#8448)
+using jit_obe_handlers_tls = QoreTeardownSafeTls<std::vector<JITOnBlockExitHandler>, jit_obe_handlers_tag>;
+}
 
 // Thread-local pointer to the innermost IR interpreter's slot cache
 // Set/restored by QoreIRInterpreter::execute() to allow qore_rt_exec_on_block_exit_impl
@@ -20099,18 +20133,20 @@ extern "C" DLLEXPORT void qore_rt_end_native_ir_slot_cache(void* guard_ptr, Exce
 extern "C" DLLEXPORT void qore_rt_push_compiled_handler(int type, uint64_t (*compiled_fn)(ExceptionSink*),
         const QoreIRFunction* handler_func) {
     assert(compiled_fn);
-    jit_obe_handlers.push_back({static_cast<obe_type_e>(type), compiled_fn, handler_func, nullptr, nullptr,
-        catch_stack.size()});
+    jit_obe_handlers_tls::get().push_back({static_cast<obe_type_e>(type), compiled_fn, handler_func, nullptr, nullptr,
+        qore_catch_stack_depth()});
 }
 
 extern "C" DLLEXPORT void qore_rt_push_compiled_handler_aot(QoreAOTContext* ctx, int type,
         uint64_t (*aot_fn)(QoreAOTContext*, ExceptionSink*)) {
     assert(ctx && aot_fn);
-    jit_obe_handlers.push_back({static_cast<obe_type_e>(type), nullptr, nullptr, aot_fn, ctx, catch_stack.size()});
+    jit_obe_handlers_tls::get().push_back({static_cast<obe_type_e>(type), nullptr, nullptr, aot_fn, ctx,
+        qore_catch_stack_depth()});
 }
 
 extern "C" DLLEXPORT int64_t qore_rt_get_on_block_exit_count() {
-    return static_cast<int64_t>(jit_obe_handlers.size());
+    std::vector<JITOnBlockExitHandler>* jit_obe_handlers = jit_obe_handlers_tls::getIfExists();
+    return jit_obe_handlers ? static_cast<int64_t>(jit_obe_handlers->size()) : 0;
 }
 
 // documented in QoreHandlerRun.h
@@ -20287,9 +20323,13 @@ extern "C" DLLEXPORT void qore_rt_release_handed_over_return(uint64_t* hold, int
 static inline __attribute__((always_inline)) int8_t qore_rt_exec_on_block_exit_intern(int64_t saved_count,
         ExceptionSink* xsink, bool inline_lowered, QoreNativeHandlerHold* hold, bool forward, bool returning) {
     size_t start = static_cast<size_t>(saved_count);
-    if (jit_obe_handlers.size() <= start) {
+    std::vector<JITOnBlockExitHandler>* handlers = jit_obe_handlers_tls::getIfExists();
+    if (!handlers || handlers->size() <= start) {
         return 0;
     }
+    // the handlers' code uses the same vector: it is only deleted when the thread-local objects of the thread are
+    // destroyed, which does not happen while this function runs on the thread
+    std::vector<JITOnBlockExitHandler>& jit_obe_handlers = *handlers;
     // handlers lowered inline (or discarded by a deopt) are only dropped: nothing runs, so no sink and no slot cache
     // state are needed (qore#5927)
     if (inline_lowered) {
@@ -20354,7 +20394,7 @@ static inline __attribute__((always_inline)) int8_t qore_rt_exec_on_block_exit_i
             // (#5969); the handlers run last registered first, so the depths only go down.  Only with an exception or
             // a thread_exit pending: handlers run on a break, continue or return out of a catch block run before the
             // code closes the catch blocks that it leaves (qore_rt_catch_end())
-            if (catch_stack.size() > jit_obe_handlers[i].catch_depth && xsink && *xsink) {
+            if (qore_catch_stack_depth() > jit_obe_handlers[i].catch_depth && xsink && *xsink) {
                 qore_rt_catch_unwind(jit_obe_handlers[i].catch_depth, xsink);
             }
             if (type == OBE_Unconditional || (!error && type == OBE_Success) || (error && type == OBE_Error)) {

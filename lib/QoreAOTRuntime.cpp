@@ -194,6 +194,7 @@
 #include "qore/intern/QoreClosureParseNode.h"
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreTimeZoneManager.h"
+#include "qore/intern/QoreTeardownSafeTls.h"
 #include <qore/QoreNumberNode.h>
 #include <qore/BinaryNode.h>
 
@@ -1347,7 +1348,16 @@ bool qore_aot_apply_explicit_type_args(FunctionCallBase& call,
     site to the error that is finally reported.
 
     Thread-local because several Programs can register AOT slots concurrently. */
-static thread_local std::string aot_slot_resolve_error;
+namespace {
+struct aot_slot_resolve_error_tag {};
+//! not a thread_local object with a destructor, as code run at exit by the static objects can load modules and read AOT
+//! code after exit() destroyed the thread-local objects of its thread (qore#8448)
+using aot_slot_resolve_error_tls = QoreTeardownSafeTls<std::string, aot_slot_resolve_error_tag>;
+//! returns the object of the current thread, which is created when the thread first uses it
+DLLLOCAL std::string& aot_slot_resolve_error() {
+    return aot_slot_resolve_error_tls::get();
+}
+}
 
 //! Records the first error of the expressions read since it was last cleared (qore#6121)
 /** A slot whose expression cannot be read leaves the reader at an unknown position in the slot map entry, so the
@@ -1355,7 +1365,16 @@ static thread_local std::string aot_slot_resolve_error;
     instead of what fails after it.
 
     Thread-local because several Programs can read AOT expressions concurrently. */
-static thread_local std::string aot_expr_read_error;
+namespace {
+struct aot_expr_read_error_tag {};
+//! not a thread_local object with a destructor, as code run at exit by the static objects can load modules and read AOT
+//! code after exit() destroyed the thread-local objects of its thread (qore#8448)
+using aot_expr_read_error_tls = QoreTeardownSafeTls<std::string, aot_expr_read_error_tag>;
+//! returns the object of the current thread, which is created when the thread first uses it
+DLLLOCAL std::string& aot_expr_read_error() {
+    return aot_expr_read_error_tls::get();
+}
+}
 
 //! Describes an unresolvable AOT symbol, naming the modules that could have provided it
 /** An AOT artifact only references symbols that resolved when it was compiled, so a symbol that
@@ -1411,7 +1430,7 @@ static std::string describeUnresolvedAOTSymbol(const char* what, const char* sym
     @param kind_name the slot's expression kind name, e.g. \c "STATIC_METHOD_CALL"
     @param detail why the slot could not be resolved */
 static void setAOTExprSlotResolveError(int slot, const char* kind_name, const std::string& detail) {
-    if (!aot_slot_resolve_error.empty()) {
+    if (!aot_slot_resolve_error().empty()) {
         return;
     }
     std::string msg = "expr slot " + std::to_string(slot);
@@ -1422,7 +1441,7 @@ static void setAOTExprSlotResolveError(int slot, const char* kind_name, const st
     }
     msg += ": ";
     msg += detail;
-    aot_slot_resolve_error = std::move(msg);
+    aot_slot_resolve_error() = std::move(msg);
 }
 
 //! Attributes an expression slot's resolution failure to the slot, naming the symbol it references
@@ -1437,7 +1456,7 @@ static void setAOTExprSlotResolveError(int slot, const char* kind_name, const st
     @param ref2 the slot's second serialized reference, if any */
 static void recordUnresolvedAOTExprSlot(int slot, const char* kind_name, const char* ref1, const char* ref2) {
     std::string detail;
-    detail.swap(aot_slot_resolve_error);
+    detail.swap(aot_slot_resolve_error());
     if (detail.empty()) {
         detail = "the expression could not be resolved";
         if (ref1 && *ref1) {
@@ -1520,7 +1539,7 @@ static uint64_t resolveExprSlotIntern(AOTExprKind kind, const char* ref1, const 
                 : qore_aot_resolve_function_entry_for_slot(pgm, ref1);
             if (!fe) {
                 printd(0, "AOT v2: cannot resolve function '%s' for expr slot\n", ref1);
-                aot_slot_resolve_error = describeUnresolvedAOTSymbol("function", ref1, pgm);
+                aot_slot_resolve_error() = describeUnresolvedAOTSymbol("function", ref1, pgm);
                 return 0;
             }
             // Create a FunctionCallNode with no args (args handled by native code).
@@ -1616,7 +1635,7 @@ static uint64_t resolveExprSlotIntern(AOTExprKind kind, const char* ref1, const 
                 std::string class_desc = describeAOTClassRef(ref1);
                 printd(0, "AOT v2: cannot resolve class '%s' for static method '%s'\n",
                     class_desc.c_str(), ref2);
-                aot_slot_resolve_error = describeUnresolvedAOTSymbol("class", class_desc.c_str(), pgm);
+                aot_slot_resolve_error() = describeUnresolvedAOTSymbol("class", class_desc.c_str(), pgm);
                 return 0;
             }
             const QoreMethod* m = findAOTStaticMethod(qc, method_name);
@@ -1792,7 +1811,7 @@ static uint64_t resolveExprSlotIntern(AOTExprKind kind, const char* ref1, const 
                 std::string class_desc = describeAOTClassRef(ref1);
                 printd(0, "AOT v2: cannot resolve class '%s' for new object\n",
                     class_desc.c_str());
-                aot_slot_resolve_error = describeUnresolvedAOTSymbol("class", class_desc.c_str(), pgm);
+                aot_slot_resolve_error() = describeUnresolvedAOTSymbol("class", class_desc.c_str(), pgm);
                 return 0;
             }
             const QoreMethod* cons = qc->getConstructor();
@@ -1838,7 +1857,7 @@ static uint64_t resolveExprSlotIntern(AOTExprKind kind, const char* ref1, const 
                 std::string class_desc = describeAOTClassRef(ref1);
                 printd(0, "AOT v2: cannot resolve class '%s' for scoped new object\n",
                     class_desc.c_str());
-                aot_slot_resolve_error = describeUnresolvedAOTSymbol("class", class_desc.c_str(), pgm);
+                aot_slot_resolve_error() = describeUnresolvedAOTSymbol("class", class_desc.c_str(), pgm);
                 return 0;
             }
             std::string variant_err;
@@ -1971,7 +1990,7 @@ static uint64_t resolveExprSlotIntern(AOTExprKind kind, const char* ref1, const 
             QoreValue rv = qore_aot_resolve_constant_path_value(pgm, ref1, true, true, &resolved);
             if (!resolved) {
                 printd(0, "AOT v2: cannot resolve constant '%s'\n", ref1);
-                aot_slot_resolve_error = describeUnresolvedAOTSymbol("constant", ref1, pgm);
+                aot_slot_resolve_error() = describeUnresolvedAOTSymbol("constant", ref1, pgm);
                 return 0;
             }
             return toBitsNB(rv);
@@ -1999,7 +2018,7 @@ static uint64_t resolveExprSlotIntern(AOTExprKind kind, const char* ref1, const 
                         static_cast<QoreParseListNode*>(nullptr))));
                 }
                 printd(0, "AOT v2: cannot resolve hashdecl '%s' for new hashdecl\n", ref1);
-                aot_slot_resolve_error = describeUnresolvedAOTSymbol("hashdecl", ref1, pgm);
+                aot_slot_resolve_error() = describeUnresolvedAOTSymbol("hashdecl", ref1, pgm);
                 return 0;
             }
             // Create a NewHashDeclNode with no args (args handled by native code)
@@ -2020,7 +2039,7 @@ static uint64_t resolveExprSlotIntern(AOTExprKind kind, const char* ref1, const 
             const QoreEnumDecl* ed = qore_program_private::get(*pgm)->findEnumCanonical(ref1, pns);
             if (!ed) {
                 printd(0, "AOT v2: cannot resolve enum '%s' for const enum\n", ref1);
-                aot_slot_resolve_error = describeUnresolvedAOTSymbol("enum", ref1, pgm);
+                aot_slot_resolve_error() = describeUnresolvedAOTSymbol("enum", ref1, pgm);
                 return 0;
             }
             const QoreEnumMember* member = ed->findMember(ref2);
@@ -2029,7 +2048,7 @@ static uint64_t resolveExprSlotIntern(AOTExprKind kind, const char* ref1, const 
                 std::string member_path = ref1;
                 member_path += "::";
                 member_path += ref2;
-                aot_slot_resolve_error = describeUnresolvedAOTSymbol("enum member", member_path.c_str(), pgm);
+                aot_slot_resolve_error() = describeUnresolvedAOTSymbol("enum member", member_path.c_str(), pgm);
                 return 0;
             }
             QoreValue enum_val = QoreValue::makeEnum(member);
@@ -3034,8 +3053,8 @@ QoreValue readOneExpr(
     const auto* kinfo = getAOTExprKindInfo(ekind);
     if (!kinfo || !kinfo->is_supported || !kinfo->read_fn) {
         err = "unsupported expression kind " + std::to_string(ekind);
-        if (aot_expr_read_error.empty()) {
-            aot_expr_read_error = err;
+        if (aot_expr_read_error().empty()) {
+            aot_expr_read_error() = err;
         }
         return QoreValue();
     }
@@ -3045,8 +3064,8 @@ QoreValue readOneExpr(
     QoreValue value = kinfo->read_fn(rctx);
     ParseNode::bindSemanticPolicy(value, LexicalSemanticPolicy());
     // the first error is the cause; an expression that contains the failed one reports it again (qore#6121)
-    if (!err.empty() && aot_expr_read_error.empty()) {
-        aot_expr_read_error = err;
+    if (!err.empty() && aot_expr_read_error().empty()) {
+        aot_expr_read_error() = err;
     }
     return value;
 }
@@ -3702,8 +3721,8 @@ static QoreAOTContext* buildContextFromSlotMap(
     // Slot-resolution detail is only consumed when a function is rejected; a slot that resolves to 0
     // legitimately (CLOSURE_CREATE) leaves it set, so a stale message from an earlier, successfully
     // registered function would otherwise be reported against this one.  Start each function clean.
-    aot_slot_resolve_error.clear();
-    aot_expr_read_error.clear();
+    aot_slot_resolve_error().clear();
+    aot_expr_read_error().clear();
 
     // every read of the entry is checked against its end, or that of the section (qore#6265); the entry is read
     // here and in the readers of the expressions and the closure IR that it holds, which read only the entry
@@ -4030,8 +4049,8 @@ static QoreAOTContext* buildContextFromSlotMap(
             // If this is a param and we have LValuePath instructions, mark unsupported
             // to prevent crash from null locals in LValuePath navigation
             if ((lflags & 0x01) && num_lv_path_insts > 0) {
-                if (aot_slot_resolve_error.empty()) {
-                    aot_slot_resolve_error = "parameter slot " + std::to_string(i) + " ('"
+                if (aot_slot_resolve_error().empty()) {
+                    aot_slot_resolve_error() = "parameter slot " + std::to_string(i) + " ('"
                         + (lname && *lname ? lname : "<unnamed>")
                         + "') could not be bound to a local variable in the parsed signature";
                 }
@@ -4105,16 +4124,16 @@ static QoreAOTContext* buildContextFromSlotMap(
             // the first slot that fails because an expression in it could not be read is the cause of the failure
             // of the function (qore#6121)
             if (!initially_unsupported && has_unsupported && slot_read_error.empty()
-                    && !aot_expr_read_error.empty()) {
+                    && !aot_expr_read_error().empty()) {
                 // a description of the failure recorded for this slot names the part of the expression that could
                 // not be read; a description of another slot is stale
                 std::string prefix = "expr slot " + std::to_string(slot) + " (";
-                if (!aot_slot_resolve_error.compare(0, prefix.size(), prefix)) {
+                if (!aot_slot_resolve_error().compare(0, prefix.size(), prefix)) {
                     // "expr slot N (KIND): ..." -> "expression slot N (KIND): ..."
-                    slot_read_error = "expression" + aot_slot_resolve_error.substr(4);
+                    slot_read_error = "expression" + aot_slot_resolve_error().substr(4);
                 } else {
                     slot_read_error = "expression slot " + std::to_string(slot) + " ("
-                        + (kind_name ? kind_name : "UNKNOWN") + "): " + aot_expr_read_error;
+                        + (kind_name ? kind_name : "UNKNOWN") + "): " + aot_expr_read_error();
                 }
             }
         }
@@ -4155,7 +4174,7 @@ static QoreAOTContext* buildContextFromSlotMap(
         }
         // an error of an expression read for an earlier slot that did not make that slot fail is not a cause
         if (!has_unsupported) {
-            aot_expr_read_error.clear();
+            aot_expr_read_error().clear();
         }
         ExprUnsupportedTraceGuard unsupported_trace{
             trace_slot_reg, name, i, kind_byte, expr_kind_name, has_unsupported, has_unsupported, slot_read_error};
@@ -4819,7 +4838,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                     static_cast<int>(kind), ref1 ? ref1 : "(null)");
                 // only the first failure is reported; before it, a recorded detail is stale
                 if (!has_unsupported) {
-                    aot_slot_resolve_error.clear();
+                    aot_slot_resolve_error().clear();
                     setAOTExprSlotResolveError(i, expr_kind_name, describeUnresolvedAOTSymbol("cast type", ref1, pgm));
                 }
                 has_unsupported = true;
@@ -5139,7 +5158,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                 uint32_t blob_size = QoreAOTBinaryReader::readU32(ptr);
                 // the tree is read later from the entry (qore#6451)
                 if (bound_end && (bound_end < ptr || blob_size > static_cast<size_t>(bound_end - ptr))) {
-                    aot_slot_resolve_error = "truncated expression tree in SLOT_MAPS entry";
+                    aot_slot_resolve_error() = "truncated expression tree in SLOT_MAPS entry";
                     has_unsupported = true;
                     ptr = bound_end;
                     continue;
@@ -5440,7 +5459,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                 int64_t offset = QoreAOTBinaryReader::readI64(ptr);
                 int ctor_offset;
                 if (!qore_aot_implicit_arg_ctor_offset(offset, ctor_offset)) {
-                    aot_slot_resolve_error = "invalid implicit argument offset " + std::to_string(offset);
+                    aot_slot_resolve_error() = "invalid implicit argument offset " + std::to_string(offset);
                     has_unsupported = true;
                     continue;
                 }
@@ -6149,7 +6168,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                 const char* member = reader.readStringRef(ptr);
                 int64_t stack_offset = QoreAOTBinaryReader::readI64(ptr);
                 if (!qore_aot_valid_context_stack_offset(stack_offset)) {
-                    aot_slot_resolve_error = "invalid context stack offset " + std::to_string(stack_offset);
+                    aot_slot_resolve_error() = "invalid context stack offset " + std::to_string(stack_offset);
                     has_unsupported = true;
                     continue;
                 }
@@ -6707,7 +6726,7 @@ static QoreAOTContext* buildContextFromSlotMap(
         // that resolves to 0 legitimately); only the first failure is reported, so only it is attributed below
         const bool first_failure = !has_unsupported;
         if (first_failure) {
-            aot_slot_resolve_error.clear();
+            aot_slot_resolve_error().clear();
         }
         uint64_t bits = resolveExprSlot(kind, ref1, ref2, pgm,
             uvb ? uvb->getUserSignature() : nullptr);
@@ -7011,12 +7030,12 @@ static QoreAOTContext* buildContextFromSlotMap(
                 delete re;
                 // only the first failure is reported; before it, a recorded detail is stale
                 if (!has_unsupported) {
-                    aot_slot_resolve_error = "regex case slot " + std::to_string(i);
+                    aot_slot_resolve_error() = "regex case slot " + std::to_string(i);
                     for (const QoreValue& v : {xsink.getExceptionErr(), xsink.getExceptionDesc()}) {
                         if (v.getType() == NT_STRING) {
-                            aot_slot_resolve_error += ": ";
+                            aot_slot_resolve_error() += ": ";
                             QoreStringDataHelper str(v);
-                            aot_slot_resolve_error.append(str.c_str(), str.size());
+                            aot_slot_resolve_error().append(str.c_str(), str.size());
                         }
                     }
                 }
@@ -7407,11 +7426,11 @@ static QoreAOTContext* buildContextFromSlotMap(
         std::string msg = "unsupported AOT slot metadata";
         if (!slot_read_error.empty()) {
             // setBuildError() reports the slot that could not be read
-            aot_slot_resolve_error.clear();
-        } else if (!aot_slot_resolve_error.empty()) {
+            aot_slot_resolve_error().clear();
+        } else if (!aot_slot_resolve_error().empty()) {
             msg += ": ";
-            msg += aot_slot_resolve_error;
-            aot_slot_resolve_error.clear();
+            msg += aot_slot_resolve_error();
+            aot_slot_resolve_error().clear();
         }
         msg += "; source fallback is disabled";
         setBuildError(msg);
@@ -10825,13 +10844,40 @@ static bool useAOTSharedInitMetadata() {
     identical to the previous file-global storage; see aot_module_init_context_path below for the
     same pattern. */
 static thread_local QoreProgram* aot_module_pgm = nullptr;
-static thread_local std::string aot_module_name;
-static thread_local std::string aot_module_path;
+namespace {
+struct aot_module_name_tag {};
+//! not a thread_local object with a destructor, as code run at exit by the static objects can load modules and read AOT
+//! code after exit() destroyed the thread-local objects of its thread (qore#8448)
+using aot_module_name_tls = QoreTeardownSafeTls<std::string, aot_module_name_tag>;
+//! returns the object of the current thread, which is created when the thread first uses it
+DLLLOCAL std::string& aot_module_name() {
+    return aot_module_name_tls::get();
+}
+}
+namespace {
+struct aot_module_path_tag {};
+//! not a thread_local object with a destructor, as code run at exit by the static objects can load modules and read AOT
+//! code after exit() destroyed the thread-local objects of its thread (qore#8448)
+using aot_module_path_tls = QoreTeardownSafeTls<std::string, aot_module_path_tag>;
+//! returns the object of the current thread, which is created when the thread first uses it
+DLLLOCAL std::string& aot_module_path() {
+    return aot_module_path_tls::get();
+}
+}
 static thread_local const QoreAOTFunc* aot_module_funcs = nullptr;
 static thread_local int aot_module_num_funcs = 0;
 
 //! Runtime .qmod path passed by the module loader to generated API-2 AOT module init adapters.
-static thread_local std::string aot_module_init_context_path;
+namespace {
+struct aot_module_init_context_path_tag {};
+//! not a thread_local object with a destructor, as code run at exit by the static objects can load modules and read AOT
+//! code after exit() destroyed the thread-local objects of its thread (qore#8448)
+using aot_module_init_context_path_tls = QoreTeardownSafeTls<std::string, aot_module_init_context_path_tag>;
+//! returns the object of the current thread, which is created when the thread first uses it
+DLLLOCAL std::string& aot_module_init_context_path() {
+    return aot_module_init_context_path_tls::get();
+}
+}
 
 // the Program loading the AOT module whose initialization runs in this thread, if named (see
 // QoreAOTModuleInitLoaderHelper)
@@ -10862,16 +10908,25 @@ struct QoreAOTModuleInitError {
     //! the module that the module requires and that could not be loaded, if that is the error (qore#7004)
     std::string dep;
 };
-static thread_local QoreAOTModuleInitError aot_module_init_error;
+namespace {
+struct aot_module_init_error_tag {};
+//! not a thread_local object with a destructor, as code run at exit by the static objects can load modules and read AOT
+//! code after exit() destroyed the thread-local objects of its thread (qore#8448)
+using aot_module_init_error_tls = QoreTeardownSafeTls<QoreAOTModuleInitError, aot_module_init_error_tag>;
+//! returns the object of the current thread, which is created when the thread first uses it
+DLLLOCAL QoreAOTModuleInitError& aot_module_init_error() {
+    return aot_module_init_error_tls::get();
+}
+}
 
 //! Returns the description of the error for a module that the module requires and that could not be loaded
 /** Records the name of the module for qore_aot_raise_init_error(), which raises it as the argument of the
     \c MODULE-LOAD-ERROR exception (see QoreAOTModuleInitError; qore#7004)
 */
 static QoreStringNode* aotMissingDependencyInitError(QoreStringNode* err, const std::string& dep) {
-    aot_module_init_error.desc = err;
-    aot_module_init_error.err = "MODULE-LOAD-ERROR";
-    aot_module_init_error.dep = dep;
+    aot_module_init_error().desc = err;
+    aot_module_init_error().err = "MODULE-LOAD-ERROR";
+    aot_module_init_error().dep = dep;
     return err;
 }
 
@@ -10882,14 +10937,23 @@ static QoreStringNode* aotMissingDependencyInitError(QoreStringNode* err, const 
 static QoreStringNode* aotThreadStackInitError(const AOTThreadStackError& e, const char* mod_name) {
     QoreStringNode* err = new QoreStringNodeMaker("%s (while loading AOT module '%s')", e.desc.c_str(),
         mod_name ? mod_name : "<unknown>");
-    aot_module_init_error.desc = err;
-    aot_module_init_error.err = e.err;
+    aot_module_init_error().desc = err;
+    aot_module_init_error().err = e.err;
     return err;
 }
 
 // the functional domains that the module metadata record of the AOT module whose initialization runs in this thread
 // declares, if set (see QoreAOTModuleExpectedDomainsHelper; qore#6351)
-static thread_local std::string aot_module_init_expected_module;
+namespace {
+struct aot_module_init_expected_module_tag {};
+//! not a thread_local object with a destructor, as code run at exit by the static objects can load modules and read AOT
+//! code after exit() destroyed the thread-local objects of its thread (qore#8448)
+using aot_module_init_expected_module_tls = QoreTeardownSafeTls<std::string, aot_module_init_expected_module_tag>;
+//! returns the object of the current thread, which is created when the thread first uses it
+DLLLOCAL std::string& aot_module_init_expected_module() {
+    return aot_module_init_expected_module_tls::get();
+}
+}
 static thread_local int64 aot_module_init_expected_domains = 0;
 static thread_local bool aot_module_init_expected_set = false;
 
@@ -10897,14 +10961,20 @@ QoreAOTModuleExpectedDomainsHelper::QoreAOTModuleExpectedDomainsHelper(const cha
         : old_domains(aot_module_init_expected_domains), old_set(aot_module_init_expected_set) {
     // the new name is copied before anything is changed: a failed allocation changes nothing
     std::string new_module(module);
-    old_module.swap(aot_module_init_expected_module);
-    aot_module_init_expected_module.swap(new_module);
+    old_module.swap(aot_module_init_expected_module());
+    aot_module_init_expected_module().swap(new_module);
     aot_module_init_expected_domains = domains;
     aot_module_init_expected_set = true;
 }
 
 QoreAOTModuleExpectedDomainsHelper::~QoreAOTModuleExpectedDomainsHelper() {
-    aot_module_init_expected_module.swap(old_module);
+    // the constructor created the object, and the thread's objects are destroyed only by exit(), which does not
+    // return here: no object is created (and nothing can throw) in the destructor
+    std::string* expected = aot_module_init_expected_module_tls::getIfExists();
+    assert(expected);
+    if (expected) {
+        expected->swap(old_module);
+    }
     aot_module_init_expected_domains = old_domains;
     aot_module_init_expected_set = old_set;
 }
@@ -10920,14 +10990,16 @@ QoreAOTModuleInitLoaderHelper::~QoreAOTModuleInitLoaderHelper() {
 
 extern "C" DLLEXPORT void qore_aot_set_module_init_context_path(QoreModuleInitContext* ctx) {
     if (ctx && !ctx->path.empty()) {
-        aot_module_init_context_path = ctx->path;
+        aot_module_init_context_path() = ctx->path;
     } else {
-        aot_module_init_context_path.clear();
+        qore_aot_clear_module_init_context_path();
     }
 }
 
 extern "C" DLLEXPORT void qore_aot_clear_module_init_context_path() {
-    aot_module_init_context_path.clear();
+    if (std::string* path = aot_module_init_context_path_tls::getIfExists()) {
+        path->clear();
+    }
 }
 
 static void append_unique_module_paths(std::vector<std::string>& target, const std::vector<std::string>& source) {
@@ -13022,8 +13094,8 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init(
     {
         AutoLocker aot_state_al(get_aot_module_state_lock());
         aot_module_pgm = local_pgm;
-        aot_module_name = mod_name;
-        aot_module_path = label ? label : "";
+        aot_module_name() = mod_name;
+        aot_module_path() = label ? label : "";
         aot_module_funcs = functions;
         aot_module_num_funcs = num_functions;
 
@@ -13098,7 +13170,7 @@ static void qore_aot_module_ns_init_impl(QoreNamespace* root_ns, QoreNamespace* 
 
         if (aotInitTraceEnabled()) {
             fprintf(stderr, "[aot-init] ns_init entry ctx_mod=%s fallback_mod=%s map_size=%zu mod_pgm=%p path=%s\n",
-                mod_name ? mod_name : "<none>", aot_module_name.c_str(),
+                mod_name ? mod_name : "<none>", aot_module_name().c_str(),
                 aot_module_map.size(), (void*)mod_pgm, mod_path ? mod_path : "<none>");
         }
 
@@ -13106,11 +13178,11 @@ static void qore_aot_module_ns_init_impl(QoreNamespace* root_ns, QoreNamespace* 
         if (!mod_pgm) {
             mod_pgm = aot_module_pgm;
             if (!mod_name) {
-                mod_name_storage = aot_module_name;
+                mod_name_storage = aot_module_name();
                 mod_name = mod_name_storage.c_str();
             }
-            if (!aot_module_path.empty()) {
-                mod_path_storage = aot_module_path;
+            if (!aot_module_path().empty()) {
+                mod_path_storage = aot_module_path();
                 mod_path = mod_path_storage.c_str();
             }
         }
@@ -13372,10 +13444,13 @@ extern "C" DLLEXPORT void qore_aot_module_delete() {
                 aot_module_map.erase(it);
             }
             // Clear per-module state if it matches the module being deleted
-            if (aot_module_name == mod_name) {
+            std::string* cur_module_name = aot_module_name_tls::getIfExists();
+            if (cur_module_name && *cur_module_name == mod_name) {
                 aot_module_pgm = nullptr;
-                aot_module_name.clear();
-                aot_module_path.clear();
+                cur_module_name->clear();
+                if (std::string* cur_module_path = aot_module_path_tls::getIfExists()) {
+                    cur_module_path->clear();
+                }
                 aot_module_funcs = nullptr;
                 aot_module_num_funcs = 0;
             }
@@ -13417,8 +13492,12 @@ extern "C" DLLEXPORT void qore_aot_module_delete() {
             }
             aot_module_map.clear();
             aot_module_pgm = nullptr;
-            aot_module_name.clear();
-            aot_module_path.clear();
+            if (std::string* cur_module_name = aot_module_name_tls::getIfExists()) {
+                cur_module_name->clear();
+            }
+            if (std::string* cur_module_path = aot_module_path_tls::getIfExists()) {
+                cur_module_path->clear();
+            }
             aot_module_funcs = nullptr;
             aot_module_num_funcs = 0;
         }
@@ -13860,8 +13939,8 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v2(
     {
         AutoLocker aot_state_al(get_aot_module_state_lock());
         aot_module_pgm = local_pgm;
-        aot_module_name = mod_name;
-        aot_module_path = label ? label : "";
+        aot_module_name() = mod_name;
+        aot_module_path() = label ? label : "";
         aot_module_funcs = functions;
         aot_module_num_funcs = num_functions;
 
@@ -14333,8 +14412,18 @@ int qore_aot_ut_fork_lazy_constant_lock() {
     process-lifetime record. This thread-local overlay lets recursive eager initialization populate both the
     importing Program and the module shadow without adding a dangling Program pointer to the record.
 */
-static thread_local std::unordered_map<AOTPendingConstantInit*, std::vector<QoreProgram*>>
-    aotEagerConstantInitPrograms;
+namespace {
+struct aotEagerConstantInitPrograms_tag {};
+//! not a thread_local object with a destructor, as code run at exit by the static objects can load modules and read AOT
+//! code after exit() destroyed the thread-local objects of its thread (qore#8448)
+using aotEagerConstantInitPrograms_tls =
+    QoreTeardownSafeTls<std::unordered_map<AOTPendingConstantInit*, std::vector<QoreProgram*>>,
+        aotEagerConstantInitPrograms_tag>;
+//! returns the object of the current thread, which is created when the thread first uses it
+DLLLOCAL std::unordered_map<AOTPendingConstantInit*, std::vector<QoreProgram*>>& aotEagerConstantInitPrograms() {
+    return aotEagerConstantInitPrograms_tls::get();
+}
+}
 
 namespace {
 //! Owns the execution contexts a script Program's unrun constant initializers retain
@@ -14465,9 +14554,16 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
 
     // A script record names no Program (see AOTPendingConstantInit::pgm): the read that got here already runs in
     // the Program that owns the entry, which is the only Program the initializer may touch.
-    auto eager_pgm = aotEagerConstantInitPrograms.find(rec);
-    bool eager_init = eager_pgm != aotEagerConstantInitPrograms.end() && !eager_pgm->second.empty();
-    QoreProgram* init_pgm = eager_init ? eager_pgm->second.back() : (rec->pgm ? rec->pgm : ::getProgram());
+    auto* eager_programs = aotEagerConstantInitPrograms_tls::getIfExists();
+    QoreProgram* eager_init_pgm = nullptr;
+    if (eager_programs) {
+        auto eager_pgm = eager_programs->find(rec);
+        if (eager_pgm != eager_programs->end() && !eager_pgm->second.empty()) {
+            eager_init_pgm = eager_pgm->second.back();
+        }
+    }
+    bool eager_init = eager_init_pgm != nullptr;
+    QoreProgram* init_pgm = eager_init ? eager_init_pgm : (rec->pgm ? rec->pgm : ::getProgram());
     if (!init_pgm) {
         return 0;
     }
@@ -14759,14 +14855,21 @@ static int executeInitFunctions(
     struct EagerConstantInitProgramGuard {
         std::vector<AOTPendingConstantInit*>& records;
         QoreProgram* pgm;
+        //! removes the records of the eager init; makes no map of the thread (it must not throw)
         ~EagerConstantInitProgramGuard() {
+            auto* eager_programs = aotEagerConstantInitPrograms_tls::getIfExists();
+            if (!eager_programs) {
+                return;
+            }
             for (AOTPendingConstantInit* rec : records) {
-                auto i = aotEagerConstantInitPrograms.find(rec);
-                if (i != aotEagerConstantInitPrograms.end() && !i->second.empty()
-                        && i->second.back() == pgm) {
+                if (!rec) {
+                    continue;
+                }
+                auto i = eager_programs->find(rec);
+                if (i != eager_programs->end() && !i->second.empty() && i->second.back() == pgm) {
                     i->second.pop_back();
                     if (i->second.empty()) {
-                        aotEagerConstantInitPrograms.erase(i);
+                        eager_programs->erase(i);
                     }
                 }
             }
@@ -14813,7 +14916,7 @@ static int executeInitFunctions(
         active_constant_inits[di] = aotRegisterPendingConstantInit(std::move(rec),
             shadow_pgm ? shadow_pgm : pgm);
         if (active_constant_inits[di]) {
-            aotEagerConstantInitPrograms[active_constant_inits[di]].push_back(pgm);
+            aotEagerConstantInitPrograms()[active_constant_inits[di]].push_back(pgm);
         }
     }
     std::vector<ConstantEntry*> initialized_constants;
@@ -15529,13 +15632,21 @@ struct QoreAOTPendingFastEntries {
     while it is initialized, so the registrations of the loads in progress form a stack; see
     QoreAOTPendingFastEntriesHelper.
 */
-thread_local std::vector<QoreAOTPendingFastEntries> aot_pending_fast_entries;
+struct aot_pending_fast_entries_tag {};
+//! not a thread_local object with a destructor, as code run at exit by the static objects can load modules and read AOT
+//! code after exit() destroyed the thread-local objects of its thread (qore#8448)
+using aot_pending_fast_entries_tls = QoreTeardownSafeTls<std::vector<QoreAOTPendingFastEntries>,
+    aot_pending_fast_entries_tag>;
+//! returns the object of the current thread, which is created when the thread first uses it
+DLLLOCAL std::vector<QoreAOTPendingFastEntries>& aot_pending_fast_entries() {
+    return aot_pending_fast_entries_tls::get();
+}
 }
 
 extern "C" DLLEXPORT void qore_aot_register_module_fast_entries_v1(const char* mod_name, const uint8_t* metadata,
         int32_t metadata_len, const QoreAOTFastEntry* entries, int32_t num_entries) {
     // published when the module's load completes: an image whose load fails is unloaded without its delete function
-    aot_pending_fast_entries.push_back(QoreAOTPendingFastEntries{mod_name ? mod_name : "", metadata, metadata_len,
+    aot_pending_fast_entries().push_back(QoreAOTPendingFastEntries{mod_name ? mod_name : "", metadata, metadata_len,
         entries, num_entries});
 }
 
@@ -15558,19 +15669,21 @@ extern "C" DLLEXPORT void qore_aot_unregister_module_fast_entries_v1(const char*
 }
 
 size_t qore_aot_pending_fast_entries_mark() {
-    return aot_pending_fast_entries.size();
+    std::vector<QoreAOTPendingFastEntries>* pending = aot_pending_fast_entries_tls::getIfExists();
+    return pending ? pending->size() : 0;
 }
 
 void qore_aot_commit_pending_fast_entries(size_t mark) {
-    assert(mark <= aot_pending_fast_entries.size());
-    if (mark == aot_pending_fast_entries.size()) {
+    std::vector<QoreAOTPendingFastEntries>* pending_entries = aot_pending_fast_entries_tls::getIfExists();
+    assert(mark <= (pending_entries ? pending_entries->size() : 0));
+    if (!pending_entries || mark == pending_entries->size()) {
         return;
     }
     {
         QoreAOTFastEntryRegistry& reg = QoreAOTFastEntryRegistry::get();
         QoreAutoRWWriteLocker al(reg.lock);
-        for (size_t p = mark; p < aot_pending_fast_entries.size(); ++p) {
-            const QoreAOTPendingFastEntries& pending = aot_pending_fast_entries[p];
+        for (size_t p = mark; p < pending_entries->size(); ++p) {
+            const QoreAOTPendingFastEntries& pending = (*pending_entries)[p];
             if (!pending.mod_name.empty() && pending.metadata && pending.metadata_len > 0) {
                 reg.modules[pending.mod_name] = QoreAOTModuleMetadataRef{pending.metadata, pending.metadata_len};
             }
@@ -15582,12 +15695,15 @@ void qore_aot_commit_pending_fast_entries(size_t mark) {
             }
         }
     }
-    aot_pending_fast_entries.resize(mark);
+    pending_entries->resize(mark);
 }
 
 void qore_aot_discard_pending_fast_entries(size_t mark) {
-    assert(mark <= aot_pending_fast_entries.size());
-    aot_pending_fast_entries.resize(mark);
+    std::vector<QoreAOTPendingFastEntries>* pending_entries = aot_pending_fast_entries_tls::getIfExists();
+    assert(mark <= (pending_entries ? pending_entries->size() : 0));
+    if (pending_entries) {
+        pending_entries->resize(mark);
+    }
 }
 
 namespace {
@@ -15767,8 +15883,8 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
     const char* mod_name,
     const QoreAOTFunc* functions, int num_functions
 ) {
-    std::string runtime_module_path = std::move(aot_module_init_context_path);
-    aot_module_init_context_path.clear();
+    std::string runtime_module_path = std::move(aot_module_init_context_path());
+    aot_module_init_context_path().clear();
     const char* module_context_path = runtime_module_path.empty() ? label : runtime_module_path.c_str();
     // the messages of the initialization are built for the code that loads the module: they name files without their
     // directories for code restricted from external information (qore#7507)
@@ -15812,7 +15928,7 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
     QoreParseOptions parse_options(parse_options_lo, parse_options_hi);
 
     // an error of a previous initialization in this thread that was not raised is forgotten
-    aot_module_init_error = QoreAOTModuleInitError();
+    aot_module_init_error() = QoreAOTModuleInitError();
 
     // the module is loaded in the stack of the code that loads it, as a source module is parsed in it, and loads its
     // dependencies in turn: the load stops while the parse stack reserve remains (issue #6047; see
@@ -15858,8 +15974,8 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
             QoreStringNode* err = new QoreStringNodeMaker("AOT module init error: module '%s' (%s): the "
                 "restrictions of the code that loads the module could not be resolved, so the module cannot be loaded",
                 mod_name ? mod_name : "<unknown>", module_context_desc.c_str());
-            aot_module_init_error.desc = err;
-            aot_module_init_error.err = "PROGRAM-ERROR";
+            aot_module_init_error().desc = err;
+            aot_module_init_error().err = "PROGRAM-ERROR";
             return err;
         }
         if (caller_restrictions) {
@@ -15872,8 +15988,8 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
                     mod_name ? mod_name : "<unknown>", module_context_desc.c_str(),
                     static_cast<unsigned long long>(own.getHi()), static_cast<unsigned long long>(own.getLo()));
                 // the refusal has the error code of the refused directive of its source module
-                aot_module_init_error.desc = err;
-                aot_module_init_error.err = "PARSE-EXCEPTION";
+                aot_module_init_error().desc = err;
+                aot_module_init_error().err = "PARSE-EXCEPTION";
                 return err;
             }
             inherited_po &= ~(capabilities & ~caller_positive);
@@ -15961,7 +16077,7 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
         }
         // the module loader relieved the module's dependencies with the domains that its metadata record declares
         // (qore#6351): they must be those of its header; checked once, by the module's own initialization
-        if (aot_module_init_expected_set && mod_name && aot_module_init_expected_module == mod_name) {
+        if (aot_module_init_expected_set && mod_name && aot_module_init_expected_module() == mod_name) {
             aot_module_init_expected_set = false;
             if (own_dom != aot_module_init_expected_domains) {
                 QoreStringNode* err = new QoreStringNodeMaker("AOT module metadata read error for module '%s' (%s): "
@@ -16003,8 +16119,8 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
                 static_cast<unsigned long long>(refused.getHi()), static_cast<unsigned long long>(refused.getLo()));
             local_pgm->waitForTerminationAndDeref(nullptr);
             // the refusal has its own error code (see qore_aot_raise_init_error())
-            aot_module_init_error.desc = err;
-            aot_module_init_error.err = "AOT-MODULE-RESTRICTED";
+            aot_module_init_error().desc = err;
+            aot_module_init_error().err = "AOT-MODULE-RESTRICTED";
             return err;
         }
     }
@@ -16280,8 +16396,8 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
     {
         AutoLocker aot_state_al(get_aot_module_state_lock());
         aot_module_pgm = local_pgm;
-        aot_module_name = mod_name;
-        aot_module_path = module_context_path ? module_context_path : "";
+        aot_module_name() = mod_name;
+        aot_module_path() = module_context_path ? module_context_path : "";
         aot_module_funcs = functions;
         aot_module_num_funcs = num_functions;
 
@@ -16390,11 +16506,15 @@ extern "C" DLLEXPORT void qore_aot_fill_module_children(QoreModuleInfo* mod_info
     (see QoreAOTModuleInitError).
 */
 extern "C" DLLEXPORT void qore_aot_raise_init_error(ExceptionSink* xsink, QoreStringNode* err) {
-    bool recorded = err && err == aot_module_init_error.desc;
-    const char* code = recorded ? aot_module_init_error.err : "MODULE-LOAD-ERROR";
+    // no object is made when the thread recorded no error
+    QoreAOTModuleInitError* init_error = aot_module_init_error_tls::getIfExists();
+    bool recorded = err && init_error && err == init_error->desc;
+    const char* code = recorded ? init_error->err : "MODULE-LOAD-ERROR";
     // the module that could not be loaded is the argument of the exception (qore#7004)
-    std::string dep = recorded ? std::move(aot_module_init_error.dep) : std::string();
-    aot_module_init_error = QoreAOTModuleInitError();
+    std::string dep = recorded ? std::move(init_error->dep) : std::string();
+    if (init_error) {
+        *init_error = QoreAOTModuleInitError();
+    }
     if (err) {
         if (dep.empty()) {
             xsink->raiseException(code, err);

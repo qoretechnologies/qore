@@ -10,6 +10,7 @@
 #include "qore/intern/QoreRuntimeDiagnostic.h"
 #include "qore/intern/AssertStatement.h"
 #include "qore/intern/QoreJITIncludes.h"
+#include <type_traits>
 #include <qore/intern/QoreIRInterpreter.h>
 #include <qore/intern/QoreHashKeyHelper.h>
 #include "qore/intern/qore_string_private.h"
@@ -1140,6 +1141,8 @@ int QoreIRInterpreter::execStatement(QoreIROpcode op, const AbstractStatement* s
 // the env var is set when execute() reads it (its readers check the same
 // variable): the two stores per instruction cost every instruction's
 // dispatch otherwise.
+static_assert(std::is_trivially_destructible_v<QoreIROpcode>,
+    "code run at exit can use the object: it must have no destructor (qore#8448)");
 static thread_local QoreIROpcode tls_last_silent_fail_opcode = QoreIROpcode::ConstNothing;
 static thread_local const QoreProgramLocation* tls_last_silent_fail_loc = nullptr;
 
@@ -9041,6 +9044,8 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
         const QoreIRIncrementLocalIntInstruction* simple_increment = nullptr;
         unsigned num_params = 0;
     };
+    static_assert(std::is_trivially_destructible_v<ClosureInlineCache>,
+        "code run at exit can use the object: it must have no destructor (qore#8448)");
     static thread_local ClosureInlineCache closure_inline_cache;
 
     const UserVariantBase* uvb = nullptr;
