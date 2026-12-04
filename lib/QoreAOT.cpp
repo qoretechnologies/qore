@@ -25586,10 +25586,6 @@ static int aotSystem(const std::string& cmd) {
 // bulk of compile time (SelectionDAG + MachineInstr passes + RegAlloc + asm emission).
 static bool codegenModuleToObjectOnce(llvm::Module& m, llvm::TargetMachine* tm,
         const std::string& out_o, std::string& error, bool debug_opt) {
-    // no cleanup frame is left to lower: a call of qore.frame.new would be an unresolved symbol (qore#8380)
-    if (!QoreIRToLLVM::checkCleanupFramesLowered(m, error)) {
-        return false;
-    }
     std::error_code EC;
     llvm::raw_fd_ostream dest(out_o, EC, llvm::sys::fs::OF_None);
     if (EC) {
@@ -26910,11 +26906,6 @@ static bool emitObjectFile(llvm::Module& module, const std::string& path, std::s
     }
     // the float to int conversions of an x86-64 target, after the optimization passes (issue #6181)
     QoreIRToLLVM::expandFloatToIntForTarget(module, t);
-    // the cleanup frames as allocas, once the optimizer is done with them (qore#8380)
-    if (!QoreIRToLLVM::lowerCleanupFrames(module, error)) {
-        delete tm;
-        return false;
-    }
     // the addresses of the slots of the cleanup frames in the blocks that use them (qore#6299)
     QoreIRToLLVM::sinkFrameSlotAddresses(module);
 
