@@ -8135,12 +8135,12 @@ void QoreProgram::setSandboxManager(QoreSandboxManager* sm) {
 int QoreProgram::setSandboxManager(QoreSandboxManager* sm, ExceptionSink* xsink) {
     assert(xsink);
     // see setSandboxManager(QoreSandboxManager*); a standard descriptor that cannot be reopened is reported, and the
-    // Program gets no manager, as with Program::setSandboxManager() (qore#8347)
-    if (sm && qore_refill_standard_descriptors(xsink)) {
-        return -1;
-    }
+    // Program gets no manager, as with Program::setSandboxManager() (qore#8347); the C++ API makes no check of the
+    // caller's permission to replace the manager
     try {
-        priv->setOwnSandboxManager(sm, false, false);
+        if (priv->setOwnSandboxManager(sm, false, false, xsink)) {
+            return -1;
+        }
     } catch (const std::bad_alloc&) {
         qore_raise_allocation_failure(xsink, "QoreProgram::setSandboxManager()");
         return -1;

@@ -19,6 +19,7 @@
 #   then again without the failure (debug builds)
 # - branch-race, branch-restart, branch-eintr, branch-setfd: no activation; the reopening runs alone with a debug plan
 #   of a concurrent change of the descriptor table or of a fault (debug builds)
+# - unauthorized: the code of a sandboxed Program tries to replace the manager of another Program, which is refused
 
 %modern
 %no-child-restrictions
@@ -55,6 +56,16 @@ auto sub open_case(string api) {
 
 #! the sockets created by the cases
 list<auto> Kept;
+
+#! gives a Program a new manager and returns the error code of its exception, or \"done\"
+string sub replace_manager(Program pgm) {
+    try {
+        pgm.setSandboxManager(new SandboxManager());
+        return \"done\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
 ";
 
 string out_path = ARGV[0];
@@ -104,6 +115,14 @@ if (run_ctx == "failure") {
     p2 = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
     p2.parse(CaseCode, "cases");
 }
+# in the "unauthorized" context, the Program of the cases and the Program whose manager it tries to replace are
+# sandboxed while the standard descriptors are open
+*Program p3;
+if (run_ctx == "unauthorized") {
+    p.setSandboxManager(sm);
+    p3 = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
+    p3.setSandboxManager(new_manager());
+}
 # the file that another thread opens in the "branch-race" and "branch-restart" contexts
 string race_path = out_path + ".race";
 {
@@ -133,6 +152,11 @@ foreach int fd in (closed) {
     if (!c.same_file || c.close_rc) {
         exit(2);
     }
+}
+
+#! returns the descriptor flags of the standard descriptors (-1: closed), space-separated
+string sub std_fd_flags() {
+    return foldl $1 + " " + $2, (map cpp_api_fd_flags($1).toString(), (0, 1, 2));
 }
 
 #! returns the result of running the reopening with a plan, as result lines
@@ -170,6 +194,16 @@ try {
         case "branch-setfd":
             lines += run_branch({"setfd_fails": True});
             break;
+    }
+
+    if (run_ctx == "unauthorized") {
+        # a refused replacement changes nothing in the process: the standard descriptors and their flags are as they
+        # were
+        string before = std_fd_flags();
+        lines += sprintf("unauthorized result %s", p.callFunction("replace_manager", p3));
+        string after = std_fd_flags();
+        lines += sprintf("unauthorized unchanged %y", before == after);
+        lines += sprintf("unauthorized flags %s -> %s", before, after);
     }
 
     if (run_ctx == "failure") {
@@ -210,7 +244,7 @@ try {
             lines += sprintf("activation still-closed %y", f.getPollableDescriptor() == closed[0]);
         }
     }
-    if (sm) {
+    if (sm && run_ctx != "unauthorized") {
         switch (run_ctx) {
             # the C++ API variants
             case "cpp":
@@ -225,7 +259,7 @@ try {
         }
     }
 
-    if (!branch) {
+    if (!branch && run_ctx != "unauthorized") {
         # the code of the Program opens a socket first, as the lowest closed descriptor is the next one given out
         foreach string api in (("socket", "pipe", "file")) {
             auto v = p.callFunction("open_case", api);

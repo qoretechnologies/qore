@@ -55,6 +55,7 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
         addTestCase("the activation is refused if a descriptor cannot be reopened", \failureTest());
         addTestCase("the C++ API", \cppApiTest());
         addTestCase("concurrent changes of the descriptor table and faults", \branchTest());
+        addTestCase("a refused replacement of a manager changes no descriptor", \unauthorizedTest());
         set_return_value(main());
     }
 
@@ -242,6 +243,20 @@ class StdioStdDescriptorRefillTest inherits QUnit::Test {
                 assertEq("null", r."is 1", label + ": descriptor 1 is open on the null device");
                 assertEq("False", r."inherited 1", label + ": descriptor 1 is left close-on-exec");
                 assertEq("baseline", r."branch next", label + ": no other descriptor is left open");
+            }
+        }
+    }
+
+    #! code that may not replace the manager of a Program is refused before the standard descriptors are reopened: the
+    #! refused call leaves them, and their flags, as they were
+    unauthorizedTest() {
+        foreach string closed in (Closed) {
+            foreach string mode in (Modes) {
+                string label = sprintf("closed %s unauthorized/%s", closed, mode);
+                hash<string, string> r = runChild(closed, mode, "unauthorized");
+                assertEq("SANDBOX-ACCESS-ERROR", r."unauthorized result", label + ": the replacement is refused");
+                assertEq("True", r."unauthorized unchanged", sprintf("%s: the standard descriptors are unchanged: %s",
+                    label, r."unauthorized flags"));
             }
         }
     }

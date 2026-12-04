@@ -3327,10 +3327,15 @@ public:
         @param sm the manager (borrowed), or nullptr
         @param additive true if the manager adds to the sandbox of the Program's callers (see \c own_manager_additive)
         @param no_replace true if a manager other than \a sm that the Program already has must not be replaced
+        @param refill_xsink if not nullptr and \a sm is set, the closed standard descriptors are reopened on the null
+        device (qore_refill_standard_descriptors(); qore#8347) once the replacement is known to be allowed, with the
+        lock held, so that a refused call changes nothing in the process; a failure is raised here
 
-        @return 0 for OK, -1 if the Program has another manager and \a no_replace is true (nothing is changed)
+        @return 0 for OK, -1 if the Program has another manager and \a no_replace is true (nothing is changed), -2 if
+        a standard descriptor could not be reopened (the exception is in \a refill_xsink; the manager is not set)
     */
-    DLLLOCAL int setOwnSandboxManager(QoreSandboxManager* sm, bool additive, bool no_replace);
+    DLLLOCAL int setOwnSandboxManager(QoreSandboxManager* sm, bool additive, bool no_replace,
+            ExceptionSink* refill_xsink = nullptr);
 
     //! Returns true if the Program has a sandbox manager of its own or the sandbox of the code that created it
     /** Reads the pointers without the lock, for the checks made on every entry into the Program

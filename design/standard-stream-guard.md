@@ -48,9 +48,11 @@ measures cover that case:
 
 - *At activation*: when a sandbox manager is given to a Program (`Program::setSandboxManager()` in `QC_Program.qpp`,
   `QoreProgram::setSandboxManager()` in the C++ API), `qore_refill_standard_descriptors()` (`lib/QoreFile.cpp`)
-  reopens each closed standard descriptor on the null device before the manager is set.  The descriptors are checked
-  in ascending order, so each open takes the number checked, also when several are closed; the reopened descriptors
-  are not close-on-exec, as at startup.  Other threads may change the descriptor table meanwhile, so a standard
+  reopens each closed standard descriptor on the null device before the manager is set, in
+  `qore_program_private::setOwnSandboxManager()` under the Program's sandbox lock once the check of the caller's
+  permission to replace a manager has passed, so that a refused call changes nothing in the process (the C++ API makes
+  no such check).  The descriptors are checked in ascending order, so each open takes the number checked, also when
+  several are closed; the reopened descriptors are not close-on-exec, as at startup.  Other threads may change the descriptor table meanwhile, so a standard
   descriptor number is never given to `dup2()` (unlike `qore_ensure_standard_fds()` at single-threaded startup): a
   descriptor that another thread created on the number between the check and the open is kept and the extra one is
   closed, and if the open takes another standard number the descriptors are checked again.  POSIX only.  If one
