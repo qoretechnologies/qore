@@ -408,6 +408,9 @@ softstring MyNamespace::MyClass::myMethod(softint i) {
 
     No warning is raised for a reference in the class itself or in another deprecated class.
 
+    A class declaration takes the plain modifier only: <tt>deprecated("message")</tt>, which gives a message for the
+    @ref deprecated-functions "deprecated functions and methods", is a parse error in a class declaration.
+
     @par Example:
     @code{.py}
 deprecated class OldApi {

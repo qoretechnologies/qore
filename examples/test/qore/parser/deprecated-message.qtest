@@ -29,6 +29,7 @@ class DeprecatedMessageTest inherits QUnit::Test {
         addTestCase("variants with different messages", \variantMessages());
         addTestCase("modifiers with a message", \otherModifiers());
         addTestCase("illegal targets", \illegalTargets());
+        addTestCase("class declarations", \classDeclarations());
         addTestCase("deprecated as a name", \deprecatedAsName());
         addTestCase("call to a function named deprecated", \bareCall());
         addTestCase("parse errors", \parseErrors());
@@ -201,8 +202,6 @@ C c(); c.m(1); c.m(\"a\");";
     illegalTargets() {
         # the same errors as with plain deprecated
         foreach hash<auto> h in ((
-            {"code": "deprecated(\"x\") class C {}", "what": "class declaration"},
-            {"code": "deprecated(\"x\") class C;", "what": "class declaration"},
             {"code": "deprecated(\"x\") namespace N {}", "what": "namespace declaration"},
             {"code": "deprecated(\"x\") hashdecl H { int i; }", "what": "hashdecl"},
             {"code": "deprecated(\"x\") enum E { A = 1 }", "what": "enum declaration"},
@@ -214,6 +213,20 @@ C c(); c.m(1); c.m(\"a\");";
             assertEq(plain.desc, ex.desc, h.code);
             assertEq("illegal 'deprecated' modifier in " + h.what, ex.desc, h.code);
         }
+    }
+
+    classDeclarations() {
+        # a class can be deprecated (qore#95), but its declaration takes no message
+        foreach string code in ("deprecated(\"x\") class C {}", "deprecated(\"x\") class C;",
+                "public deprecated(\"x\") class C { public m() {} }") {
+            hash<ExceptionInfo> ex = parseError(code);
+            assertEq("PARSE-ERROR", ex.err, code);
+            assertEq("a 'deprecated(...)' modifier with a message is not supported in a class declaration; use "
+                "'deprecated' without one", ex.desc, code);
+        }
+        # without a message, the class is deprecated and its use gives the warning
+        assertEq(("DEPRECATED: reference to deprecated class 'C'" + Suffix,),
+            warnings("deprecated class C {} C c();"));
     }
 
     deprecatedAsName() {
