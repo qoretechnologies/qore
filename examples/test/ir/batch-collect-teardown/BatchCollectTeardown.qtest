@@ -48,7 +48,6 @@ class BatchCollectTeardownTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string env;
         string script;
     }
@@ -56,8 +55,6 @@ class BatchCollectTeardownTest inherits QUnit::Test {
     constructor() : QUnit::Test("batch collection and teardown", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
         script = get_script_dir() + "/BatchCollectTeardown.qr";
 
@@ -97,6 +94,7 @@ class BatchCollectTeardownTest inherits QUnit::Test {
     #! compiles the script with qcc: the executable's Programs are parsed at run time (tiered execution, the default)
     private aotTest(string opt) {
         checkDebugging();
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }

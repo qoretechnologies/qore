@@ -2525,6 +2525,12 @@
     module can report its error. The SDK advertises this interface with \c _QORE_HAS_QCF_CONDITIONAL_ACCESS
     (<a href="https://github.com/qoretechnologies/qore/issues/8285">issue 8285</a>).
 
+    @par C++ API: Modules With Isolated Library Dependencies
+    A binary module that declares \c QORE_MODULE_ISOLATED_DEPENDENCIES is loaded on Linux with glibc so that it and its
+    libraries bind to their own dependencies and not to another version of a library that another module loaded, and
+    \c qore_module_dependencies_isolated() tells it whether it was (\c _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES;
+    <a href="https://github.com/qoretechnologies/qore/issues/8402">issue 8402</a>).
+
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
       @ref Qore::ParseOptions, which holds all 128 option bits; the constants of options beyond bit 63 are \c 0
@@ -3481,6 +3487,11 @@
       @ref Qore::Option::HAVE_SIGNAL_HANDLING "HAVE_SIGNAL_HANDLING" with <tt>qore -b</tt>, as the constants do
       (<a href="https://github.com/qoretechnologies/qore/issues/8357">issue 8357</a>)
 
+    - security fix: the runtime imports of the system API
+      (@ref Qore::Program::importSystemClasses() "Program::importSystemClasses()" and the other
+      <tt>importSystem*()</tt> methods) honour the @ref locked_parse_options "lock of the parse options" and change
+      nothing when they are refused (<a href="https://github.com/qoretechnologies/qore/issues/8325">issue 8325</a>)
+
     - the @ref string_type "string" form of a negative float NaN is \c "-nan.0" on every platform; on macOS, it was
       \c "nan.0" (<a href="https://github.com/qoretechnologies/qore/issues/8391">issue 8391</a>)
 
@@ -3491,8 +3502,19 @@
     - an HTTP header with a float NaN or infinity value is sent as one line; the \c ".0" of the value was sent
       after the line end (<a href="https://github.com/qoretechnologies/qore/issues/8393">issue 8393</a>)
 
-    - \c qdbg-remote ends a wait for an answer of its debug server at once when the connection ends, and
-      <tt>-w -1</tt> waits for answers without a time limit (see @ref debugging_remote)
+    - \c qdbg-remote and \c qdbg-vsc-adapter end a wait for an answer of their debug server at once when the
+      connection ends, and <tt>-w -1</tt> waits for answers without a time limit (see @ref debugging_remote and
+      @ref debugging_vscode)
+
+    - the \c INVALID-DATE message of a string that @ref Qore::date(string) "date(string)" or
+      @ref Qore::TimeZone::date(string) "TimeZone::date(string)" cannot read quotes an escaped prefix of at most 64
+      bytes and the length of the string, instead of the whole string unescaped
+      (<a href="https://github.com/qoretechnologies/qore/issues/8401">issue 8401</a>)
+
+    - @ref Qore::parse_base64_string() "parse_base64_string()", @ref Qore::parse_base64_url_string()
+      "parse_base64_url_string()", and the base64 stream decoders (@ref Qore::get_base64_decoder()
+      "get_base64_decoder()") reject embedded NUL bytes before accepted padding with \c BASE64-PARSE-ERROR instead of
+      ignoring trailing bytes (<a href="https://github.com/qoretechnologies/qore/issues/8446">issue 8446</a>)
 
     - a @ref Qore::SQL::DatasourcePool "DatasourcePool" allocates memory for its connections as it opens them, not for
       its @ref datasourcepool_min_max "maximum" when it is created, and @ref Qore::SQL::DatasourcePool::copy() "copy()"
@@ -3689,6 +3711,10 @@
     - <tt>cmake --install --prefix</tt> installs every file below the given prefix, and the installed
       \c QoreConfig.cmake and \c aot-link.conf name the paths of that prefix; most files went to the prefix given at
       configure time (<a href="https://github.com/qoretechnologies/qore/issues/7849">issue 7849</a>)
+    - in a relocated @ref qore_cmake "%Qore CMake installation" on macOS and ELF systems, \c qore and \c qcc find
+      their shared library relative to the executable when install RPATH is enabled and install directories are
+      relative, and the SDK warns if its metadata probe fails
+      (<a href="https://github.com/qoretechnologies/qore/issues/8426">issue 8426</a>)
     - the \c "discordws" data provider of a @ref DiscordRestClient::DiscordRestConnection "DiscordRestConnection",
       which previously could not be created, can be created and its target is fixed to the connection's gateway and
       token: a \c token, \c wsclient or \c wsclient_options option that would replace them raises
@@ -3862,9 +3888,9 @@
       worker's task is released no longer reaches the worker's next task, also in a Program family released before
       (see @ref Qore::save_thread_data() "save_thread_data()";
       <a href="https://github.com/qoretechnologies/qore/issues/7398">issue 7398</a>)
-    - a cycle of references between local variables (\c reference r = \a; a = \r;) is freed when the function that made
-      it returns, and no longer leaks; a cycle that a closure that captured one of its variables can still reach is
-      freed with the closure
+    - a cycle of references between local variables (<tt>reference r = \\a; a = \\r;</tt>) is freed when the function
+      that made it returns, and no longer leaks; a cycle that a closure that captured one of its variables can still
+      reach is freed with the closure
       (<a href="https://github.com/qoretechnologies/qore/issues/7329">issue 7329</a>)
     - @ref Qore::HTTPClient::getURL() "HTTPClient::getURL()", @ref Qore::HTTPClient::getProxyURL() "getProxyURL()"
       and @ref Qore::HTTPClient::getSafeProxyURL() "getSafeProxyURL()" give unambiguous URLs for IPv6 hosts and UNIX
@@ -4250,9 +4276,9 @@
       (issues #6667 and #6873)
     - a member of a class inherited with @ref private_inheritance "private:internal" is assigned with the type of its
       own declaration in a class that also has a member of the same name from another base class (issue #6670)
-    - \c self.<member> and \c $.<member> for a member that a class reaches only through a base class that one of
-      its base classes inherits with @ref private_inheritance "private:internal" are refused when parsing, as the
-      name alone is, instead of raising \c INVALID-MEMBER at run time (issue #6669)
+    - <tt>self.&lt;member&gt;</tt> and <tt>$.&lt;member&gt;</tt> for a member that a class reaches only through a
+      base class that one of its base classes inherits with @ref private_inheritance "private:internal" are refused
+      when parsing, as the name alone is, instead of raising \c INVALID-MEMBER at run time (issue #6669)
     - a private member is accessible only in the class that declares it and its subclasses, as a private method is,
       not in another base class of a subclass (issue #6760)
     - a member that a class imported into another Program inherits keeps the class that declares it, so that an
@@ -4278,6 +4304,9 @@
       (see @ref http1_7, @ref swagger_2_6 and @ref restschemavalidator_2_5; issue #6603)
     - @ref HttpServer::http_get_url_from_bind() "http_get_url_from_bind()" preserves the user name and optional
       password when formatting a bind address (issue #7595)
+    - @ref HttpServer::http_get_url_from_bind() "http_get_url_from_bind()" no longer encloses a hostname of hex digits
+      only (such as a container ID) in brackets, encloses an IPv6 address with an IPv4 part or a zone ID, and encodes
+      every reserved character in the path of a UNIX domain socket, so that the URL gives the path back (issue #8429)
     - @ref httpserverutilintro "HttpServerUtil" and @ref httpserverintro "HttpServer" modules: a stream handler that
       wants an HTTP/1.x request body with a \c Content-Length as a stream gets it in bounded binary parts, each byte
       once, instead of the whole body twice, held in memory (see @ref http1_7 and @ref httputil1_6; issue #7308)

@@ -62,6 +62,34 @@ string sub redirect_via(code cap, File source, string dir) {
     }
 }
 
+#! redirects the given File onto itself; returns \"ok\" or the exception code and description
+string sub redirect_self(File f) {
+    try {
+        f.redirect(f);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s: %s\", ex.err, ex.desc);
+    }
+}
+
+#! calls the given capability of the host that acts for the tenant with the given arguments; returns \"ok\" or the
+#! exception code and description
+string sub call_via(code cap, File f, File target) {
+    try {
+        return cap(f, target);
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s: %s\", ex.err, ex.desc);
+    }
+}
+
+#! redirects the given File to a File that the tenant opens in its directory through a capability of the host that
+#! acts for the tenant; returns \"ok\" or the exception code and description
+string sub redirect_onto_via(code cap, File f, string dir) {
+    File own();
+    own.open2(dir + DirSep + \"own-onto-via\", O_CREAT | O_TRUNC | O_RDWR, 0600);
+    return call_via(cap, f, own);
+}
+
 #! redirects between two Files that the tenant opens itself; returns the data read through the copy or the exception
 #! code
 string sub redirect_own(string dir) {
@@ -103,6 +131,7 @@ class FileRedirectLentTest inherits QUnit::Test {
     constructor() : QUnit::Test("FileRedirectLentTest", "1.0") {
         addTestCase("a tenant cannot redirect to or from a File that it does not own", \lentTest());
         addTestCase("a system-policy capability that acts for a tenant", \capabilityTest());
+        addTestCase("a redirect of a File onto itself is checked as a redirect onto another File", \selfTest());
         addTestCase("a tenant redirects its own Files", \ownTest());
         addTestCase("code that no tenant sandbox governs redirects any File", \allowedTest());
         set_return_value(main());
@@ -198,6 +227,51 @@ class FileRedirectLentTest inherits QUnit::Test {
             assertEq("ok", a.callFunction("redirect_via", cap, own, dir),
                 mode + ": a capability redirects between the tenant's own Files");
             own.close();
+        }
+    }
+
+    selfTest() {
+        # a redirect of a File onto itself changes nothing, but the answer of the ownership rule does not depend on
+        # the target: it is refused for a File that the calling code's sandbox does not own, as a redirect of that File
+        # onto another File is, with the same error, and allowed (changing nothing) for a File that it owns
+        code cap = SandboxManager::createSystemPolicyCall(string sub (File f, File target) {
+            f.redirect(target);
+            return "ok";
+        });
+        foreach string mode in (keys ExecModes) {
+            string hidden = mkdirTmp("self-hidden-" + mode);
+            string dir = mkdirTmp("self-" + mode);
+            Program a = tenant(mode, dir);
+
+            File host = hostFile(hidden);
+            string onto = a.callFunction("redirect_onto_via", cap, host, dir);
+            assertRegex("^SANDBOX-OBJECT-ACCESS-ERROR: .*cannot redirect an object of class 'File' that its sandbox "
+                "did not create", onto, mode + ": a capability redirects the host's File onto another File");
+            assertEq(onto, a.callFunction("call_via", cap, host, host),
+                mode + ": a capability redirects the host's File onto itself");
+            assertEq(onto, a.callFunction("redirect_self", host), mode + ": the tenant redirects the host's File onto "
+                "itself");
+            host.setPos(0);
+            assertEq("host secret", host.read(-1), mode + ": the host's File is unchanged");
+            host.close();
+
+            # a File that the tenant's sandbox created: the redirect onto itself changes nothing
+            File own = a.callFunction("make", dir);
+            assertEq("ok", a.callFunction("call_via", cap, own, own),
+                mode + ": a capability redirects the tenant's File onto itself");
+            assertEq("ok", a.callFunction("redirect_self", own), mode + ": the tenant redirects its File onto itself");
+            own.setPos(0);
+            assertEq("tenant data", own.read(-1), mode + ": the tenant's File is unchanged");
+            own.close();
+
+            # code that no sandbox governs and code that a sandbox at the enforcement level of code safety governs
+            foreach Program p in (trusted(mode), tenant(mode, dir, QSEL_CODE_SAFETY)) {
+                host = hostFile(hidden);
+                assertEq("ok", p.callFunction("redirect_self", host), mode + ": an unrestricted redirect onto itself");
+                host.setPos(0);
+                assertEq("host secret", host.read(-1), mode + ": the File is unchanged");
+                host.close();
+            }
         }
     }
 

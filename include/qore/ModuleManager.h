@@ -102,7 +102,9 @@
     the earlier 2.4 headers): QoreCallContext and QoreCallContextHelper with their feature macro
     _QORE_HAS_CALL_CONTEXT (#8158; new opaque classes in the new header qore/QoreCallContext.h);
     qore_get_startup_environment() and qore_get_startup_environment_value() with their feature macro
-    _QORE_HAS_STARTUP_ENVIRONMENT, the read-only copy of the environment at library initialization (#8215)
+    _QORE_HAS_STARTUP_ENVIRONMENT, the read-only copy of the environment at library initialization (#8215);
+    QORE_MODULE_ISOLATED_DEPENDENCIES and qore_module_dependencies_isolated() with their feature macro
+    _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES, the isolation of the library dependencies of a module (#8402)
 */
 #define QORE_MODULE_API_MINOR 4
 
@@ -726,5 +728,92 @@ static inline bool is_module_api_supported(int major, int minor) {
         return true;
     return false;
 }
+
+//! The type of the ELF note of a binary module that holds its module flags (\c QORE_MODULE_FLAG_*), with the name \c "Qore"
+/** @see QORE_MODULE_ISOLATED_DEPENDENCIES
+
+    @since %Qore 3.0
+*/
+#define QORE_MODULE_FLAGS_NOTE_TYPE 0x464d4151
+//! The module flag of a binary module whose library dependencies are isolated from those of other modules
+/** @see QORE_MODULE_ISOLATED_DEPENDENCIES
+
+    @since %Qore 3.0
+*/
+#define QORE_MODULE_FLAG_ISOLATED_DEPENDENCIES 1
+
+//! @cond PRIVATE
+#define QORE_MODULE_NOTE_STR2(x) #x
+#define QORE_MODULE_NOTE_STR(x) QORE_MODULE_NOTE_STR2(x)
+//! @endcond
+
+//! Declares that a binary module is loaded with its library dependencies isolated from those of other modules
+/** Put it once at file scope in one source file of the module, followed by a semicolon:
+    @code{.cpp}
+QORE_MODULE_ISOLATED_DEPENDENCIES;
+    @endcode
+
+    A binary module is otherwise loaded into the global symbol scope of the process (\c RTLD_GLOBAL), and the
+    libraries that it depends on with it: when two modules depend on different versions of one library whose symbols
+    are not versioned (two \c libprotobuf versions, for example, one of them loaded for another library), the dynamic
+    linker binds the symbols of each version to the definitions of the version loaded first, and each version runs the
+    other's code on its own data.
+
+    The macro puts an ELF note (name \c "Qore", type QORE_MODULE_FLAGS_NOTE_TYPE, description the flag
+    QORE_MODULE_FLAG_ISOLATED_DEPENDENCIES) in the module, which Qore reads before it maps the module.  On Linux with
+    glibc, Qore opens such a module with \c RTLD_LOCAL|RTLD_DEEPBIND: the module and the libraries loaded for it bind
+    to the definitions of their own dependencies first, and none of them is added to the global scope, so neither
+    the libraries loaded for other modules bind to them nor they to those.  The module's own symbols are then not
+    visible to other modules through the global scope: a module that publishes a C++ API to other modules (see
+    qore/QoreModuleCppApi.h) is reached through its own handle and works isolated; one whose symbols other modules
+    link against does not.
+
+    It is not done, and the module is loaded as any other, where it cannot work: on other platforms (on macOS, dyld
+    binds the libraries of a module with two-level namespaces, but coalesces the weak definitions of C++ - inline
+    functions with static data, template static members - across all images of the process, which \c RTLD_LOCAL does
+    not prevent, so two versions of a C++ library still share some of their code there), with another C library than
+    glibc, and in a process in which the memory allocation functions (\c malloc(), \c operator \c new and their
+    kin) are interposed (by a sanitizer or a preloaded allocator), as the module would allocate from the C library
+    and free with the interposed allocator, in a process whose executable has copy relocations of the data of shared
+    libraries (an executable not built with \c -fPIC that reads data of the Qore library, such as \c QCS_DEFAULT,
+    has a copy of it, which the module would not see) or that takes the address of a function of the Qore library
+    through a PLT entry (an executable that is not position-independent), and when the module file is already mapped
+    in the process.
+    See @ref module_isolated_dependencies for the details.  The module can find out with qore_module_dependencies_isolated(), and
+    should refuse a conflict that it can detect (such as two versions of its library in the process) when it was not
+    isolated.
+
+    The macro expands to a declaration that defines nothing where the object files are not ELF.
+
+    @since %Qore 3.0
+*/
+#if defined(__ELF__)
+#define QORE_MODULE_ISOLATED_DEPENDENCIES __asm__( \
+    ".pushsection .note.qore.module,\"a\",%note\n" \
+    ".balign 4\n" \
+    ".long 5\n" \
+    ".long 4\n" \
+    ".long " QORE_MODULE_NOTE_STR(QORE_MODULE_FLAGS_NOTE_TYPE) "\n" \
+    ".asciz \"Qore\"\n" \
+    ".balign 4\n" \
+    ".long " QORE_MODULE_NOTE_STR(QORE_MODULE_FLAG_ISOLATED_DEPENDENCIES) "\n" \
+    ".popsection\n")
+#else
+// a declaration, which C before C23 accepts as well as C++ (unlike static_assert), and which defines nothing
+#define QORE_MODULE_ISOLATED_DEPENDENCIES extern int qore_module_isolated_dependencies_not_elf
+#endif
+
+//! Returns true if the binary module that contains the given address was loaded with its dependencies isolated
+/** @param addr the address of a function or of data in the module (ex: of a static function of its own)
+
+    @return true if the module declared QORE_MODULE_ISOLATED_DEPENDENCIES and Qore loaded it with its library
+    dependencies isolated, false if not (always on platforms where it is not done)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool qore_module_dependencies_isolated(const void* addr);
+
+//! defined if QORE_MODULE_ISOLATED_DEPENDENCIES and qore_module_dependencies_isolated() are available (qore#8402)
+#define _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES 1
 
 #endif // _QORE_MODULEMANAGER_H

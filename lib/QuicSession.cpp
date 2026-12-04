@@ -432,18 +432,32 @@ public:
 };
 
 void qore_quic_test_hold_client_settings(bool hold) {
-    std::lock_guard<std::mutex> g(quic_test_settings_m);
-    quic_test_hold_settings = hold;
-    if (hold) {
-        return;
+    // the sessions, each with the SETTINGS that it holds (read with quic_test_settings_m held, as they were recorded),
+    // are kept alive by the references taken here, which are released after quic_test_settings_m: the last reference
+    // of a session can be one of them, and its destructor takes quic_test_settings_m to remove itself
+    std::vector<std::pair<std::shared_ptr<QuicSession>, bool>> sessions;
+    {
+        std::lock_guard<std::mutex> g(quic_test_settings_m);
+        quic_test_hold_settings = hold;
+        if (hold) {
+            return;
+        }
+        // a session whose destructor waits for quic_test_settings_m to remove itself is skipped: its reference count
+        // is zero, so it cannot be locked
+        for (auto& i : quic_test_held_sessions) {
+            std::shared_ptr<QuicSession> session = i.second.lock();
+            if (session) {
+                session->test_settings_held_ = false;
+                bool enable_connect = session->test_held_enable_connect_;
+                sessions.emplace_back(std::move(session), enable_connect);
+            }
+        }
+        quic_test_held_sessions.clear();
     }
     // record the held SETTINGS as they were received; applyRemoteSettings() takes only settings_wait_lock_
-    for (auto& i : quic_test_held_sessions) {
-        QuicSession* session = i.first;
-        session->test_settings_held_ = false;
-        session->applyRemoteSettings(session->test_held_enable_connect_);
+    for (auto& i : sessions) {
+        i.first->applyRemoteSettings(i.second);
     }
-    quic_test_held_sessions.clear();
 }
 
 int64_t qore_quic_test_idle_close_held_client_sessions() {
@@ -2719,8 +2733,24 @@ int QuicSession::clientVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx
     return preverify_ok;
 }
 
+#ifdef DEBUG
+namespace {
+struct QuicClientStreamClosedGuard {
+    std::atomic<bool>& flag;
+    ~QuicClientStreamClosedGuard() {
+        if (flag.exchange(false, std::memory_order_acq_rel)) {
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::ClientStreamClosed);
+        }
+    }
+};
+}
+#endif
+
 int QuicSession::readPacket(const uint8_t* data, size_t len,
                             const ngtcp2_path& path, ExceptionSink* xsink) {
+#ifdef DEBUG
+    QuicClientStreamClosedGuard stream_closed_guard{dbg_stream_closed_};
+#endif
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     return readPacketLocked(data, len, path, xsink);
 }
@@ -2731,6 +2761,9 @@ std::atomic<QuicReadPktTestHook> qore_dbg_quic_read_pkt_hook{nullptr};
 
 int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
                                   ExceptionSink* xsink) {
+#ifdef DEBUG
+    QuicClientStreamClosedGuard stream_closed_guard{dbg_stream_closed_};
+#endif
     std::lock_guard<std::recursive_mutex> lock(mtx_);
 
     if (!conn_) {
@@ -4175,6 +4208,18 @@ int QuicSession::sendOnClosedStream(int64_t stream_id, size_t len, bool end_stre
     return -1;
 }
 
+int QuicSession::sendOnClosedConnection(int64_t stream_id, ExceptionSink* xsink) {
+    CloseReason reason = getCloseReason();
+    printd(2, "QuicSession::sendStreamData() stream " QLLD ": the send buffer is full on a closed connection (%s)\n",
+        (int64)stream_id, getCloseReasonName(reason));
+    // closed_ without a close cause: the session was closed locally without a CONNECTION_CLOSE written, or released
+    // from its socket (markClosed())
+    xsink->raiseException("QUIC-STREAM-CLOSED", "cannot send data on stream %" PRId64 ": the QUIC connection is "
+        "closed (%s); the data was not sent", stream_id,
+        reason == CloseReason::Open ? "closed locally" : getCloseReasonName(reason));
+    return -1;
+}
+
 int QuicSession::sendStreamData(int64_t stream_id, const void* data, size_t len,
                                  bool end_stream, ExceptionSink* xsink, bool ignore_limit) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
@@ -4251,6 +4296,13 @@ int QuicSession::sendStreamData(int64_t stream_id, const void* data, size_t len,
         ? (data && len > 0 && !sbd.data.empty() && sbd.data.size() + len > sbd.send_limit)
         : (sbd.data.size() > QUIC_MAX_STREAM_BODY && (data && len > 0)));
     if (over_limit) {
+        // a closed connection sends nothing more, and the stream's data record, which outlives the close, never
+        // drains: a sender told to wait for room (1) would find the wait ended at once (waitForStreamDrain() returns
+        // -1) and the record full again, with no end (qore#8432).  The close is reported instead; data within the
+        // limit is staged as before, and dropped with the session
+        if (closed_.load(std::memory_order_acquire) || isClosed()) {
+            return sendOnClosedConnection(stream_id, xsink);
+        }
         ASYNC_IO_TRACE("QuicSession::sendStreamData BACKPRESSURE session=%lld stream_id=%lld len=%zu pending=%zu sent_bufs=%zu\n",
             (long long)getSessionId(), (long long)stream_id, len,
             sbd.data.size(), sbd.sent_bufs.size());
@@ -4425,7 +4477,8 @@ int QuicSession::waitForStreamDrain(int64_t stream_id, int timeout_ms) {
     }
 
     // a connection that the peer closed, or that is closing, sends nothing more: the stream will not drain
-    // (qoretechnologies/qore#7282); isClosed() also covers an idle close and a dropped connection
+    // (qoretechnologies/qore#7282); isClosed() also covers an idle close and a dropped connection.  The send made
+    // again after the wait reports the closed connection (sendOnClosedConnection(), qore#8432)
     return (closed_.load(std::memory_order_acquire) || isClosed()) ? -1 : 1;
 }
 
@@ -6500,6 +6553,11 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         // Clean up body data
         session->body_data_.erase(stream_id);
         session->streaming_body_data_.erase(stream_id);
+#ifdef DEBUG
+        if (!session->is_server_) {
+            session->dbg_stream_closed_.store(true, std::memory_order_release);
+        }
+#endif
         {
             std::lock_guard<std::recursive_mutex> lock(session->mtx_);
             session->endSendRateWaitUnlocked(stream_id);

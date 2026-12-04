@@ -37,7 +37,6 @@
 class IRTypedForeachExceptionStateTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
 
         #! every execution tier must agree with the AST interpreter
@@ -56,8 +55,6 @@ class IRTypedForeachExceptionStateTest inherits QUnit::Test {
     constructor() : QUnit::Test("IRTypedForeachExceptionStateTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("loop state survives an in-frame exception branch in every tier", \testTiers());
         addTestCase("loop state survives an in-frame exception branch under AOT", \testAot());
@@ -538,6 +535,7 @@ printf(\"%s:%s:%s:%d:%.1f:%d:%d:%d:%s:%d:%d:%d:%s:%s:%s:%d:%s:%s:%s:%s:%s:%s:%s:
     }
 
     testAot() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin) && !backquote("command -v " + qcc_bin + " 2>/dev/null")) {
             testSkip("qcc not available");
         }

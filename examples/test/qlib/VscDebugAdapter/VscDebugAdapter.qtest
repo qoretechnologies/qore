@@ -259,6 +259,8 @@ public class VscDebugAdapterTest inherits QUnit::Test {
 
         #! a program with a thread that runs and one that waits when the main thread stops at line 33; the comments
         #! are the line numbers
+        #! the busy thread signals that it runs (line 10) in the last statement before its loop, so that when it is
+        #! stopped, it stops in the loop (line 11 or 12), however late it gets to its next statement (qore#8430)
         const StopAllProgram = "%modern\n"                                 # 1
             "our Counter stop(1);\n"                                         # 2
             "our Counter busy_running(1);\n"                                 # 3
@@ -267,8 +269,8 @@ public class VscDebugAdapterTest inherits QUnit::Test {
             "our bool waiting = False;\n"                                    # 6
             "our bool release = False;\n"                                    # 7
             "sub busy() {\n"                                                 # 8
-            "    set_thread_name(\"busy\"); busy_running.dec();\n"           # 9
-            "    int i = 0;\n"                                               # 10
+            "    set_thread_name(\"busy\"); int i = 0;\n"                    # 9
+            "    busy_running.dec();\n"                                      # 10
             "    while (stop.getCount()) {\n"                                # 11
             "        ++i;\n"                                                 # 12
             "    }\n"                                                        # 13

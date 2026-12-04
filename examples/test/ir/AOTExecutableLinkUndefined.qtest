@@ -27,7 +27,6 @@ class AOTExecutableLinkUndefinedTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
 
         #! a shared library function that calls a function that no library defines
         const DepSource = "extern int qore_test_missing_in_dep(void);\n"
@@ -132,6 +131,7 @@ class AOTExecutableLinkUndefinedTest inherits QUnit::Test {
     private string link(TmpDir dir, *string conf, string exe, *reference<int> status) {
         string script = dir.path + "/script.qr";
         write(script, Script);
+        string qcc = TestInterpreter::require_qcc_compiler();
         return run((conf ? "QORE_AOT_LINK_CONF=" + quote(conf) + " " : "") + quote(qcc) + " -O0 -o " + quote(exe)
             + " " + quote(script), \status);
     }

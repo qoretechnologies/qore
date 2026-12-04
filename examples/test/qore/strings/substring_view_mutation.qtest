@@ -50,11 +50,7 @@ class SubstringViewMutationTest inherits QUnit::Test {
     }
 
     private compiled() {
-        string qcc = ENV.QCC_BIN ?? tools_dir + "/qcc";
-        if (!is_file(qcc)) {
-            testSkip("qcc is not available");
-            return;
-        }
+        string qcc = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("substring-view-mutation-");
         foreach string opt in (("0", "3")) {
             string output = tmp.path + "/mutation-O" + opt;

@@ -13,7 +13,6 @@
 
 class AOTQccBuildSidecarsTest inherits QUnit::Test {
     private {
-        string qcc_bin;
         string libqore_dir;
         string env;
     }
@@ -21,8 +20,6 @@ class AOTQccBuildSidecarsTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTQccBuildSidecarsTest", "1.0", \ARGV) {
         string qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
         addTestCase("single source qo sidecars and manifest skip", \testSingleSourceSidecars());
@@ -82,7 +79,7 @@ public class QccSidecarSingle {
             " --write-status-json=%s --success-stamp=%s --content-stamp=%s"
             " --compile-contract-stamp=%s --aggregate-contract-stamp=%s"
             " -o %s %s",
-            env, qcc_bin, dep, success_stamp, idx, manifest, status, success_stamp,
+            env, TestInterpreter::require_qcc_compiler(), dep, success_stamp, idx, manifest, status, success_stamp,
             content_stamp, compile_contract_stamp, aggregate_contract_stamp, qo, src);
         string first = run(cmd);
         assertTrue(is_file(qo), "compiled single source .qo: " + first);
@@ -238,6 +235,7 @@ public class QccSidecarConsumer {
 }
 ");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string provider_cmd = sprintf(
             "%s %s -c --parse-option=PO_MODERN --compile-contract-stamp=%s -o %s %s",
             env, qcc_bin, provider_compile_contract_stamp, provider_qo,
@@ -319,6 +317,7 @@ public class QccSidecarConsumer {
     # it must be part of the initial input snapshot even when the current command
     # no longer asks qcc to emit declaration-contract dependencies.
     testExistingDeclarationContractSnapshot() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string version = run(sprintf("%s %s --version", env, qcc_bin));
         if (version !~ /^Test hooks: enabled$/m) {
             testSkip("qcc has no test hooks: configure it with -DQORE_QCC_TEST_HOOKS=ON");
@@ -382,6 +381,7 @@ public class QccSidecarConsumer {
 }
 ");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string provider_out = run(sprintf(
             "%s %s -c --parse-option=PO_MODERN --content-stamp=%s -o %s %s",
             env, qcc_bin, provider_content_stamp, provider_qo, provider));
@@ -461,6 +461,7 @@ int sub main() {
 }
 ");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string cmd = sprintf(
             "%s %s -v -c --script-aggregate=QCC_SCRIPT_AGG"
             " --depfile=%s --depfile-target=%s --write-index-json=%s --write-manifest=%s"

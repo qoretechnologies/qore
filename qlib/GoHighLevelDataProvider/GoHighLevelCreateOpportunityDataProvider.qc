@@ -78,7 +78,7 @@ public class GoHighLevelCreateOpportunityRequestDataType inherits HashDataType {
             },
             "customFields": {
                 "type": new SoftListDataType(new GoHighLevelCustomFieldDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "Custom field values; each entry has an `id` "
                     "(custom field ID) and `field_value`",

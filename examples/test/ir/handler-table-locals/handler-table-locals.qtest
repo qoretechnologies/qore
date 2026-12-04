@@ -34,7 +34,6 @@ class HandlerTableLocalsTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string env;
         string script;
     }
@@ -42,7 +41,6 @@ class HandlerTableLocalsTest inherits QUnit::Test {
     constructor() : QUnit::Test("handler table locals", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? libqore_dir + "/qcc";
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
         script = get_script_dir() + DirSep + "handler-table-locals.q";
 
@@ -77,13 +75,11 @@ class HandlerTableLocalsTest inherits QUnit::Test {
 
     #! compiles the script with qcc with the table protocol and checks the output of the executable
     private aotTest() {
-        if (!is_file(qcc_bin)) {
-            testSkip("qcc is not available at " + qcc_bin);
-        }
         string exp = ast();
         TmpDir dir("handler-table-locals-aot-");
         foreach string level in (("-O0", "-O3")) {
             string exe = dir.path + "/handler-table-locals" + level;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = ExecModeHarness::run_any(sprintf("%s %s %s %s -o %s %s", env, TableEnv, qcc_bin, level, exe,
                 script));
             assertTrue(is_file(exe), level + ": qcc compiles the script: " + out);

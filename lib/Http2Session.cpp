@@ -1969,6 +1969,17 @@ int Http2Session::receiveData(int timeout_ms, ExceptionSink* xsink, int* poll_ev
     if (len > 0 && sock) {
         sock->markDataReceived();
     }
+#ifdef DEBUG
+    struct ClientStreamClosedGuard {
+        std::atomic<bool>& flag;
+        ~ClientStreamClosedGuard() {
+            if (flag.exchange(false, std::memory_order_acq_rel)) {
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::ClientStreamClosed);
+            }
+        }
+    };
+    ClientStreamClosedGuard stream_closed_guard{dbg_stream_closed_in_recv};
+#endif
     std::lock_guard<std::recursive_mutex> lg(m);
     ssize_t rv = nghttp2_session_mem_recv(session,
         reinterpret_cast<uint8_t*>(const_cast<void*>(data->getPtr())), len);
@@ -3460,6 +3471,9 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
     h2->app_reset_unsent_streams.erase(stream_id);
 #ifdef DEBUG
     h2->dbg_rst_unsent_streams.erase(stream_id);
+    if (!h2->is_server) {
+        h2->dbg_stream_closed_in_recv.store(true, std::memory_order_release);
+    }
 #endif
     // Wake controller-backed waitForStreamDrain() poll operations for this stream.
     h2->notifyStreamDrain();

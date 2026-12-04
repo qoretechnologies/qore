@@ -33,7 +33,6 @@ class TypedConversionTiersTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string dir;
     }
@@ -41,8 +40,6 @@ class TypedConversionTiersTest inherits QUnit::Test {
     constructor() : QUnit::Test("TypedConversionTiersTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         dir = get_script_dir() + "/TypedConversionTiers";
 
         foreach string scenario in (Scenarios) {
@@ -81,6 +78,7 @@ class TypedConversionTiersTest inherits QUnit::Test {
     testAotModule() {
         TmpDir tmp("qore-typed-conversion-module-");
         string qmod = tmp.path + "/StaticInit.qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = run(sprintf("%s %s -m -o %s %s 2>&1", getLibEnv(), qcc_bin, qmod,
             dir + "/StaticInit.qm"));
         assertTrue(is_file(qmod), "module compiled: " + compile_out);
@@ -99,6 +97,7 @@ class TypedConversionTiersTest inherits QUnit::Test {
     testSplitModule() {
         TmpDir tmp("qore-typed-conversion-split-");
         string qmod = tmp.path + "/SplitInit.qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = run(sprintf("%s %s -m -o %s %s 2>&1", getLibEnv(), qcc_bin, qmod, dir + "/SplitInit"));
         assertTrue(is_file(qmod), "split module compiled: " + compile_out);
         string code = "printf(\"%s\\n\", SplitInit::Holder::describe());";

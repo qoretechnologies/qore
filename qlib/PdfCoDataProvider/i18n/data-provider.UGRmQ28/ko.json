@@ -6244,7 +6244,7 @@
           "message": "키가 camelCase 필드 이름이고 값이 `\"string\"` 또는 `\"number\"`인 JSON 객체입니다. 각 키/값 쌍은 모든 품목에 대해 추출할 열 하나를 선언합니다.\n\n**예시**: `{\"description\": \"string\", \"quantity\": \"number\", \"unitPrice\": \"number\", \"totalPrice\": \"number\"}`"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.Y3VzdG9tRmllbGQ.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "사용자 지정 필드"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.Y3VzdG9tRmllbGQ.short_desc": {

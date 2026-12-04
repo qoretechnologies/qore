@@ -2038,7 +2038,11 @@ date a = date("P0000-00-01T12:00:00"); # returns <time: 1 day 12 hours>
     @endcode
 
     @throw INVALID-DATE thrown if the date is invalid; invalid or missing date components, or a duration that does not
-    follow ISO 8601 (ex: \c "P1", \c "P1DT", \c "P1H" (use \c "PT1H"), \c "P1D1D", \c "P00:01:00")
+    follow ISO 8601 (ex: \c "P1", \c "P1DT", \c "P1H" (use \c "PT1H"), \c "P1D1D", \c "P00:01:00"); the
+    message quotes at most the first 64 bytes of the string, followed, for a longer string, by \c "..." and the
+    length of the string in bytes, and escapes a quote and a backslash with a backslash, and a control character, DEL and a byte that is not
+    part of a well-formed UTF-8 character as \c \\xNN, so that the message is valid UTF-8 (a byte that is not ASCII
+    at the offset of the error is escaped as well)
     @throw THREAD-CANCELLED the thread was @ref thread_cancellation "cancelled" while a long duration string was read
     (see @ref short_reldates)
     @throw PROGRAM-INTERRUPTED the %Program was interrupted by its sandbox manager while a long duration string was
@@ -2049,7 +2053,8 @@ date a = date("P0000-00-01T12:00:00"); # returns <time: 1 day 12 hours>
     @since %Qore 0.8.12.4 \c INVALID-DATE exceptions are thrown if the date is invalid
 
     @since %Qore 3.0.0 RFC 7231 (HTTP) and RFC 2822 (email) date formats are supported; \c INVALID-DATE is thrown
-    for a duration that does not follow ISO 8601, and weeks (\c "P1W") and the alternative format are read
+    for a duration that does not follow ISO 8601, and weeks (\c "P1W") and the alternative format are read; the
+    \c INVALID-DATE message quotes a bounded and escaped prefix of the string
  */
 date date(string date_string) [flags=CONSTANT,NAMED_ARGS] {
     DateTimeNodeValueHelper date(date_string, xsink);

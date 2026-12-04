@@ -1,0 +1,29 @@
+%modern
+%strict-args
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# the fixture of AOTObjectParamMarkWeak.qtest (qore#8337): calls of functions with an object parameter that the
+# compiled code gives the fast entry, one that reads its parameter and one that does not, with no other call that
+# replaces the value of an object slot
+
+class Base {
+}
+
+class Derived inherits Base {
+}
+
+int sub unread(object o) {
+    return 1;
+}
+
+string sub readp(object o) {
+    return o.className();
+}
+
+Derived d();
+int total = 0;
+for (int i = 0; i < 100; ++i) {
+    total += unread(d);
+}
+printf("%d %s\n", total, readp(d));

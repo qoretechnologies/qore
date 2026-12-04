@@ -109,15 +109,12 @@ int sub main() {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTScopedFunctionNoFallback", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("an executable compiled against a source module", \testExecutableSourceModule());
         addTestCase("an executable compiled against a compiled module", \testExecutableCompiledModule());
@@ -162,6 +159,7 @@ int sub main() {
     #! compiles a module into an image in its directory and removes its source
     private compileModule(string src, string opt, *string module_dirs) {
         string qmod = src.substr(0, -3) + ".qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         hash<auto> r = run(sprintf("%s %s --module %s -o %s %s", env(module_dirs), qcc_bin, opt, qmod, src));
         assertTrue(is_file(qmod), "qcc " + opt + " compiled " + basename(src) + ": " + r.out);
         # only the image can satisfy the module requirement
@@ -173,6 +171,7 @@ int sub main() {
         string src = dir + DirSep + name + ".qr";
         write(src, Script);
         string exe = dir + DirSep + name;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         hash<auto> r = run(sprintf("%s %s %s -o %s %s", env(module_dirs), qcc_bin, opt, exe, src));
         assertTrue(is_file(exe), "qcc " + opt + " compiled the executable: " + r.out);
         return exe;
@@ -255,6 +254,7 @@ int sub main() {
         foreach string opt in (Levels) {
             string lib = tmp.path + DirSep + "lib" + opt;
             mkdir(lib);
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             hash<auto> r = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s/provider.qo %s", env(),
                 qcc_bin, lib, lib, provider));
             assertTrue(is_file(lib + "/provider.qo"), "compiled the provider: " + r.out);

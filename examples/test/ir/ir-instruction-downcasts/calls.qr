@@ -1,0 +1,16 @@
+#!/usr/bin/env qore
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+# The calls of IR code that read an instruction as its own class only (qore#8365): a call whose variant is chosen at
+# run time (its argument's type is not known when it is parsed) is a CallDirect without a resolved variant, which
+# the IR interpreter runs as a generic call, and a call of a pure builtin function with an argument that is no
+# constant, which the pure builtin fold does not fold
+%modern
+
+int sub square(int x) { return x * x; }
+int sub overloaded(int x) { return x + 1; }
+string sub overloaded(string s) { return s + "!"; }
+auto sub untyped(auto x) { return x; }
+int sub absolute(int n) { return abs(n); }
+
+hash<auto> h = {"a": 3, "s": "x"};
+printf("%y\n", (square(h.a), overloaded(h.a), overloaded(h.s), untyped(h.s), absolute(-4), absolute(h.a)));

@@ -26,7 +26,6 @@
 */
 class AOTLinkUnresolvedReferenceTest inherits QUnit::Test {
     private {
-        string qcc_bin;
         string env;
         string libqore_dir;
     }
@@ -34,8 +33,6 @@ class AOTLinkUnresolvedReferenceTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTLinkUnresolvedReferenceTest", "1.0", \ARGV) {
         string qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
             libqore_dir);
 
@@ -66,9 +63,6 @@ class AOTLinkUnresolvedReferenceTest inherits QUnit::Test {
     /** @return the result of the link
     */
     private hash<auto> compileAndLink(string dir, list<hash<auto>> sources, string exe) {
-        if (!is_file(qcc_bin)) {
-            testSkip("qcc is not available at " + qcc_bin);
-        }
         string obj_dir = dir + "/o";
         mkdir(obj_dir);
         list<string> objs = ();
@@ -76,11 +70,11 @@ class AOTLinkUnresolvedReferenceTest inherits QUnit::Test {
             string path = dir + "/" + src.name + ".q";
             write(path, src.code);
             string obj = obj_dir + "/" + src.name + ".qo";
-            hash<auto> r = run(sprintf("%s -c %s -o %s %s", qcc_bin, objs ? "-L " + obj_dir : "", obj, path));
+            hash<auto> r = run(sprintf("%s -c %s -o %s %s", TestInterpreter::require_qcc_compiler(), objs ? "-L " + obj_dir : "", obj, path));
             assertEq(0, r.rc, src.name + ": the object compiles: " + r.out);
             objs += obj;
         }
-        return run(sprintf("%s -o %s %s", qcc_bin, exe, foldl $1 + " " + $2, objs));
+        return run(sprintf("%s -o %s %s", TestInterpreter::require_qcc_compiler(), exe, foldl $1 + " " + $2, objs));
     }
 
     testPrivateInternalMember() {

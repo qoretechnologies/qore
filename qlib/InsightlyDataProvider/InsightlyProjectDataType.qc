@@ -108,7 +108,7 @@ public class InsightlyProjectDataType inherits HashDataType {
             "CUSTOMFIELDS": {
                 "type": new ListDataType("InsightlyProjCustomFieldList",
                     new InsightlyCustomFieldDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "A list of custom field values for the project",
             },
@@ -239,7 +239,7 @@ public class InsightlyCreateProjectRequestDataType inherits HashDataType {
             "CUSTOMFIELDS": {
                 "type": new ListDataType("InsightlyProjCustomFieldList",
                     new InsightlyCustomFieldDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "A list of custom field values",
             },

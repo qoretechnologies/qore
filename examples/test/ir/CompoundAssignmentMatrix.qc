@@ -98,18 +98,12 @@ class CompoundAssignmentMatrixBase inherits QUnit::Test {
 
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
         self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
 
         # the AST interpreter's output is the reference of every part; the native compilation of the jit and tiered
         # modes and of the executable is shared by several parts, each of which runs a slice of the functions
@@ -194,6 +188,7 @@ class CompoundAssignmentMatrixBase inherits QUnit::Test {
         TmpDir tmp("qore-compoundassignmentmatrix-");
         string path = writeScript(tmp, slice, slices);
         string exe = tmp.path + DirSep + "compoundassignmentmatrix";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -o %s %s 2>&1",
             libqore_dir, libqore_dir, qcc_bin, exe, path));
         assertTrue(is_file(exe), "compiled the executable: " + out);

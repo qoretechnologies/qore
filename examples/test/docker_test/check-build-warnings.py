@@ -50,14 +50,15 @@ import urllib.request
 WARNINGS_FOUND = 3
 
 # the jobs whose build logs are checked, by the platform and build type they are reported for (the last part of the
-# label: debug or release, as the job's script configures it), with the path of the log in their artifacts: the build
-# jobs (build.sh), the macOS job, which builds with test-macos.sh, the build of separate compilation units
-# (build-separate-units.sh), which shows warnings that the single compilation unit hides, and the release build of the
-# performance tests (build-perf.sh), the only release build with gcc, which reports warnings that only its
-# optimizations find (it builds the targets of the performance tests)
+# label: debug or release, as the job's script configures it; "clang" before it where a Linux job builds with clang,
+# ubuntu-arm64: see ci-compiler.sh), with the path of the log in their artifacts: the build jobs (build.sh), the macOS
+# job, which builds with test-macos.sh, the build of separate compilation units (build-separate-units.sh), which shows
+# warnings that the single compilation unit hides, and the release build of the performance tests (build-perf.sh), the
+# only release build with gcc, which reports warnings that only its optimizations find (it builds the targets of the
+# performance tests)
 BUILD_JOBS = {
     "ubuntu-amd64-debug": ("build-ubuntu-amd64", "build/build.log"),
-    "ubuntu-arm64-debug": ("build-ubuntu-arm64", "build/build.log"),
+    "ubuntu-arm64-clang-debug": ("build-ubuntu-arm64", "build/build.log"),
     "alpine-amd64-debug": ("build-alpine-amd64", "build/build.log"),
     "alpine-arm64-debug": ("build-alpine-arm64", "build/build.log"),
     "macos-release": ("test-macos", "build/build.log"),
@@ -68,7 +69,7 @@ BUILD_JOBS = {
 # the jobs whose compile memory is checked (build.sh), by label, with the path of the report in their artifacts
 MEMORY_JOBS = {
     "ubuntu-amd64-debug": ("build-ubuntu-amd64", "build/compile-memory.txt"),
-    "ubuntu-arm64-debug": ("build-ubuntu-arm64", "build/compile-memory.txt"),
+    "ubuntu-arm64-clang-debug": ("build-ubuntu-arm64", "build/compile-memory.txt"),
     "alpine-amd64-debug": ("build-alpine-amd64", "build/compile-memory.txt"),
     "alpine-arm64-debug": ("build-alpine-arm64", "build/compile-memory.txt"),
 }

@@ -397,7 +397,8 @@ Two kinds of entries take the fast entry:
 
 - the entries without the Program's context (`enterWithoutContext()`): the use of a lvalue through a reference held by
   a global variable or a member, the release of a thread's thread_local values, the declaring Program of a member
-  initializer, and the hold of a native call of a closure (`QoreNativeCallProgramPin`);
+  initializer, and the hold of a native call of a closure or of a function through a reference, of a module's Program
+  or of the reference's own Program (`QoreNativeCallProgramPin`, qore#8239, qore#8241, qore#8342);
 - the counted entries with the context (`incThreadCount()`, `enterForNativeCode()`): every call into another Program
   (a function, a call reference, a closure, a method or a static method, the dynamic method lookup that hands its entry
   over to the call, `ProgramThreadCountContextHelper::setOtherProgram()`) and the resolution of a reference held by a
@@ -418,7 +419,10 @@ Fast entries and exits allocate nothing and cannot throw; an entry is left by th
 (`QoreReferenceProgramHelper`, `QoreLValueReferencePrograms`, `QoreNativeCallProgramPin`, ...), as before, also when a
 C++ exception or a cancellation unwinds the thread.  A thread whose data is deleted has no record left (an assertion;
 a release build clears one without calling its Program, which nothing keeps allocated any more,
-`QoreFastProgramEntries::unregisterThread()`).  A thread that deletes a Program while it holds a fast entry into it and
+`QoreFastProgramEntries::unregisterThread()`).  That fallback wakes no waiter of the Program, as waking one would mean
+touching a Program that may have been freed: a teardown that waits for such a stray record (a bug that the assertion
+reports in a debug build) is not woken by its clear and can wait for ever, which is chosen over the risk of a
+use-after-free.  A thread that deletes a Program while it holds a fast entry into it and
 cannot count the entry (out of memory, `deferDerefIfRunning()`) keeps its reference: the Program is leaked, not cleared
 under the thread.
 

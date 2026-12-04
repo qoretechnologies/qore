@@ -54,14 +54,12 @@ on_error ERR
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string script;
     }
 
     constructor() : QUnit::Test("RethrowThreadExitTest", "1.0") {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         script = get_script_dir() + "/RethrowThreadExit.q";
         foreach string mode in (ExecModeHarness::ExecModes) {
             addTestCase(mode + ": a rethrow that keeps a thread exit", \modeTest(), (mode,));
@@ -81,6 +79,7 @@ on_error ERR
     aotTest(int opt) {
         TmpDir tmp("qore-rethrow-thread-exit-");
         string exe = tmp.path + DirSep + "rethrow-thread-exit";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -O%d -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
             script));
         assertTrue(is_file(exe), "compiled the executable: " + out);

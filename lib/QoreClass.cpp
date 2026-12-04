@@ -9572,9 +9572,15 @@ int qore_class_private::addMemberApi(const char* mem, ExceptionSink* xsink, cons
 
 int QoreClass::addMember(const char* mname, ClassAccess access, const QoreTypeInfo* n_typeInfo,
         QoreValue initial_value, ExceptionSink* xsink) {
-    return priv->addMemberApi(mname, xsink, [&] () {
+    int rc = priv->addMemberApi(mname, xsink, [&] () {
         priv->addMember(mname, access, n_typeInfo, initial_value);
     });
+    // the class takes the reference of the initial value in every case: the value is released if the member is not
+    // added (qore#8390)
+    if (rc) {
+        initial_value.discard(xsink);
+    }
+    return rc;
 }
 
 void QoreClass::addMember(const char* mname, ClassAccess access, const QoreTypeInfo* n_typeInfo,
@@ -11075,6 +11081,11 @@ int qore_class_private::checkMethodForEval(const QoreObject* self, const char* n
         }
         return 0;
     }
+    return checkMissingMethodForEval(self, nme, class_ctx, xsink);
+}
+
+int qore_class_private::checkMissingMethodForEval(const QoreObject* self, const char* nme,
+        const qore_class_private* class_ctx, ExceptionSink* xsink) const {
     if (const QoreMemberInfo* mi = runtimeGetCallableMemberInfo(nme, class_ctx)) {
         const qore_class_private* member_class_ctx = mi->getClassContext(class_ctx);
         qore_object_private* obj_priv = qore_object_private::get(*const_cast<QoreObject*>(self));

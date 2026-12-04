@@ -4462,7 +4462,9 @@ public:
             } catch (std::bad_alloc&) {
                 // the entry cannot be counted (out of memory): the reference is kept, and the Program is left
                 // allocated with its data, which the thread still uses; it is never cleared (a leak, not a teardown
-                // under the thread)
+                // under the thread); the caller then returns without deleting the Program, so a delete of the
+                // Program is a silent no-op in this case (QoreProgram::waitForTerminationAndDeref()): the Program
+                // leaks, with no exception raised
                 return true;
             }
         }
@@ -7595,6 +7597,19 @@ public:
         QoreSafeRWReadLocker rl(featureLock);
         return committedFeatureList.find(f) != committedFeatureList.end();
     }
+
+    //! lifts \a options, the options that keep system definitions from the Program (PO_NO_INHERIT_SYSTEM_*), for a
+    //! runtime import of the definitions; returns -1 with an exception raised if the import is refused
+    /** The import is refused if the definitions of one of the options were imported already (the option is not set),
+        or if the lock of the parse options refuses to lift one of them, as Program::disableParseOptions() does: an
+        option that the lock keeps (qore_program_private_base::locked_restrictions: one inherited from the parent or
+        given to a child when it is created, one taken from restricted code that creates an independent or evaluation
+        Program, or one held when the Program is locked) is a restriction of the Program (qore#8325).  The checks and
+        the change are one step, before anything is imported: no option is lifted and no definition is imported if one
+        of them is refused.  The parse lock of the Program must be held (ProgramRuntimeParseContextHelper); the write
+        lock of the options is taken after it, as when a parse starts.
+    */
+    DLLLOCAL int liftImportSystemOptions(const QoreParseOptions& options, ExceptionSink* xsink);
 
     DLLLOCAL void runtimeImportSystemClassesIntern(const qore_program_private& spgm, ExceptionSink* xsink);
     DLLLOCAL void runtimeImportSystemConstantsIntern(const qore_program_private& spgm, ExceptionSink* xsink);

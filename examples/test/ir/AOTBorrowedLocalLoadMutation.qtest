@@ -24,7 +24,6 @@ class AOTBorrowedLocalLoadMutationTest inherits QUnit::Test {
     private {
         string qore = TestInterpreter::qore_interpreter();
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = ENV.QORE_QCC_EXECUTABLE ?? ENV.QCC ?? libdir + "/qcc";
         string fixture = get_script_dir() + "/AOTBorrowedLocalLoadMutation.qr";
         *string expected;
     }
@@ -101,6 +100,7 @@ class AOTBorrowedLocalLoadMutationTest inherits QUnit::Test {
         TmpDir dir("qore-aot-borrowed-local-load-");
         foreach string level in (("-O0", "-O3")) {
             string executable = dir.path + "/fixture" + level;
+            string qcc = TestInterpreter::require_qcc_compiler();
             run((qcc, level, "-o", executable, fixture), "compile " + level, "", False);
             assertEq(ast, run((executable,), "run " + level), "AOT " + level);
         }

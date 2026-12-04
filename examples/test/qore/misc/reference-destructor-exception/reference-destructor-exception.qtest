@@ -20,7 +20,6 @@ class ReferenceDestructorExceptionTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC_BIN ?? ENV.QORE_QCC_EXECUTABLE ?? libdir + "/qcc";
         string worker = get_script_dir() + "/reference-destructor-exception-worker.q";
         string prefix;
     }
@@ -48,6 +47,7 @@ class ReferenceDestructorExceptionTest inherits QUnit::Test {
             + " -b --enable-debug --exec-mode=tiered " + quote(worker)), "tiered-ir");
         TmpDir tmp("qore-reference-exception-");
         string exe = tmp.path + DirSep + "cleanup";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         ExecModeHarness::run_any(prefix + quote(qcc_bin) + " -O2 -o " + quote(exe) + " " + quote(worker));
         assertTrue(is_file(exe), "qcc produced the executable");
         assertEq(ast, ExecModeHarness::run_any(prefix + quote(exe) + " -b --enable-debug"), "AOT");

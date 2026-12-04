@@ -31,7 +31,6 @@ class AOTSlotMapGuardTest inherits QUnit::Test {
     private {
         string qore_bin = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore_bin));
-        string qcc_bin = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
 
         #! forces the outliner onto the fixture's function
         const ForceOutlining = "QORE_AOT_DEBUG=1 QORE_AOT_OUTLINE_FN_MIN_INSTS=100 QORE_AOT_OUTLINE_FN_TARGET_INSTS=16 ";
@@ -246,6 +245,7 @@ class AOTSlotMapGuardTest inherits QUnit::Test {
     }
 
     private hash<ExecModeHarness::ModeRunResult> runQcc(string prefix, list<string> args) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         return ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH="
             + quote(libdir) + " QORE_LIBDIR=" + quote(libdir) + " " + quote(qcc_bin) + " "
             + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");

@@ -30,11 +30,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string code = "%modern
 
@@ -248,6 +244,10 @@ hash<string, string> aot_modes = {
     "-inplace-fallback": "QORE_DISABLE_IR_IN_PLACE_STRING_APPEND=1",
     "-cow-fallback": "QORE_DISABLE_IR_STRING_APPEND_COW=1",
 };
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
 foreach string suffix in (keys aot_modes) {
     string actual = runAot(suffix, aot_modes{suffix});
     if (actual != expected) {

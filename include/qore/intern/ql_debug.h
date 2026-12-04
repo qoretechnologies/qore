@@ -591,6 +591,15 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an HTTP/2 or HTTP/3 client connection's streamed send found the stream's send buffer full and is about to wait
     //! for it to drain (the sending thread; qore#7465)
     SendDrainWait,
+    //! an HTTP/2 or HTTP/3 client connection's streamed send timed out waiting for the stream's send buffer to drain
+    //! and is about to read the post-wait progress counter (the sending thread; qore#8418)
+    SendDrainAfterTimeout,
+    //! an HTTP client poll connection was marked closed in AbstractHttpPollConnectionPriv::setClosed() (armed with a
+    //! release Counter of 0, the point only reports it; qore#8418)
+    ConnectionClosed,
+    //! an HTTP/2 or HTTP/3 client session closed a stream and erased its progress record (armed with a release Counter
+    //! of 0, the point only reports it; qore#8418)
+    ClientStreamClosed,
     //! HttpClientConnectionManagerBase::acquireConnectionImpl() was called to acquire a connection for a request, before
     //! it checks whether the manager is shut down or retired (qore#7741)
     AcquireStart,
@@ -610,6 +619,14 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! creating the connection for its origin and is about to wait for it, with the manager's create_lock_ held (armed
     //! only with a release Counter of 0, the point only reports it; qore#8307)
     CreateWait,
+    //! Socket::waitForQuicClientStreamDrain() is about to wait for the send buffer of a client stream to drain, as
+    //! the send loops of HttpClientIo's Http3ClientConnection and of the native HTTP/3 client connection do (the
+    //! waiting thread; qore#8432)
+    QuicClientDrainWait,
+    //! a streamed response of SocketQuicSendStreamingResponsePollOperation found the stream's send buffer full and
+    //! is about to wait for the client's acknowledgements (the I/O thread; armed with a release Counter of 0, the point
+    //! only reports it; qore#8432)
+    QuicStreamingResponseFull,
     //! the number of hold points
     Count,
 };

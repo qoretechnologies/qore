@@ -21,7 +21,6 @@
 class AOTDeprecatedVariantsTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         #! the execution mode of this test, given to its child interpreters
         *string exec_mode;
@@ -38,7 +37,6 @@ class AOTDeprecatedVariantsTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTDeprecatedVariantsTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? libqore_dir + "/qcc";
         exec_mode = TestInterpreter::exec_mode(get_script_path());
 
         addTestCase("deprecated variants warn alike from source and AOT", \testDeprecatedVariants());
@@ -162,6 +160,7 @@ public namespace AOTDeprecatedMod {
         writeFile(quiet_path, scriptCode(True));
 
         string qmod_path = qmod_dir + "/AOTDeprecatedMod.qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = backquote(sprintf("QORE_LIBDIR=%s %s -m --strip-source -o %s %s 2>&1",
             libqore_dir, qcc_bin, qmod_path, qm_path));
         assertTrue(is_file(qmod_path), "compiled module: " + compile_out);

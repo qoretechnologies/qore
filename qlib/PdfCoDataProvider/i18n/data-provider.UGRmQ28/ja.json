@@ -6244,7 +6244,7 @@
           "message": "キーがcamelCaseのフィールド名で、値が`\"string\"`または`\"number\"`であるJSONオブジェクト。各キー/値のペアは、すべての明細項目に対して抽出する1つの列を宣言します。\n\n**例**: `{\"description\": \"string\", \"quantity\": \"number\", \"unitPrice\": \"number\", \"totalPrice\": \"number\"}`"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.Y3VzdG9tRmllbGQ.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "カスタムフィールド"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.Y3VzdG9tRmllbGQ.short_desc": {

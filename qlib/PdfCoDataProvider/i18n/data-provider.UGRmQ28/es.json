@@ -6244,7 +6244,7 @@
           "message": "Objeto JSON cuyas claves son nombres de campo en camelCase y cuyos valores son `\"string\"` o `\"number\"`. Cada par clave/valor declara una columna para extraer para cada partida.\n\n**Ejemplo**: `{\"description\": \"string\", \"quantity\": \"number\", \"unitPrice\": \"number\", \"totalPrice\": \"number\"}`"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.Y3VzdG9tRmllbGQ.display_name": {
-          "source": "Custom Fields",
+          "source": "Custom fields",
           "message": "Campos personalizados"
         },
         "app.UGRmQ28.action.YWktaW52b2ljZS1wYXJzZXI.option.Y3VzdG9tRmllbGQ.short_desc": {

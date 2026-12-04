@@ -251,15 +251,12 @@ printf(\"done: %y\\n\", exists child);
 
     private {
         string qore_bin;
-        string qcc_bin;
         #! bounds each run: a deadlock ends with the timeout's status instead of stopping the test
         string timeout_cmd;
     }
 
     constructor() : QUnit::Test("ProgramDeleteRunningTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
-        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         timeout_cmd = trim(backquote("command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true"));
         if (!timeout_cmd) {
             string perl = trim(backquote("command -v perl 2>/dev/null || true"));
@@ -304,13 +301,9 @@ printf(\"done: %y\\n\", exists child);
         }
 
         # compiled ahead of time
-        if (qcc_bin =~ /\// ? !is_executable(qcc_bin)
-                : system(sprintf("command -v %s > /dev/null 2>&1", qcc_bin))) {
-            testSkip(sprintf("qcc is not available at %y", qcc_bin));
-        }
         string exe = tmp.path + "/" + name;
         int rc;
-        string out = backquote(sprintf("%s -o %s %s 2>&1", qcc_bin, exe, path), \rc);
+        string out = backquote(sprintf("%s -o %s %s 2>&1", TestInterpreter::require_qcc_compiler(), exe, path), \rc);
         assertEq(0, rc, sprintf("qcc compiles %s: %s", name, out));
         checkRun(exe, output, name + " compiled ahead of time");
     }

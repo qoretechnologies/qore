@@ -1,0 +1,56 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class IRInstructionDowncastsTest
+
+#! The IR code reads an instruction only as the class that its opcode creates (qore#8365)
+/** A CallDirect whose variant is not resolved runs as a generic call, not through the code of a static method call,
+    and the pure builtin fold reads only a constant instruction as one.  A build with -fsanitize=undefined reports
+    an invalid downcast on stderr, which the check of each run compares with nothing; any other build checks the
+    results of the calls
+*/
+public class IRInstructionDowncastsTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string fixture;
+
+        const Expected = "[9, 4, \"x!\", \"x\", 4, 3]\n";
+    }
+
+    constructor() : Test("IRInstructionDowncastsTest", "1.0") {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        fixture = get_script_dir() + "/calls.qr";
+        addTestCase("calls in every execution mode", \testModes());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    testModes() {
+        # the IR tier runs each function from its first call (ExecModeHarness::TraceEnv), so that the IR code runs
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s "
+                "%s -b --enable-debug --exec-mode=%s %s", quote(libqore_dir), quote(libqore_dir), quote(qore_bin),
+                mode, quote(fixture)));
+            ExecModeHarness::check_loader_warnings(r);
+            ExecModeHarness::check_native(r);
+            assertEq(0, r.rc, mode + " exit status: " + r.stderr);
+            assertEq(Expected, r.stdout, mode + " output");
+            assertEq("", r.stderr, mode + " stderr");
+        }
+    }
+}

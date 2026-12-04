@@ -6130,6 +6130,7 @@ private:
             for (auto& inst_ptr : b->instructions) {
                 if (inst_ptr && (inst_ptr->opcode == QoreIROpcode::Return
                         || inst_ptr->opcode == QoreIROpcode::ReturnNothing)) {
+                    assert(qore_ir_inst_cast<QoreIRReturnInstruction*>(inst_ptr.get()));
                     auto* r = static_cast<QoreIRReturnInstruction*>(inst_ptr.get());
                     r->outline_signal = true;
                     signaled_returns.push_back(r);
@@ -8503,8 +8504,10 @@ static bool qore_aot_fast_entry_is_context_independent(const AbstractQoreFunctio
 }
 
 bool qore_ir_body_is_context_free(const AbstractQoreFunctionVariant* variant, const QoreIRFunction& ir_func) {
-    // no batch callees: a body that makes a call is not proven free of the context
-    static const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo> no_callees;
+    // no batch callees: a body that makes a call is not proven free of the context; never destroyed: code run by static
+    // destructors and atexit handlers can still use it (qore#8424)
+    static const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>& no_callees
+        = *new std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>;
     return qore_aot_fast_entry_is_context_independent(variant, ir_func, no_callees, nullptr,
         &BatchCalleeInfo::context_free_body);
 }
@@ -21650,7 +21653,9 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
             if (!closure_capture_count
                     || qore_ir_get_readonly_scalar_closure_captures(*ir_func, closure_captures, leaf_captures)) {
                 std::unordered_set<const LocalVar*> leaf_capture_set(leaf_captures.begin(), leaf_captures.end());
-                static const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo> no_callees;
+                // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+                static const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>& no_callees
+                    = *new std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>;
                 callref_leaf_body = qore_aot_fast_entry_is_context_independent(variant, *ir_func, no_callees,
                     leaf_capture_set.empty() ? nullptr : &leaf_capture_set);
             }
@@ -21658,8 +21663,9 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
         if ((dispatch || native_dispatch || native_guarded_dispatch || callref_candidate) && !metadata_only
                 && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_DIRECT_CLOSURE_FAST_ENTRY")
                 && sig && closure_fast_eligible) {
-            static const std::unordered_map<const AbstractQoreFunctionVariant*,
-                BatchCalleeInfo> empty_batch_callees;
+            // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+            static const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>& empty_batch_callees
+                = *new std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>;
             const auto& batch_callees = aot_batch_callee_map
                 ? *aot_batch_callee_map : empty_batch_callees;
             BatchCalleeReturnKind return_kind = qore_ir_get_fast_entry_return_kind(
@@ -21814,7 +21820,8 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                 } else if (callref_candidate) {
                     // the call-reference entry of the closure, which the image registers with the closure's standard
                     // native entry once that has been lowered (emitAOTCallRefEntries())
-                    static const std::vector<const LocalVar*> no_capture_locals;
+                    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+                    static const std::vector<const LocalVar*>& no_capture_locals = *new std::vector<const LocalVar*>;
                     bool emitted = emitAOTClosureCallRefAdapter(ctx, module, direct_fast_fn, llvm_symbol,
                         param_kinds, entry_capture_kinds,
                         closure_info ? closure_info->capture_locals : no_capture_locals, return_kind);
@@ -37168,6 +37175,7 @@ void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir
                 case QoreIROpcode::HashMapSelectAny:
                 case QoreIROpcode::CheckCallTarget:
                 case QoreIROpcode::InvokeSimError: {
+                    assert(qore_ir_inst_cast<QoreIRExprInstruction*>(inst.get()));
                     auto* ei = static_cast<QoreIRExprInstruction*>(inst.get());
                     if (shouldSkipExprInstructionExprSlot(ei)) {
                         break;
@@ -37662,6 +37670,7 @@ QoreAOTContext* buildAOTContext(const QoreIRFunction& func, int num_locals, int 
                 case QoreIROpcode::HashMapSelectAny:
                 case QoreIROpcode::CheckCallTarget:
                 case QoreIROpcode::InvokeSimError: {
+                    assert(qore_ir_inst_cast<QoreIRExprInstruction*>(inst.get()));
                     auto* ei = static_cast<QoreIRExprInstruction*>(inst.get());
                     if (shouldSkipExprInstructionExprSlot(ei)) {
                         break;
@@ -38169,6 +38178,7 @@ QoreAOTContext* buildAOTContext(const QoreIRFunction& func, int num_locals, int 
                 case QoreIROpcode::HashMapSelectAny:
                 case QoreIROpcode::CheckCallTarget:
                 case QoreIROpcode::InvokeSimError: {
+                    assert(qore_ir_inst_cast<QoreIRExprInstruction*>(inst.get()));
                     auto* ei = static_cast<QoreIRExprInstruction*>(inst.get());
                     if (shouldSkipExprInstructionExprSlot(ei)) {
                         break;

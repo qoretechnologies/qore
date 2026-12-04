@@ -538,6 +538,7 @@ static bool isFastMethodCallEligible(
 #include "qore/intern/QoreValueEncoding.h"
 #include <qore/QoreStringNode.h>
 #include <atomic>
+#include <cerrno>
 #include <tuple>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/CFG.h>
@@ -545,6 +546,7 @@ static bool isFastMethodCallEligible(
 #include <llvm/IR/DIBuilder.h>
 #include <llvm/IR/DebugInfoMetadata.h>
 #include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/IntrinsicInst.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/InstrTypes.h>
@@ -4271,6 +4273,56 @@ void QoreIRToLLVM::emitAssignedClosureLocalInstantiation(const LocalVar* root_lo
     }
 }
 
+//! Emits the mark of the object of an object parameter with a real reference on the fast entry (qore#8337)
+/** qore_rt_object_param_mark() is referenced weakly (unless the image is linked statically with libqore, where
+    the symbol is always present) and called only if present: an executable loaded eagerly (LD_BIND_NOW) by a
+    libqore without it must still load as far as the AOT runtime identity check, which refuses it with its message.
+    Without it the object is marked as before, with qore_rt_object_slot_replace().  The branch is in an internal
+    function of the module, so the prologues are not split.
+*/
+static llvm::FunctionCallee qore_llvm_get_object_param_mark(llvm::Module& module) {
+    auto& ctx = module.getContext();
+    auto* void_ty = llvm::Type::getVoidTy(ctx);
+    auto* i64_ty = llvm::Type::getInt64Ty(ctx);
+    auto* ptr_ty = llvm::PointerType::getUnqual(ctx);
+    auto* fn_ty = llvm::FunctionType::get(void_ty, {i64_ty, ptr_ty}, false);
+    const char* name = "qore_aot_object_param_mark";
+    if (auto* existing = module.getFunction(name)) {
+        return llvm::FunctionCallee(fn_ty, existing);
+    }
+    auto* f = llvm::Function::Create(fn_ty, llvm::GlobalValue::InternalLinkage, name, module);
+    f->setUWTableKind(llvm::UWTableKind::Default);
+    const bool static_link = qore_aot_compile_static_link();
+    auto* mark = llvm::cast<llvm::Function>(module.getOrInsertFunction("qore_rt_object_param_mark",
+        llvm::FunctionType::get(void_ty, {i64_ty}, false)).getCallee());
+    if (!static_link) {
+        mark->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
+    }
+    auto* entry = llvm::BasicBlock::Create(ctx, "entry", f);
+    auto* have_bb = llvm::BasicBlock::Create(ctx, "have", f);
+    auto* old_bb = llvm::BasicBlock::Create(ctx, "old", f);
+    auto* ret_bb = llvm::BasicBlock::Create(ctx, "ret", f);
+    llvm::IRBuilder<> b(entry);
+    auto* value = f->getArg(0);
+    auto* xsink = f->getArg(1);
+    if (static_link) {
+        b.CreateBr(have_bb);
+    } else {
+        b.CreateCondBr(b.CreateIsNotNull(mark), have_bb, old_bb);
+    }
+    b.SetInsertPoint(have_bb);
+    b.CreateCall(mark, {value});
+    b.CreateBr(ret_bb);
+    b.SetInsertPoint(old_bb);
+    auto replace = module.getOrInsertFunction("qore_rt_object_slot_replace",
+        llvm::FunctionType::get(void_ty, {i64_ty, i64_ty, ptr_ty}, false));
+    b.CreateCall(replace, {llvm::ConstantInt::get(i64_ty, VAL_NOTHING), value, xsink});
+    b.CreateBr(ret_bb);
+    b.SetInsertPoint(ret_bb);
+    b.CreateRetVoid();
+    return llvm::FunctionCallee(fn_ty, f);
+}
+
 void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* llvm_func) {
     llvm::BasicBlock* entry = &llvm_func->getEntryBlock();
     llvm::IRBuilder<> storage(entry, entry->begin());
@@ -4485,9 +4537,7 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
                         // (isRealReferenceAlloca())
                         fast_entry_object_param_keys.insert(key);
                         fast_entry_object_param_allocas.insert(alloca);
-                        auto mark_fn = module.getOrInsertFunction("qore_rt_object_slot_replace",
-                            llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type}, false));
-                        init.CreateCall(mark_fn, {llvm::ConstantInt::get(i64_type, VAL_NOTHING), arg_val, xsink_arg});
+                        init.CreateCall(qore_llvm_get_object_param_mark(module), {arg_val, xsink_arg});
                     }
                 }
                 local_allocas[key] = LocalCacheSlot(alloca);
@@ -4638,9 +4688,7 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
             fast_entry_param_allocas_by_local[param_key] = param_alloca;
             fast_entry_object_param_keys.insert(param_key);
             fast_entry_object_param_allocas.insert(param_alloca);
-            auto param_mark = module.getOrInsertFunction("qore_rt_object_slot_replace",
-                llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type}, false));
-            init.CreateCall(param_mark, {llvm::ConstantInt::get(i64_type, VAL_NOTHING), param_arg, xsink_arg});
+            init.CreateCall(qore_llvm_get_object_param_mark(module), {param_arg, xsink_arg});
         }
     }
 
@@ -6129,6 +6177,18 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
     }
     llvm::CallInst* clear = ab.CreateMemSet(frame, llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx), 0), count * 8,
         llvm::Align(8));
+    if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
+        // the users of the frame that the optimizer sees (each slot address, the memset and each helper call given
+        // the frame) and the uses of the slot addresses: LLVM's function passes walk these, and the compile cost of a
+        // function grows with them (qore#8317)
+        size_t slot_uses = 0;
+        for (const auto& [addr, index] : replaced) {
+            (void)index;
+            slot_uses += addr->getNumUses();
+        }
+        fprintf(stderr, "IR-OPT-LLVM: cleanup-frame function=%s slots=%zu frame-users=%u slot-uses=%zu\n",
+            fn_name.c_str(), count, frame->getNumUses(), slot_uses);
+    }
     // erased once nothing is inserted before them anymore (the insertion point can be one of them)
     for (llvm::Value* slot : cleanup_frame_slots) {
         llvm::cast<llvm::AllocaInst>(slot)->eraseFromParent();
@@ -7220,6 +7280,7 @@ bool QoreIRToLLVM::shouldShareReturnTail(const QoreIRFunction& func) const {
             }
             if (inst->opcode == QoreIROpcode::Return || inst->opcode == QoreIROpcode::ReturnNothing) {
                 // the signal of an outlined helper's return is set at each return
+                assert(qore_ir_inst_cast<const QoreIRReturnInstruction*>(inst.get()));
                 if (static_cast<const QoreIRReturnInstruction*>(inst.get())->outline_signal) {
                     return false;
                 }
@@ -7332,10 +7393,11 @@ void QoreIRToLLVM::emitExitStatementCleanup(llvm::Module& module, bool pending_s
     }
     // the slots of the cleanup allocas of the values of the returns that the exception interrupts, which the exit
     // releases after the locals and not here (qore#5989); the exit releases the other slots by the array unless one
-    // of them has no slot in it
+    // of them has no slot in it, with a call that inlineExitCleanupCalls() replaces with the inline release of the
+    // slots that its budget allows once the function is lowered (qore#8350)
     std::vector<unsigned> held_slots;
     bool array_exit = exit_temp_cleanup_table.active && !exit_temp_cleanup_array_overflow
-        && exit_temp_cleanup_array_count == exit_temp_cleanup_count && exit_temp_cleanup_array_count >= 32;
+        && exit_temp_cleanup_array_count && exit_temp_cleanup_array_count == exit_temp_cleanup_count;
     if (array_exit && hold_returns) {
         for (uint32_t id : return_value_ids) {
             auto i = invoke_alloca_map.find(id);
@@ -7533,41 +7595,132 @@ llvm::BasicBlock* QoreIRToLLVM::getExceptionEdgeTarget(llvm::Module& module, llv
     return edge;
 }
 
-// the shortest release sequence that is emitted as a call with a table of its slots (see emitTempReleaseSequence())
-static constexpr size_t MinTableTempRelease = 16;
+//! Returns the value of the environment variable \a name, a number of decimal digits, or \a default_value if it is
+//! not set, not such a number, or out of the range of size_t
+static size_t qore_jit_size_setting(const char* name, size_t default_value) {
+    QoreEnvironmentValue s_holder(name);
+    const char* s = s_holder.c_str();
+    if (!s || *s < '0' || *s > '9') {
+        return default_value;
+    }
+    char* end = nullptr;
+    errno = 0;
+    unsigned long long value = strtoull(s, &end, 10);
+    if (!end || *end || errno == ERANGE
+            || value > static_cast<unsigned long long>(std::numeric_limits<size_t>::max())) {
+        return default_value;
+    }
+    return static_cast<size_t>(value);
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::getTempReleaseInlineTemps() {
+    static constinit QoreLazyValue<size_t> inline_temps_setting([]() -> size_t {
+        return qore_jit_size_setting("QORE_JIT_TEMP_RELEASE_INLINE_TEMPS", DefaultTempReleaseInlineTemps);
+    });
+    return inline_temps_setting.get();
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::getTempCodeBudget() {
+    static constinit QoreLazyValue<size_t> budget_setting([]() -> size_t {
+        return qore_jit_size_setting("QORE_JIT_TEMP_CODE_BUDGET", DefaultTempCodeBudget);
+    });
+    return budget_setting.get();
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::hasTempReleaseTableEntry(llvm::Value* alloca_ptr) const {
+    return invoke_cleanup_table.active && !invoke_cleanup_array_overflow && invoke_cleanup_slot.count(alloca_ptr);
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::isTableReleasedTemp(llvm::Value* alloca_ptr) const {
+    if (!invoke_cleanup_table.active || invoke_cleanup_array_overflow) {
+        return false;
+    }
+    // the entries of invoke_cleanup_table are in registration order
+    auto it = invoke_cleanup_slot.find(alloca_ptr);
+    return it != invoke_cleanup_slot.end() && it->second >= temp_release_inline_temps;
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::checkTempReleaseInlineBudget(size_t more) {
+    if (!temp_release_inline_temps || !more) {
+        return;
+    }
+    size_t budget = getTempCodeBudget();
+    if (budget && temp_release_budget_releases + more > budget) {
+        temp_release_inline_temps = 0;
+    }
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::emitTempReleaseTable(llvm::Module& module, const std::vector<llvm::Value*>& temps, size_t begin,
+        size_t end) {
+    assert(begin < end);
+    // a table of the entries of the temporaries, in their order, which makes only their slots slots of the cleanup
+    // frame (finalizeCleanupFrame())
+    exit_cleanup_subtables.emplace_back();
+    CleanupFrameTable& sub = exit_cleanup_subtables.back();
+    sub.active = true;
+    std::vector<uint32_t> order;
+    order.reserve(end - begin);
+    for (size_t i = begin; i < end; ++i) {
+        auto it = invoke_cleanup_slot.find(temps[i]);
+        assert(it != invoke_cleanup_slot.end());
+        sub.add(invoke_cleanup_table.slots[it->second], invoke_cleanup_table.bits[it->second]);
+        order.push_back(static_cast<uint32_t>(i - begin));
+    }
+    llvm::Constant* data = llvm::ConstantDataArray::get(ctx, order);
+    auto* table = new llvm::GlobalVariable(module, data->getType(), true, llvm::GlobalValue::PrivateLinkage,
+        data, "temp_release_order");
+    table->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+    auto helper = module.getOrInsertFunction("qore_rt_cleanup_release_frame_slots",
+            llvm::FunctionType::get(void_type, {ptr_type, ptr_type, ptr_type, i32_type, ptr_type}, false));
+    builder->CreateCall(helper, {getCleanupFrame(builder->GetInsertBlock()->getParent()),
+        getCleanupFrameTable(module, sub, "temp_release_slots"), table,
+        llvm::ConstantInt::get(i32_type, static_cast<uint32_t>(end - begin)), xsink_arg});
+    temp_release_table_releases += end - begin;
+}
 
 void QoreIRToLLVM::emitTempReleaseSequence(llvm::Module& module, const std::vector<llvm::Value*>& temps, size_t begin,
         size_t end) {
-    if (end - begin >= MinTableTempRelease && invoke_cleanup_table.active && !invoke_cleanup_array_overflow) {
-        std::vector<uint32_t> slots;
-        slots.reserve(end - begin);
+    // the inline releases of the sequence that tables could make instead count against the function's budget
+    // (qore#8411)
+    if (temp_release_inline_temps) {
+        size_t more = 0;
         for (size_t i = begin; i < end; ++i) {
-            auto it = invoke_cleanup_slot.find(temps[i]);
-            if (it == invoke_cleanup_slot.end()) {
-                break;
+            if (hasTempReleaseTableEntry(temps[i]) && !isTableReleasedTemp(temps[i])) {
+                ++more;
             }
-            slots.push_back(it->second);
         }
-        if (slots.size() == end - begin) {
-            llvm::Constant* data = llvm::ConstantDataArray::get(ctx, slots);
-            auto* table = new llvm::GlobalVariable(module, data->getType(), true, llvm::GlobalValue::PrivateLinkage,
-                data, "temp_release_slots");
-            table->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
-            auto helper = module.getOrInsertFunction("qore_rt_cleanup_release_frame_slots",
-                    llvm::FunctionType::get(void_type, {ptr_type, ptr_type, ptr_type, i32_type, ptr_type}, false));
-            builder->CreateCall(helper, {getCleanupFrame(builder->GetInsertBlock()->getParent()),
-                getCleanupFrameTable(module, invoke_cleanup_table, "cleanup_slots"), table,
-                llvm::ConstantInt::get(i32_type, static_cast<uint32_t>(slots.size())), xsink_arg});
-            return;
-        }
+        checkTempReleaseInlineBudget(more);
     }
     auto helper = module.getOrInsertFunction("qore_rt_decref",
             llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
-    for (size_t i = begin; i < end; ++i) {
-        if (!((i - begin + 1) % 100)) {
+    size_t count = 0;
+    for (size_t i = begin; i < end;) {
+        // the temporaries registered from temp_release_inline_temps on are released by a table, in one call for
+        // each run of them in the sequence (qore#8350)
+        if (isTableReleasedTemp(temps[i])) {
+            size_t run_end = i + 1;
+            while (run_end < end && isTableReleasedTemp(temps[run_end])) {
+                ++run_end;
+            }
+            emitTempReleaseTable(module, temps, i, run_end);
+            i = run_end;
+            continue;
+        }
+        if (!(++count % 100)) {
             (void)qore_check_cancel(nullptr, "LLVM temp release");
         }
         emitCleanupSlotRelease(temps[i], helper);
+        ++temp_release_inline_releases;
+        if (hasTempReleaseTableEntry(temps[i])) {
+            ++temp_release_budget_releases;
+        }
+        ++i;
     }
 }
 
@@ -7870,9 +8023,9 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
         release_index;
     struct EdgePlan {
         const OrderedErrorReturnSite* site;
-        //! the first release of the edge, or -1 if it releases no temporary or releases them with a table
+        //! the first release of the edge that is inline, or -1 if it releases no temporary inline
         ptrdiff_t entry = -1;
-        //! the temporaries that a table releases
+        //! the temporaries up to the last one that a table releases, before those of entry (emitTempReleaseSequence())
         std::vector<llvm::Value*> table_released;
     };
     std::vector<EdgePlan> plans;
@@ -7919,15 +8072,37 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
         }
         EdgePlan plan;
         plan.site = &site;
-        if (released.size() >= MinTableTempRelease && invoke_cleanup_table.active && !invoke_cleanup_array_overflow) {
-            // a single call releases them with a table (emitTempReleaseSequence())
-            plan.table_released = std::move(released);
-        } else if (!released.empty()) {
+        if (!released.empty()) {
             unsigned line = site.loc ? site.loc.getLine() : 0;
             const llvm::MDNode* scope = site.loc ? site.loc.getScope() : nullptr;
-            // from the last release: the edge enters at the release of its first temporary
+            // the temporaries after the last one that a table releases (isTableReleasedTemp()) are released inline,
+            // in releases that the edges share, and those before them as emitTempReleaseSequence() does, on the edge
+            // (qore#8350)
+            size_t table_count = released.size();
+            while (table_count && !isTableReleasedTemp(released[table_count - 1])) {
+                --table_count;
+            }
+            // the inline releases that tables could make instead count against the function's budget; over it,
+            // the tables release them all (qore#8411)
+            if (temp_release_inline_temps && table_count < released.size()) {
+                size_t more = 0;
+                for (size_t i = table_count; i < released.size(); ++i) {
+                    if (hasTempReleaseTableEntry(released[i])) {
+                        ++more;
+                    }
+                }
+                checkTempReleaseInlineBudget(more);
+                if (!temp_release_inline_temps) {
+                    table_count = released.size();
+                    while (table_count && !isTableReleasedTemp(released[table_count - 1])) {
+                        --table_count;
+                    }
+                }
+            }
+            // from the last release: the edge enters at the release of its first temporary released inline
             ptrdiff_t next = -1;
-            for (size_t i = released.size(); i; --i) {
+            size_t added = 0;
+            for (size_t i = released.size(); i > table_count; --i) {
                 auto key = std::make_tuple(released[i - 1], next, line, scope, site_root);
                 auto [it, inserted] = release_index.try_emplace(key, releases.size());
                 if (inserted) {
@@ -7935,11 +8110,22 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
                         ++releases[next].preds;
                     }
                     releases.push_back(SharedRelease{released[i - 1], next, site.loc, site_root});
+                    ++added;
+                    if (hasTempReleaseTableEntry(released[i - 1])) {
+                        ++temp_release_budget_releases;
+                    }
                 }
                 next = static_cast<ptrdiff_t>(it->second);
             }
-            plan.entry = next;
-            ++releases[next].preds;
+            temp_release_inline_releases += added;
+            if (next >= 0) {
+                plan.entry = next;
+                ++releases[next].preds;
+            }
+            if (table_count) {
+                released.resize(table_count);
+                plan.table_released = std::move(released);
+            }
         }
         if (plan.entry < 0 && plan.table_released.empty() && site.iter_start >= site.iter_end) {
             continue;
@@ -7983,11 +8169,13 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
         llvm::BasicBlock* site_root = site.root ? site.root : error_return_block;
         llvm::BasicBlock* edge = plan.entry >= 0 ? releases[plan.entry].block : site_root;
         if (!plan.table_released.empty()) {
+            // the temporaries before those of the shared inline releases that the edge enters
+            llvm::BasicBlock* inline_releases = edge;
             edge = llvm::BasicBlock::Create(ctx, "exception_ordered_temps", llvm_func);
             builder->SetInsertPoint(edge);
             builder->SetCurrentDebugLocation(site.loc);
             emitTempReleaseSequence(module, plan.table_released, 0, plan.table_released.size());
-            builder->CreateBr(site_root);
+            builder->CreateBr(inline_releases);
         }
         // the iterators of the operators of the statement are released first
         if (site.iter_start < site.iter_end) {
@@ -8050,7 +8238,8 @@ void QoreIRToLLVM::emitCleanupArrayRunSkipping(llvm::Module& module, CleanupFram
     for (auto it = skip.rbegin(); it != skip.rend(); ++it) {
         unsigned held = *it;
         assert(held < count);
-        if (held < end) {
+        // a run without entries has no call
+        if (held + 1 < end) {
             llvm::Value* first = builder->CreateConstInBoundsGEP1_32(i64_type, entries, held + 1, "cleanup_run_from");
             llvm::CallInst* call = builder->CreateCall(helper, {frame, first,
                 llvm::ConstantInt::get(i32_type, end - (held + 1)), aot, xsink_arg});
@@ -8076,22 +8265,85 @@ static bool is_run_once_init_function(llvm::StringRef name) {
 void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* llvm_func) {
     std::vector<ExitCleanupCall> calls;
     calls.swap(exit_cleanup_calls);
+    const bool stats = QORE_ENV_IS_SET("QORE_IR_OPT_STATS");
     if (calls.empty()) {
-        if (!invoke_result_allocas.empty() && QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
+        // the exits release every temporary inline (split is the number of temporaries)
+        if (!invoke_result_allocas.empty() && stats) {
             fprintf(stderr, "IR-OPT-LLVM: temp-exit-cleanup function=%s temps=%zu calls=0 releases=0 table=0 "
-                "gated=0 removed=0 flagged=0 narrowed=0 frame-writes=0\n",
-                llvm_func->getName().str().c_str(), invoke_result_allocas.size());
+                "gated=0 removed=0 flagged=0 narrowed=0 frame-writes=0 inline=0 split=%zu seq-inline=%zu "
+                "seq-table=%zu\n", llvm_func->getName().str().c_str(), invoke_result_allocas.size(),
+                invoke_result_allocas.size(), temp_release_inline_releases, temp_release_table_releases);
         }
         return;
     }
-    // the inline releases that would replace the calls
+    // the registration order of the temporaries, which is the order of the entries of both tables
+    std::unordered_map<const llvm::Value*, size_t> reg_order;
+    reg_order.reserve(invoke_result_allocas.size());
+    for (size_t i = 0; i < invoke_result_allocas.size(); ++i) {
+        reg_order.emplace(invoke_result_allocas[i], i);
+    }
+    auto getOrder = [&reg_order](const llvm::Value* slot) -> size_t {
+        auto i = reg_order.find(slot);
+        return i == reg_order.end() ? std::numeric_limits<size_t>::max() : i->second;
+    };
+    CleanupFrameTable* tables[] = {&invoke_cleanup_table, &exit_temp_cleanup_table};
+    // the releases of the calls, and the registration order of the temporary of each
     size_t releases = 0;
+    bool slot_missing = false;
+    std::vector<size_t> release_orders;
     for (const ExitCleanupCall& c : calls) {
+        const CleanupFrameTable& table = c.invoke ? invoke_cleanup_table : exit_temp_cleanup_table;
         releases += c.count;
+        if (c.first + static_cast<size_t>(c.count) > table.size()) {
+            slot_missing = true;
+            continue;
+        }
+        for (unsigned j = c.first; j < c.first + c.count; ++j) {
+            release_orders.push_back(getOrder(table.slots[j]));
+        }
+    }
+    // the temporaries registered first are released inline at every exit, up to getExitCleanupInlineCap() inline
+    // releases in all, and the calls release the others (qore#8350): split is the first temporary (in registration
+    // order) that the calls release, the same at every exit, so that a slot is released either inline at every exit,
+    // which keeps it an SSA value, or by the calls, which make it a slot of the cleanup frame; each release of a
+    // call is the oldest of its run (the runs release their entries from the last), so a call releases the newer
+    // temporaries first, and the inline sequence after it the older ones, in the order of the inline sequence over
+    // all of them.  A temporary or an exit more adds inline releases up to the cap and entries of the tables after
+    // it, so the code grows with the temporaries and the exits without a step where the form changes
+    const size_t cap = getExitCleanupInlineCap();
+    // the temporaries that the release sequences release with tables are slots of the cleanup frame: the exits
+    // release them with the calls too (isTableReleasedTemp())
+    size_t split = std::min(invoke_result_allocas.size(), temp_release_inline_temps);
+    if (release_orders.size() > cap) {
+        // the (cap + 1)th oldest release: the releases of the temporaries before it are at most cap
+        std::nth_element(release_orders.begin(), release_orders.begin() + cap, release_orders.end());
+        split = std::min(split, release_orders[cap]);
+    }
+    // the releases of each call that are inline: the first ones of its run
+    std::vector<unsigned> inline_count(calls.size(), 0);
+    size_t inline_releases = 0;
+    for (size_t i = 0; !slot_missing && i < calls.size(); ++i) {
+        const ExitCleanupCall& c = calls[i];
+        const CleanupFrameTable& table = c.invoke ? invoke_cleanup_table : exit_temp_cleanup_table;
+        unsigned p = 0;
+        while (p < c.count && getOrder(table.slots[c.first + p]) < split) {
+            ++p;
+        }
+#ifdef DEBUG
+        // the entries of a run are in registration order, and a temporary released inline at the exits is released
+        // inline by the release sequences too: one set of the function's temporaries is released inline
+        for (unsigned j = c.first; j < c.first + c.count; ++j) {
+            llvm::Value* slot = table.slots[j];
+            assert((j < c.first + p) == (getOrder(slot) < split));
+            assert(j >= c.first + p || !isTableReleasedTemp(slot));
+        }
+#endif
+        inline_count[i] = p;
+        inline_releases += p;
     }
     const size_t budget = getCleanupPhiBudget();
     const char* kept = nullptr;
-    if (budget && releases > budget) {
+    if (budget && inline_releases > budget) {
         kept = "budget";
     } else if (is_run_once_init_function(llvm_func->getName())) {
         // an initializer runs once: the inline sequences would only add code
@@ -8106,7 +8358,6 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
     for (const ExitCleanupCall& c : calls) {
         call_set.insert(c.call);
     }
-    CleanupFrameTable* tables[] = {&invoke_cleanup_table, &exit_temp_cleanup_table};
     for (CleanupFrameTable* table : tables) {
         if (other_reads || !table->placeholder) {
             continue;
@@ -8164,12 +8415,16 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
     }
     const size_t big_fn_threshold = getBigFunctionThreshold();
     if (!kept && big_fn_threshold) {
-        // a block after each call, and two for each release that tests its slot (emitInvokeSlotRelease(),
-        // emitCleanupSlotRelease())
-        size_t added = calls.size();
-        for (const ExitCleanupCall& c : calls) {
+        // a block after each call with inline releases, and two for each inline release that tests its slot
+        // (emitInvokeSlotRelease(), emitCleanupSlotRelease())
+        size_t added = 0;
+        for (size_t i = 0; i < calls.size(); ++i) {
+            const ExitCleanupCall& c = calls[i];
             const CleanupFrameTable& table = c.invoke ? invoke_cleanup_table : exit_temp_cleanup_table;
-            for (unsigned j = c.first; j < c.first + c.count; ++j) {
+            if (inline_count[i]) {
+                ++added;
+            }
+            for (unsigned j = c.first; j < c.first + inline_count[i]; ++j) {
                 llvm::Value* slot = table.slots[j];
                 if (c.invoke ? unary_result_slots.count(slot) != 0
                         : (released_constructor_slots.count(slot) || fallback_given_cleanup_slots.count(slot))) {
@@ -8186,96 +8441,129 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
         // the calls stay, which is correct
         kept = "cancelled";
     }
-    // the inline sequences of the calls are put in their place only up to getExitCleanupInlineCap() releases: each
-    // release is a call site in the function, with its slot promoted to an SSA value merged at the exits, and the
-    // register allocation of those makes the compile time of a function with many temporaries and exits grow with
-    // their product (qore#8197); above it, and for a function that keeps the calls for their releases (budget, or
-    // big-fn) the calls stay, and are removed or guarded where no temporary may hold a value
-    ExitCleanupGating gating;
-    if (!kept && releases > getExitCleanupInlineCap()) {
+    // the inline sequences are put in the place of the calls only up to getExitCleanupInlineCap() releases in all
+    // (split): each release is a call site in the function, with its slot promoted to an SSA value merged at the
+    // exits, and the register allocation of those makes the compile time of a function with many temporaries and
+    // exits grow with their product (qore#8197); the calls that stay release the other temporaries, and are removed
+    // or guarded where none of them may hold a value, as are all of them in a function that keeps them for their
+    // releases (budget, big-fn) or that has no inline release (gated)
+    if (!kept && !inline_releases) {
         kept = "gated";
     }
-    if (kept && (!strcmp(kept, "gated") || !strcmp(kept, "budget") || !strcmp(kept, "big-fn"))) {
-        // the flow of the slots is that of this function's code only when no other code reads the tables
-        if (other_reads) {
-            gating.fail = "other-reads";
-        } else if (is_run_once_init_function(llvm_func->getName())) {
-            gating.fail = "init";
-        } else if (llvm_func->hasFnAttribute(llvm::Attribute::OptimizeNone)) {
-            gating.fail = "optnone";
-        } else {
-            gating = gateExitCleanupCalls(llvm_func, calls, big_fn_threshold);
-        }
-    }
-    if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        // removed and flagged: the calls that gateExitCleanupCalls() removed and guarded
-        fprintf(stderr, "IR-OPT-LLVM: temp-exit-cleanup function=%s temps=%zu calls=%zu releases=%zu table=%d "
-            "gated=%d removed=%zu flagged=%zu narrowed=%zu frame-writes=%zu%s%s%s%s\n",
-            llvm_func->getName().str().c_str(), invoke_result_allocas.size(), calls.size(), releases,
-            kept ? 1 : 0, gating.gated ? 1 : 0, gating.removed, gating.flagged, gating.narrowed, gating.frame_writes,
-            kept ? " kept=" : "",
-            kept ? kept : "", gating.fail ? " gate-fail=" : "", gating.fail ? gating.fail : "");
-    }
+    ExitCleanupGating gating;
+    std::vector<ExitCleanupCall> remaining;
     if (kept) {
-        return;
-    }
-
-    llvm::BasicBlock* saved_insert = builder->GetInsertBlock();
-    auto saved_ip = builder->GetInsertPoint();
-    llvm::DebugLoc saved_loc = builder->getCurrentDebugLocation();
-    auto decref = module.getOrInsertFunction("qore_rt_decref",
-            llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
-    // each call is replaced with the inline sequence of its emitter at the end of the block before it, as that
-    // emitter writes it at an exit; this loop is not cancellable: it does constant work for each release, and a
-    // function that stopped part way would read tables that are no longer made
-    for (const ExitCleanupCall& c : calls) {
-        const CleanupFrameTable& table = c.invoke ? invoke_cleanup_table : exit_temp_cleanup_table;
-        llvm::BasicBlock* bb = c.call->getParent();
-        llvm::BasicBlock* cont = bb->splitBasicBlock(c.call, "exit_cleanup_cont");
-        qoreGetTerminator(*bb)->eraseFromParent();
-        builder->SetInsertPoint(bb);
-        builder->SetCurrentDebugLocation(c.call->getDebugLoc());
-        for (unsigned j = c.first + c.count; j > c.first; --j) {
-            llvm::Value* slot = table.slots[j - 1];
-            if (c.invoke) {
-                emitInvokeSlotRelease(slot, decref);
+        if (!strcmp(kept, "gated") || !strcmp(kept, "budget") || !strcmp(kept, "big-fn")) {
+            // the flow of the slots is that of this function's code only when no other code reads the tables
+            if (other_reads) {
+                gating.fail = "other-reads";
+            } else if (is_run_once_init_function(llvm_func->getName())) {
+                gating.fail = "init";
+            } else if (llvm_func->hasFnAttribute(llvm::Attribute::OptimizeNone)) {
+                gating.fail = "optnone";
             } else {
-                emitCleanupSlotRelease(slot, decref);
+                gating = gateExitCleanupCalls(llvm_func, calls, big_fn_threshold);
             }
         }
-        builder->CreateBr(cont);
-        c.call->eraseFromParent();
-    }
-    // the tables are not read any more and are not made (finalizeCleanupFrameTable())
-    for (CleanupFrameTable* table : tables) {
-        if (table->placeholder) {
-            table->placeholder->removeDeadConstantUsers();
-            assert(table->placeholder->use_empty());
-            table->placeholder->eraseFromParent();
+    } else {
+        llvm::BasicBlock* saved_insert = builder->GetInsertBlock();
+        auto saved_ip = builder->GetInsertPoint();
+        llvm::DebugLoc saved_loc = builder->getCurrentDebugLocation();
+        auto decref = module.getOrInsertFunction("qore_rt_decref",
+                llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
+        // the inline releases of each call are put at the end of the block before it, as its emitter writes them at
+        // an exit, when they are all of its releases, and otherwise after it, as the call releases the newer
+        // temporaries first; this loop is not cancellable: it does constant work for each release, and a function
+        // that stopped part way would read tables that are no longer made
+        for (size_t i = 0; i < calls.size(); ++i) {
+            const ExitCleanupCall& c = calls[i];
+            const unsigned p = inline_count[i];
+            if (!p) {
+                remaining.push_back(c);
+                continue;
+            }
+            const CleanupFrameTable& table = c.invoke ? invoke_cleanup_table : exit_temp_cleanup_table;
+            llvm::BasicBlock* bb = c.call->getParent();
+            llvm::BasicBlock* cont = bb->splitBasicBlock(p == c.count ? c.call : c.call->getNextNode(),
+                "exit_cleanup_cont");
+            qoreGetTerminator(*bb)->eraseFromParent();
+            builder->SetInsertPoint(bb);
+            builder->SetCurrentDebugLocation(c.call->getDebugLoc());
+            for (unsigned j = c.first + p; j > c.first; --j) {
+                llvm::Value* slot = table.slots[j - 1];
+                if (c.invoke) {
+                    emitInvokeSlotRelease(slot, decref);
+                } else {
+                    emitCleanupSlotRelease(slot, decref);
+                }
+            }
+            if (p == c.count) {
+                c.call->eraseFromParent();
+                // the rest of the block continues the block of the last release, as when its emitter wrote the
+                // inline sequence at the exit, so the code is that of the inline form
+                llvm::BasicBlock* last = builder->GetInsertBlock();
+                cont->replaceSuccessorsPhiUsesWith(last);
+                last->splice(last->end(), cont);
+                cont->eraseFromParent();
+                continue;
+            }
+            builder->CreateBr(cont);
+            // the call releases the other entries of its run, with a table of their own
+            exit_cleanup_subtables.emplace_back();
+            CleanupFrameTable& sub = exit_cleanup_subtables.back();
+            sub.active = true;
+            for (unsigned j = c.first + p; j < c.first + c.count; ++j) {
+                sub.add(table.slots[j], table.bits[j]);
+            }
+            c.call->setArgOperand(1, getCleanupFrameTable(module, sub, "cleanup_exit_run_slots"));
+            c.call->setArgOperand(2, llvm::ConstantInt::get(i32_type, c.count - p));
+            remaining.push_back(ExitCleanupCall{c.call, c.invoke, c.first + p, c.count - p});
         }
-        table->clear();
+        builder->SetCurrentDebugLocation(saved_loc);
+        if (saved_insert) {
+            builder->SetInsertPoint(saved_insert, saved_ip);
+        }
+        if (remaining.empty()) {
+            // the tables are not read any more and are not made (finalizeCleanupFrameTable())
+            for (CleanupFrameTable* table : tables) {
+                if (table->placeholder) {
+                    table->placeholder->removeDeadConstantUsers();
+                    assert(table->placeholder->use_empty());
+                    table->placeholder->eraseFromParent();
+                }
+                table->clear();
+            }
+        } else {
+            // the calls that stay read their own tables only: the tables of the function, which the addresses of
+            // the first entries of the runs no longer use, are not made, so the slots released inline are not slots
+            // of the cleanup frame
+            for (CleanupFrameTable* table : tables) {
+                if (table->placeholder) {
+                    table->placeholder->removeDeadConstantUsers();
+                }
+            }
+            gating = gateExitCleanupCalls(llvm_func, remaining, big_fn_threshold);
+        }
     }
-    builder->SetCurrentDebugLocation(saved_loc);
-    if (saved_insert) {
-        builder->SetInsertPoint(saved_insert, saved_ip);
+    if (stats) {
+        // removed and flagged: the calls that gateExitCleanupCalls() removed and guarded; inline: the releases put
+        // in the place of the calls; split: the temporaries (in registration order) released inline; seq-inline and
+        // seq-table: the releases of the release sequences of the statements and exception edges, inline and by tables
+        fprintf(stderr, "IR-OPT-LLVM: temp-exit-cleanup function=%s temps=%zu calls=%zu releases=%zu table=%d "
+            "gated=%d removed=%zu flagged=%zu narrowed=%zu frame-writes=%zu inline=%zu split=%zu seq-inline=%zu "
+            "seq-table=%zu%s%s%s%s\n",
+            llvm_func->getName().str().c_str(), invoke_result_allocas.size(), calls.size(), releases,
+            kept || !remaining.empty() ? 1 : 0, gating.gated ? 1 : 0, gating.removed, gating.flagged, gating.narrowed,
+            gating.frame_writes, kept ? size_t(0) : inline_releases, kept ? size_t(0) : split,
+            temp_release_inline_releases, temp_release_table_releases, kept ? " kept=" : "", kept ? kept : "",
+            gating.fail ? " gate-fail=" : "", gating.fail ? gating.fail : "");
     }
 }
 
 // documented in QoreIRToLLVM.h
 size_t QoreIRToLLVM::getExitCleanupInlineCap() {
     static constinit QoreLazyValue<size_t> inline_cap_setting([]() -> size_t {
-        QoreEnvironmentValue s_holder("QORE_JIT_EXIT_CLEANUP_INLINE_CAP");
-        const char* s = s_holder.c_str();
-        if (!s || !*s) {
-            return 0;
-        }
-        // a value that is not a number of decimal digits is ignored
-        char* end = nullptr;
-        unsigned long long value = strtoull(s, &end, 10);
-        if (!end || *end || *s == '-' || value > static_cast<unsigned long long>(std::numeric_limits<size_t>::max())) {
-            return 0;
-        }
-        return static_cast<size_t>(value);
+        return qore_jit_size_setting("QORE_JIT_EXIT_CLEANUP_INLINE_CAP", DefaultExitCleanupInlineCap);
     });
     return inline_cap_setting.get();
 }
@@ -8565,8 +8853,26 @@ QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Functio
             ++flagged;
         }
     }
-    // a guarded call adds two blocks
-    if (big_fn_threshold && flagged && llvm_func->size() + 2 * flagged >= big_fn_threshold) {
+    // a guarded call adds two blocks, and the flag a store before each instruction that can put a value in a slot,
+    // which grows with the temporaries of the function: over getTempCodeBudget() stores, the calls are not guarded
+    // (qore#8411)
+    bool unguarded = big_fn_threshold && flagged && llvm_func->size() + 2 * flagged >= big_fn_threshold;
+    if (flagged && !unguarded) {
+        if (size_t budget = getTempCodeBudget()) {
+            size_t stores = 0;
+            for (const auto& [inst, inst_ops] : ops) {
+                bool gen = inst_ops.all;
+                for (const SlotOp& op : inst_ops.ops) {
+                    gen = gen || op.gen;
+                }
+                if (gen && ++stores > budget) {
+                    unguarded = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (unguarded) {
         flagged = 0;
         for (CallState& s : call_state) {
             if (s == CallState::some) {
@@ -8998,9 +9304,10 @@ void QoreIRToLLVM::emitInvokeCleanup(llvm::Module& module) {
     if (invoke_result_allocas.empty()) {
         return;
     }
+    // a call that inlineExitCleanupCalls() replaces with the inline release of the slots that its budget allows once
+    // the function is lowered (qore#8350)
     if (invoke_cleanup_table.active && !invoke_cleanup_array_overflow
-            && invoke_cleanup_array_count == invoke_result_allocas.size()
-            && invoke_cleanup_array_count >= 32) {
+            && invoke_cleanup_array_count == invoke_result_allocas.size()) {
         // the value of an interrupted return is released after the locals (see holding_return_values), so its slot
         // is not released here; the others are, in one call for each run of slots between the held ones (qore#5989)
         std::vector<unsigned> held_slots;
@@ -9650,6 +9957,339 @@ void QoreIRToLLVM::emitLifetimeAnnotations(llvm::Function* llvm_func) {
 #endif
         }
     }
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::simplifyLocalSlots(llvm::Function* llvm_func) {
+    if (!llvm_func || llvm_func->empty() || aot_mode || size_reference_mode) {
+        return 0;
+    }
+    const bool stats = QORE_ENV_IS_SET("QORE_IR_OPT_STATS");
+    const bool enabled = !QORE_ENV_IS_SET("QORE_JIT_DISABLE_SLOT_SIMPLIFY");
+
+    // the candidate slots: the scalar allocas of the entry block whose only users are simple loads and stores of their
+    // type through them and lifetime markers
+    llvm::BasicBlock& entry = llvm_func->getEntryBlock();
+    std::unordered_map<const llvm::AllocaInst*, size_t> slot_index;
+    std::vector<llvm::AllocaInst*> slots;
+    for (llvm::Instruction& inst : entry) {
+        auto* alloca = llvm::dyn_cast<llvm::AllocaInst>(&inst);
+        if (!alloca || alloca->isArrayAllocation() || alloca->isUsedByMetadata()) {
+            continue;
+        }
+        llvm::Type* type = alloca->getAllocatedType();
+        if (!type->isIntegerTy() && !type->isPointerTy() && !type->isFloatingPointTy()) {
+            continue;
+        }
+        bool ok = true;
+        for (const llvm::User* user : alloca->users()) {
+            if (auto* load = llvm::dyn_cast<llvm::LoadInst>(user)) {
+                if (!load->isSimple() || load->getType() != type) {
+                    ok = false;
+                    break;
+                }
+                continue;
+            }
+            if (auto* store = llvm::dyn_cast<llvm::StoreInst>(user)) {
+                if (!store->isSimple() || store->getPointerOperand() != alloca
+                        || store->getValueOperand() == alloca || store->getValueOperand()->getType() != type) {
+                    ok = false;
+                    break;
+                }
+                continue;
+            }
+            if (auto* intrinsic = llvm::dyn_cast<llvm::IntrinsicInst>(user)) {
+                if (intrinsic->isLifetimeStartOrEnd()) {
+                    continue;
+                }
+            }
+            ok = false;
+            break;
+        }
+        if (ok) {
+            slot_index.emplace(alloca, slots.size());
+            slots.push_back(alloca);
+        }
+    }
+    if (slots.empty()) {
+        return 0;
+    }
+
+    // the blocks by number, and the loads and stores of each slot in each block, in their order
+    std::unordered_map<const llvm::BasicBlock*, unsigned> block_index;
+    std::vector<llvm::BasicBlock*> blocks;
+    blocks.reserve(llvm_func->size());
+    for (llvm::BasicBlock& bb : *llvm_func) {
+        block_index.emplace(&bb, static_cast<unsigned>(blocks.size()));
+        blocks.push_back(&bb);
+    }
+    // per slot: block number -> its accesses in that block, in order
+    std::vector<std::unordered_map<unsigned, std::vector<llvm::Instruction*>>> accesses(slots.size());
+    size_t checked = 0;
+    for (llvm::BasicBlock& bb : *llvm_func) {
+        const unsigned b = block_index[&bb];
+        for (llvm::Instruction& inst : bb) {
+            if (!(++checked % 1000) && qore_check_cancel(nullptr, "LLVM local slot simplification")) {
+                return 0;
+            }
+            const llvm::Value* ptr = nullptr;
+            if (auto* load = llvm::dyn_cast<llvm::LoadInst>(&inst)) {
+                ptr = load->getPointerOperand();
+            } else if (auto* store = llvm::dyn_cast<llvm::StoreInst>(&inst)) {
+                ptr = store->getPointerOperand();
+            } else {
+                continue;
+            }
+            auto* alloca = llvm::dyn_cast<llvm::AllocaInst>(ptr);
+            if (!alloca) {
+                continue;
+            }
+            auto it = slot_index.find(alloca);
+            if (it != slot_index.end()) {
+                accesses[it->second][b].push_back(&inst);
+            }
+        }
+    }
+
+    // a store of the zero of the slot's type
+    auto is_clear = [](const llvm::StoreInst* store) -> bool {
+        auto* value = llvm::dyn_cast<llvm::Constant>(store->getValueOperand());
+        return value && value->isNullValue();
+    };
+
+    // the epoch of the last visit of each block, in each direction, so that the marks are not cleared for each slot
+    std::vector<uint64_t> visited(blocks.size(), 0);
+    uint64_t epoch = 0;
+
+    size_t removed_loads = 0;
+    size_t removed_stores = 0;
+    size_t removed_calls = 0;
+    size_t over_budget = 0;
+    // the blocks that the walks of all slots may visit, so that the work is linear in the size of the function
+    size_t walk_budget = SlotWalkPerBlock * blocks.size() + SlotWalkBudget;
+
+    for (size_t s = 0; enabled && s < slots.size(); ++s) {
+        if (!(s % 100) && qore_check_cancel(nullptr, "LLVM local slot simplification")) {
+            break;
+        }
+        auto& by_block = accesses[s];
+        if (by_block.empty()) {
+            continue;
+        }
+        // the accesses of the slot in a block, or null
+        auto block_accesses = [&](unsigned b) -> std::vector<llvm::Instruction*>* {
+            auto it = by_block.find(b);
+            return it == by_block.end() ? nullptr : &it->second;
+        };
+
+        // 1: the loads that only stores of zero reach read zero, when a store of zero dominates every other access of
+        // the slot (its first store on every path: no load reads its initial contents)
+        llvm::StoreInst* init = nullptr;
+        {
+            // the first access in the entry block, which dominates every block
+            auto* entry_list = block_accesses(0);
+            auto* store = entry_list && !entry_list->empty()
+                ? llvm::dyn_cast<llvm::StoreInst>(entry_list->front()) : nullptr;
+            if (store && is_clear(store)) {
+                init = store;
+            }
+        }
+        std::unordered_set<const llvm::Instruction*> reached;
+        bool loads_ok = init != nullptr;
+        if (loads_ok) {
+            ++epoch;
+            std::vector<unsigned> work;
+            // scans the accesses of block b from position pos; returns true if the end of the block is reached with
+            // no store
+            auto scan = [&](std::vector<llvm::Instruction*>* list, size_t pos) -> bool {
+                if (!list) {
+                    return true;
+                }
+                for (size_t i = pos; i < list->size(); ++i) {
+                    llvm::Instruction* inst = (*list)[i];
+                    if (llvm::isa<llvm::StoreInst>(inst)) {
+                        return false;
+                    }
+                    reached.insert(inst);
+                }
+                return true;
+            };
+            auto push_successors = [&](unsigned b) {
+                qoreForEachSuccessor(blocks[b], [&](const llvm::BasicBlock* succ) {
+                    unsigned sb = block_index[succ];
+                    if (visited[sb] != epoch) {
+                        visited[sb] = epoch;
+                        work.push_back(sb);
+                    }
+                });
+            };
+            for (auto& [b, list] : by_block) {
+                for (size_t i = 0; i < list.size(); ++i) {
+                    auto* store = llvm::dyn_cast<llvm::StoreInst>(list[i]);
+                    if (!store || is_clear(store)) {
+                        continue;
+                    }
+                    if (scan(&list, i + 1)) {
+                        push_successors(b);
+                    }
+                }
+            }
+            while (!work.empty()) {
+                if (!walk_budget) {
+                    loads_ok = false;
+                    break;
+                }
+                --walk_budget;
+                unsigned b = work.back();
+                work.pop_back();
+                if (scan(block_accesses(b), 0)) {
+                    push_successors(b);
+                }
+            }
+            if (!loads_ok) {
+                ++over_budget;
+            }
+        }
+        if (loads_ok) {
+            llvm::Constant* zero = llvm::Constant::getNullValue(slots[s]->getAllocatedType());
+            for (auto& [b, list] : by_block) {
+                for (llvm::Instruction*& inst : list) {
+                    auto* load = llvm::dyn_cast<llvm::LoadInst>(inst);
+                    if (!load || reached.count(load)) {
+                        continue;
+                    }
+                    // the releases of its value release nothing
+                    std::vector<llvm::CallInst*> calls;
+                    for (llvm::User* user : load->users()) {
+                        auto* call = llvm::dyn_cast<llvm::CallInst>(user);
+                        if (!call || !call->getCalledFunction() || call->arg_empty()
+                                || call->getArgOperand(0) != load) {
+                            continue;
+                        }
+                        llvm::StringRef name = call->getCalledFunction()->getName();
+                        if (name == "qore_rt_decref" || name == "qore_rt_decref_nothrow") {
+                            calls.push_back(call);
+                        }
+                    }
+                    for (llvm::CallInst* call : calls) {
+                        call->eraseFromParent();
+                        ++removed_calls;
+                    }
+                    load->replaceAllUsesWith(zero);
+                    load->eraseFromParent();
+                    inst = nullptr;
+                    ++removed_loads;
+                }
+            }
+        }
+
+        // 2: the stores from which no load can be reached before another store: a backward walk from each load to
+        // the stores that can give it its value
+        std::unordered_set<const llvm::Instruction*> live;
+        bool stores_ok = true;
+        {
+            ++epoch;
+            std::vector<unsigned> work;
+            // scans the accesses of a block backwards from position pos (exclusive); returns true if the start of the
+            // block is reached with no store
+            auto scan_back = [&](std::vector<llvm::Instruction*>* list, size_t pos) -> bool {
+                if (!list) {
+                    return true;
+                }
+                for (size_t i = pos; i > 0; --i) {
+                    llvm::Instruction* inst = (*list)[i - 1];
+                    if (inst && llvm::isa<llvm::StoreInst>(inst)) {
+                        live.insert(inst);
+                        return false;
+                    }
+                }
+                return true;
+            };
+            auto push_predecessors = [&](unsigned b) {
+                for (llvm::BasicBlock* pred : llvm::predecessors(blocks[b])) {
+                    unsigned pb = block_index[pred];
+                    if (visited[pb] != epoch) {
+                        visited[pb] = epoch;
+                        work.push_back(pb);
+                    }
+                }
+            };
+            for (auto& [b, list] : by_block) {
+                for (size_t i = 0; i < list.size(); ++i) {
+                    if (!list[i] || !llvm::isa<llvm::LoadInst>(list[i])) {
+                        continue;
+                    }
+                    // a load right after another one reads the stores that that one reads
+                    if (i && list[i - 1] && llvm::isa<llvm::LoadInst>(list[i - 1])) {
+                        continue;
+                    }
+                    if (scan_back(&list, i)) {
+                        push_predecessors(b);
+                    }
+                }
+            }
+            while (!work.empty()) {
+                if (!walk_budget) {
+                    stores_ok = false;
+                    break;
+                }
+                --walk_budget;
+                unsigned b = work.back();
+                work.pop_back();
+                auto* list = block_accesses(b);
+                if (scan_back(list, list ? list->size() : 0)) {
+                    push_predecessors(b);
+                }
+            }
+            if (!stores_ok) {
+                ++over_budget;
+            }
+        }
+        if (stores_ok) {
+            for (auto& [b, list] : by_block) {
+                for (llvm::Instruction*& inst : list) {
+                    if (inst && llvm::isa<llvm::StoreInst>(inst) && !live.count(inst)) {
+                        inst->eraseFromParent();
+                        inst = nullptr;
+                        ++removed_stores;
+                    }
+                }
+            }
+        }
+    }
+
+    const size_t removed = removed_loads + removed_stores + removed_calls;
+    if (removed) {
+        size_reductions.slot_saved[llvm_func->getName().str()] += removed;
+    }
+    if (stats) {
+        // the stores that are left in the slots, and those in the entry block (the definitions that the promotion of
+        // the slots walks the whole function for)
+        size_t stores = 0;
+        size_t entry_stores = 0;
+        size_t promotable = 0;
+        for (llvm::AllocaInst* alloca : slots) {
+            bool any = false;
+            for (const llvm::User* user : alloca->users()) {
+                if (auto* store = llvm::dyn_cast<llvm::StoreInst>(user)) {
+                    ++stores;
+                    any = true;
+                    if (store->getParent() == &entry) {
+                        ++entry_stores;
+                    }
+                }
+            }
+            if (any) {
+                ++promotable;
+            }
+        }
+        fprintf(stderr, "IR-OPT-LLVM: slot-simplify function=%s slots=%zu stored-slots=%zu stores=%zu entry-stores=%zu "
+            "removed-loads=%zu removed-stores=%zu removed-calls=%zu over-budget=%zu blocks=%zu walked=%zu%s\n",
+            llvm_func->getName().str().c_str(), slots.size(), promotable, stores, entry_stores, removed_loads,
+            removed_stores, removed_calls, over_budget, blocks.size(),
+            SlotWalkPerBlock * blocks.size() + SlotWalkBudget - walk_budget, enabled ? "" : " disabled");
+    }
+    return removed;
 }
 
 bool QoreIRToLLVM::isOnStraightLineChain(llvm::BasicBlock* bb) {
@@ -10644,6 +11284,17 @@ void QoreIRToLLVM::ensureLocalCacheFresh(const void* key, llvm::Module& module,
         return;
     }
     if (aot_mode) {
+        // the helper does nothing while the local's epoch is current: compare it here, and call the helper only for a
+        // stale cache, which it reloads with the release of the values it replaces (#5578 port of 66031ad544)
+        llvm::BasicBlock* reload_continue = nullptr;
+        if (!QORE_ENV_IS_SET("QORE_DISABLE_AOT_INLINE_RELOAD_GUARD")) {
+            llvm::Value* stale = builder->CreateICmpNE(builder->CreateLoad(i64_type, valid_epoch), epoch,
+                "aot_local_cache_stale");
+            auto* reload = llvm::BasicBlock::Create(ctx, "aot_local_reload", llvm_func);
+            reload_continue = llvm::BasicBlock::Create(ctx, "aot_local_reload_continue", llvm_func);
+            builder->CreateCondBr(stale, reload, reload_continue);
+            builder->SetInsertPoint(reload);
+        }
         auto helper = module.getOrInsertFunction("qore_rt_reload_local_if_stale_aot",
                 llvm::FunctionType::get(void_type,
                     {ptr_type, i32_type, ptr_type, ptr_type, ptr_type, ptr_type,
@@ -10654,6 +11305,10 @@ void QoreIRToLLVM::ensureLocalCacheFresh(const void* key, llvm::Module& module,
                 {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot),
                  alloca_it->second.storage(), tracker_it->second, deferred_it->second,
                  valid_epoch, epoch, xsink_arg});
+        if (reload_continue) {
+            builder->CreateBr(reload_continue);
+            builder->SetInsertPoint(reload_continue);
+        }
     } else {
         auto helper = module.getOrInsertFunction("qore_rt_reload_local_if_stale",
                 llvm::FunctionType::get(void_type,
@@ -13363,6 +14018,31 @@ llvm::Value* QoreIRToLLVM::emitReturnTypeConversion(llvm::Module& module, llvm::
     alloca_builder.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), cleanup);
     registerInvokeCleanupAlloca(cleanup);
 
+    // an immediate int, float or bool returned from a function of exactly that builtin type is returned as it is: the
+    // filter (qore_rt_coerce_return_value()) would accept it unchanged, and it holds no reference, so the cleanup slot
+    // stays NOTHING; a wide int, any other value and any other type take the filter.  The exception check below stays
+    // on both paths (#5578 port of b30b138ea2)
+    llvm::Value* immediate = nullptr;
+    if (aot_mode && boxed && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_SCALAR_RETURN_GUARD")) {
+        if (return_type == bigIntTypeInfo) {
+            immediate = emitIsBoxedInt48(boxed);
+        } else if (return_type == floatTypeInfo) {
+            immediate = emitIsBoxedFloat(boxed);
+        } else if (return_type == boolTypeInfo) {
+            immediate = builder->CreateOr(
+                builder->CreateICmpEQ(boxed, llvm::ConstantInt::get(i64_type, VAL_TRUE)),
+                builder->CreateICmpEQ(boxed, llvm::ConstantInt::get(i64_type, VAL_FALSE)));
+        }
+    }
+    llvm::BasicBlock* immediate_bb = builder->GetInsertBlock();
+    llvm::BasicBlock* merge_bb = nullptr;
+    if (immediate) {
+        auto* coerce_bb = llvm::BasicBlock::Create(ctx, "scalar_return_coerce", llvm_func);
+        merge_bb = llvm::BasicBlock::Create(ctx, "scalar_return_merge", llvm_func);
+        builder->CreateCondBr(immediate, merge_bb, coerce_bb);
+        builder->SetInsertPoint(coerce_bb);
+    }
+
     llvm::Value* result;
     if (aot_mode) {
         llvm::Value* type_path = return_type
@@ -13398,6 +14078,15 @@ llvm::Value* QoreIRToLLVM::emitReturnTypeConversion(llvm::Module& module, llvm::
                 llvm::FunctionType::get(i64_type, {ptr_type, ptr_type, ptr_type, ptr_type}, false));
             result = builder->CreateCall(helper, {type_info, loc, cleanup, xsink_arg});
         }
+    }
+    if (merge_bb) {
+        llvm::BasicBlock* checked_bb = builder->GetInsertBlock();
+        builder->CreateBr(merge_bb);
+        builder->SetInsertPoint(merge_bb);
+        auto* merged = builder->CreatePHI(i64_type, 2, "scalar_return_value");
+        merged->addIncoming(boxed, immediate_bb);
+        merged->addIncoming(result, checked_bb);
+        result = merged;
     }
     emitExceptionCheck(module, llvm_func, inst);
     return result;
@@ -21075,6 +21764,10 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     exit_temp_cleanup_array_count = 0;
     exit_temp_cleanup_array_overflow = false;
     exit_temp_cleanup_count = 0;
+    temp_release_inline_releases = 0;
+    temp_release_table_releases = 0;
+    temp_release_budget_releases = 0;
+    temp_release_inline_temps = getTempReleaseInlineTemps();
     invoke_alloca_map.clear();
     cleanup_alloca_value_ids.clear();
     iterator_element_allocas.clear();
@@ -24058,6 +24751,10 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // Must run after all terminators are in place (we walk ret/resume sites).
     emitLifetimeAnnotations(llvm_func);
 
+    // drop the loads that read only the zero of a cleared slot with the releases of their values, and the stores
+    // that no load reads, before LLVM promotes the slots (qore#8317)
+    simplifyLocalSlots(llvm_func);
+
     if (!checkNoAotExecutableExprFallback(llvm_func, error)) {
         return false;
     }
@@ -25524,8 +26221,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 trackResultForCleanup(result, inst->result.id, llvm_func);
                 return true;
             }
-            // inline fast paths for a boxed int (both) and a boxed float (float()): the checked helper only for any
-            // other value
+            // inline fast paths for a boxed int and a boxed float, which both builtins accept: the checked helper only
+            // for any other value
             auto* fast_int_bb = llvm::BasicBlock::Create(ctx, "checked_conv_int", llvm_func);
             auto* not_int_bb = llvm::BasicBlock::Create(ctx, "checked_conv_not_int", llvm_func);
             auto* slow_bb = llvm::BasicBlock::Create(ctx, "checked_conv_slow", llvm_func);
@@ -25546,15 +26243,21 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             builder->SetInsertPoint(not_int_bb);
             llvm::Value* fast_float_result = nullptr;
             llvm::BasicBlock* fast_float_end = nullptr;
-            if (inst->opcode == QoreIROpcode::ToFloatChecked) {
+            {
                 auto* fast_float_bb = llvm::BasicBlock::Create(ctx, "checked_conv_float", llvm_func);
                 builder->CreateCondBr(emitIsBoxedFloat(val), fast_float_bb, slow_bb);
                 builder->SetInsertPoint(fast_float_bb);
                 fast_float_result = unboxFloat(val);
+                if (inst->opcode == QoreIROpcode::ToIntChecked) {
+                    // as the checked helper converts an accepted float (QoreValue::getAsBigInt()) and as the unchecked
+                    // conversion of a native float does (ensureIntTypeInline()): the helper is defined for every
+                    // value, while fptosi is not for one out of the range of an int (#5578 port of 0fa6c51db6)
+                    auto to_int = module.getOrInsertFunction("qore_rt_float_to_int",
+                        llvm::FunctionType::get(i64_type, {double_type}, false));
+                    fast_float_result = builder->CreateCall(to_int, {fast_float_result});
+                }
                 fast_float_end = builder->GetInsertBlock();
                 builder->CreateBr(merge_bb);
-            } else {
-                builder->CreateBr(slow_bb);
             }
 
             builder->SetInsertPoint(slow_bb);
@@ -26855,13 +27558,66 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 return true;
             }
 
+            // As the native int local above, for a native float or bool local of exactly that builtin type: an
+            // immediate of the local's type, which the check accepts unchanged, is stored as it is, and only any other
+            // value is checked and converted out of line; returns the native value to store, or nullptr if the operand
+            // needs no check or the guard does not apply (#5578 port of 1c1ad06800)
+            auto guard_native_scalar_store = [&](bool is_float) -> llvm::Value* {
+                const QoreTypeInfo* local_type = linst->local
+                    ? specializeType(linst->local->getTypeInfoForLValue()) : nullptr;
+                if (local_type != (is_float ? floatTypeInfo : boolTypeInfo) || !native_local_value_needs_check()
+                        || QORE_ENV_IS_SET("QORE_DISABLE_NATIVE_SCALAR_ASSIGN_GUARD")) {
+                    return nullptr;
+                }
+                llvm::Value* is_true = nullptr;
+                llvm::Value* immediate;
+                if (is_float) {
+                    immediate = emitIsBoxedFloat(val);
+                } else {
+                    is_true = builder->CreateICmpEQ(val, llvm::ConstantInt::get(i64_type, VAL_TRUE));
+                    immediate = builder->CreateOr(is_true,
+                        builder->CreateICmpEQ(val, llvm::ConstantInt::get(i64_type, VAL_FALSE)));
+                }
+                llvm::BasicBlock* immediate_bb = llvm::BasicBlock::Create(ctx, "native_store_immediate", llvm_func);
+                llvm::BasicBlock* check_bb = llvm::BasicBlock::Create(ctx, "native_store_check", llvm_func);
+                llvm::BasicBlock* merge_bb = llvm::BasicBlock::Create(ctx, "native_store_merge", llvm_func);
+                builder->CreateCondBr(immediate, immediate_bb, check_bb,
+                    llvm::MDBuilder(ctx).createBranchWeights(1000, 1));
+                builder->SetInsertPoint(immediate_bb);
+                llvm::Value* native_immediate = is_float ? unboxFloat(val) : is_true;
+                llvm::BasicBlock* immediate_end = builder->GetInsertBlock();
+                builder->CreateBr(merge_bb);
+                builder->SetInsertPoint(check_bb);
+                llvm::Value* checked = check_native_local_value();
+                assert(checked);
+                llvm::Value* checked_val;
+                if (is_float) {
+                    checked_val = builder->CreateCall(module.getOrInsertFunction("qore_rt_to_float",
+                        llvm::FunctionType::get(double_type, {i64_type}, false)), {checked});
+                } else {
+                    checked_val = builder->CreateICmpNE(builder->CreateCall(module.getOrInsertFunction(
+                        "qore_rt_to_bool", llvm::FunctionType::get(i64_type, {i64_type}, false)), {checked}),
+                        llvm::ConstantInt::get(i64_type, 0));
+                }
+                llvm::BasicBlock* check_end = builder->GetInsertBlock();
+                builder->CreateBr(merge_bb);
+                builder->SetInsertPoint(merge_bb);
+                llvm::PHINode* phi = builder->CreatePHI(native_immediate->getType(), 2, "native_store_val");
+                phi->addIncoming(native_immediate, immediate_end);
+                phi->addIncoming(checked_val, check_end);
+                return phi;
+            };
+
             // Native float local: store native double directly (no boxing)
             if (is_native_float) {
-                llvm::Value* checked = check_native_local_value();
-                llvm::Value* native_val = checked
-                    ? builder->CreateCall(module.getOrInsertFunction("qore_rt_to_float",
-                        llvm::FunctionType::get(double_type, {i64_type}, false)), {checked})
-                    : ensureFloatType(val, inst->operands[0].id, module);
+                llvm::Value* native_val = guard_native_scalar_store(true);
+                if (!native_val) {
+                    llvm::Value* checked = check_native_local_value();
+                    native_val = checked
+                        ? builder->CreateCall(module.getOrInsertFunction("qore_rt_to_float",
+                            llvm::FunctionType::get(double_type, {i64_type}, false)), {checked})
+                        : ensureFloatType(val, inst->operands[0].id, module);
+                }
                 builder->CreateStore(native_val, it->second.storage());
                 markLocalCacheFresh(key, llvm_func);
                 if (inst->result.isValid()) {
@@ -26873,8 +27629,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
 
             // Native bool local: convert once at assignment and keep i1 in the alloca.
             if (is_native_bool) {
-                llvm::Value* checked = check_native_local_value();
-                llvm::Value* native_val = checked ? checked : val;
+                llvm::Value* native_val = guard_native_scalar_store(false);
+                llvm::Value* checked = native_val ? nullptr : check_native_local_value();
+                if (!native_val) {
+                    native_val = checked ? checked : val;
+                }
                 if (native_val->getType() != i1_type) {
                     llvm::Value* boxed = checked ? checked : boxValue(val, inst->operands[0].id);
                     auto to_bool = module.getOrInsertFunction("qore_rt_to_bool",
@@ -28187,6 +28946,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             }
             auto* val = getVal(inst->operands[0].id, error);
             if (!val) { return false; }
+            if (aot_mode && (val->getType() == double_type || val->getType() == i1_type)
+                    && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_NATIVE_REFSELF")) {
+                // a native double or bool is a copy of the value that holds no reference, so it outlives the
+                // cleanup of its source as it is; a use that needs a NaN-boxed value boxes it there, and boxValue()
+                // releases a node that boxing allocates (#5578 port of 59fc3ecf4f)
+                values[inst->result.id] = val;
+                return true;
+            }
             llvm::Value* boxed = boxValue(val, inst->operands[0].id);
             if (aot_mode && elided_typed_foreach_refself_values.count(inst->result.id)) {
                 values[inst->result.id] = boxed;
@@ -29005,6 +29772,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             emitInvokeCleanup(module);
             emitLocalUninstantiation(module);
             // Outlined-helper return token — see the Return case above
+            assert(qore_ir_inst_cast<const QoreIRReturnInstruction*>(inst));
             if (static_cast<const QoreIRReturnInstruction*>(inst)->outline_signal) {
                 auto signal_fn = module.getOrInsertFunction(
                     "qore_rt_outline_signal_return",
@@ -44607,6 +45375,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
         case QoreIROpcode::HashMapSelectAny:
         case QoreIROpcode::InvokeSimError: {
             // These expression forms must be decomposed before AOT codegen.
+            assert(qore_ir_inst_cast<const QoreIRExprInstruction*>(inst));
             const auto* expr_inst = static_cast<const QoreIRExprInstruction*>(inst);
             QoreValue expr_val = expr_inst->expr;
             uint64_t expr_bits;

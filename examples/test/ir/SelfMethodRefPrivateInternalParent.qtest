@@ -27,7 +27,6 @@ class SelfMethodRefPrivateInternalParentTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
         string fixture = get_script_dir() + "/SelfMethodRefPrivateInternalParent.qr";
         #! the prefix that bounds the runs of the interpreter, the qcc compiles and the runs of the executables
         string timeout_prefix;
@@ -112,21 +111,77 @@ class SelfMethodRefPrivateInternalParentTest inherits QUnit::Test {
             assertLine(out, sprintf("%s pub named args: METHOD-DOES-NOT-EXIST: no method %s::pub() has been defined",
                 kind, cls));
         }
+        foreach hash<auto> k in (kinds) {
+            string kind = k.kind;
+            # a reference in a hash member called as a method of the hash looks the method up before the arguments
+            assertLine(out, sprintf("%s hash: \"MrBase::pin %d\"", kind, k.v));
+            foreach string name in (("hash args", "weak hash args")) {
+                assertLine(out, sprintf("%s %s: OBJECT-ALREADY-DELETED: cannot call MrBase::pin() on an object that "
+                    "has already been deleted", kind, name));
+            }
+            # a new reference for each call
+            assertLine(out, sprintf("%s one shot: 20", kind));
+        }
         assertLine(out, "internal child private pin deleted: OBJECT-ALREADY-DELETED: cannot call "
             "MrInternalChildPrivate::pin() on an object that has already been deleted");
         # a reference called by code outside the class: an inaccessible method raises its error before the arguments
         # run, with positional and with named arguments
-        foreach string args in (("positional", "named")) {
+        foreach string args in (("positional", "named", "hash")) {
             assertLine(out, sprintf("outside internal child %s: \"MrBase::pin 1\"", args));
             assertLine(out, sprintf("outside internal child %s side effects: 1", args));
             assertLine(out, sprintf("outside internal child private %s: METHOD-IS-PRIVATE: "
                 "MrInternalChildPrivate::pin() is private and cannot be accessed externally", args));
             assertLine(out, sprintf("outside internal child private %s side effects: 0", args));
         }
+        # references to different methods through one call site, twice: a lookup that fails raises its error before
+        # the argument runs, also after a reference to another method of the same object class went through the site
+        for (int round = 0; round < 2; ++round) {
+            foreach string form in (("positional", "named")) {
+                foreach string kind in (("base", "private")) {
+                    foreach hash<auto> r in ({"ref": "pin", "pub ref": "pub", "prv ref": "prv"}.pairIterator()) {
+                        string label = sprintf("site %d %s %s %s", round, kind, r.key, form);
+                        assertLine(out, sprintf("%s: \"MrBase::%s 1\"", label, r.value));
+                        assertLine(out, label + " side effects: 1");
+                    }
+                }
+                foreach string kind in (("internal", "internal child")) {
+                    string cls = kind == "internal" ? "MrInternal" : "MrInternalChild";
+                    string label = sprintf("site %d %s ref %s", round, kind, form);
+                    assertLine(out, label + ": \"MrBase::pin 1\"");
+                    assertLine(out, label + " side effects: 1");
+                    foreach string m in (("pub", "prv")) {
+                        label = sprintf("site %d %s %s ref %s", round, kind, m, form);
+                        assertLine(out, sprintf("%s: METHOD-DOES-NOT-EXIST: no method %s::%s() has been defined%s",
+                            label, cls, m, form == "positional"
+                                ? sprintf(" and no pseudo-method <object>::%s() is available (class lang: Qore)", m)
+                                : ""));
+                        assertLine(out, label + " side effects: 0");
+                    }
+                }
+                string label = sprintf("site %d internal child private ref %s", round, form);
+                assertLine(out, label + ": METHOD-IS-PRIVATE: MrInternalChildPrivate::pin() is private and cannot be "
+                    "accessed externally");
+                assertLine(out, label + " side effects: 0");
+            }
+        }
+        # references to a member holding code and to a pseudo-method of objects: the lookup finds no method, and the
+        # call is made
+        for (int round = 0; round < 2; ++round) {
+            foreach string pass in (("a", "b")) {
+                string label = sprintf("missing method %d member %s", round, pass);
+                assertLine(out, label + ": \"MrMembers::mc 1\"");
+                assertLine(out, label + " side effects: 1");
+                label = sprintf("missing method %d pseudo %s", round, pass);
+                assertLine(out, label + ": False");
+                assertLine(out, label + " side effects: 1");
+            }
+            assertLine(out, sprintf("missing method %d new member ref: \"MrMembers::mc 2\"", round));
+            assertLine(out, sprintf("missing method %d new member ref side effects: 1", round));
+        }
         # negative: a private method of the name of a class that the code of the base class cannot access is found
         # by name, and its error is raised before the arguments, which would delete the object or raise an error
         foreach string name in (("pin", "pin args", "repeated", "pin named", "pin named args", "pin named boom",
-                "pin boom")) {
+                "pin boom", "hash", "hash args", "weak hash args", "one shot")) {
             assertLine(out, sprintf("internal child private %s: METHOD-IS-PRIVATE: MrInternalChildPrivate::pin() is "
                 "private and cannot be accessed externally", name));
         }
@@ -151,6 +206,7 @@ class SelfMethodRefPrivateInternalParentTest inherits QUnit::Test {
                 string label = opt + (control ? " " + trim(control) : "");
                 string executable = dir.path + "/aot" + opt + (control ? "-control" : "");
                 int status;
+                string qcc = TestInterpreter::require_qcc_compiler();
                 string out = backquote(control + env() + timeout_prefix + quote(qcc) + " " + opt + " -o "
                     + quote(executable) + " " + quote(fixture) + " 2>&1", \status);
                 assertEq(0, status, out);

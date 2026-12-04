@@ -432,15 +432,17 @@ int QoreYamlStreamWriter::writeScalar(QoreValue value, const QoreStringNode* tag
     return rv;
 }
 
-int QoreYamlStreamWriter::writeAlias(const char* anchor, ExceptionSink* xsink) {
+int QoreYamlStreamWriter::writeAlias(const char* anchor, size_t len, ExceptionSink* xsink) {
     if (state != YWS_IN_DOCUMENT && state != YWS_IN_MAPPING &&
         state != YWS_IN_SEQUENCE && state != YWS_EXPECT_VALUE) {
         xsink->raiseException(QY_STREAM_EMIT_ERR, "cannot write alias in current state");
         return -1;
     }
 
-    if (anchors.find(anchor) == anchors.end()) {
-        xsink->raiseException(QY_STREAM_EMIT_ERR, "unknown anchor '%s'", anchor);
+    if (memchr(anchor, '\0', len) || anchors.find(std::string(anchor, len)) == anchors.end()) {
+        QoreString quoted(QCS_UTF8);
+        DateTime::formatErrorInput(quoted, anchor, len);
+        xsink->raiseException(QY_STREAM_EMIT_ERR, "unknown anchor %s", quoted.c_str());
         return -1;
     }
 

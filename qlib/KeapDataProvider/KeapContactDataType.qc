@@ -156,7 +156,7 @@ public class KeapContactDataType inherits HashDataType {
             },
             "custom_fields": {
                 "type": AutoListOrNothingType,
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values",
                 "desc": "A list of custom field values for the contact",
             },

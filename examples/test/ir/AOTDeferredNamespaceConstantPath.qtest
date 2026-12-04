@@ -39,7 +39,6 @@
 class AOTDeferredNamespaceConstantPathTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
 
         const ProviderCode = "%new-style
@@ -73,8 +72,6 @@ int sub main() {
     constructor() : QUnit::Test("AOTDeferredNamespaceConstantPathTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("a deferred namespace constant keeps the written scope",
             \testDeferredNamespaceConstantPath());
@@ -118,6 +115,7 @@ int sub main() {
         writeSource(root + "/symbols.manifest",
             sprintf("format=1\nclass\tFsm::Fsm\t%s\n", provider));
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string provider_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s/provider.qo %s",
             env(), qcc_bin, lib_dir, lib_dir, provider));
         assertTrue(is_file(lib_dir + "/provider.qo"),
@@ -155,6 +153,7 @@ int sub main() {
         compileDeferredConsumer(tmp.path, lib_dir);
         writeSource(tmp.path + "/main.q", MainCode);
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string main_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s/main.qo %s/main.q",
             env(), qcc_bin, lib_dir, lib_dir, tmp.path));
         assertTrue(is_file(lib_dir + "/main.qo"), "compiled the entry point: " + main_out);

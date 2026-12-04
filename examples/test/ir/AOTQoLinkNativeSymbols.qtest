@@ -59,7 +59,6 @@ class AOTQoLinkNativeSymbolsTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string source_root;
         string env;
@@ -69,8 +68,6 @@ class AOTQoLinkNativeSymbolsTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTQoLinkNativeSymbolsTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         source_root = realpath(dirname(get_script_path()) + "/../../..");
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_INCLUDE_DIR=%s",
             libqore_dir, libqore_dir, libqore_dir, source_root + "/include");
@@ -124,6 +121,7 @@ int sub qo_link_native_main() {
 }
 ");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = run(sprintf("%s %s -c --output-dir=%s %s %s",
             env, qcc_bin, qo_dir, lib_src, main_src));
         assertTrue(compile_out.find("script-context .qo") != -1,
@@ -196,6 +194,7 @@ int sub qo_link_native_main() {
     */
     private list<string> dumpedRegisterSymbols(string path, string kind) {
         list<string> rv();
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string dump = run(sprintf("%s %s --dump-symbols %s", env, qcc_bin, path));
         foreach string raw_line in (dump.split("\n")) {
             list<string> fields();
@@ -229,6 +228,7 @@ int sub qo_link_native_main() {
     private string compileSplitObject(string tmp_dir, string src) {
         string qo_dir = tmp_dir + "/qo";
         mkdir(qo_dir);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compile_out = run(sprintf("%s MAKEFLAGS= QCC_SPLIT_THRESHOLD=1 %s --jobs=4 -c --output-dir=%s %s",
             env, qcc_bin, qo_dir, src));
         list<string> objects = glob(qo_dir + "/*.qo");
@@ -415,7 +415,7 @@ int sub qo_link_split_main() {
 
         string agg = tmp.path + "/qo-link-split.qo";
         string link_out = run(sprintf("%s %s --link-qo -o %s --aggregate-symbol=%s %s",
-            env, qcc_bin, agg, SplitAggSymbol, obj));
+            env, TestInterpreter::require_qcc_compiler(), agg, SplitAggSymbol, obj));
         # the pre-fix failure mode: "input has multiple exported
         # *_script_register symbols", one per matching symbol-table record
         assertEq(-1, link_out.find("multiple exported"),

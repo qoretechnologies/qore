@@ -23,6 +23,12 @@
     reserving nothing; the end of the creation wakes it; and the connect-wait bound (0 for immediate takeover, or
     connect_timeout_ms + ConnectWaitGraceMs when positive, covering the creator's own ready wait; qore#8335) keeps
     the waiter from taking over during the creator's grace period and lets it take over once the bound expires.
+    The takeover replaces the owner of the creation (qore#8364): with each creation held until the test ends it, a
+    creator that was taken over neither ends the creation nor wakes its waiters when it completes, whether it
+    succeeds, fails or is cancelled, before or after the new owner (also when another creation of the origin has
+    begun since then); each owner creates exactly one connection, a late connection of the old creator is pooled, and
+    the reservations and connections balance; a connection that finds the pool at max_connections_per_host when it is
+    complete is handed to its caller without being pooled and is closed when the caller releases it.
 */
 class HttpClientPoolHitReadinessTest inherits QUnit::Test {
     constructor() : QUnit::Test("HttpClientPoolHitReadiness", "1.0", \ARGV) {

@@ -21185,43 +21185,40 @@ QoreHashNode* QoreThreadList::getParentCallerLocation(const QoreStackLocation* s
 // static
 QoreHashNode* QoreThreadList::getCallStackHash(qore_call_t call_type, const std::string& code,
         const QoreProgramLocation& loc) {
-    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclCallStackInfo, nullptr), nullptr);
+    // the hash has the members that the hashdecl initializes (the columns), with the values of the location, in the
+    // order that its initialization gives them; each other member is added without looking it up first, in the order
+    // it always had
+    ReferenceHolder<QoreHashNode> h(qore_new_call_stack_info_hash(static_cast<int64>(loc.start_column),
+        static_cast<int64>(loc.end_column)), nullptr);
 
     qore_hash_private* ph = qore_hash_private::get(**h);
+    auto add = [ph](const char* key, QoreValue value) {
+        assert(!ph->findMember(key));
+        ph->setKeyValueKnownAbsentIntern(key, value);
+    };
 
-    ph->setKeyValueIntern("function", new QoreStringNode(code));
-    ph->setKeyValueIntern("line",     loc.start_line);
-    ph->setKeyValueIntern("endline",  loc.end_line);
-    ph->setKeyValueIntern("start_column", static_cast<int64>(loc.start_column));
-    ph->setKeyValueIntern("end_column", static_cast<int64>(loc.end_column));
-    ph->setKeyValueIntern("file",     new QoreStringNode(loc.getFileValue()));
+    add("function", new QoreStringNode(code));
+    add("line",     loc.start_line);
+    add("endline",  loc.end_line);
+    add("file",     new QoreStringNode(loc.getFileValue()));
     // do not set "source" to NOTHING as it must be set to a value according to the hashdecl
     {
         const char* src = loc.getSource();
         if (src) {
-            ph->setKeyValueIntern("source", new QoreStringNode(src));
+            add("source", new QoreStringNode(src));
         }
     }
-    ph->setKeyValueIntern("offset",   loc.offset);
-    ph->setKeyValueIntern("lang",     new QoreStringNode(loc.getLanguageValue()));
-    ph->setKeyValueIntern("typecode", call_type);
-    // CT_RETHROW is only aded manually
-    switch (call_type) {
-        case CT_USER:
-            ph->setKeyValueIntern("type",  new QoreStringNode("user"));
-            break;
-        case CT_BUILTIN:
-            ph->setKeyValueIntern("type",  new QoreStringNode("builtin"));
-            break;
-        case CT_NEWTHREAD:
-            ph->setKeyValueIntern("type",  new QoreStringNode("new-thread"));
-            break;
-        case CT_RETHROW:
-            ph->setKeyValueIntern("type",  new QoreStringNode("rethrow"));
-            break;
-        case CT_UNUSED:
-        default:
-            assert(false);
+    add("offset",   loc.offset);
+    // the language and call type strings are shared (see qore_exception_strings)
+    add("lang",     qore_exception_strings::getLanguage(loc.getLanguageValue()));
+    add("typecode", call_type);
+    // CT_RETHROW is only aded manually; any other call type (CT_UNUSED) has no type string
+    {
+        QoreStringNode* type_str = qore_exception_strings::getCallType(call_type);
+        assert(type_str);
+        if (type_str) {
+            add("type", type_str);
+        }
     }
 
     return h.release();
@@ -21236,12 +21233,14 @@ QoreHashNode* QoreThreadList::getCallStackHash(const QoreStackLocation& stack_lo
     if (pgm) {
         qore_hash_private* ph = qore_hash_private::get(**h);
 
-        ph->setKeyValueIntern("programid", pgm->getProgramId());
+        // getCallStackHash() above adds neither member
+        assert(!ph->findMember("programid") && !ph->findMember("statementid"));
+        ph->setKeyValueKnownAbsentIntern("programid", pgm->getProgramId());
         const AbstractStatement* statement = stack_loc.getStatement();
         if (statement) {
             unsigned long sid = pgm->getStatementId(statement);
             if (sid) {
-                ph->setKeyValueIntern("statementid", sid);
+                ph->setKeyValueKnownAbsentIntern("statementid", sid);
             }
         }
     }
@@ -22043,9 +22042,11 @@ void QoreThreadList::forkChild(int tid) {
     // the threads of the parent other than the forking thread do not exist in the child; their TIDs are never given out
     // again, as the copies of objects can record them as the holders of locks (qore#8345): a thread of the child with
     // such a TID would take the lock as its own, and a scan could not tell a vanished holder from a running one
+    bool vanished = false;
     for (int i = 0; i < MAX_QORE_THREADS; ++i) {
         if (i != tid && !entry[i].available()) {
             entry[i].abandonAfterFork();
+            vanished = true;
             // TID 0 is the signal thread's, which the child starts again with the same TID (a lock that a signal
             // handler held at a fork() that did not stop the signal thread is not recognized; see
             // design/fork-handlers.md)
@@ -22054,6 +22055,13 @@ void QoreThreadList::forkChild(int tid) {
                 qore_tids_vanished = true;
             }
         }
+    }
+    // the counts of shared rsection holds, of waiters and of scan locks in the copies of objects can include those
+    // threads, including the signal thread, whose TID is not marked as vanished: a new generation makes them stale, so
+    // that the first thread of the child to count itself in such a lock drops them (qore#8349;
+    // qore_fork_vanished_generation).  Only threads with an entry here count themselves in these locks
+    if (vanished) {
+        ++qore_fork_vanished_generation;
     }
     num_threads = (tid > 0 && !entry[tid].available()) ? 1 : 0;
     // the main thread ends the process when it ends; a child that another thread created has no main thread and ends
@@ -22075,6 +22083,8 @@ void QoreThreadList::forkChild(int tid) {
 }
 
 bool qore_tids_vanished = false;
+
+unsigned qore_fork_vanished_generation = 0;
 
 bool qore_tid_vanished_intern(int tid) noexcept {
     return thread_list.vanished(tid);
