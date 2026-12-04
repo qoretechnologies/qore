@@ -20,9 +20,11 @@
 
 #! The guard of the protobuf module against another version of its library in the process (qore#8402)
 /** The worker (library-conflict/library-conflict-worker.q) creates a schema in a child process into which a library
-    named as a protobuf library of another version (libprotobuf.so.0.0.0, see fake-libprotobuf.c) is preloaded.  On
-    Linux, a preloaded allocator (libqoreisomalloc.so of the module isolation test,
-    examples/test/module-cpp-api/module-isolation) stops the module from being isolated.
+    named as a protobuf library of another version (libprotobuf.so.0.0.0, see fake-libprotobuf.c) is preloaded.  With
+    glibc, a preloaded allocator (libqoreisomalloc.so of the module isolation test,
+    examples/test/module-cpp-api/module-isolation) stops the module from being isolated; with another C library Qore
+    does not isolate modules (RTLD_DEEPBIND is glibc's), and the allocator, which forwards to glibc's own allocation
+    functions (__libc_malloc() etc.), cannot be loaded.
 */
 class ProtobufLibraryConflictTest inherits QUnit::Test {
     private {
@@ -32,7 +34,7 @@ class ProtobufLibraryConflictTest inherits QUnit::Test {
         string worker = get_script_dir() + DirSep + "library-conflict" + DirSep + "library-conflict-worker.q";
         #! the library of another protobuf version, if built
         *string other_lib;
-        #! the allocator to preload to stop isolation, if built (Linux)
+        #! the allocator to preload to stop isolation, if built (Linux with glibc)
         *string allocator;
         #! true on Linux
         bool linux = PlatformOS == "Linux";
@@ -63,7 +65,7 @@ class ProtobufLibraryConflictTest inherits QUnit::Test {
             other_lib = lib;
         }
         lib = modules_dir + DirSep + "isomalloc" + DirSep + "libqoreisomalloc.so";
-        if (linux && is_file(lib)) {
+        if (glibc && is_file(lib)) {
             allocator = lib;
         }
     }
@@ -120,7 +122,8 @@ class ProtobufLibraryConflictTest inherits QUnit::Test {
     testNotIsolated() {
         checkOtherLib();
         list<string> preload = (other_lib,);
-        if (linux) {
+        # without glibc, the module is never isolated (see testIsolated())
+        if (glibc) {
             if (!allocator) {
                 testSkip("the preloaded allocator of the module isolation test was not built");
             }

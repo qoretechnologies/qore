@@ -61,12 +61,16 @@ class ModuleIsolationTest inherits QUnit::Test {
         bool linux = PlatformOS == "Linux";
         #! true if the worker runs on macOS
         bool darwin = PlatformOS == "Darwin";
+        #! true if the worker runs on Linux with another C library than glibc (musl), where Qore does not isolate
+        bool linux_no_glibc = PlatformOS == "Linux" && (glob("/lib/ld-musl-*.so.1") || glob("/usr/lib/ld-musl-*.so.1"));
         #! why the cases are skipped, if they are
         *string skip_reason;
     }
 
     constructor() : QUnit::Test("ModuleIsolationTest", "1.0", \ARGV) {
         addTestCase("two versions of a library cross-bind without isolation", \testNoIsolation());
+        addTestCase("no isolation without glibc", \testNoIsolationWithoutGlibc());
+        addTestCase("isolation with glibc", \testIsolationWithGlibc());
         addTestCase("an isolated module binds to its own version", \testIsolatedAfter());
         addTestCase("a module loaded after an isolated one does not bind to its libraries", \testIsolatedBefore());
         addTestCase("an isolated module and a module that shares its library version", \testSharedVersion());
@@ -101,7 +105,7 @@ class ModuleIsolationTest inherits QUnit::Test {
         if (is_file(tools + "libqoreisomalloc.so")) {
             isomalloc = tools + "libqoreisomalloc.so";
         }
-        foreach string host in ("isohost", "isohost-std", "isohost-nopie", "isohost-libfn") {
+        foreach string host in ("isohost", "isohost-copy-nopie", "isohost-std", "isohost-nopie", "isohost-libfn") {
             if (is_executable(tools + host)) {
                 hosts{host} = tools + host;
             }
@@ -208,6 +212,58 @@ class ModuleIsolationTest inherits QUnit::Test {
         }
     }
 
+    #! Qore isolates modules with glibc only (RTLD_DEEPBIND): with musl, a module that declares it is not isolated
+    testNoIsolationWithoutGlibc() {
+        if (!linux_no_glibc) {
+            testSkip("the C library of this Linux system is glibc, or this is not Linux");
+        }
+        hash<string, hash<auto>> res = run(("isomoda", "isomodb", "isomodd"));
+        assertFalse(res.isomoda.expected, "isolation_expected()");
+        assertFalse(res.isomodb.isolated, "isomodb is not isolated");
+        assertFalse(res.isomodd.isolated, "isomodd is not isolated");
+        # without isolation, isomodb binds to the version of the library loaded first (isomoda's)
+        assertEq(11, res.isomodb.version);
+    }
+
+    #! With glibc, Qore isolates modules: the cases that check isolation where the process has it rely on this one
+    /** isolation_expected() is False in a process whose allocation functions are interposed (a sanitizer's runtime,
+        a preloaded allocator), where those cases check that a module is not isolated; this case requires isolation
+        and the test tools built only with glibc, so that losing either fails here instead of skipping there
+    */
+    testIsolationWithGlibc() {
+        if (!linux || linux_no_glibc) {
+            testSkip("the C library of this system is not glibc");
+        }
+        if (ENV.LD_PRELOAD) {
+            testSkip("the test runs with LD_PRELOAD, which can interpose the allocation functions");
+        }
+        *string sanitize_flags = sanitizeFlags();
+        if (sanitize_flags) {
+            testSkip(sprintf("qore is built with %s, whose runtime interposes the allocation functions",
+                sanitize_flags));
+        }
+        assertTrue(exists isomalloc, "the preloaded allocator is built with glibc");
+        foreach string host in ("isohost", "isohost-copy-nopie", "isohost-std", "isohost-nopie", "isohost-libfn") {
+            assertTrue(exists hosts{host}, sprintf("%s is built", host));
+        }
+        hash<string, hash<auto>> res = run(("isomoda", "isomodb"));
+        assertTrue(res.isomoda.expected, "isolation_expected()");
+        assertTrue(res.isomodb.isolated, "isomodb is isolated");
+        assertEq(22, res.isomodb.version);
+    }
+
+    #! Returns the sanitizer options that qore was built with, from the AOT link configuration of its build
+    private *string sanitizeFlags() {
+        foreach string dir in (dirname(qore_bin), dirname(qore_bin) + DirSep + ".." + DirSep + "lib") {
+            string conf = dir + DirSep + "aot-link.conf";
+            if (!is_file(conf)) {
+                continue;
+            }
+            *list<*string> m = ReadOnlyFile::readTextFile(conf) =~ x/^sanitize_flags=(.*)$/m;
+            return m[0] ? m[0] : NOTHING;
+        }
+    }
+
     testIsolatedAfter() {
         hash<string, hash<auto>> res = run(("isomoda", "isomodb"));
         bool iso = isolation(res);
@@ -278,7 +334,10 @@ class ModuleIsolationTest inherits QUnit::Test {
         }
         hash<string, hash<auto>> res = run(("isomoda", "isomodd", "isomodb"), NOTHING, host("isohost"));
         if (!host_copy) {
-            testSkip("the host program has no copy of QCS_DEFAULT (the compiler reads it through the GOT)");
+            # the compiler reads QCS_DEFAULT through the GOT in a position-independent executable (aarch64): the
+            # position-dependent host has the copy on every architecture
+            res = run(("isomoda", "isomodd", "isomodb"), NOTHING, host("isohost-copy-nopie"));
+            assertTrue(host_copy, "a position-dependent executable has a copy of QCS_DEFAULT");
         }
         # run() checks that isomodd sees the default encoding of the main program
         assertEq("UTF-8", worker_encoding);
@@ -396,8 +455,10 @@ class ModuleIsolationTest inherits QUnit::Test {
             "align8": True,
             # the empty notes before it are stepped over
             "zeros": True,
-            # the 64-bit headers of the file are read as 32-bit headers: the file is not loaded
+            # a file of another class or byte order than the process: Qore refuses it before dlopen(), with any C
+            # library (musl's dynamic loader reads the headers as its own and maps the file)
             "class32": "error",
+            "otherdata": "error",
         };
         foreach hash<auto> i in (variants.pairIterator()) {
             string dir = tmp.path + DirSep + i.key;
@@ -415,6 +476,8 @@ class ModuleIsolationTest inherits QUnit::Test {
             hash<string, hash<auto>> res = run(("isomoda", file));
             if (i.value === "error") {
                 assertTrue(exists res.isomodb.error, i.key + ": the module is not loaded");
+                assertRegex("the ELF file is of class [0-9]+ and byte order [0-9]+", res.isomodb.error ?? "",
+                    i.key + ": Qore refuses the file");
                 continue;
             }
             assertNothing(res.isomodb.error, i.key);
