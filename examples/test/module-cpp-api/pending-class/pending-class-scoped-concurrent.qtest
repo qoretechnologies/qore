@@ -48,14 +48,19 @@ class PendingClassScopedConcurrentTest inherits QUnit::Test {
         Counter done(Readers + 1);
         Queue results();
         Counter stop(1);
+        list<int> tids();
         on_exit {
             stop.dec();
             done.waitForZero();
+            # the threads keep the Program and the object until they end, and run Qore code since an epoch before
+            # their retirement: they are joined so that the placeholder class is retired and can be freed before the
+            # next case, whose counts and hold it would otherwise be mixed into
+            map thread_join($1), tids;
         }
         for (int i = 0; i < Readers; ++i) {
-            background reader(p, t, started, done, results, stop);
+            tids += background reader(p, t, started, done, results, stop);
         }
-        background unionMaker(p, started, done, results);
+        tids += background unionMaker(p, started, done, results);
         started.waitForZero();
         assertEq(0, p.callFunction("bind"));
         done.waitForZero();
