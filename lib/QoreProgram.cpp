@@ -92,14 +92,15 @@ extern bool threads_initialized;
 #include <condition_variable>
 #include <new>
 #include <map>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 ParseOptionMaps pomaps;
 
 // the insertions into the value sets of the parse options are not under way when fork() copies the process
 // (issue #6177; see SyncParseOptions)
 std::mutex qore_parse_options_values_mutex;
-static QoreForkStdMutex parse_options_values_fork_handler(qore_parse_options_values_mutex, QFLR_LEAF,
-    "parse_options_values");
+static QoreNeverDestroyed<QoreForkStdMutex> parse_options_values_fork_handler(qore_parse_options_values_mutex,
+    QFLR_LEAF, "parse_options_values");
 
 std::atomic<bool> qore_no_external_info_used{false};
 
@@ -124,7 +125,8 @@ static QoreThreadLock& program_cleanup_lock() {
 }
 
 // the cleanup callback list can be used in a child process created with fork() (see QoreForkHandlers.h)
-static QoreForkThreadLock program_cleanup_fork_handler(program_cleanup_lock(), QFLR_LEAF, "program_cleanup");
+static QoreNeverDestroyed<QoreForkThreadLock> program_cleanup_fork_handler(program_cleanup_lock(), QFLR_LEAF,
+    "program_cleanup");
 
 typedef std::vector<qore_program_cleanup_callback_t> program_cleanup_callback_list_t;
 
@@ -584,7 +586,9 @@ qore_program_id_t qore_program_private::programIdCounter = 1;
 
 namespace {
 //! the lock of the graph of parse lock waits (qore#5693); taken after a Program's plock, never before one
-QoreThreadLock parse_wait_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> parse_wait_lock_storage;
+QoreThreadLock& parse_wait_lock = parse_wait_lock_storage.value;
 //! the graph of parse lock waits: the Program whose parse lock each thread waits for, by TID; under parse_wait_lock
 /** An entry is set and cleared by its own thread in qore_program_private::waitForParseLock(), which the Program's
     caller keeps alive while it runs
@@ -1097,7 +1101,8 @@ public:
     }
 };
 
-ProgramThreadContainersForkHandler program_thread_containers_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<ProgramThreadContainersForkHandler> program_thread_containers_fork_handler;
 }
 
 qore_program_private_base::ThreadContainerShard
@@ -3115,7 +3120,7 @@ void qore_program_private::internParseRollback(ExceptionSink* xsink) {
 static std::set<QoreProgram*>* left_programs = nullptr;
 static std::mutex* left_programs_lock = new std::mutex;
 // a leaf lock: its holders only change or read the set
-static QoreForkStdMutex left_programs_fork_handler(*left_programs_lock, QFLR_LEAF, "left_programs");
+static QoreNeverDestroyed<QoreForkStdMutex> left_programs_fork_handler(*left_programs_lock, QFLR_LEAF, "left_programs");
 
 void qore_program_private::leaveAllocated() {
     std::lock_guard<std::mutex> al(*left_programs_lock);
@@ -8689,7 +8694,10 @@ bool exit_hooks_closed = false;
 */
 int system_threads_starting = 0;
 //! signalled when the last system thread being started has been started
-std::condition_variable exit_hook_cond;
+/** never destroyed, like the lock and the fork handler that recreates it in a child process (qore#8458)
+*/
+static QoreNeverDestroyed<std::condition_variable> exit_hook_cond_storage;
+static std::condition_variable& exit_hook_cond = exit_hook_cond_storage.value;
 
 //! The fork handler of the exit hook registry, a leaf lock: its holders take no other registered lock
 /** In the child, the threads that were starting system threads are gone with their reservations
@@ -8716,7 +8724,8 @@ public:
     }
 };
 
-QoreExitHookForkHandler exit_hook_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<QoreExitHookForkHandler> exit_hook_fork_handler;
 
 //! Closes the registry for the process, or for a Program, and waits for the system threads being started
 void qore_close_exit_hooks(QoreProgram* pgm) {

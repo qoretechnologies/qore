@@ -53,6 +53,7 @@
 #include <new>
 #include <unordered_set>
 #include <vector>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 // parse-time thread-local depth of constant value initialization in progress (see ConstantList.h)
 thread_local constinit unsigned qore_constant_init_depth = 0;
@@ -180,7 +181,8 @@ public:
     }
 };
 
-ConstantValueLocksForkHandler constant_value_locks_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<ConstantValueLocksForkHandler> constant_value_locks_fork_handler;
 }
 
 std::mutex& ConstantEntry::runtimeValueLock() const {

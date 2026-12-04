@@ -1843,11 +1843,11 @@ DLLLOCAL extern qore_license_t qore_license;
 #endif
 
 #ifndef HAVE_LOCALTIME_R
-DLLLOCAL extern QoreThreadLock lck_localtime;
+DLLLOCAL extern QoreThreadLock& lck_localtime;
 #endif
 
 #ifndef HAVE_GMTIME_R
-DLLLOCAL extern QoreThreadLock lck_gmtime;
+DLLLOCAL extern QoreThreadLock& lck_gmtime;
 #endif
 
 DLLLOCAL extern char table64[64];
