@@ -29,8 +29,12 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QoreIntPreDecrementOperatorNode::op_str("-- (pre-decrement) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreIntPreDecrementOperatorNode_op_str_storage(
+    "-- (pre-decrement) operator expression");
+QoreString& QoreIntPreDecrementOperatorNode::op_str = QoreIntPreDecrementOperatorNode_op_str_storage.value;
 
 QoreValue QoreIntPreDecrementOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
     LValueHelper n(exp, xsink);

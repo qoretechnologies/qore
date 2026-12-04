@@ -200,7 +200,7 @@ public class CdsEntityWatchDataProviderBase inherits DataProvider::AbstractTimes
                 "default_value": CdsWatchCreated,
             },
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "How often to poll, in seconds",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "How often to poll Dynamics 365, in seconds (minimum " + CdsMinPollInterval

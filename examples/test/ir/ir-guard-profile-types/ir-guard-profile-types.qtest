@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-platform: macos - the IR guard profiles of interpreted and JIT-compiled code, and Program deletion
 
 %modern
 %no-child-restrictions

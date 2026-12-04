@@ -56,12 +56,12 @@ public class ZohoInvoiceRefundPaymentDataProvider inherits ZohoInvoiceDataProvid
                 "desc": "The ID of the payment to refund",
             },
             "amount": {
-                "display_name": "Refund Amount",
+                "display_name": "Refund amount",
                 "type": SoftFloatOrNothingType,
                 "desc": "The amount to refund (defaults to full unused amount)",
             },
             "date": {
-                "display_name": "Refund Date",
+                "display_name": "Refund date",
                 "type": SoftStringOrNothingType,
                 "desc": "The date of the refund (`YYYY-MM-DD`)",
             },

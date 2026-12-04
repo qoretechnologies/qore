@@ -51,14 +51,12 @@ new G: a=null A=1
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string probes;
     }
 
     constructor() : QUnit::Test("PrivateInternalRedeclaredMember", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         probes = get_script_dir() + DirSep + "private-internal-redeclared-member" + DirSep + "probes.q";
 
         addTestCase("private:internal members initialized in their own storage", \testModes());
@@ -80,6 +78,7 @@ new G: a=null A=1
 
         TmpDir tmp("qore-private-internal-redeclared-member-");
         string exe = tmp.path + DirSep + "probes";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, probes));
         if (is_file(exe)) {
             checkExecutable(sprintf("%s %s", env, exe), Expected, "qcc");

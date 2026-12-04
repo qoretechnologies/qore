@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "EasyPost REST Connection",
-          "message": "EasyPost REST Connection"
+          "source": "EasyPost REST connection",
+          "message": "EasyPost REST connection"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to the EasyPost REST API",

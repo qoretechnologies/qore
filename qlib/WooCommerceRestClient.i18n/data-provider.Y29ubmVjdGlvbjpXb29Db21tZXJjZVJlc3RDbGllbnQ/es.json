@@ -8,7 +8,7 @@
           "message": "Una conexión con la API REST de WooCommerce v3 para la gestión de comercio electrónico.\n\nWooCommerce es la plataforma de comercio electrónico de código abierto más popular construida sobre WordPress. Esta integración permite gestionar pedidos, productos, clientes, cupones, webhooks, informes, envíos, impuestos y ajustes de la tienda.\n\n**Autenticación:**\n- Usa autenticación básica HTTP con clave de consumidor y secreto de consumidor\n- Genere credenciales de API en el administrador de WordPress: WooCommerce > Configuración > Avanzado > API REST\n\n**Paginación:**\n- Basada en páginas con los parámetros `page` y `per_page` (máximo `100` por página)\n- Los recuentos totales están disponibles en los encabezados de respuesta `X-WP-Total` y `X-WP-TotalPages`"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "WooCommerce REST Connection",
+          "source": "WooCommerce REST connection",
           "message": "Conexión REST de WooCommerce"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

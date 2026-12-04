@@ -65,7 +65,7 @@ public class KeapOpportunitiesDataProvider inherits KeapDataProviderBase {
                 "desc": "Filter opportunities by pipeline stage ID",
             },
             "order_by": <DataProviderOptionInfo>{
-                "display_name": "Order By",
+                "display_name": "Order by",
                 "short_desc": "Field to order results by",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Field to order results by",

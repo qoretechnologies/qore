@@ -412,8 +412,8 @@
           "message": "Flags to set on the stored message (ex: `\\Seen`)"
         },
         "app.SU1BUA.action.YXBwZW5kLW1lc3NhZ2U.option.aW50ZXJuYWxfZGF0ZQ.display_name": {
-          "source": "Internal Date",
-          "message": "Internal Date"
+          "source": "Internal date",
+          "message": "Internal date"
         },
         "app.SU1BUA.action.YXBwZW5kLW1lc3NhZ2U.option.aW50ZXJuYWxfZGF0ZQ.short_desc": {
           "source": "The arrival time to record for the message",
@@ -460,8 +460,8 @@
           "message": "The IMAP search criteria that decide which new messages are reported.\n\nMatching happens on the server, so messages that do not match are never transferred; for example `UNSEEN FROM \"orders@example.com\"` reacts only to unread mail from one sender"
         },
         "app.SU1BUA.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
-          "message": "Poll Interval"
+          "source": "Poll interval",
+          "message": "Poll interval"
         },
         "app.SU1BUA.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.short_desc": {
           "source": "How often to check for new messages in seconds",
@@ -532,8 +532,8 @@
           "message": "The IMAP search criteria that decide which new messages are reported.\n\nMatching happens on the server, so messages that do not match are never transferred; for example `UNSEEN FROM \"orders@example.com\"` reacts only to unread mail from one sender"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
-          "message": "Poll Interval"
+          "source": "Poll interval",
+          "message": "Poll interval"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
           "source": "How often to check for new messages in seconds",

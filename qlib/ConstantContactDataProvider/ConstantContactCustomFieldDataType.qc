@@ -29,7 +29,7 @@ public class ConstantContactCustomFieldDataType inherits HashDataType {
         const Fields = {
             "custom_field_id": {
                 "type": StringType,
-                "display_name": "Custom Field ID",
+                "display_name": "Custom field ID",
                 "short_desc": "The unique custom field identifier",
                 "desc": "The unique identifier for the custom field (UUID format)",
             },
@@ -109,7 +109,7 @@ public class ConstantContactUpdateCustomFieldRequestDataType inherits HashDataTy
         const Fields = {
             "custom_field_id": {
                 "type": StringType,
-                "display_name": "Custom Field ID",
+                "display_name": "Custom field ID",
                 "short_desc": "The custom field ID to update",
                 "desc": "The unique identifier of the custom field to update",
             },

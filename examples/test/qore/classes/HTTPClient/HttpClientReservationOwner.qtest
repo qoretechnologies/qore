@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/2 cleartext client connections over loopback sockets, their readiness and the stream reservations of their requests
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 /*  HTTPClient's requests release the stream reservation of their connection exactly once (qore#7309), with another
@@ -9,6 +8,17 @@
     reservation.  The cases also cover the connect of a client deleted before it ended (which abandoned its
     reservation), streamed sends, HTTP/2 extended CONNECT and WebSocket upgrade requests.  The other reservation is
     taken with the DEBUG-build hook dbg_http_client_stream_hold(); the cases skip in other builds.
+
+    A blocking request that takes the connection from the pool while it is still connecting (the other reservation
+    is taken by an asynchronous acquisition, which pools the connection before it is ready) waits for it, as for a
+    new connection, and gets its connect error or the timeout of the wait, with its reservation released once
+    (qore#8278); the hold point \c "pool-hit-wait" of dbg_http_hold_at() reports that the request waits, so that the
+    server's SETTINGS frame, which makes the connection ready, or its failure, is sent while it waits.  The wait for
+    a pooled connection and for a new one ends at once with THREAD-CANCELLED when the thread is cancelled, or with
+    PROGRAM-INTERRUPTED when its Program is interrupted (qore#8301); the hold point \c "connect-wait" reports that
+    the request waits for its new connection.  The wait of a request for another thread's creation of the connection
+    to the same origin ends in the same way (qore#8307): the creator is held at \c "connect-wait" with the creation
+    taken, and the hold point \c "create-wait" reports that the second request waits for the creation.
 */
 
 %modern
@@ -20,6 +30,12 @@
 
 #! a hang guard only, never a timing assertion
 const HangGuard = 60s;
+#! the hang guard in milliseconds
+const HangGuardMs = 60000;
+
+#! no connect timeout: a wait for a connection that is never made ready ends only with a cancellation or interrupt,
+#! never with the connection's own connect timeout (qore#8301)
+const NoConnectTimeout = -1;
 
 #! An HTTP/2 server with prior knowledge (h2c) that answers each request without a body with 204 No Content
 /** The server can hold its SETTINGS frame, which keeps the client's connection from becoming ready, until
@@ -67,6 +83,11 @@ class H2ProbeServer {
     #! Lets the server send its SETTINGS frame
     sendSettings() {
         settings_gate.push(True);
+    }
+
+    #! Makes the server close the next connection whose SETTINGS frame it holds without sending it
+    failSettings() {
+        settings_gate.push(False);
     }
 
     #! Makes the server answer a request whose HEADERS frame does not end the stream (an extended CONNECT) at once
@@ -140,8 +161,9 @@ class H2ProbeServer {
                 serveHttp1(conn, preface);
                 return;
             }
-            if (hold_settings) {
-                settings_gate.get(HangGuard);
+            if (hold_settings && !settings_gate.get(HangGuard)) {
+                # the connection is closed before it is ready
+                return;
             }
             # SETTINGS_ENABLE_CONNECT_PROTOCOL (0x8) = 1, for extended CONNECT requests (RFC 8441)
             conn.send(frame(FrameSettings, 0, 0, <000800000001>));
@@ -227,6 +249,26 @@ class HttpClientReservationOwnerTest inherits QUnit::Test {
         addTestCase("startPollSendRecv() with a redirect releases its reservations once",
             \testSendRecvRedirect());
         addTestCase("send() with a redirect releases its reservations once", \testSendRedirect());
+        addTestCase("send() with a redirect on a ready connection releases its reservations once",
+            \testSendRedirectReady());
+        addTestCase("send() waits for a pooled connection that is still connecting", \testSendPoolHitWaits());
+        addTestCase("send() gets the connect error of a pooled connection", \testSendPoolHitConnectError());
+        addTestCase("send() gets the timeout of its wait for a pooled connection", \testSendPoolHitTimeout());
+        addTestCase("a streamed send waits for a pooled connection that is still connecting",
+            \testStreamedSendPoolHitWaits());
+        addTestCase("a streamed send gets the timeout of its wait for a pooled connection",
+            \testStreamedSendPoolHitTimeout());
+        addTestCase("startPollSendRecv() does not wait for a pooled connection that is still connecting",
+            \testSendRecvPoolHitNoWait());
+        addTestCase("a cancellation ends the wait of send() for a pooled connection", \testSendPoolHitCancelled());
+        addTestCase("a cancellation ends the wait of send() for its new connection",
+            \testSendNewConnectionCancelled());
+        addTestCase("a Program interrupt ends the wait of send() for its new connection",
+            \testSendNewConnectionInterrupted());
+        addTestCase("a cancellation ends the wait of send() for another thread's creation of the connection",
+            \testCreateWaitCancelled());
+        addTestCase("a Program interrupt ends the wait of send() for another thread's creation of the connection",
+            \testCreateWaitInterrupted());
         addTestCase("a connect of a deleted client releases its reservation once", \testConnectDeletedClient());
         addTestCase("a streamed send releases its reservation once", \testStreamedSend());
         addTestCase("an HTTP/2 extended CONNECT releases its reservation once", \testHttp2Connect());
@@ -236,7 +278,8 @@ class HttpClientReservationOwnerTest inherits QUnit::Test {
     }
 
     #! Runs a test with an h2c client of the server, with the other reservation released at its end
-    private run(bool hold_settings, code<nothing(H2ProbeServer, HTTPClient)> test, bool redirect_first = False) {
+    private run(bool hold_settings, code<nothing(H2ProbeServer, HTTPClient)> test, bool redirect_first = False,
+            *int connect_timeout_ms) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the hook that holds the other reservation is only in debug builds");
         }
@@ -244,9 +287,14 @@ class HttpClientReservationOwnerTest inherits QUnit::Test {
         on_exit server.stop();
         HTTPClient hc({"url": "http://127.0.0.1:" + server.port});
         hc.setHttp2Mode("h2c");
+        if (exists connect_timeout_ms) {
+            hc.setConnectTimeout(connect_timeout_ms);
+        }
         on_exit hc.disconnect();
         # the other reservation is released at the end in any case
         on_exit call_function("dbg_http_client_stream_hold", -1);
+        # a hold point that a case armed and that was not reached is disarmed
+        on_exit call_function("dbg_http_hold_clear");
         test(server, hc);
     }
 
@@ -336,7 +384,25 @@ class HttpClientReservationOwnerTest inherits QUnit::Test {
         }, True);
     }
 
+    #! the blocking send() takes the connection that the other reservation made from the pool while it is still
+    #! connecting, and waits for it (qore#8278)
     testSendRedirect() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            assertEq(1, hold(hc), "the other reservation of a connection that is not ready");
+            Counter reached = armPoolHitWait();
+            Queue result();
+            runInBackground(result, hash<auto> sub () { return hc.send(NOTHING, "GET", "/"); });
+            assertEq(0, reached.waitForZero(HangGuard), "the request waits for the pooled connection");
+            server.sendSettings();
+            hash<auto> res = result.get(HangGuard);
+            assertNothing(res.ex, "the request succeeds");
+            assertEq(204, res.rv.status_code, "the redirected request is answered");
+            assertEq(1, count(hc), "the requests released their reservations only");
+        }, True);
+    }
+
+    #! the blocking send() with a redirect on a ready connection
+    testSendRedirectReady() {
         run(False, sub (H2ProbeServer server, HTTPClient hc) {
             # the connection is made ready without a request; the blocking send() submits on a ready connection
             hc.connect();
@@ -344,6 +410,330 @@ class HttpClientReservationOwnerTest inherits QUnit::Test {
             assertEq(204, hc.send(NOTHING, "GET", "/").status_code, "the redirected request is answered");
             assertEq(1, count(hc), "the requests released their reservations only");
         }, True);
+    }
+
+    #! Arms the hold point that reports that a request waits for a pooled connection; returns its reached Counter
+    private Counter armPoolHitWait() {
+        Counter reached(1);
+        # a release Counter of 0: the point only reports that the request waits
+        call_function("dbg_http_hold_at", "pool-hit-wait", reached, new Counter());
+        return reached;
+    }
+
+    #! Runs a blocking request in a background thread; its result or exception is pushed to the queue
+    private runInBackground(Queue result, code request) {
+        background sub () {
+            try {
+                result.push({"rv": request()});
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"ex": ex});
+            }
+        }();
+    }
+
+    #! the request waits for the connection made by the other reservation, which is ready when the server's SETTINGS
+    #! frame arrives
+    testSendPoolHitWaits() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            assertEq(1, hold(hc), "the other reservation of a connection that is not ready");
+            Counter reached = armPoolHitWait();
+            Queue result();
+            runInBackground(result, hash<auto> sub () { return hc.send(NOTHING, "GET", "/"); });
+            assertEq(0, reached.waitForZero(HangGuard), "the request waits for the pooled connection");
+            assertEq(2, count(hc), "the waiting request holds a reservation of the connection");
+            server.sendSettings();
+            hash<auto> res = result.get(HangGuard);
+            assertNothing(res.ex, "the request succeeds");
+            assertEq(204, res.rv.status_code, "the request is answered");
+            assertEq(1, count(hc), "the request released its reservation only");
+        });
+    }
+
+    #! the request waiting for the connection gets its connect error when the server closes it before it is ready
+    testSendPoolHitConnectError() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            assertEq(1, hold(hc), "the other reservation of a connection that is not ready");
+            Counter reached = armPoolHitWait();
+            Queue result();
+            runInBackground(result, hash<auto> sub () { return hc.send(NOTHING, "GET", "/"); });
+            assertEq(0, reached.waitForZero(HangGuard), "the request waits for the pooled connection");
+            server.failSettings();
+            hash<auto> res = result.get(HangGuard);
+            # the error of the connection, which the server closed before it was ready
+            assertEq("HTTP2-CONNECTION-CLOSED", res.ex.err, "the request gets the connection's error");
+            assertNothing(res.rv, "the request gets no response");
+            assertEq(1, count(hc), "the failed request released its reservation once");
+        });
+    }
+
+    #! with a connect timeout of 0, an immediate timeout, the request gets the timeout of its wait; the connection,
+    #! which is shared, is not closed
+    testSendPoolHitTimeout() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            assertEq(1, hold(hc), "the other reservation of a connection that is not ready");
+            Counter reached = armPoolHitWait();
+            assertThrows("HTTPCLIENT-CONNECT-ERROR", "timed out", \hc.send(), (NOTHING, "GET", "/"));
+            assertEq(0, reached.getCount(), "the request waited for the pooled connection");
+            assertEq(1, count(hc), "the request released its reservation once");
+        }, False, 0);
+    }
+
+    #! a streamed send (a streaming-send acquisition) waits for the connection like a request without a body
+    testStreamedSendPoolHitWaits() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            assertEq(1, hold(hc), "the other reservation of a connection that is not ready");
+            Counter reached = armPoolHitWait();
+            Queue result();
+            runInBackground(result, hash<auto> sub () {
+                list<string> chunks = ("first", "second");
+                code send_callback = auto sub () {
+                    return chunks ? shift chunks : NOTHING;
+                };
+                return hc.sendWithSendCallback(send_callback, "POST", "/");
+            });
+            assertEq(0, reached.waitForZero(HangGuard), "the streamed send waits for the pooled connection");
+            assertEq(2, count(hc), "the waiting streamed send holds a reservation of the connection");
+            server.sendSettings();
+            hash<auto> res = result.get(HangGuard);
+            assertNothing(res.ex, "the streamed send succeeds");
+            assertEq(204, res.rv.status_code, "the streamed request is answered");
+            assertEq(1, count(hc), "the streamed send released its reservation only");
+        });
+    }
+
+    #! the reservation of a streamed send whose wait times out, with its streaming-send slot, is released once: a
+    #! second streamed send takes the same connection again, which it could not if the slot were still reserved
+    testStreamedSendPoolHitTimeout() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            assertEq(1, hold(hc), "the other reservation of a connection that is not ready");
+            code send_callback = sub () {};
+            for (int i = 0; i < 2; ++i) {
+                Counter reached = armPoolHitWait();
+                assertThrows("HTTPCLIENT-CONNECT-ERROR", "timed out", \hc.sendWithSendCallback(),
+                    (send_callback, "POST", "/"));
+                assertEq(0, reached.getCount(), sprintf("streamed send %d waited for the pooled connection", i + 1));
+                assertEq(1, count(hc), sprintf("streamed send %d released its reservation once", i + 1));
+            }
+        }, False, 0);
+    }
+
+    #! an asynchronous request takes the connection that is still connecting without waiting for it
+    testSendRecvPoolHitNoWait() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            assertEq(1, hold(hc), "the other reservation of a connection that is not ready");
+            Counter reached = armPoolHitWait();
+            AbstractPollOperation spop = hc.startPollSendRecv("GET", "/");
+            assertEq(1, reached.getCount(), "the asynchronous request did not wait for the connection");
+            assertEq(2, count(hc), "the request reserved a stream of the same connection");
+            call_function("dbg_http_hold_clear");
+            server.sendSettings();
+            hash<SocketPollResultInfo> result = exec(hc, spop);
+            assertNothing(result.ex, "the request succeeds");
+            assertEq(204, spop.getOutput().code, "the request is answered");
+            assertEq(1, count(hc), "the request released its reservation only");
+        });
+    }
+
+    #! Runs a blocking request in a background thread that can be cancelled; returns the thread's ID
+    /** The result or exception is pushed to the queue; the cancellation is cleared first, so that the push is not
+        cancelled
+    */
+    private int runCancellable(Queue result, code request) {
+        return background sub () {
+            try {
+                result.push({"rv": request()});
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                result.push({"ex": ex});
+            }
+        }();
+    }
+
+    #! a request waiting for a pooled connection that is still connecting ends with THREAD-CANCELLED when its thread
+    #! is cancelled, and releases its reservation once (qore#8301)
+    testSendPoolHitCancelled() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            assertEq(1, hold(hc), "the other reservation of a connection that is not ready");
+            Counter reached = armPoolHitWait();
+            Queue result();
+            int tid = runCancellable(result, hash<auto> sub () { return hc.send(NOTHING, "GET", "/"); });
+            assertEq(0, reached.waitForZero(HangGuard), "the request waits for the pooled connection");
+            cancel_thread(tid);
+            # the connection is never made ready: only the cancellation ends the wait
+            hash<auto> res = result.get(HangGuard);
+            assertEq("THREAD-CANCELLED", res.ex.err, "the cancelled request ends with THREAD-CANCELLED");
+            assertEq(1, count(hc), "the cancelled request released its reservation once");
+            # the shared connection is still usable
+            server.sendSettings();
+            assertEq(204, hc.send(NOTHING, "GET", "/").status_code, "the connection is used when it is ready");
+            assertEq(1, count(hc), "the request released its reservation only");
+        }, False, NoConnectTimeout);
+    }
+
+    #! a request waiting for its new connection ends with THREAD-CANCELLED when its thread is cancelled (qore#8301)
+    testSendNewConnectionCancelled() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            Counter reached(1);
+            call_function("dbg_http_hold_at", "connect-wait", reached, new Counter());
+            Queue result();
+            int tid = runCancellable(result, hash<auto> sub () { return hc.send(NOTHING, "GET", "/"); });
+            assertEq(0, reached.waitForZero(HangGuard), "the request waits for its new connection");
+            cancel_thread(tid);
+            # the connection is never made ready: only the cancellation ends the wait
+            hash<auto> res = result.get(HangGuard);
+            assertEq("THREAD-CANCELLED", res.ex.err, "the cancelled request ends with THREAD-CANCELLED");
+            # one for the handler of the next connection, and one for the handler of the abandoned connection, if it
+            # reads the preface (a token left over is not used)
+            server.sendSettings();
+            server.sendSettings();
+            assertEq(204, hc.send(NOTHING, "GET", "/").status_code, "a later request succeeds");
+            assertEq(1, hold(hc), "no reservation of the client's connection is left");
+        }, False, NoConnectTimeout);
+    }
+
+    #! a request of a Program whose SandboxManager requests an interrupt while the request waits for its new
+    #! connection ends with PROGRAM-INTERRUPTED (qore#8301)
+    /** A sandboxed Program does not reuse the client's connection while it is still being made (its sandbox cannot
+        decide on its destination yet), so an interrupt is checked on the wait for a new connection; the pool-hit wait
+        is the same wait (HttpClientConnectionBase::waitForReadyOrError()), whose cancellation is checked above
+    */
+    testSendNewConnectionInterrupted() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            Counter reached(1);
+            call_function("dbg_http_hold_at", "connect-wait", reached, new Counter());
+            hash<auto> res = runInterrupted(hc, reached);
+            assertEq("PROGRAM-INTERRUPTED", res.ex.err, sprintf("the interrupted request ends with "
+                "PROGRAM-INTERRUPTED: %s: %s", res.ex.err, res.ex.desc));
+            # one for the handler of the next connection, and one for the handler of the abandoned connection, if it
+            # reads the preface (a token left over is not used)
+            server.sendSettings();
+            server.sendSettings();
+            assertEq(204, hc.send(NOTHING, "GET", "/").status_code, "a later request of the client succeeds");
+            assertEq(1, hold(hc), "no reservation of the client's connection is left");
+        }, False, NoConnectTimeout);
+    }
+
+    #! Runs a request of the client in a Program with a SandboxManager that allows the network, and requests an
+    #! interrupt when \a reached reaches zero (the request waits for its connection); returns the request's result
+    private hash<auto> runInterrupted(HTTPClient hc, Counter reached) {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+        p.setSandboxManager(sm);
+        p.parse("hash<auto> sub do_send(HTTPClient hc) { return hc.send(NOTHING, \"GET\", \"/\"); }",
+            "send-interrupt");
+        Queue result();
+        background sub () {
+            try {
+                result.push({"rv": p.callFunction("do_send", hc)});
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"ex": ex});
+            }
+        }();
+        assertEq(0, reached.waitForZero(HangGuard), "the request waits for its connection");
+        sm.requestInterrupt();
+        # the connection is never made ready: only the interrupt ends the wait
+        return result.get(HangGuard);
+    }
+
+    #! Runs a request of the client that creates its connection and holds it in its wait for the connection, with
+    #! the creation of the connection to the origin taken; returns the queue that gets its result
+    /** @param release the Counter that releases the request from the \c "connect-wait" hold point when it reaches
+        zero
+        @param other_connect a Counter of 1 that the \c "connect-wait" hold point, armed again to report only once the
+        creator is held, decrements if another request creates a connection of its own
+    */
+    private Queue startHeldCreator(HTTPClient hc, Counter release, Counter other_connect) {
+        Counter reached(1);
+        call_function("dbg_http_hold_at", "connect-wait", reached, release);
+        Queue result();
+        runCancellable(result, hash<auto> sub () { return hc.send(NOTHING, "GET", "/"); });
+        assertEq(0, reached.waitForZero(HangGuard), "the creator waits for its new connection");
+        call_function("dbg_http_hold_at", "connect-wait", other_connect, new Counter());
+        return result;
+    }
+
+    #! Checks that the held creator's request is answered once it is released and its connection is made ready, and
+    #! that no reservation of the client's connection is left
+    private checkCreatorCompletes(H2ProbeServer server, HTTPClient hc, Queue creator_result, Counter release) {
+        release.dec();
+        server.sendSettings();
+        hash<auto> res = creator_result.get(HangGuard);
+        assertEq(204, res.rv.status_code, sprintf("the creator's request is answered: %y", res.ex.err));
+        assertEq(1, hold(hc), "no reservation of the client's connection is left");
+    }
+
+    #! a request waiting for another thread's creation of the connection to the origin ends with THREAD-CANCELLED when
+    #! its thread is cancelled, and the creator's connection completes (qore#8307)
+    /** No connect timeout: only the cancellation can end the wait for the creation
+    */
+    testCreateWaitCancelled() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            Counter release(1);
+            # the creator is released on every exit
+            on_exit if (release.getCount()) {
+                release.dec();
+            }
+            Counter other_connect(1);
+            Queue creator_result = startHeldCreator(hc, release, other_connect);
+            Counter reached(1);
+            call_function("dbg_http_hold_at", "create-wait", reached, new Counter());
+            Queue result();
+            int tid = runCancellable(result, hash<auto> sub () { return hc.send(NOTHING, "GET", "/"); });
+            assertEq(0, reached.waitForZero(HangGuard), "the request waits for the creation of the connection");
+            # the request is made once the wait is registered for the cancellation wakeup, so that the cancellation
+            # ends the wait itself
+            assertTrue(call_function("dbg_cancel_in_cancellable_wait", tid, "create wait test", HangGuardMs),
+                "the wait for the creation of the connection is a registered cancellable wait");
+            hash<auto> res = result.get(HangGuard);
+            assertEq("THREAD-CANCELLED", res.ex.err, "the cancelled request ends with THREAD-CANCELLED");
+            # the request waited for the creation until it was cancelled: it did not take the creation over
+            assertEq(1, other_connect.getCount(), "the cancelled request created no connection of its own");
+            checkCreatorCompletes(server, hc, creator_result, release);
+        }, False, NoConnectTimeout);
+    }
+
+    #! a request of a Program whose SandboxManager requests an interrupt while the request waits for another thread's
+    #! creation of the connection to the origin ends with PROGRAM-INTERRUPTED, and the creator's connection, made
+    #! outside the Program, completes (qore#8307)
+    testCreateWaitInterrupted() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            Counter release(1);
+            # the creator is released on every exit
+            on_exit if (release.getCount()) {
+                release.dec();
+            }
+            Counter other_connect(1);
+            Queue creator_result = startHeldCreator(hc, release, other_connect);
+            Counter reached(1);
+            call_function("dbg_http_hold_at", "create-wait", reached, new Counter());
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(True);
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+            p.setSandboxManager(sm);
+            p.parse("hash<auto> sub do_send(HTTPClient hc) { return hc.send(NOTHING, \"GET\", \"/\"); }",
+                "create-wait-interrupt");
+            Queue result();
+            int tid = background sub () {
+                try {
+                    result.push({"rv": p.callFunction("do_send", hc)});
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push({"ex": ex});
+                }
+            }();
+            assertEq(0, reached.waitForZero(HangGuard), "the request waits for the creation of the connection");
+            # the interrupt is requested once the wait is registered for the cancellation wakeup, so that the
+            # interrupt ends the wait itself
+            assertTrue(call_function("dbg_wait_for_cancellable_wait", tid, HangGuardMs),
+                "the wait for the creation of the connection is a registered cancellable wait");
+            sm.requestInterrupt();
+            hash<auto> res = result.get(HangGuard);
+            assertEq("PROGRAM-INTERRUPTED", res.ex.err, sprintf("the interrupted request ends with "
+                "PROGRAM-INTERRUPTED: %s: %s", res.ex.err, res.ex.desc));
+            # the request waited for the creation until it was interrupted: it did not take the creation over
+            assertEq(1, other_connect.getCount(), "the interrupted request created no connection of its own");
+            checkCreatorCompletes(server, hc, creator_result, release);
+        }, False, NoConnectTimeout);
     }
 
     testSend() {

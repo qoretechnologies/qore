@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Shippo REST-API für Versand, Etikettenerstellung und Bestellverwaltung.\n\nShippo ist eine Multi-Carrier-Versand-API, die es Ihnen ermöglicht, über eine einzige Integration mit mehreren Versanddienstleistern (USPS, UPS, FedEx, DHL und über 85 weitere) zu verbinden.\n\n**Funktionen:**\n- Versandkosten vergleichen zwischen verschiedenen Anbietern\n- Versandetiketten erstellen\n- Sendungen verfolgen\n- Adressen validieren\n- Bestellungen verwalten\n\n**Authentifizierung:**\nSie können sich authentifizieren mit:\n- **API-Token**: Empfohlen für server-zu-server-Integrationen\n- **OAuth2**: Für nutzerberechtigten Zugriff"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Shippo REST Connection",
+          "source": "Shippo REST connection",
           "message": "Shippo REST-Verbindung"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

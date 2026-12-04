@@ -30,7 +30,6 @@ class ThreadEntryHandlerModesTest inherits QUnit::Test {
     private {
         string qore_bin = executablePath(TestInterpreter::qore_interpreter());
         string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? lib_dir + "/qcc";
         #! bounds each command so that a hang fails the test instead of stalling the run
         string timeout_prefix = timeoutPrefix(120);
     }
@@ -112,6 +111,7 @@ class ThreadEntryHandlerModesTest inherits QUnit::Test {
     private compiledModule() {
         TmpDir dir("qore-thread-entry-module-");
         setup(dir.path);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         run((qcc_bin, "-m", dir.path + "/EntryFixture.qm", "-o", dir.path + "/EntryFixture.qmod"),
             dir.path + "/EntryFixture.qmod");
         assertEq(Expected, run((qore_bin, "-b", "--enable-debug", dir.path + "/driver.qr"),
@@ -121,6 +121,7 @@ class ThreadEntryHandlerModesTest inherits QUnit::Test {
     private compiledDriver() {
         TmpDir dir("qore-thread-entry-driver-");
         setup(dir.path);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         run((qcc_bin, "-m", dir.path + "/EntryFixture.qm", "-o", dir.path + "/EntryFixture.qmod"),
             dir.path + "/EntryFixture.qmod");
         run((qcc_bin, "-o", dir.path + "/driver", dir.path + "/driver.qr"), dir.path + "/EntryFixture.qmod");

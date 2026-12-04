@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-platform: macos - threads that enter a Program while another thread parses an expression into it
 
 %modern
 %no-child-restrictions

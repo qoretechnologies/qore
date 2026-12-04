@@ -75,7 +75,7 @@ public class KlaviyoWatchDataProviderBase inherits DataProvider::AbstractTimesta
         #! Constructor options shared by every Klaviyo event provider
         const WatchConstructorOptions = {
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "How often to poll, in seconds",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "How often to poll Klaviyo, in seconds (minimum " + KlaviyoMinPollInterval

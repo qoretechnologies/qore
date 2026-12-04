@@ -8,7 +8,7 @@
           "message": "[Google Document AI](https://cloud.google.com/document-ai)에 대한 연결 — 관리되는 문서 추출 서비스. 인증은 GcpAuth를 통해 애플리케이션 기본 자격 증명 또는 명시적 서비스 계정 또는 인증된 사용자 자격 증명 파일을 사용함."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Google Document AI Connection",
+          "source": "Google Document AI connection",
           "message": "Google Document AI 연결"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.desc": {

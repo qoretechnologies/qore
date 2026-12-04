@@ -16,7 +16,7 @@ public class BaseLinkerSetOrderProductFieldsRequestDataType inherits HashDataTyp
                 "ref_data": "orders",
             },
             "order_product_id": {
-                "display_name": "Order Product ID",
+                "display_name": "Order product ID",
                 "short_desc": "Line-item identifier to update",
                 "type": SoftIntType,
                 "required": True,

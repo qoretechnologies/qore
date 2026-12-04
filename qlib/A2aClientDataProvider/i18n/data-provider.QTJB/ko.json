@@ -232,7 +232,7 @@
           "message": "작업을 필터링할 선택적 컨텍스트 ID"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVNpemU.short_desc": {
@@ -244,7 +244,7 @@
           "message": "커서 기반 페이지네이션을 위한 선택적 페이지 크기"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "페이지 토큰"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVRva2Vu.short_desc": {

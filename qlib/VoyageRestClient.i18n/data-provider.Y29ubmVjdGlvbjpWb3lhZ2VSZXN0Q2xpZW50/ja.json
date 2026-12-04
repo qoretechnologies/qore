@@ -8,7 +8,7 @@
           "message": "テキスト埋め込みおよびリランキング用のVoyage AI REST APIへの接続。\n\nAPIキー（`apikey`として設定）が必要です。[Voyage AIダッシュボード](https://dash.voyageai.com/)から取得してください。接続は`voyage://` URLスキームを使用します。\n\nこの接続が埋め込みおよびリランキングに使用されるモデルは、それぞれ`embedding-model`および`rerank-model`オプションで個別に設定されます"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Voyage AI REST Connection",
+          "source": "Voyage AI REST connection",
           "message": "Voyage AI REST 接続"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.desc": {

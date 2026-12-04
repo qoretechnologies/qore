@@ -29,11 +29,14 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/intern/QorePluginRegistry.h>
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 
-QoreString QoreLogicalLessThanOperatorNode::op_str("< operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreLogicalLessThanOperatorNode_op_str_storage("< operator expression");
+QoreString& QoreLogicalLessThanOperatorNode::op_str = QoreLogicalLessThanOperatorNode_op_str_storage.value;
 
 static void set_binary_analysis_lt(QoreParseContext& parse_context,
         const QoreParseAnalysis& left,

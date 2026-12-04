@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
-# test-platform: macos - JIT and AOT code generation of the self-member site cache and its atomic sequence lock
 # Copyright 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 
@@ -25,7 +24,6 @@ class SelfMemberSiteCacheTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
         string fixture = get_script_dir() + "/SelfMemberSiteCache.qr";
         *string expected;
 
@@ -69,6 +67,7 @@ class SelfMemberSiteCacheTest inherits QUnit::Test {
     #! runs a qcc compile and returns its output
     private string compile(string args, string prefix = "") {
         int status;
+        string qcc = TestInterpreter::require_qcc_compiler();
         string out = backquote(prefix + env() + quote(qcc) + " " + args + " 2>&1", \status);
         assertEq(0, status, out);
         # negative: the compile does not refuse any function

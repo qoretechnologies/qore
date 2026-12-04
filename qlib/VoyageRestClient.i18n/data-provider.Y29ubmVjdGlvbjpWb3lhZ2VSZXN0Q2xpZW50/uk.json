@@ -8,7 +8,7 @@
           "message": "Підключення до REST API Voyage AI для текстових вкладень та перерозподілу.\n\nВимагає ключ API (встановлюється як `apikey`) з [панелі керування Voyage AI](https://dash.voyageai.com/). Підключення використовує схему URL `voyage://`.\n\nМоделі, які використовуються при виборі цього підключення для вкладень та перерозподілу, встановлюються окремо за допомогою параметрів `embedding-model` та `rerank-model`"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Voyage AI REST Connection",
+          "source": "Voyage AI REST connection",
           "message": "З’єднання REST-інтерфейсу Voyage AI"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.desc": {

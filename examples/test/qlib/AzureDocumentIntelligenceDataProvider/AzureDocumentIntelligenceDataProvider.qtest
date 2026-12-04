@@ -36,7 +36,8 @@ class FakeAzureDocIntelClient
         };
     }
     hash<RestClient::RestResponseInfo> restDoRequestWithTimeout(string method, string path, auto body,
-            *hash<auto> headers, int timeout_ms) {
+            *hash<auto> headers, int timeout_ms,
+            *hash<RestClient::RestRequestContext> request_context) {
         return method == "POST" ? restPost(path, body, headers) : restGet(path, headers);
     }
     hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {

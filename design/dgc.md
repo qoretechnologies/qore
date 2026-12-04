@@ -803,6 +803,32 @@ that both then take the third scan's result, and that 16 threads scanning one se
 `ut_dgc_scan_wait_cycle()` in the C++ unit tests checks that a wait that would close a cycle is not made and that a
 wait for a scan waiting for a release ends.
 
+### A scan that collides with a lock of a vanished thread fails
+
+In a child process created with `fork()`, a copied object can have its r-section or write lock held by a thread of
+the parent that does not exist in the child; nothing ever releases it, and that thread's scan never completes. A scan
+that collided with it waited for ever, or retried at once at every collision when the child had reset the scan slot
+of the vanished scan (issue #8345). The child never gives those TIDs to its own threads, so a holder recorded with one
+is always a vanished thread (`qore_tid_vanished()`), and `setConflictIntern()` records that
+(`RNotifier::owner_vanished`) instead of a notification or a scan to wait for. The scan then rolls back and fails
+(`RSetHelper::failed()`): it commits nothing and neither waits nor retries, which is the one exception to the rule
+above that every abandoned pass waits. A dereference whose scan failed decides nothing, as does one that finds the
+r-section of its object held by a vanished thread (`upgradeReadToRSection()` returns false) or its write lock (the
+read lock is not taken), and `RSet::canDelete()`
+keeps a set with a member locked by one; the graph is not collectable in the child. The checks are only made where the
+lock is found held. See design/fork-handlers.md, "What the child repairs", for the state of vanished threads that is
+still not handled.
+
+The counts that vanished threads leave in a copied object are dropped instead (issue #8349): the scans that held its
+r-section in shared mode, the threads waiting for its r-section or its scan lock, with the waiters of the conditions
+they wait on, and the scan lock itself. A shared scan only reads the graph, so the child can go on as if it had
+completed; the graph is collectable in the child unless a vanished thread left an exclusive hold, a dereference in
+progress or a read lock of its own in it. Each lock records the fork
+generation in which a thread of the process last counted itself in it, and a thread counts itself only after making
+that stamp current, so a stamp from an earlier generation means that every holder and waiter counted is a vanished
+thread (`qore_rsection_priv::repairForkIntern()`, `RObject::repairForkIntern()`). See design/fork-handlers.md,
+"Counts of vanished threads".
+
 ### A scan that waits holds no lock
 
 A scan holds its root's scan lock (`RObject::rscan`, taken by `RScanHelper`) for as long as it runs, so that scans
@@ -1009,6 +1035,11 @@ waits for the releases that its slots show in progress:
   the thread itself (background threads, the main thread, foreign threads and the signal thread), and
   `QoreThreadList::deleteData()` and its variants unregister it before deleting the data. A scan reads the slots up to
   the highest TID that has registered one: about 0.4 ns per slot per commit that put objects in a set.
+- **fork().** The lock and condition of the waits (`HazardWait`, `"hazard_wait"`) have a fork handler, and its child
+  handler clears the slots of the threads that do not exist in the child, as the scan completion wait's handler
+  resets their scan slots (see design/fork-handlers.md, "What the child repairs"). A release that another thread had
+  published never ends in the child: a scan of the child would wait for it for ever, and a thread of the child that
+  gets its TID would find the slot in use. The reference that it did not drop stays counted in the copy of the object.
 - **Threads with no slot.** A native thread that is not registered with Qore, and a thread whose Qore data is being
   deleted, have no slot; their releases take the locking path, which decides under `rlck` after the decrement and needs
   no slot. `ut_unregistered_thread_release()` checks that a native thread's releases take the locking path, that a

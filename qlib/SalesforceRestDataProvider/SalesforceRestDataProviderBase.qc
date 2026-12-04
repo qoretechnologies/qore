@@ -30,7 +30,7 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
         #! Constructor options
         const ConstructorOptions = {
             "api": <DataProviderOptionInfo>{
-                "display_name": "API Version",
+                "display_name": "API version",
                 "short_desc": "The Salesforce API version to use",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The Salesforce API version to use (`auto` = latest version available)",
@@ -42,7 +42,7 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
                 "desc": "The URL for logging in, overrides the default value",
             },
             "oauth2_client_id": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client ID",
+                "display_name": "OAuth2 client ID",
                 "short_desc": "Sets the Salesforce consumer key",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "the Salesforce consumer key / OAuth2 client ID",
@@ -55,7 +55,7 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
                 "sensitive": True,
             },
             "oauth2_token_url": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Token URL",
+                "display_name": "OAuth2 token URL",
                 "short_desc": "The OAuth2 token URL",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The URL for token acquisition, overrides the default value, used when logging in",
@@ -74,13 +74,13 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
                 "sensitive": True,
             },
             "salesforcerestclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client to use",
                 "type": AbstractDataProviderType::get(new Type("SalesforceRestClientIo")),
                 "desc": "The `SalesforceRestClientIo` object to use",
             },
             "salesforcerestclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Options when creating a REST client",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options to the `SalesforceRestClientIo` constructor; only used if a "

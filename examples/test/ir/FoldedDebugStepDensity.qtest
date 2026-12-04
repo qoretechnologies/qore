@@ -20,7 +20,6 @@
 # lib/ql_debug.cpp checks an exception that the debugger raises at a folded statement, which a debugger written in Qore
 # cannot raise).
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT code generation of the debugger's step events and of the native-compilation budget
 
 %modern
 

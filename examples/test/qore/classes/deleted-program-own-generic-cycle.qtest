@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-platform: macos - JIT and AOT code creating and deleting Programs with generic values, and Program deletion
 
 %modern
 
@@ -32,7 +31,6 @@ class DeletedProgramOwnGenericCycleTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string worker;
         string expected;
     }
@@ -40,7 +38,6 @@ class DeletedProgramOwnGenericCycleTest inherits QUnit::Test {
     constructor() : QUnit::Test("DeletedProgramOwnGenericCycleTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         worker = get_script_dir() + DirSep + "deleted-program-types" + DirSep + "own-generic-cycle.q";
         expected = "destroyed: {Box: 20, Foo: 40, ParentBox: 10}\n"
             + sprintf("kept per generation: %s\n", Option::HAVE_LIBRARY_DEBUGGING ? "0" : "n/a");
@@ -69,6 +66,7 @@ class DeletedProgramOwnGenericCycleTest inherits QUnit::Test {
     testQcc(string opt) {
         TmpDir tmp("qore-own-generic-cycle-");
         string exe = tmp.path + DirSep + "own-generic-cycle" + opt;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe, worker));
         assertTrue(is_file(exe), sprintf("qcc %s compiled the executable: %s", opt, out));
         check(exe, "qcc " + opt);

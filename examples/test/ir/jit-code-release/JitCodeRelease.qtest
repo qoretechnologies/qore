@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - JIT code generation, linking and removal of compiled code, in threads
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
 
@@ -46,7 +45,6 @@ class JitCodeReleaseTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string env;
         string script;
     }
@@ -54,8 +52,6 @@ class JitCodeReleaseTest inherits QUnit::Test {
     constructor() : QUnit::Test("JIT code release", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         # the debug objects that the checks count are registered only with JIT debug information (qore#8142)
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_JIT_DEBUG_INFO=1", libqore_dir,
             libqore_dir, libqore_dir);
@@ -107,6 +103,7 @@ class JitCodeReleaseTest inherits QUnit::Test {
     #! compiles the script with qcc: the executable's Programs are parsed at run time (tiered execution, the default)
     private aotTest(string opt) {
         checkDebugging();
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }

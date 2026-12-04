@@ -8,7 +8,7 @@
           "message": "Una connessione a [GitLab](https://gitlab.com) per il codice sorgente, i problemi, le richieste di fusione, le variabili CI/CD e le wiki.\n\n**L'istanza è la connessione.** `hostname` indica l'installazione GitLab a cui si collega questa connessione - `https://gitlab.com` o un'istanza self-managed - e l'URL di destinazione e entrambi gli endpoint OAuth2 ne derivano. GitLab.com e un'istanza self-managed eseguono la stessa API su dati completamente diversi, quindi un'integrazione indirizzata al posto sbagliato non fallisce; ha successo sui repository sbagliati.\n\n**Autenticazione** è o un token di accesso o il flusso di codice autorizzazione OAuth2:\n- un token personale, di progetto o di gruppo con l'ambito `api`, creato in **Impostazioni utente > Token di accesso**, inviato come token di portatore; o\n- `oauth2_client_id` e `oauth2_client_secret` da un'applicazione OAuth registrata nell'istanza stessa. Non esiste un'applicazione condivisa, quindi un'istanza self-managed ne ha bisogno della sua.\n\nGitLab è un marchio di GitLab B.V."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitLab REST Connection",
+          "source": "GitLab REST connection",
           "message": "Connessione REST GitLab"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.desc": {

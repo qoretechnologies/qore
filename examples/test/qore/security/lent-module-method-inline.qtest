@@ -1,0 +1,105 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%exec-class LentModuleMethodInlineTest
+
+#! A method of an object of a library module's class that the host lends lends its domains (the file system, the
+#! network, external information) to the restricted code that calls it in every execution mode, also once the
+#! method's first call has lowered it and the interpreter or native code calls it inline (qore#5719)
+/** The calls of a lent object's method from another Program set the call's runtime parse options (the restrictions
+    of a sandboxed caller) before the object's capability frame, so that the frame holds them; a call path that set
+    them after the frame would make the method refuse the domains that it lends
+*/
+class LentModuleMethodInlineTest inherits QUnit::Test {
+    public {
+        #! the execution modes of the child processes
+        const Modes = ("ast", "ir", "jit", "tiered");
+
+        #! the kinds of calling code (see LentInlineChild.q)
+        const Kinds = ("restricted", "sandboxed_restricted");
+
+        #! the domains: whether the lent object lends each one
+        const Lent = {
+            "external_info": True,
+            "network": True,
+            "process": False,
+        };
+
+        #! the number of Programs of each kind, of calls of the probe from each one, and of iterations of each call
+        #! (as in LentInlineChild.q)
+        const Programs = 2;
+        const Calls = 2;
+        const Iterations = 3;
+    }
+
+    constructor() : Test("LentModuleMethodInline", "1.0", \ARGV) {
+        addTestCase("lent module method inline", \lentTest());
+        set_return_value(main());
+    }
+
+    lentTest() {
+        string dir = normalize_dir(get_script_dir()) + DirSep + "lent-module-method-inline" + DirSep;
+        # the results that differ from the expected ones, by execution mode: all of them are reported at once
+        hash<auto> wrong = {};
+        foreach string mode in (Modes) {
+            # the native compilation is synchronous and follows the first call, so that the code that calls the
+            # lent object's methods is native code in --exec-mode=jit and --exec-mode=tiered
+            string cmd = sprintf("QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 QORE_MODULE_DIR='%s' "
+                "'%s' --exec-mode=%s '%s' %s 2>&1", (dir, ENV.QORE_MODULE_DIR).join(PathSep),
+                TestInterpreter::qore_interpreter(), mode, dir + "LentInlineChild.q", mode);
+            hash<string, string> r = parse(backquote(cmd));
+            hash<string, string> expected;
+            foreach string kind in (Kinds) {
+                for (int pi = 1; pi <= Programs; ++pi) {
+                    string prefix = sprintf("%s_%d", kind, pi);
+                    # outside the lent object, the calling code is restricted from every domain
+                    foreach string domain in (keys Lent) {
+                        expected{sprintf("%s_direct_%s", prefix, domain)} = "True";
+                    }
+                    # in the lent object's methods, from the first call to the inline ones
+                    for (int c = 1; c <= Calls; ++c) {
+                        for (int it = 1; it <= Iterations; ++it) {
+                            foreach hash<auto> i in (Lent.pairIterator()) {
+                                expected{sprintf("%s_lent_%d_%d_%s", prefix, c, it, i.key)} = sprintf("%y", !i.value);
+                            }
+                        }
+                    }
+                }
+            }
+            # every result was printed, and nothing else
+            assertEq(expected.size(), r.size(), mode + ": the number of results");
+            foreach hash<auto> i in (expected.pairIterator()) {
+                if (r{i.key} != i.value) {
+                    wrong{mode}{i.key} = r{i.key} ?? "<missing>";
+                }
+            }
+        }
+        assertEq({}, wrong);
+    }
+
+    #! parses the output of the child process: one line per result, with the key, \c "=" and the value written with
+    #! \c %y
+    private hash<string, string> parse(string out) {
+        hash<string, string> rv;
+        foreach string line in (out.split("\n")) {
+            if (!line.val()) {
+                continue;
+            }
+            *list<*string> kv = (line =~ x/^([a-z_0-9]+)=(.*)$/);
+            if (!kv) {
+                throw "CHILD-OUTPUT-ERROR", sprintf("unexpected output: %s", out);
+            }
+            rv{kv[0]} = kv[1];
+        }
+        return rv ?? {};
+    }
+}

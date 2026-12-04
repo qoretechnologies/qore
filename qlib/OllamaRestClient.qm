@@ -145,7 +145,7 @@ public class OllamaRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("OllamaRestClient",
             "OllamaRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Ollama Local LLM Connection",
+            "display_name": "Ollama local LLM connection",
             "short_desc": "A connection to a local Ollama runtime",
             "desc": "A connection to a local [Ollama](https://ollama.com) runtime serving "
                 "open-weight LLMs from the local machine.\n\n"

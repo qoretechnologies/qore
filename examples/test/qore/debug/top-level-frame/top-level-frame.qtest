@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - AOT code generation and linking of the executable whose top-level frame is checked
 
 %modern
 %no-child-restrictions
@@ -151,14 +150,12 @@ class TopLevelFrameTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string script;
     }
 
     constructor() : QUnit::Test("TopLevelFrame", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         script = get_script_dir() + Script;
 
         addTestCase("the top-level frame in every execution mode", \modeTest());
@@ -181,6 +178,7 @@ class TopLevelFrameTest inherits QUnit::Test {
         TmpDir tmp("qore-top-level-frame-");
         foreach int opt in (0, 3) {
             string exe = sprintf("%s%stop-level-frame-O%d", tmp.path, DirSep, opt);
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("QORE_LIBDIR=%s %s -O%d -g -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
                 script));
             assertTrue(is_file(exe), "compiled the executable: " + out);

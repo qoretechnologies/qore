@@ -8,7 +8,7 @@
           "message": "Pripojenie k [BGE-M3](https://huggingface.co/BAAI/bge-m3) FastAPI embedding sidecar.\n\nBGE-M3 je mnoh jazykový model pre textové vektory podporujúci husté, zriedené a viacvektorové reprezentácie. Sidecar poskytuje:\n- `POST /embed` — generovať husté a/alebo zriedené vektory\n- `GET /health` — životnosť s informáciou o tlaku pamäte hosta\n- `GET /metrics` — metriky v Prometheus textovom formáte\n\nSidecar slúži jednému modelu; možnosť `model` má predvolenú hodnotu `bge-m3` a je hlásená cez `getModel()` pre zber metadát. \n\nAk je nasadenie vyžaduje overenie, nastavte `apikey`; odosielaný je ako hlavička `Authorization: Bearer`.\n\nPripojenie používa schému URL `bge-m3://`; `bge-m3-fastapi://` je akceptovaný ako alias."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "BGE-M3 FastAPI Connection",
+          "source": "BGE-M3 FastAPI connection",
           "message": "Spojenie s BGE-M3 FastAPI"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

@@ -405,12 +405,47 @@ class BuildMatchTest(BuildMatchFixture):
         (self.build / "hash").write_text("unknown\n")
         self.assert_refused(self.run_runner(), "does not name the commit it was made from")
 
+    def test_partial_build_checks_a_path_qcc_only_when_explicitly_selected(self):
+        other = self.base / "other-build"
+        stand_in_build(other, self.tree, OTHER_COMMIT)
+        path = str(other) + os.pathsep + self.runner_env()["PATH"]
+        sibling = self.build / "qcc"
+        sibling.rename(self.build / "unbuilt-qcc")
+        for present in (False, True):
+            with self.subTest(non_executable_sibling=present):
+                if present:
+                    sibling.touch(mode=0o644)
+                self.assert_runs(self.run_runner(PATH=path))
+                self.assert_refused(self.run_runner(PATH=path, QCC="qcc"),
+                                    "the qcc that the tests use (%s/qcc)" % other)
+
+        # Outside a configured build the selector can fall back to PATH, so the guard checks it.
+        (self.build / "CMakeCache.txt").rename(self.build / "saved-cache")
+        self.assert_refused(self.run_runner(PATH=path), "the qcc that the tests use (%s/qcc)" % other)
+
+    def test_only_the_selected_compiler_override_is_checked(self):
+        other = self.base / "other-build"
+        stand_in_build(other, self.tree, OTHER_COMMIT)
+        path = str(other) + os.pathsep + self.runner_env()["PATH"]
+        chosen = self.build / "selected" / "qcc"
+        stand_in_build(chosen.parent, self.tree, self.commit)
+        (self.build / "qcc").rename(self.build / "unused-qcc")
+        for configured in (True, False):
+            with self.subTest(configured=configured):
+                if not configured:
+                    (self.build / "CMakeCache.txt").rename(self.build / "saved-cache")
+                self.assert_runs(self.run_runner(QCC=str(chosen), QORE_QCC="qcc", PATH=path))
+                self.assert_refused(self.run_runner(QCC="qcc", QORE_QCC=str(chosen), PATH=path),
+                                    "the qcc that the tests use (%s/qcc)" % other)
+
     def test_a_qcc_of_another_build_is_refused(self):
         other = self.base / "other-build"
         stand_in_build(other, self.tree, OTHER_COMMIT)
-        self.assert_refused(self.run_runner(QORE_QCC_EXECUTABLE=str(other / "qcc")),
-                            "the qcc that the tests use (%s/qcc): from the build in %s, made from commit %s, not %s"
-                            % (other, other.resolve(), OTHER_COMMIT, self.commit))
+        for variable in ("QORE_QCC_EXECUTABLE", "QCC_BIN"):
+            with self.subTest(variable=variable):
+                self.assert_refused(self.run_runner(**{variable: str(other / "qcc")}),
+                                    "the qcc that the tests use (%s/qcc): from the build in %s, made from commit %s, "
+                                    "not %s" % (other, other.resolve(), OTHER_COMMIT, self.commit))
         # a qcc without a qore next to it cannot be told to be the build's
         lone = self.base / "lone"
         write_script(lone / "qcc", "#!/bin/sh\n")

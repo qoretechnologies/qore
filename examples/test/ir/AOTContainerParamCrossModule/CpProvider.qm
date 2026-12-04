@@ -33,7 +33,11 @@ module CpProvider {
 
 public namespace CpProvider {
     #! the parameter is never reached by the body; the test rebuilds the module so that the body reads it
+    /** Both bodies return a no-narrow hash, so that the fast-entry contract of the two builds is the same (the facts about
+        the parameter's escape are switched off for both, see AOTContainerParamCrossModule.qtest)
+    */
     public auto sub take(hash<auto> value) {
-        return 1;
+        hash<auto!> local = {"s": 1};
+        return local;
     }
 }

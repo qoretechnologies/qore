@@ -40,7 +40,7 @@ public class SGLangChatChoiceDataType inherits HashDataType {
                 "type": new SGLangChatMessageDataType(),
             },
             "finish_reason": {
-                "display_name": "Finish Reason",
+                "display_name": "Finish reason",
                 "desc": "Why generation stopped.  Typical values: `stop` (natural completion or stop "
                     "sequence), `length` (hit `max_tokens`), `tool_calls` (model invoked a tool).",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -70,7 +70,7 @@ public class SGLangChatCompletionResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Always `chat.completion` for non-streaming responses.",
                 "type": AbstractDataProviderTypeMap."*string",
             },

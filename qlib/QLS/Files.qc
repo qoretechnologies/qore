@@ -332,7 +332,7 @@ public list<string> sub get_std_module_dirs(string module_file, *string user_mod
 
     @param opts the scan options
 
-    @return list of file paths
+    @return the matching paths, or an empty list if no standard module files were found or all were skipped
 */
 public list<string> sub find_std_modules(hash<FileScanOptions> opts = <FileScanOptions>{}) [dom=FILESYSTEM] {
     # find module path

@@ -233,11 +233,7 @@ public class LvalueSaveAllocFailureTest inherits QUnit::Test {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("dbg_fail_allocation() is only in debug builds of the library");
         }
-        string qore_bin = TestInterpreter::qore_interpreter();
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         foreach int opt in ((0, 3)) {
             string program = sprintf("%s/lvalue-save-alloc-failure-O%d", dir, opt);
             string output = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qcc_bin), opt,

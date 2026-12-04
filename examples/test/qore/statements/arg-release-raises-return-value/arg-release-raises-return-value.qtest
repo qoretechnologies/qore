@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT and AOT code generation of calls whose argument release raises an exception
 
 %modern
 %no-child-restrictions
@@ -63,14 +62,12 @@ cr: [\"~cr-p\", \"~f-t\", \"caught:PX\"] live=0
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string script;
     }
 
     constructor() : QUnit::Test("ArgReleaseRaisesReturnValueTest", "1.0") {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         script = get_script_dir() + "/ArgReleaseRaisesReturnValue.q";
         foreach string mode in (ExecModeHarness::ExecModes) {
             addTestCase(mode + ": the value of a call when the release of an argument raises", \modeTest(), (mode,));
@@ -91,6 +88,7 @@ cr: [\"~cr-p\", \"~f-t\", \"caught:PX\"] live=0
     aotTest(int opt) {
         TmpDir tmp("qore-arg-release-raises-return-value-");
         string exe = tmp.path + DirSep + "arg-release-raises-return-value";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -O%d -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
             script));
         assertTrue(is_file(exe), "compiled the executable: " + out);

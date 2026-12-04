@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT and AOT code generation of composed function summaries and their exception frames
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -28,7 +27,6 @@ class AOTComposedSummaryThrowFramesTest inherits QUnit::Test {
     private {
         string qore_bin = executablePath(TestInterpreter::qore_interpreter());
         string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? lib_dir + "/qcc";
         string probe = get_script_dir() + "/AOTComposedSummaryThrowFrames/probe.q";
         *string ast_out;
     }
@@ -75,6 +73,7 @@ class AOTComposedSummaryThrowFramesTest inherits QUnit::Test {
             foreach bool stripped in ((False, True)) {
                 TmpDir dir("qore-aot-composed-summary-throw-");
                 string exe = dir.path + "/probe";
+                string qcc_bin = TestInterpreter::require_qcc_compiler();
                 list<string> args = (qcc_bin, level, "-o", exe, probe);
                 if (stripped) {
                     push args, "--strip-debug-info";
@@ -89,6 +88,7 @@ class AOTComposedSummaryThrowFramesTest inherits QUnit::Test {
     #! a division by a nonzero constant cannot raise: such a callee is composed, a callee that can raise is not
     summaries() {
         TmpDir dir("qore-aot-composed-summary-index-");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         run((qcc_bin, "-O3", "-c", "--output-dir=" + dir.path, probe));
         hash<auto> index = parse_json(run((qcc_bin, "--dump-index-json", dir.path + "/probe.qo")));
         # composed: a division and a modulo by a nonzero constant

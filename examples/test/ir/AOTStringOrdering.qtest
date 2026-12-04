@@ -30,11 +30,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string source = "%modern
 
@@ -128,6 +124,15 @@ string ir = run_executable(sprintf(
 string jit = run_executable(sprintf(
     "LD_LIBRARY_PATH=%s %s -b --exec-mode=jit %s",
     libqore_dir, qore_bin, source_path));
+if (ast != ir || ast != jit) {
+    printf("interpreter output mismatch: ast=%y ir=%y jit=%y\n", ast, ir, jit);
+    test_exit(2);
+}
+
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
 string enabled_compile = backquote(sprintf(
     "LD_LIBRARY_PATH=%s %s -O3 -c --output-dir=%s %s 2>&1",
     libqore_dir, qcc_bin, enabled_dir, source_path));
@@ -175,7 +180,7 @@ string enabled = run_executable(sprintf(
     "LD_LIBRARY_PATH=%s %s", libqore_dir, enabled_exe));
 string disabled = run_executable(sprintf(
     "LD_LIBRARY_PATH=%s %s", libqore_dir, disabled_exe));
-if (ast != ir || ast != jit || ast != enabled || ast != disabled) {
+if (ast != enabled || ast != disabled) {
     printf("execution mismatch:\nAST:\n%sIR:\n%sJIT:\n%s"
         + "Enabled:\n%sDisabled:\n%s",
         ast, ir, jit, enabled, disabled);

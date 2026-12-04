@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/1.x interim and 101 responses read from TCP and TLS sockets and the close of the connection
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # Every HTTP/1.x 1xx response other than 101 is an interim response (RFC 9110 section 15.2): the client skips it,

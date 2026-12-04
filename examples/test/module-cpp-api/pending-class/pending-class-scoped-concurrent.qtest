@@ -1,0 +1,316 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - acquire/release publication of a Program pending class binding to concurrent readers
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+# the "pendingprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires pendingprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ./PendingScopedTestUtil.qm
+
+%exec-class PendingClassScopedConcurrentTest
+
+#! Tests the binding of a pending class of a Program while other threads check values against its types and make
+#! unions of its types (qore#7703)
+/** The readers call the static methods of the scenario's Holder with an object of its Target (published before the
+    binding) until the binding, as in pending-class-concurrent.qtest; another thread makes unions of the or-nothing
+    type of the pending class meanwhile, which copy its specs and must be bound with it whether they are made before,
+    during or after the binding.  The Program is deleted once the threads are done.  Run under ThreadSanitizer.
+*/
+class PendingClassScopedConcurrentTest inherits QUnit::Test {
+    public {
+        const Readers = 6;
+        const ChecksAfter = 100;
+        const Unions = 60;
+        const NotAvailable = "class '::PendingLocal::Target' is not available yet";
+        #! the hold points of dbg_pending_placeholder_hold(): freed, and retiring
+        const HoldFree = 0;
+        const HoldRetiring = 1;
+    }
+
+    constructor() : QUnit::Test("pending classes of a Program bound with concurrent readers", "1.0", \ARGV) {
+        addTestCase("concurrent readers and unions", \concurrentTest());
+        addTestCase("the class bound retired while its placeholder class is freed", \placeholderFreeTest());
+        addTestCase("the class bound retired while its placeholder class is retired", \placeholderRetiringTest());
+        addTestCase("the class bound retired while the placeholders are freed", \retirementTest());
+        set_return_value(main());
+    }
+
+    concurrentTest() {
+        Program p = PendingScopedTestUtil::newProgram();
+        p.callFunction("setup", True);
+        object t = p.callFunction("make");
+        Counter started(Readers + 1);
+        Counter done(Readers + 1);
+        Queue results();
+        Counter stop(1);
+        list<int> tids();
+        on_exit {
+            stop.dec();
+            # a thread that could not be started never counts down
+            for (int i = tids.size(); i < Readers + 1; ++i) {
+                done.dec();
+            }
+            done.waitForZero();
+            # the threads keep the Program and the object until they end, and run Qore code since an epoch before
+            # their retirement: they are joined so that the placeholder class is retired and can be freed before the
+            # next case, whose counts and hold it would otherwise be mixed into
+            map thread_join($1), tids;
+        }
+        for (int i = 0; i < Readers; ++i) {
+            tids += background reader(p, t, started, done, results, stop);
+        }
+        tids += background unionMaker(p, started, done, results);
+        started.waitForZero();
+        assertEq(0, p.callFunction("bind"));
+        done.waitForZero();
+        for (int i = 0; i < Readers + 1; ++i) {
+            assertEq("ok", results.get());
+        }
+        hash<auto> c = p.callFunction("checks");
+        assertEq(Unions, c.unions);
+        assertEq(c.unions, c.unions_taking_target);
+        delete p;
+        # the object survives its Program
+        assertEq("object", type(t));
+    }
+
+    #! the class bound is retired by another thread while this thread frees the retired placeholder class bound to it,
+    #! between the release of the placeholder's class object and the removal of its pending class from the registry
+    /** Deterministic with the hold of dbg_pending_placeholder_hold(HoldFree): the retirement of the class bound looks
+        for the pending classes bound to it in the registry, and must not read the freed class object of the
+        placeholder, nor take a reference to the placeholder, whose last reference is released
+    */
+    placeholderFreeTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hold of a placeholder class being freed is only available in debug builds");
+        }
+        # the declarations retired before are freed first, so that the hold takes the placeholder of this case
+        call_function("dbg_type_retirement_free");
+        hash<auto> before = call_function("dbg_pending_class_counts");
+        Program p = PendingScopedTestUtil::newProgram();
+        p.callFunction("setup", False);
+        p.callFunction("unions", 2);
+        assertEq(0, p.callFunction("bind"));
+        # the only reference to the object, so that the other thread releases the last one
+        PendingObjectBox box();
+        box.t = p.callFunction("make");
+        assertEq(before.placeholders + 1, call_function("dbg_pending_class_counts").placeholders);
+        # the placeholder is retired with its Program; the class bound survives in its object
+        delete p;
+        Counter done(1);
+        Queue res();
+        call_function("dbg_pending_placeholder_hold", HoldFree);
+        int tid = background retireWhileHeld(box, HoldFree, done, res);
+        # the thread is joined also if the case fails before its join, so that it cannot end in the next case
+        bool joined;
+        on_error if (!joined) {
+            thread_join(tid);
+        }
+        {
+            # if no thread was held, the other thread is woken by the release
+            on_exit call_function("dbg_pending_placeholder_release", HoldFree);
+            # frees the placeholder; its thread is held once its class object is freed, until the other thread has
+            # retired the class bound
+            call_function("dbg_type_retirement_free");
+        }
+        done.waitForZero();
+        # the other thread runs Qore code since an epoch before the retirements until it ends (it is quiescent only
+        # in its builtin waits): the retired declarations can be freed once it has ended
+        thread_join(tid);
+        joined = True;
+        assertEq(True, res.get(), "the placeholder class was held while the class bound was retired");
+        assertEq(NOTHING, box.t);
+        # the placeholder being freed was skipped: its types are freed with it
+        hash<auto> mid = call_function("dbg_pending_class_counts");
+        assertEq(before.skipped + 1, mid.skipped, "skipped");
+        assertEq(before.collected, mid.collected, "collected");
+        call_function("dbg_type_retirement_free");
+        hash<auto> after = call_function("dbg_pending_class_counts");
+        assertEq(before.placeholders, after.placeholders);
+        assertEq(before.scoped, after.scoped);
+    }
+
+    #! the class bound is retired by another thread while this thread retires the placeholder class bound to it,
+    #! between the release of its last reference and the reference that its retirement takes
+    /** Deterministic with the hold of dbg_pending_placeholder_hold(HoldRetiring): the placeholder lives on retired
+        after the class bound is freed, so the retirement of the class bound must orphan the types of the pending
+        class and the compound types that copied their specs from it (it collects the placeholder)
+    */
+    placeholderRetiringTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hold of a placeholder class being retired is only available in debug builds");
+        }
+        call_function("dbg_type_retirement_free");
+        hash<auto> before = call_function("dbg_pending_class_counts");
+        Program p = PendingScopedTestUtil::newProgram();
+        p.callFunction("setup", False);
+        p.callFunction("unions", 2);
+        assertEq(0, p.callFunction("bind"));
+        PendingObjectBox box();
+        box.t = p.callFunction("make");
+        Counter done(1);
+        Queue res();
+        call_function("dbg_pending_placeholder_hold", HoldRetiring);
+        int tid = background retireWhileHeld(box, HoldRetiring, done, res);
+        # the thread is joined also if the case fails before its join, so that it cannot end in the next case
+        bool joined;
+        on_error if (!joined) {
+            thread_join(tid);
+        }
+        {
+            # if no thread was held, the other thread is woken by the release
+            on_exit call_function("dbg_pending_placeholder_release", HoldRetiring);
+            # the Program releases the last reference to the placeholder, whose retirement is held until the other
+            # thread has retired the class bound
+            delete p;
+        }
+        done.waitForZero();
+        # the other thread runs Qore code since an epoch before the retirements until it ends (it is quiescent only
+        # in its builtin waits): the retired declarations can be freed once it has ended
+        thread_join(tid);
+        joined = True;
+        assertEq(True, res.get(), "the placeholder class was held while the class bound was retired");
+        assertEq(NOTHING, box.t);
+        # the placeholder being retired was collected: its types are orphaned from the class bound
+        hash<auto> mid = call_function("dbg_pending_class_counts");
+        assertEq(before.collected + 1, mid.collected, "collected");
+        assertEq(before.skipped, mid.skipped, "skipped");
+        call_function("dbg_type_retirement_free");
+        hash<auto> after = call_function("dbg_pending_class_counts");
+        assertEq(before.placeholders, after.placeholders);
+        assertEq(before.scoped, after.scoped);
+    }
+
+    #! the last object of the class bound (which survives its Program) is released by another thread, which retires the
+    #! class and orphans the types of the pending class, while this thread frees the retired placeholder classes
+    retirementTest() {
+        bool dbg = Option::HAVE_LIBRARY_DEBUGGING;
+        *hash<auto> before;
+        if (dbg) {
+            call_function("dbg_type_retirement_free");
+            before = call_function("dbg_pending_class_counts");
+        }
+        for (int i = 0; i < 40; ++i) {
+            Program p = PendingScopedTestUtil::newProgram();
+            p.callFunction("setup", False);
+            p.callFunction("unions", 2);
+            assertEq(0, p.callFunction("bind"));
+            object t = p.callFunction("make");
+            delete p;
+            Counter go(1);
+            Counter done(1);
+            int tid = background dropper(t, go, done);
+            remove t;
+            go.dec();
+            if (dbg) {
+                for (int j = 0; j < 20; ++j) {
+                    call_function("dbg_type_retirement_free");
+                }
+            }
+            done.waitForZero();
+            # the dropper runs Qore code since an epoch before the retirements until it ends: the retired declarations
+            # can be freed once it has ended
+            thread_join(tid);
+        }
+        if (!dbg) {
+            testSkip("the counts of the placeholder classes are only available in debug builds");
+        }
+        call_function("dbg_type_retirement_free");
+        hash<auto> after = call_function("dbg_pending_class_counts");
+        # the placeholders are freed once the classes bound are retired and orphaned, and the droppers have ended
+        assertEq(before.placeholders, after.placeholders, sprintf("before: %y after: %y", before, after));
+        assertEq(before.scoped, after.scoped);
+    }
+
+    #! waits until a thread is held at the point while it releases a placeholder class, then releases the last object
+    #! of the class bound, which retires the class, and releases the thread held
+    private static retireWhileHeld(PendingObjectBox box, int point, Counter done, Queue res) {
+        on_exit done.dec();
+        bool held;
+        # the thread held is released and the result given also if the wait or the release of the object fails
+        on_exit {
+            call_function("dbg_pending_placeholder_release", point);
+            res.push(held);
+        }
+        held = call_function("dbg_pending_placeholder_wait_held", point);
+        remove box.t;
+    }
+
+    #! releases the last reference to \a t once \a go is zero
+    private static dropper(object t, Counter go, Counter done) {
+        on_exit done.dec();
+        go.waitForZero();
+        remove t;
+    }
+
+    private static unionMaker(Program p, Counter started, Counter done, Queue results) {
+        on_exit done.dec();
+        string rv = "ok";
+        try {
+            # the first union before the binding, the others around it
+            p.callFunction("unions", 1);
+            started.dec();
+            for (int i = 1; i < Unions; ++i) {
+                p.callFunction("unions", 1);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            rv = sprintf("%s: %s", ex.err, ex.desc);
+        }
+        results.push(rv);
+    }
+
+    private static reader(Program p, object t, Counter started, Counter done, Queue results, Counter stop) {
+        on_exit done.dec();
+        string rv = "ok";
+        bool accepted = False;
+        int after = 0;
+        bool first = True;
+        while (after < ChecksAfter) {
+            if (!stop.getCount()) {
+                rv = "stopped";
+                break;
+            }
+            bool bound_before = p.callFunction("bound");
+            try {
+                if (!p.callFunction("call", "take", t) || !p.callFunction("call", "takeUnion", t)
+                        || p.callFunction("call", "takeList", (t, NOTHING)) != 2) {
+                    rv = "a check returned the wrong value";
+                    break;
+                }
+                accepted = True;
+                ++after;
+            } catch (hash<ExceptionInfo> ex) {
+                if (accepted || bound_before) {
+                    rv = sprintf("refused after it was accepted or after the binding: %s: %s", ex.err, ex.desc);
+                    break;
+                }
+                if ((ex.err != "RUNTIME-TYPE-ERROR" && ex.err != "RUNTIME-OVERLOAD-ERROR")
+                        || (ex.desc !~ /class '::PendingLocal::Target' is not available yet/
+                            && !p.callFunction("bound"))) {
+                    rv = sprintf("unexpected error: %s: %s", ex.err, ex.desc);
+                    break;
+                }
+            }
+            if (first) {
+                first = False;
+                started.dec();
+            }
+        }
+        if (first) {
+            started.dec();
+        }
+        results.push(rv);
+    }
+}
+
+#! holds the only reference to an object, which another thread releases
+class PendingObjectBox {
+    public {
+        *object t;
+    }
+}

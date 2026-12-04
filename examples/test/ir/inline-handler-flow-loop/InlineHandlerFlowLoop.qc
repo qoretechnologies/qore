@@ -294,7 +294,6 @@ class InlineHandlerFlowLoopBase inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string script;
         #! the lines of the tagged statements of the script
         hash<string, int> tags = {};
@@ -309,7 +308,6 @@ class InlineHandlerFlowLoopBase inherits QUnit::Test {
         self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         script = get_script_dir() + "/handler-flow.q";
         list<string> lines = ReadOnlyFile::readTextFile(script).split("\n");
         for (int i = 0; i < lines.size(); ++i) {
@@ -396,6 +394,7 @@ class InlineHandlerFlowLoopBase inherits QUnit::Test {
         {
             string exe = join_paths(dir.path, sprintf("handler-flow-O%d", opt));
             int rc;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("%s %s -O%d -g -o %s %s 2>&1", env, qcc_bin, opt, exe, script), \rc);
             # the compile aborted on an assertion (qore#6905)
             assertEq(0, rc, sprintf("qcc -O%d: exit status (output: %s)", opt, out.substr(-2000)));

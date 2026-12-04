@@ -8,7 +8,7 @@
           "message": "マーケティングオートメーション、メッセージ送信、カスタマーエンゲージメント向けCustomer.io REST APIへの接続。\n\nCustomer.ioでは、カスタマーの行動や属性に基づいてターゲットメール、プッシュ通知、SMSなどを送信できます。\n\n**API:**\n- App API（Bearerトークン）：データの読み取り、ブロードキャストおよびトランザクションメッセージのトリガー\n- Track API（Basic認証）：カスタマーの作成/更新、イベントの追跡\n\n**レート制限：**\n- App API：10回/秒（標準）\n- Track API：100回/秒"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Customer.io REST Connection",
+          "source": "Customer.io REST connection",
           "message": "Customer.io REST接続"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

@@ -96,11 +96,11 @@ class StdioStartupTest inherits QUnit::Test {
     }
 
     aotStartup() {
-        string qcc_bin = dirname(qore_bin) + "/qcc";
-        if (PlatformOS == "Windows" || !is_file(qcc_bin)) {
-            testSkip("the POSIX qcc compiler is not available beside the interpreter");
+        if (PlatformOS == "Windows") {
+            testSkip("the AOT startup check requires POSIX file descriptors");
             return;
         }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-stdio-aot-");
         string executable = tmp.path + "/stdio-child";
         int rc;

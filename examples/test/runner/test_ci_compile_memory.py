@@ -185,14 +185,14 @@ class CheckTest(unittest.TestCase):
         top = [(15 * GIB, 900.0, "lib/CMakeFiles/libqore.dir/libqore.cpp.o"), (3 * GIB, 60.0, "a.o"),
                (2 * GIB, 30.0, "b.o"), (GIB, 10.0, "c.o")]
         threshold = cbw.memory_threshold(24 * GIB)
-        line, near = cbw.check_memory("ubuntu-arm64-debug", cbw.parse_memory(
+        line, near = cbw.check_memory("ubuntu-arm64-clang-debug", cbw.parse_memory(
             memory_report(threshold + 1, 24 * GIB, top)))
         self.assertTrue(near)
         self.assertIn("NEAR THE LIMIT", line)
         # the largest compiles are named, by their object file
         self.assertIn("libqore.cpp.o 15.0 GiB, a.o 3.0 GiB, b.o 2.0 GiB", line)
         self.assertNotIn("c.o", line)
-        line, near = cbw.check_memory("ubuntu-arm64-debug", cbw.parse_memory(
+        line, near = cbw.check_memory("ubuntu-arm64-clang-debug", cbw.parse_memory(
             memory_report(threshold, 24 * GIB, top)))
         self.assertFalse(near)
         self.assertNotIn("NEAR", line)
@@ -235,11 +235,11 @@ class CheckTest(unittest.TestCase):
     def test_main_exit_codes(self):
         ok = memory_report(10 * GIB, 24 * GIB, [(9 * GIB, 1.0, "a.o")])
         near = memory_report(23 * GIB, 24 * GIB, [(15 * GIB, 1.0, "libqore.cpp.o")])
-        rc, text = self.main(("ubuntu-arm64-debug", ok), ("alpine-arm64-debug", near))
+        rc, text = self.main(("ubuntu-arm64-clang-debug", ok), ("alpine-arm64-debug", near))
         self.assertEqual(cbw.WARNINGS_FOUND, rc)
-        self.assertIn("ubuntu-arm64-debug: peak 10.0 GiB", text)
+        self.assertIn("ubuntu-arm64-clang-debug: peak 10.0 GiB", text)
         self.assertRegex(text, r"(?m)^alpine-arm64-debug: peak 23\.0 GiB .*NEAR THE LIMIT")
-        rc, text = self.main(("ubuntu-arm64-debug", ok))
+        rc, text = self.main(("ubuntu-arm64-clang-debug", ok))
         self.assertEqual(0, rc)
         # a build that was skipped has no report: nothing to check
         rc, text = self.main(("ubuntu-amd64-debug", None))
@@ -260,7 +260,7 @@ class CheckTest(unittest.TestCase):
         path.write_text(memory_report(23 * GIB, 24 * GIB))
         with mock.patch("sys.stdout"):
             self.assertEqual(cbw.WARNINGS_FOUND, cbw.main(
-                ["--log", f"ubuntu-arm64-debug={log}", "--memory", f"ubuntu-arm64-debug={path}",
+                ["--log", f"ubuntu-arm64-clang-debug={log}", "--memory", f"ubuntu-arm64-clang-debug={path}",
                  "--report", str(self.dir / "w.txt"), "--memory-report", str(self.dir / "m.txt")]))
 
     def test_fetch(self):
@@ -283,7 +283,7 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(cbw.WARNINGS_FOUND, rc)
         text = mem_report.read_text()
         self.assertIn("ubuntu-amd64-debug: peak 12.0 GiB (limit unknown)", text)
-        self.assertRegex(text, r"(?m)^ubuntu-arm64-debug: peak 21\.0 GiB .*NEAR THE LIMIT")
+        self.assertRegex(text, r"(?m)^ubuntu-arm64-clang-debug: peak 21\.0 GiB .*NEAR THE LIMIT")
         # the build without a report is left out
         self.assertNotIn("alpine-amd64", text)
         # the pipeline's jobs are listed once for both kinds of file

@@ -365,6 +365,14 @@ public:
 #ifdef DEBUG
 //! the closure calls that found a cache entry made for a closure of a deleted Program at the same addresses
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_closure_call_cache_program_misses;
+//! the evaluations of the generic arithmetic and bitwise opcodes by QoreIRInterpreter::evalBinary() without an AST
+//! operator node (qore#8275)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_ir_generic_arith_fast_evals;
+//! the evaluations of the generic arithmetic and bitwise opcodes by QoreIRInterpreter::evalBinary() through an AST
+//! operator node (qore#8275)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_ir_generic_arith_node_evals;
+//! the calls whose arguments were bound to the parameter slots of the callee (direct parameters, qore#8300)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_ir_direct_param_calls;
 #endif
 
 #endif

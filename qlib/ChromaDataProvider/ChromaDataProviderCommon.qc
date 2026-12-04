@@ -36,7 +36,7 @@ public class ChromaDataProviderCommon inherits DataProvider::AbstractDataProvide
                 "default_value": DefaultChromaUrl,
             },
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "Optional Bearer token (Chroma Cloud / proxied)",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Optional API key for Chroma Cloud / reverse-proxied deployments.",
@@ -57,7 +57,7 @@ public class ChromaDataProviderCommon inherits DataProvider::AbstractDataProvide
                 "default_value": "default_database",
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo"), NOTHING, {

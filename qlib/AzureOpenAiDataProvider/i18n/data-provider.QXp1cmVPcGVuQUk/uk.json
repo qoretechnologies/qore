@@ -28,7 +28,7 @@
           "message": "Виконати довільний виклик HTTP / REST API до **Azure OpenAI**, використовуючи автентифікацію налаштованого з'єднання.\n\nВкажіть HTTP-метод, шлях URI (відносно базової URL-адреси API з'єднання), необов'язкові параметри запиту, заголовки та тіло запиту. Відповідь повертається у вигляді хешу, що містить код стану, заголовки відповіді та тіло відповіді.\n\nВикористовуйте цю дію для ендпоінтів, які ще не представлені як окремі дії в цьому додатку."
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "Метод HTTP"
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
@@ -136,7 +136,7 @@
           "message": "HTTP `TRACE`"
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
+          "source": "URI path",
           "message": "Шлях URI"
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Шлях URI відносно базового URL API з'єднання. Може містити заповнювачі `{name}`, які замінюються з `path_vars`. Приклад: `/users/{id}/comments`."
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
+          "source": "Body type",
           "message": "Тип тіла"
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
@@ -156,7 +156,7 @@
           "message": "Як серіалізується тіло та який Content-Type надсилається"
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
           "message": "Вибирає режим серіалізації тіла та відповідний заголовок `Content-Type`. Зміна цього поля змінює вигляд редактора `body` — вибір JSON відкриває редактор JSON, вибір Multipart Form відкриває вибір файлу тощо."
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -196,7 +196,7 @@
           "message": "Серіалізувати хеш полів форми як `application/x-www-form-urlencoded`. Тіло має бути хешем, значеннями якого є скаляри (рядки/числа/булеві значення)."
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
+          "source": "Multipart form",
           "message": "Форма Multipart"
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Надіслати тіло як YAML. Якщо тіло є хешем, воно серіалізується в YAML; якщо це рядок, воно надсилається без змін. Установлює `Content-Type: application/x-yaml`."
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Простий текст"
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Надіслати тіло як простий текст. Тіло має бути рядком. Установлює `Content-Type: text/plain`."
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
+          "source": "Raw binary",
           "message": "Необроблені бінарні дані"
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Тіло запиту. Ефективний тип залежить від `body_type`: JSON/form/YAML очікують хеш, XML/text очікують рядок, multipart очікує структуру файлу, binary очікує необроблені байти."
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
+          "source": "Path variables",
           "message": "Змінні шляху"
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Хеш значень, що підставляються замість заповнювачів `{name}` у шляху URI. Приклад: із `path = /users/{id}` та `path_vars = {id: 123}` фреймворк надсилає `/users/123`. Значення кодуються у форматі URL."
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "Аргументи запиту"
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Хеш параметрів рядка запиту для додавання до шляху URI. Значення кодуються у форматі URL; значення списку об'єднуються за допомогою `,`."
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "Користувацькі заголовки"
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Хеш користувацьких заголовків, доданих до запиту. Вони перевизначають будь-які заголовки за замовчуванням, встановлені `body_type` (наприклад, передання `Content-Type` тут має перевагу над замовчуваним значенням для типу тіла)."
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
+          "source": "Expected status codes",
           "message": "Очікувані коди стану"
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Необов'язковий список кодів стану HTTP, які вважаються успішними. Якщо задано і код стану відповіді відсутній у цьому списку, дія генерує `REST-STATUS-ERROR`. Якщо не задано, застосовується поведінка REST-клієнта за замовчуванням (зазвичай: 2xx — успіх, не-2xx генерує помилку)."
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
+          "source": "Return errors as data",
           "message": "Повертати помилки як дані"
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -328,7 +328,7 @@
           "message": "Якщо `True`, HTTP-відповіді з кодом, відмінним від 2xx, повертаються як звичайний хеш відповіді (з фактичним кодом стану) замість генерації `REST-RESPONSE-ERROR`. Корисно для обробки 4xx/5xx як даних — наприклад, перевірки існування ресурсу. Перевизначає налаштування `error_passthru` з'єднання лише для цього виклику."
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
+          "source": "Include debug info",
           "message": "Включати зневаджувальну інформацію"
         },
         "app.QXp1cmVPcGVuQUk.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Шиммер"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXNwZWVjaA.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXNwZWVjaA.option.YXBpLXZlcnNpb24.short_desc": {
@@ -608,7 +608,7 @@
           "message": "\"Відносний час закінчення терміну дії в секундах.\\r\\nДіапазон: [1209600 - 2592000]."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Список пакетів вашої організації."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1iYXRjaGVz.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1iYXRjaGVz.option.YXBpLXZlcnNpb24.short_desc": {
@@ -732,7 +732,7 @@
           "message": "Ідентифікатор пакету, який потрібно отримати."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
@@ -776,7 +776,7 @@
           "message": "Ідентифікатор пакету, який потрібно скасувати."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "Захоплює IP-адресу оригінального клієнта."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2hhdC1jb21wbGV0aW9u.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2hhdC1jb21wbGV0aW9u.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2332,7 +2332,7 @@
           "message": "Промпт"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbXBsZXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbXBsZXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2364,7 +2364,7 @@
           "message": "Список контейнерів."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1jb250YWluZXJz.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1jb250YWluZXJz.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2688,7 +2688,7 @@
           "message": "білый список"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2732,7 +2732,7 @@
           "message": "Ідентифікатор контейнера, який потрібно отримати."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "Ідентифікатор контейнера, який потрібно видалити."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2820,7 +2820,7 @@
           "message": "Ідентифікатор контейнера, з якого потрібно отримати список файлів."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1jb250YWluZXItZmlsZXM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1jb250YWluZXItZmlsZXM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2956,7 +2956,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.ZmlsZQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.ZmlsZQ.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -3064,7 +3064,7 @@
           "message": "Ім’я файлу"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -3120,7 +3120,7 @@
           "message": "Ідентифікатор файлу, який потрібно отримати."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -3176,7 +3176,7 @@
           "message": "Ідентифікатор файлу, який потрібно видалити."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -3232,7 +3232,7 @@
           "message": "Ідентифікатор файлу, з якого потрібно отримати вміст."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lci1maWxlLWNvbnRlbnQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lci1maWxlLWNvbnRlbnQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -14424,7 +14424,7 @@
           "message": "Унікальний ідентифікатор вашого кінцевого користувача, який допомагає OpenAI моніторити та виявляти зловживання. [Дізнатись більше](/docs/guides/safety-best-practices#end-user-ids)."
         },
         "app.QXp1cmVPcGVuQUk.action.ZW1iZWRkaW5n.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZW1iZWRkaW5n.option.YXBpLXZlcnNpb24.short_desc": {
@@ -14456,7 +14456,7 @@
           "message": "Список оцінок для проєкту."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9ucw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9ucw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -15388,7 +15388,7 @@
           "message": "HTTPS URL кінцевої точки для виклику оцінювання"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -15424,7 +15424,7 @@
           "message": "ID оцінки"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -15476,7 +15476,7 @@
           "message": "Набір з 16 пар ключ-значення, які можна прикріпити до об’єкта. Це може бути корисним для зберігання додаткової інформації про об’єкт у структурованому форматі та для запитів об’єктів через API або панель керування. Ключі — рядки довжиною до 64 символів. Значення — рядки довжиною до 512 символів."
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -15512,7 +15512,7 @@
           "message": "ID оцінки"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -15548,7 +15548,7 @@
           "message": "ID оцінки"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9uLXJ1bnM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9uLXJ1bnM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18372,7 +18372,7 @@
           "message": "відповіді"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18412,7 +18412,7 @@
           "message": "ID запуску"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18452,7 +18452,7 @@
           "message": "ID запуску"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18492,7 +18492,7 @@
           "message": "ID запуску"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18532,7 +18532,7 @@
           "message": "ID запуску"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9uLW91dHB1dC1pdGVtcw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9uLW91dHB1dC1pdGVtcw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18608,7 +18608,7 @@
           "message": "ID вихідного елемента"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24tcnVuLW91dHB1dC1pdGVt.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24tcnVuLW91dHB1dC1pdGVt.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18664,7 +18664,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.short_desc": {
@@ -18816,7 +18816,7 @@
           "message": "оцінки"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18848,7 +18848,7 @@
           "message": "Список файлів."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maWxlcw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maWxlcw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18916,7 +18916,7 @@
           "message": "Ідентифікатор файлу, який потрібно використати для цього запиту."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbGU.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbGU.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18960,7 +18960,7 @@
           "message": "Ідентифікатор файлу, який потрібно використати для цього запиту."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWZpbGU.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWZpbGU.option.YXBpLXZlcnNpb24.short_desc": {
@@ -19004,7 +19004,7 @@
           "message": "Ідентифікатор файлу, який потрібно використати для цього запиту."
         },
         "app.QXp1cmVPcGVuQUk.action.ZG93bmxvYWQtZmlsZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZG93bmxvYWQtZmlsZQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -20020,7 +20020,7 @@
           "message": "Зразок моделі для оцінювання. Це значення буде використано для заповнення\n  простору імен `sample`. Детальніше див. у [керівництві](/docs/guides/graders).\n  Змінна `output_json` буде заповнена, якщо зразок моделі є\n  дійсним рядком JSON."
         },
         "app.QXp1cmVPcGVuQUk.action.cnVuLWdyYWRlcg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.cnVuLWdyYWRlcg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -21004,7 +21004,7 @@
           "message": "HTTPS URL кінцевої точки для виклику оцінювання"
         },
         "app.QXp1cmVPcGVuQUk.action.dmFsaWRhdGUtZ3JhZGVy.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.dmFsaWRhdGUtZ3JhZGVy.option.YXBpLXZlcnNpb24.short_desc": {
@@ -21048,7 +21048,7 @@
           "message": "Ідентифікатор контрольної точки тонко налаштованої моделі для отримання дозволів."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1jaGVja3BvaW50LXBlcm1pc3Npb25z.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1jaGVja3BvaW50LXBlcm1pc3Npb25z.option.YXBpLXZlcnNpb24.short_desc": {
@@ -21160,7 +21160,7 @@
           "message": "Ідентифікатори проєктів, яким надається доступ."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -21216,7 +21216,7 @@
           "message": "Ідентифікатор дозволу контрольної точки тонко налаштованої моделі для видалення."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22248,7 +22248,7 @@
           "message": "Набір з 16 пар ключ-значення, які можна прикріпити до об’єкта. Це може бути корисним для зберігання додаткової інформації про об’єкт у структурованому форматі та для запитів об’єктів через API або панель керування. Ключі — рядки довжиною до 64 символів. Значення — рядки довжиною до 512 символів."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22280,7 +22280,7 @@
           "message": "Список завдань тонкого налаштування вашої організації."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1qb2Jz.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1qb2Jz.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22348,7 +22348,7 @@
           "message": "Ідентифікатор завдання тонкого налаштування."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22392,7 +22392,7 @@
           "message": "Ідентифікатор завдання тонкого налаштування для скасування."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22436,7 +22436,7 @@
           "message": "Ідентифікатор завдання тонкого налаштування для отримання контрольних точок."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1qb2ItY2hlY2twb2ludHM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1qb2ItY2hlY2twb2ludHM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22524,7 +22524,7 @@
           "message": "Регіон, куди копіювати модель."
         },
         "app.QXp1cmVPcGVuQUk.action.Y29weS1maW5lLXR1bmluZy1jaGVja3BvaW50.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y29weS1maW5lLXR1bmluZy1jaGVja3BvaW50.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22580,7 +22580,7 @@
           "message": "ID контрольної точки тонкого налаштування"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtY29weQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtY29weQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22640,7 +22640,7 @@
           "message": "Ідентифікатор завдання тонкого налаштування для отримання подій."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1ldmVudHM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1ldmVudHM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22708,7 +22708,7 @@
           "message": "Ідентифікатор завдання тонкого налаштування для паузи."
         },
         "app.QXp1cmVPcGVuQUk.action.cGF1c2UtZmluZS10dW5pbmctam9i.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.cGF1c2UtZmluZS10dW5pbmctam9i.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22752,7 +22752,7 @@
           "message": "Ідентифікатор завдання тонкого налаштування для відновлення."
         },
         "app.QXp1cmVPcGVuQUk.action.cmVzdW1lLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.cmVzdW1lLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22808,7 +22808,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.short_desc": {
@@ -22928,7 +22928,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnNvZnRiaW5hcnl8bGlzdDxhdXRvPiNmMGE0MjM4ZTlmOWI0ZTQyYTk5NGU4OWZkNDhkZTExNzI0N2U4YzRkNGFlYWQ5ZjZmN2NjZDU3YTI1OWI1Nzdh.union.TGlzdERhdGFUeXBlOmxpc3Q8YXV0bz4jMGZiZTU2YTAzMzdhM2Y4MDY2ODViM2I5ZGJlMmI4NWE0YmZlZGI3MDdiYWM3NWM1ZjYwNjU3ZGE5YjI2MzNhNA.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.aW1hZ2U.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnNvZnRiaW5hcnl8bGlzdDxhdXRvPiNmMGE0MjM4ZTlmOWI0ZTQyYTk5NGU4OWZkNDhkZTExNzI0N2U4YzRkNGFlYWQ5ZjZmN2NjZDU3YTI1OWI1Nzdh.union.TGlzdERhdGFUeXBlOmxpc3Q8YXV0bz4jMGZiZTU2YTAzMzdhM2Y4MDY2ODViM2I5ZGJlMmI4NWE0YmZlZGI3MDdiYWM3NWM1ZjYwNjU3ZGE5YjI2MzNhNA.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.short_desc": {
@@ -23072,7 +23072,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bWFzaw.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.bWFzaw.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -23368,7 +23368,7 @@
           "message": "стандартний"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -23568,7 +23568,7 @@
           "message": "Унікальний ідентифікатор вашого кінцевого користувача, який допомагає OpenAI моніторити та виявляти зловживання. [Дізнатись більше](/docs/guides/safety-best-practices#end-user-ids)."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -23600,7 +23600,7 @@
           "message": "Список каталогу моделей, доступних через цей ресурс. **Ці ідентифікатори моделей не є назвами розгортань.** Знайдіть фактичні розгортання в порталі Azure Foundry у розділі Моделі та кінцеві точки."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1tb2RlbHM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1tb2RlbHM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -23644,7 +23644,7 @@
           "message": "Ідентифікатор моделі з каталогу ресурсів. Це не назва розгортання Azure."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LW1vZGVs.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LW1vZGVs.option.YXBpLXZlcnNpb24.short_desc": {
@@ -23688,7 +23688,7 @@
           "message": "Ідентифікатор моделі з каталогу ресурсів. Це не назва розгортання Azure."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLW1vZGVs.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLW1vZGVs.option.YXBpLXZlcnNpb24.short_desc": {
@@ -24536,7 +24536,7 @@
           "message": "в_реальному_часі"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -25380,7 +25380,7 @@
           "message": "Версія"
         },
         "app.QXp1cmVPcGVuQUk.action.YWNjZXB0LXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.YWNjZXB0LXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -25424,7 +25424,7 @@
           "message": "Ідентифікатор виклику."
         },
         "app.QXp1cmVPcGVuQUk.action.aGFuZ3VwLXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.aGFuZ3VwLXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -25480,7 +25480,7 @@
           "message": "URI, який має з’явитися в заголовку SIP Refer-To. Підтримує значення, такі як\n  `tel:+14155550123` або `sip:agent\\@example.com`."
         },
         "app.QXp1cmVPcGVuQUk.action.cmVmZXItcmVhbHRpbWUtY2FsbA.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.cmVmZXItcmVhbHRpbWUtY2FsbA.option.YXBpLXZlcnNpb24.short_desc": {
@@ -25536,7 +25536,7 @@
           "message": "Код відповіді SIP для відправки назад виклику. За замовчуванням `603` (Відмова), якщо не вказано."
         },
         "app.QXp1cmVPcGVuQUk.action.cmVqZWN0LXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.cmVqZWN0LXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -25604,7 +25604,7 @@
           "message": "Конфігурація сесії для використання з клієнтським секретом. Виберіть або сесію в реальному часі, або сесію транскрипції."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLWNsaWVudC1zZWNyZXQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLWNsaWVudC1zZWNyZXQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -25932,7 +25932,7 @@
           "message": "Назва розгортання моделі Azure у режимі реального часу. Сервіс генерує секрет клієнта, який повертається цією дією."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXNlc3Npb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXNlc3Npb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -26144,7 +26144,7 @@
           "message": "Набір елементів для включення в транскрипцію. Поточні доступні елементи:\n  `item.input_audio_transcription.logprobs`"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXRyYW5zY3JpcHRpb24tc2Vzc2lvbg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXRyYW5zY3JpcHRpb24tc2Vzc2lvbg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33060,7 +33060,7 @@
           "message": "Максимум токенів виводу"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33096,7 +33096,7 @@
           "message": "ID відповіді"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXJlc3BvbnNl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXJlc3BvbnNl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33180,7 +33180,7 @@
           "message": "ID відповіді"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33216,7 +33216,7 @@
           "message": "ID відповіді"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33252,7 +33252,7 @@
           "message": "ID відповіді"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1yZXNwb25zZS1pbnB1dC1pdGVtcw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1yZXNwb25zZS1pbnB1dC1pdGVtcw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33340,7 +33340,7 @@
           "message": "Повертає список векторних сховищ."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12ZWN0b3Itc3RvcmVz.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12ZWN0b3Itc3RvcmVz.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33528,7 +33528,7 @@
           "message": "Набір з 16 пар ключ-значення, які можна прикріпити до об’єкта. Це може бути корисним для зберігання додаткової інформації про об’єкт у структурованому форматі та для запитів об’єктів через API або панель керування. Ключі — рядки довжиною до 64 символів. Значення — рядки довжиною до 512 символів."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33572,7 +33572,7 @@
           "message": "Ідентифікатор векторного сховища для отримання."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33680,7 +33680,7 @@
           "message": "Набір з 16 пар ключ-значення, які можна прикріпити до об’єкта. Це може бути корисним для зберігання додаткової інформації про об’єкт у структурованому форматі та для запитів об’єктів через API або панель керування. Ключі — рядки довжиною до 64 символів. Значення — рядки довжиною до 512 символів."
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33724,7 +33724,7 @@
           "message": "Ідентифікатор векторного сховища для видалення."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33948,7 +33948,7 @@
           "message": "Набір з 16 пар ключ-значення, які можна прикріпити до об’єкта. Це може бути корисним для зберігання додаткової інформації про об’єкт у структурованому форматі та для запитів об’єктів через API або панель керування. Ключі — рядки довжиною до 64 символів. Значення — рядки довжиною до 512 символів, булеві значення або числа."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34004,7 +34004,7 @@
           "message": "Ідентифікатор пакету файлів, який отримується."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34060,7 +34060,7 @@
           "message": "Ідентифікатор пакету файлів, який потрібно скасувати."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34116,7 +34116,7 @@
           "message": "Ідентифікатор пакету файлів, до якого належать файли."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maWxlcy1pbi12ZWN0b3Itc3RvcmUtYmF0Y2g.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maWxlcy1pbi12ZWN0b3Itc3RvcmUtYmF0Y2g.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34244,7 +34244,7 @@
           "message": "Ідентифікатор векторного сховища, до якого належать файли."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12ZWN0b3Itc3RvcmUtZmlsZXM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12ZWN0b3Itc3RvcmUtZmlsZXM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34468,7 +34468,7 @@
           "message": "Набір з 16 пар ключ-значення, які можна прикріпити до об’єкта. Це може бути корисним для зберігання додаткової інформації про об’єкт у структурованому форматі та для запитів об’єктів через API або панель керування. Ключі — рядки довжиною до 64 символів. Значення — рядки довжиною до 512 символів, булеві значення або числа."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34524,7 +34524,7 @@
           "message": "Ідентифікатор файлу, який отримується."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34576,7 +34576,7 @@
           "message": "Набір з 16 пар ключ-значення, які можна прикріпити до об’єкта. Це може бути корисним для зберігання додаткової інформації про об’єкт у структурованому форматі та для запитів об’єктів через API або панель керування. Ключі — рядки довжиною до 64 символів. Значення — рядки довжиною до 512 символів, булеві значення або числа."
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLXZlY3Rvci1zdG9yZS1maWxlLWF0dHJpYnV0ZXM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLXZlY3Rvci1zdG9yZS1maWxlLWF0dHJpYnV0ZXM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34632,7 +34632,7 @@
           "message": "Ідентифікатор файлу, який потрібно видалити."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34688,7 +34688,7 @@
           "message": "Ідентифікатор файлу, для якого потрібно отримати вміст."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxlLWNvbnRlbnQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxlLWNvbnRlbnQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34980,7 +34980,7 @@
           "message": "Поріг оцінки"
         },
         "app.QXp1cmVPcGVuQUk.action.c2VhcmNoLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.c2VhcmNoLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35084,7 +35084,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.aW5wdXRfcmVmZXJlbmNl.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.aW5wdXRfcmVmZXJlbmNl.union.RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -35192,7 +35192,7 @@
           "message": "Ім’я файлу"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35224,7 +35224,7 @@
           "message": "Переглядайте відео, створені в цьому ресурсі Azure, щоб перевірити їхній статус та вибрати відео для завантаження або видалення."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12aWRlb3M.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12aWRlb3M.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35288,7 +35288,7 @@
           "message": "Ідентифікатор відео для використання в запиті Azure OpenAI."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZpZGVv.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZpZGVv.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35332,7 +35332,7 @@
           "message": "Ідентифікатор відео для використання в запиті Azure OpenAI."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZpZGVv.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZpZGVv.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35376,7 +35376,7 @@
           "message": "Ідентифікатор відео для використання в запиті Azure OpenAI."
         },
         "app.QXp1cmVPcGVuQUk.action.ZG93bmxvYWQtdmlkZW8.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZG93bmxvYWQtdmlkZW8.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35484,7 +35484,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.short_desc": {
@@ -35604,7 +35604,7 @@
           "message": "Необов’язковий текст для керування стилем моделі або продовження попереднього аудіосегмента. Підказка має відповідати мові аудіо."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Формат відповіді"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -35672,7 +35672,7 @@
           "message": "Гранулярність часових позначок для цієї транскрипції. `response_format` має бути встановлено в `verbose_json` для використання гранулярності часових позначок. Підтримується один або обидва варіанти: `word` або `segment`. Примітка: додаткової затримки для часових позначок сегментів немає, але генерація часових позначок слів викликає додаткову затримку."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35732,7 +35732,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.ZmlsZQ.union.RmlsZURhdGFUeXBlOmZpbGUjZDY3YWQ5M2RhZTlkNjJhOWRmN2JiY2UxOWE4MjE1ZTRiYTg3ZjEwMGRjZjUyYjRhNWVhMWE2ZmM4ZDU2M2M1Mg.field.bWltZV90eXBl.short_desc": {
@@ -35852,7 +35852,7 @@
           "message": "Необов’язковий текст для керування стилем моделі або продовження попереднього аудіосегмента. Підказка має бути англійською мовою."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Формат відповіді"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -35896,7 +35896,7 @@
           "message": "Температура вибірки від 0 до 1. Вищі значення, наприклад 0.8, роблять вихід більш випадковим, а нижчі, наприклад 0.2, — більш сфокусованим і детермінованим. Якщо встановлено 0, модель автоматично збільшуватиме температуру на основі логарифмічної ймовірності, доки не буде досягнуто певних порогів."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.YXBpLXZlcnNpb24.short_desc": {

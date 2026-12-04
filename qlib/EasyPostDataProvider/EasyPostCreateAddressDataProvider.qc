@@ -51,7 +51,7 @@ public class EasyPostCreateAddressRequestDataType inherits HashDataType {
                 "example_value": "DC",
             },
             "zip": {
-                "display_name": "ZIP / Postal Code",
+                "display_name": "ZIP / postal code",
                 "short_desc": "ZIP or postal code",
                 "desc": "ZIP / postal code",
                 "type": SoftStringType,
@@ -76,7 +76,7 @@ public class EasyPostCreateAddressRequestDataType inherits HashDataType {
                 "example_value": "Jane Doe",
             },
             "verify_carrier": {
-                "display_name": "Verify Carrier",
+                "display_name": "Verify carrier",
                 "short_desc": "Carrier-specific address verification",
                 "desc": "Optional carrier name for carrier-specific verification",
                 "type": SoftStringOrNothingType,
@@ -107,19 +107,19 @@ public class EasyPostCreateAddressRequestDataType inherits HashDataType {
                 "type": SoftBoolOrNothingType,
             },
             "carrier_facility": {
-                "display_name": "Carrier Facility",
+                "display_name": "Carrier facility",
                 "short_desc": "Carrier facility name",
                 "desc": "Optional carrier facility identifier",
                 "type": SoftStringOrNothingType,
             },
             "federal_tax_id": {
-                "display_name": "Federal Tax ID",
+                "display_name": "Federal tax ID",
                 "short_desc": "Federal tax identifier",
                 "desc": "Federal tax identifier",
                 "type": SoftStringOrNothingType,
             },
             "state_tax_id": {
-                "display_name": "State Tax ID",
+                "display_name": "State tax ID",
                 "short_desc": "State tax identifier",
                 "desc": "State tax identifier",
                 "type": SoftStringOrNothingType,
@@ -133,7 +133,7 @@ public class EasyPostCreateAddressRequestDataType inherits HashDataType {
                 "element_allowed_values": VerifyAllowedValues,
             },
             "verify_strict": {
-                "display_name": "Verify Strict",
+                "display_name": "Verify strict",
                 "short_desc": "Verifications to perform (strict)",
                 "desc": "Verifications to perform; the API rejects the request if any strict verification fails. "
                     "Allowed entries: `delivery`, `zip4`.",

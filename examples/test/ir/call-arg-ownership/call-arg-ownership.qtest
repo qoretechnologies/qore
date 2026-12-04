@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT and AOT code generation of calls that give their temporary arguments to the callee
 
 %modern
 %no-child-restrictions
@@ -58,18 +57,11 @@ class CallArgOwnershipTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("CallArgOwnershipTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + DirSep + "qcc") ? libqore_dir + DirSep + "qcc"
-                : dirname(qore_bin) + DirSep + "qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
 
         addTestCase("each execution mode", \testExecModes());
         addTestCase("IR tier", \testIrTier());
@@ -97,7 +89,7 @@ class CallArgOwnershipTest inherits QUnit::Test {
         string exe = tmp.path + DirSep + "call-arg-ownership";
         string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s --strip-source -o %s %s "
             "2>&1",
-            libqore_dir, libqore_dir, qcc_bin, exe, getWorker()));
+            libqore_dir, libqore_dir, TestInterpreter::require_qcc_compiler(), exe, getWorker()));
         assertTrue(is_file(exe), "compiled program: " + compile_out);
         checkWorkerOutput("aot", run_executable(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s", libqore_dir,
             libqore_dir, exe)));

@@ -1,0 +1,61 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%include exec-mode-output-test.qc
+
+%exec-class FastEntryObjectParamRealReferenceTest
+
+#! Regression test: a parameter of an object type marks its object with a real reference whichever way it is bound
+/** The parameter of a function that is bound on the thread's runtime stack marks the object it holds with a real
+    reference while the function runs, which tells the collector that the object is reachable from a stack.  The
+    native fast entry of compiled code (JIT, tiered, AOT) holds the object in a slot of its own, and marked none, so
+    the real references that a function saw (with a library with debugging, through \c dbg_node_info()) depended on
+    how the function was called (qore#8327).  The fast entry now marks the object, also of a parameter that the function
+    never reads, and releases the mark with the object at every exit, an exception included.  The script checks, as
+    each mode does it and relative to what the object has where the check is made: that each nested frame holds one more
+    real reference, whether the argument has the type of its class or the parameter's own type, that two parameters
+    holding the same object mark it twice, that a parameter that is assigned another object releases the mark of the
+    first and marks the second, that no mark is left after exceptions or after many calls (a mark left over would keep
+    the collector from deciding on the object), and that a recursive graph given as a temporary to an object parameter
+    is not collected while the function that holds it makes and drops other graphs.  The same script runs in every
+    execution mode, on the IR tier of tiered execution and as a qcc executable (see ExecModeOutputTest).
+*/
+class FastEntryObjectParamRealReferenceTest inherits ExecModeOutputTest {
+    public {
+        #! the output of the AST interpreter with a library with debugging
+        const Expected = (
+            "second frame minus first: 1",
+            "third frame minus second: 1",
+            "class argument minus object argument: 0",
+            "two parameters: 2",
+            "reassigned parameter other object: 2",
+            "original object after the call: 0",
+            "other object after the call: 0",
+            "after exceptions: 0",
+            "after many calls: 0",
+            "local made of the parameter: 1",
+            "probe: a b 0",
+        );
+    }
+
+    constructor() : ExecModeOutputTest("FastEntryObjectParamRealReference",
+            ReadOnlyFile::readTextFile(get_script_dir() + "/FastEntryObjectParamRealReference.qr"),
+            (map $1 + "\n", FastEntryObjectParamRealReferenceTest::expectedOutput()).join(""),
+            "marks the object of an object parameter with a real reference as the AST interpreter does") {
+    }
+
+    #! the expected output: without library debugging, the script gives no real reference counts
+    private static list<string> expectedOutput() {
+        return Option::HAVE_LIBRARY_DEBUGGING ? Expected : (select Expected, $1 !~ /^[a-z ]+: -?[0-9]+$/);
+    }
+}

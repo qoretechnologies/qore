@@ -37,6 +37,22 @@ LOOKUP = re.compile(r"\bQORE_ARGV\s*\[\s*0\s*\]"
                     r"|\bENV\s*(?:\.\s*\"?|\{\s*\")(?:QORE_BIN|QORE_BINARY|QORE_EXECUTABLE)\b"
                     r"|\bgetenv\(\s*\"(?:QORE_BIN|QORE_BINARY|QORE_EXECUTABLE)\"\s*\)")
 
+#: Private compiler discovery, including restoring PATH after the shared helper refused it.
+QCC_LOOKUP = re.compile(r"""
+    \bENV\s*(?:\.\s*["']?|\{\s*["'])(?:QCC|QORE_QCC|QORE_QCC_EXECUTABLE|QCC_BIN)\b
+    | \bgetenv\s*\(\s*["'](?:QCC|QORE_QCC|QORE_QCC_EXECUTABLE|QCC_BIN)["']
+    | \bqcc_compiler\s*\(\s*\)\s*\?[?:]\s*(?:["']qcc["']|(?:\w+|dirname\([^)]*\))\s*\+\s*
+        (?:DirSep\s*\+\s*)?["']/?qcc["'])
+    | \b(?:qcc|qcc_bin|qcc_path)\s*=\s*(?:
+        ["']qcc["']
+        | (?:lib\w*dir|bin_dir|dir|dirname\([^)]*\))\s*\+\s*(?:DirSep\s*\+\s*)?["']/?qcc["']
+        | regex_subst\(\s*\w+\s*,\s*["']qore\$["']\s*,\s*["']qcc["']\s*\))
+    | \breturn\s+is_file\([^)]*\)\s*\?\s*\w+\s*:\s*["']qcc["']
+    | (?:\b(?:backquote|system)\(\s*["']|`)(?:(?:command\s+-v|which)\s+qcc\b|qcc\s+-)
+    | \bfind_command\(\s*["']qcc["']\s*\)
+""", re.VERBOSE)
+
+
 #: the module that makes the lookups
 INTERPRETER_MODULE = TESTS / "TestInterpreter.qm"
 
@@ -64,10 +80,10 @@ ARGV_ALLOWED = {
 }
 
 
-def sources():
-    """The Qore sources of the tests that run_tests.sh runs: those of examples/test and of the binary modules"""
-    files = [p for p in TESTS.rglob("*") if p.suffix in SOURCE_SUFFIXES and p.is_file()]
-    files += [p for p in (ROOT / "modules").glob("*/test/**/*") if p.suffix in SOURCE_SUFFIXES and p.is_file()]
+def sources(suffixes=SOURCE_SUFFIXES):
+    """The test sources under examples/test and in each binary module's test directory."""
+    files = [p for p in TESTS.rglob("*") if p.suffix in suffixes and p.is_file()]
+    files += [p for p in (ROOT / "modules").glob("*/test/**/*") if p.suffix in suffixes and p.is_file()]
     return sorted(files)
 
 
@@ -122,6 +138,34 @@ class InterpreterLookupTest(unittest.TestCase):
                 errors.append("%s:%d: %s: take the interpreter from TestInterpreter::qore_interpreter() and qcc from "
                               "TestInterpreter::qcc_compiler() (examples/test/TestInterpreter.qm)" % (rel, line, text))
         self.assertEqual([], errors, "\n".join(errors))
+
+    def test_tests_use_the_shared_compiler_selector(self):
+        for path in sources(SOURCE_SUFFIXES + (".qr", ".q")):
+            if path == INTERPRETER_MODULE:
+                continue
+            text = path.read_text(errors="replace")
+            if QCC_LOOKUP.search(text):
+                matches = lookups(text, QCC_LOOKUP)
+                if matches:
+                    rel = str(path.relative_to(ROOT))
+                    self.fail(f"{rel}: use TestInterpreter::qcc_compiler() or require_qcc_compiler(): {matches}")
+
+    def test_compiler_lookup_check(self):
+        bad = [
+            'ENV.QCC_BIN', 'ENV{"QORE_QCC"}', 'getenv("QORE_QCC_EXECUTABLE")', 'ENV.QCC',
+            'TestInterpreter::qcc_compiler() ?? "qcc"', 'qcc = dirname(qore) + "/qcc"',
+            'qcc_bin = libdir + "/qcc"', 'qcc = dir + DirSep + "qcc"',
+            'qcc_bin = regex_subst(qore_bin, "qore$", "qcc")',
+            "qcc_compiler() ?: 'qcc'", "getenv ('QCC_BIN')", 'system("qcc --version")',
+            'qcc_bin = "qcc"', 'backquote("command -v qcc")', '`which qcc`', 'find_command("qcc")',
+        ]
+        for expr in bad:
+            with self.subTest(expr=expr):
+                self.assertTrue(lookups(expr, QCC_LOOKUP))
+        good = 'TestInterpreter::qcc_compiler(); # ENV.QCC\nstring label = "ENV.QCC_BIN";'
+        self.assertEqual([], lookups(good, QCC_LOOKUP))
+        # A build fixture writes a fake qcc into its scratch tool directory.
+        self.assertEqual([], lookups('string qcc = tool_dir + "/qcc";', QCC_LOOKUP))
 
     def test_tests_take_interpreter_options_from_test_interpreter(self):
         errors = []

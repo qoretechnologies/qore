@@ -1,0 +1,69 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - Qore thread teardown and native ThreadPool worker joins
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Checks thread-count and native-worker teardown synchronization in debug builds.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ThreadExitHooksTest
+
+class ThreadExitHooksTest inherits QUnit::Test {
+    constructor() : Test("thread exit hooks", "1.0") {
+        addTestCase("dbg_wait_for_idle_threads() waits for the thread count", \testIdleThreads());
+        addTestCase("dbg_wait_for_idle_threads() waits for ThreadPool threads", \testIdleThreadPool());
+        addTestCase("dbg_wait_for_idle_threads() with invalid counts", \testIdleThreadsInvalid());
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hooks exist in debug builds of the library only");
+        }
+    }
+
+    testIdleThreads() {
+        int base = num_threads();
+        Counter release(1);
+        Counter started(1);
+        int tid = background sub () {
+            started.dec();
+            release.waitForZero();
+        }();
+        {
+            on_exit release.dec();
+            started.waitForZero();
+            assertEq(base + 1, num_threads());
+            assertFalse(call_function("dbg_wait_for_idle_threads", base, 10), "a thread is still running");
+            assertTrue(call_function("dbg_wait_for_idle_threads", base + 1, 0), "the count is not above the maximum");
+        }
+        assertTrue(call_function("dbg_wait_for_idle_threads", base, 30000), "the thread exits");
+        assertTrue(thread_join(tid, -1), "its TID has been released");
+        assertEq(base, num_threads());
+    }
+
+    testIdleThreadPool() {
+        int base = num_threads();
+        ThreadPool pool();
+        Counter ran(1);
+        pool.submit(sub () { ran.dec(); });
+        ran.waitForZero();
+        assertFalse(call_function("dbg_wait_for_idle_threads", num_threads(), 10),
+            "an idle pool still owns native workers");
+        pool.stopWait();
+        delete pool;
+        assertTrue(call_function("dbg_wait_for_idle_threads", base, 30000), "the pool's threads have ended");
+        assertEq(base, num_threads());
+    }
+
+    testIdleThreadsInvalid() {
+        assertFalse(call_function("dbg_wait_for_idle_threads", 1, -1));
+        assertFalse(call_function("dbg_wait_for_idle_threads", 1, 1 << 40));
+        assertFalse(call_function("dbg_wait_for_idle_threads", -1, 0));
+        assertFalse(call_function("dbg_wait_for_idle_threads", 1 << 40, 0));
+    }
+}

@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - the registration of a new background thread in the thread list, which runs in the new thread
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o.

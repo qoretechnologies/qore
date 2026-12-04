@@ -1,0 +1,18 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module OverrideTestBaseMod {
+    version = "1.0";
+    desc = "test user module providing a Qore base class for @override tests (qore#8386)";
+    author = "Qore Technologies, s.r.o.";
+}
+
+public namespace OverrideTestBaseMod {
+    public class ModBase {
+        int compute(int x, *int scale) {
+            return x * (scale ?? 1);
+        }
+    }
+}

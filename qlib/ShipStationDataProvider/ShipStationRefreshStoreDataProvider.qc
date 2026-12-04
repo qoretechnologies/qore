@@ -39,7 +39,7 @@ public class ShipStationRefreshStoreRequestDataType inherits HashDataType {
             },
             "refreshDate": {
                 "type": DateOrNothingType,
-                "display_name": "Refresh Date",
+                "display_name": "Refresh date",
                 "short_desc": "Start date for order refresh",
                 "desc": "The date from which to start the refresh. "
                     "If not provided, refreshes recent orders.",

@@ -221,21 +221,21 @@ public:
     DLLLOCAL virtual ~LocalStaticMethodCallReferenceNode() {
     }
 
-    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const {
+    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const override {
         return LocalStaticMethodCallReferenceNode::is_equal_hard(v, xsink);
     }
 
-    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const;
+    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
             LexicalSemanticPolicy policy, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
         const LexicalSemanticPolicy& policy) const override;
 
-    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual QoreFunction* getFunction() const;
+    DLLLOCAL virtual QoreFunction* getFunction() const override;
 
     DLLLOCAL const QoreMethod* getMethod() const {
         return method;
@@ -291,8 +291,8 @@ protected:
             bool n_needs_eval) : ResolvedCallReferenceNodeIntern(loc, n_needs_eval), method(n_method) {
     }
 
-    DLLLOCAL virtual QoreValue evalImpl(bool &needs_deref, ExceptionSink* xsink) const;
-    DLLLOCAL virtual QoreValue evalImpl(RuntimeConfig& rc, bool &needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool &needs_deref, ExceptionSink* xsink) const override;
+    DLLLOCAL virtual QoreValue evalImpl(RuntimeConfig& rc, bool &needs_deref, ExceptionSink* xsink) const override;
 };
 
 class StaticMethodCallReferenceNode final : public LocalStaticMethodCallReferenceNode {
@@ -307,7 +307,7 @@ protected:
     */
     const qore_class_private* held_classes[3] = {};
 
-    DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink);
+    DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink) override;
 
 public:
     /** @param n_receiver_type_info the receiver of the calls of a static method of a generic class (see
@@ -321,15 +321,15 @@ public:
         assert(!pgm);
     }
 
-    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode *args, ExceptionSink *xsink) const;
+    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode *args, ExceptionSink *xsink) const override;
     DLLLOCAL QoreValue dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
             LexicalSemanticPolicy policy, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
         const LexicalSemanticPolicy& policy) const override;
 
-    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual QoreProgram* getProgram() const {
+    DLLLOCAL virtual QoreProgram* getProgram() const override {
         return pgm;
     }
 
@@ -368,19 +368,19 @@ public:
     DLLLOCAL DeferredStaticMethodCallReferenceNode(const QoreProgramLocation* loc, const char* n_class_path,
             const char* n_method_name);
 
-    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const {
+    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const override {
         return DeferredStaticMethodCallReferenceNode::is_equal_hard(v, xsink);
     }
 
-    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const;
+    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
             LexicalSemanticPolicy policy, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
         const LexicalSemanticPolicy& policy) const override;
 
-    DLLLOCAL virtual QoreFunction* getFunction() const {
+    DLLLOCAL virtual QoreFunction* getFunction() const override {
         return nullptr;
     }
 
@@ -396,8 +396,8 @@ protected:
     std::string class_path;
     std::string method_name;
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
-    DLLLOCAL virtual QoreValue evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
+    DLLLOCAL virtual QoreValue evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const override;
 
 private:
     DLLLOCAL ResolvedCallReferenceNode* resolve(RuntimeConfig& rc, ExceptionSink* xsink) const;
@@ -408,20 +408,20 @@ class DeferredFunctionCallReferenceNode final : public ResolvedCallReferenceNode
 public:
     DLLLOCAL DeferredFunctionCallReferenceNode(const QoreProgramLocation* loc, const char* n_function_name);
 
-    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const {
+    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const override {
         return DeferredFunctionCallReferenceNode::is_equal_hard(v, xsink);
     }
 
-    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const;
+    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
             LexicalSemanticPolicy policy, ExceptionSink* xsink) const override;
 
     DLLLOCAL QoreValue dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
             const LexicalSemanticPolicy& policy) const override;
 
-    DLLLOCAL virtual QoreFunction* getFunction() const {
+    DLLLOCAL virtual QoreFunction* getFunction() const override {
         return nullptr;
     }
 
@@ -432,8 +432,8 @@ public:
 protected:
     std::string function_name;
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
-    DLLLOCAL virtual QoreValue evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
+    DLLLOCAL virtual QoreValue evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const override;
 
 private:
     DLLLOCAL FunctionCallReferenceNode* resolve(RuntimeConfig& rc, ExceptionSink* xsink) const;
@@ -442,8 +442,8 @@ private:
 //! a call reference to a static user method
 class LocalMethodCallReferenceNode : public LocalStaticMethodCallReferenceNode {
 protected:
-    DLLLOCAL virtual QoreValue evalImpl(bool &needs_deref, ExceptionSink* xsink) const;
-    DLLLOCAL virtual QoreValue evalImpl(RuntimeConfig& rc, bool &needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool &needs_deref, ExceptionSink* xsink) const override;
+    DLLLOCAL virtual QoreValue evalImpl(RuntimeConfig& rc, bool &needs_deref, ExceptionSink* xsink) const override;
 
     DLLLOCAL LocalMethodCallReferenceNode(const QoreProgramLocation* loc, const QoreMethod* n_method, bool n_needs_eval) : LocalStaticMethodCallReferenceNode(loc, n_method, n_needs_eval) {
         //printd(5, "LocalMethodCallReferenceNode::LocalStaticMethodCallReferenceNode() this: %p %s::%s() pgm: %p\n", this, method->getClass()->getName(), method->getName(), pgm);
@@ -461,26 +461,26 @@ public:
     //! abstract methods are resolved (qore#7411)
     DLLLOCAL int parseDeferredMethodBind(QoreParseContext& parse_context, const QoreClass* qc, const char* mname);
 
-    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const {
+    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const override {
         return LocalMethodCallReferenceNode::is_equal_hard(v, xsink);
     }
 
-    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const;
+    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
             LexicalSemanticPolicy policy, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
         const LexicalSemanticPolicy& policy) const override;
 
-    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const override;
 };
 
 class MethodCallReferenceNode final : public LocalMethodCallReferenceNode {
 protected:
     QoreObject* obj;
 
-    DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink);
+    DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink) override;
 
 public:
     DLLLOCAL MethodCallReferenceNode(const QoreProgramLocation* loc, const QoreMethod* n_method, QoreProgram* n_pgm);
@@ -490,13 +490,13 @@ public:
         return obj;
     }
 
-    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
             LexicalSemanticPolicy policy, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
         const LexicalSemanticPolicy& policy) const override;
 
-    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const override;
 };
 
 //! a call reference to a user function from within the same QoreProgram object
@@ -506,22 +506,22 @@ public:
 
     DLLLOCAL LocalFunctionCallReferenceNode(const QoreProgramLocation* loc, const QoreFunction* n_uf);
 
-    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
             LexicalSemanticPolicy policy, ExceptionSink* xsink) const override;
 
     DLLLOCAL QoreValue dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
             const LexicalSemanticPolicy& policy) const override;
 
-    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const {
+    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const override {
         return LocalFunctionCallReferenceNode::is_equal_hard(v, xsink);
     }
 
-    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const;
+    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual QoreFunction* getFunction() const {
+    DLLLOCAL virtual QoreFunction* getFunction() const override {
         return const_cast<QoreFunction*>(uf);
     }
 
@@ -608,8 +608,8 @@ protected:
     DLLLOCAL LocalFunctionCallReferenceNode(const QoreProgramLocation* loc, const QoreFunction* n_uf,
             bool n_needs_eval);
 
-    DLLLOCAL virtual QoreValue evalImpl(bool &needs_deref, ExceptionSink* xsink) const;
-    DLLLOCAL virtual QoreValue evalImpl(RuntimeConfig& rc, bool &needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool &needs_deref, ExceptionSink* xsink) const override;
+    DLLLOCAL virtual QoreValue evalImpl(RuntimeConfig& rc, bool &needs_deref, ExceptionSink* xsink) const override;
 
 private:
     //! the state of the facts of a fast call: a FastCallState; see getFastCallState()
@@ -637,16 +637,16 @@ public:
         pgm->depRef();
     }
 
-    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
             LexicalSemanticPolicy policy, ExceptionSink* xsink) const override;
 
     DLLLOCAL QoreValue dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
             const LexicalSemanticPolicy& policy) const override;
 
-    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual QoreProgram* getProgram() const {
+    DLLLOCAL virtual QoreProgram* getProgram() const override {
         return pgm;
     }
 
@@ -693,7 +693,7 @@ protected:
     //! the declarations of the explicit type arguments (see holdExplicitTypeArgDecls())
     QoreTypeDeclRefs explicit_type_arg_decls;
 
-    DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink);
+    DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink) override;
 };
 
 //! Returns the node as a reference to a user function if its class is exactly FunctionCallReferenceNode or
@@ -748,6 +748,48 @@ protected:
 };
 
 class ImportedFunctionEntry;
+struct QoreMethodDispatchEntry;
+class QoreMethod;
+class QoreClass;
+class qore_class_private;
+
+//! The method that the lookup made before the arguments of a call of a reference to a method of an object by name
+//! found at a call site (CallReferenceCallNode, qore#8371)
+/** An entry is the object's class, the class context of the lookup, the method dispatch epoch and the method found;
+    get() returns the method only for the same class, lookup context and epoch, and the caller compares the method's
+    name with the name of the reference that it checks, as one call site can be given references to methods of
+    different names: getMethodForEval() decides by the class, the context and the name alone in one epoch (while the
+    lookup is stable, see qore_class_private::runtimeMethodLookupIsStable()), so a hit gives the result of the lookup
+    that it spares.  The method is one of the class (or of a parent class) of the object that the caller checks,
+    which holds the class, so it can be read when the class matches.  Readers and a writer synchronize as in
+    QoreCallTargetCheckCache.
+*/
+class QoreCallRefLookupCache {
+public:
+    DLLLOCAL QoreCallRefLookupCache() = default;
+
+    //! a copied call node starts with an empty cache
+    DLLLOCAL QoreCallRefLookupCache(const QoreCallRefLookupCache&) {
+    }
+
+    QoreCallRefLookupCache& operator=(const QoreCallRefLookupCache&) = delete;
+
+    //! returns the method that the lookup for the class @a cls from the class context @a ctx found in the current
+    //! method dispatch epoch, or nullptr
+    DLLLOCAL const QoreMethod* get(const QoreClass* cls, const qore_class_private* ctx) const;
+
+    //! records the method @a m that the lookup for the class @a cls from the class context @a ctx found
+    /** @param epoch the method dispatch epoch read before the lookup
+    */
+    DLLLOCAL void set(const QoreClass* cls, const qore_class_private* ctx, const QoreMethod* m, uint64_t epoch) const;
+
+private:
+    mutable std::atomic<uint32_t> seq{0};
+    mutable std::atomic<const QoreClass*> cls{nullptr};
+    mutable std::atomic<const qore_class_private*> ctx{nullptr};
+    mutable std::atomic<uint64_t> epoch{0};
+    mutable std::atomic<const QoreMethod*> method{nullptr};
+};
 
 //! a run-time call reference to a method of a particular object
 class RunTimeObjectMethodReferenceNode final : public ResolvedCallReferenceNodeIntern {
@@ -759,6 +801,19 @@ public:
     */
     DLLLOCAL int checkObject(ExceptionSink* xsink) const;
 
+    //! Raises the exception that a call raises before it evaluates its arguments (qore#8371)
+    /** That of checkObject(), and that of the lookup of the method by name (an inaccessible or missing method), which
+        evalMethod() (positional arguments) or dispatchNamed() (@a named) makes before it evaluates the arguments of
+        the call; a lookup that found a method is not made again for the reference in the same method dispatch epoch
+        while the lookup is stable (its object, class and lookup context never change), nor for the call site of
+        @a call_cache, if any, that found the method of the same name for an object of the same class from the same
+        lookup context (a new reference made for each call)
+
+        @return -1 if the exception was raised, 0 if not
+    */
+    DLLLOCAL int checkCallBeforeArgs(ExceptionSink* xsink, bool named, const QoreCallRefLookupCache* call_cache)
+            const;
+
     //! creates the reference
     /** @param n_missing true if the class of the object has no method of the name, so that a call runs a member
         holding code or a pseudo-method of objects (issue #995): such a call runs in the class context of the code
@@ -767,23 +822,23 @@ public:
     DLLLOCAL RunTimeObjectMethodReferenceNode(const QoreProgramLocation* loc, QoreObject* n_obj,
             const char* n_method, bool n_missing = false);
 
-    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
             LexicalSemanticPolicy policy, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
         const LexicalSemanticPolicy& policy) const override;
 
-    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual QoreProgram* getProgram() const;
+    DLLLOCAL virtual QoreProgram* getProgram() const override;
 
-    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const {
+    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const override {
         return RunTimeObjectMethodReferenceNode::is_equal_hard(v, xsink);
     }
 
-    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const;
+    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual QoreFunction* getFunction() const {
+    DLLLOCAL virtual QoreFunction* getFunction() const override {
         // FIXME: implement type checking and method matching in ParseObjectMethodReferenceNode::parseInit()
         return nullptr;
     }
@@ -819,6 +874,24 @@ private:
     bool lent_ctx = false;
     //! true if a call can be made in the class context \a qc (see evalInContext()): one test for the usual call
     bool ctx_check = false;
+    //! one more than the method dispatch epoch in which the lookup made before the arguments of a call
+    //! (checkCallBeforeArgs()) found a method, or 0
+    mutable std::atomic<uint64_t> lookup_found_epoch{0};
+
+    //! the lookup of checkCallBeforeArgs() that the epoch of a lookup that found a method does not spare
+    /** @param cacheable the lookup is stable (qore_class_private::runtimeMethodLookupIsStable())
+        @param epoch the method dispatch epoch read before the lookup
+    */
+    DLLLOCAL int checkCallLookup(ExceptionSink* xsink, bool named, const QoreCallRefLookupCache* call_cache,
+            bool cacheable, uint64_t epoch) const;
+
+    //! the lookup of a call with named arguments (dispatchNamed()): the method, or nullptr with an exception raised
+    //! or with the pseudo-method of objects that the call runs in @a pseudo
+    DLLLOCAL const QoreMethod* lookupNamed(QoreMethodDispatchEntry* dispatch_entry, QoreProgram* pgm_ctx,
+            const QoreMethod*& pseudo, ExceptionSink* xsink) const;
+
+    //! the Program that a call runs the method in if not the current one (see dispatchValue())
+    DLLLOCAL QoreProgram* getCallProgramContext() const;
 
     //! returns the class context that a call looks the method up with (see lookup_without_ctx)
     DLLLOCAL const qore_class_private* getLookupContext() const {
@@ -862,14 +935,14 @@ public:
     //! creates the reference; takes a new reference to \a n_val, which is not an object
     DLLLOCAL RunTimePseudoMethodReferenceNode(const QoreProgramLocation* loc, QoreValue n_val, const char* n_method);
 
-    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
         const LexicalSemanticPolicy& policy) const override;
     //! a call with named arguments, bound to the parameters of the pseudo-method as a direct call does
     DLLLOCAL QoreValue dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
             LexicalSemanticPolicy policy, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const {
+    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const override {
         return RunTimePseudoMethodReferenceNode::is_equal_hard(v, xsink);
     }
 
@@ -879,14 +952,14 @@ public:
     }
 
     //! two references are equal if they refer to the same pseudo-method of the same value (hard comparison)
-    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const;
+    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const override;
 
     //! returns the function of the pseudo-method of the value's type, or nullptr if there is none
-    DLLLOCAL virtual QoreFunction* getFunction() const;
+    DLLLOCAL virtual QoreFunction* getFunction() const override;
 
 protected:
     //! releases the value, which can hold objects, with the ExceptionSink of the dereference
-    DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink);
+    DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink) override;
 
 private:
     //! the value
@@ -945,23 +1018,23 @@ public:
     DLLLOCAL RunTimeResolvedMethodReferenceNode(const QoreProgramLocation* loc, QoreObject* n_obj,
             const QoreMethod* n_method, const qore_class_private* ctx);
 
-    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
             LexicalSemanticPolicy policy, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
         const LexicalSemanticPolicy& policy) const override;
 
-    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual QoreProgram* getProgram() const;
+    DLLLOCAL virtual QoreProgram* getProgram() const override;
 
-    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const {
+    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const override {
         return RunTimeResolvedMethodReferenceNode::is_equal_hard(v, xsink);
     }
 
-    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const;
+    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual QoreFunction* getFunction() const;
+    DLLLOCAL virtual QoreFunction* getFunction() const override;
 
     //! returns the method that the reference was resolved to
     DLLLOCAL const QoreMethod* getMethod() const {
@@ -1056,11 +1129,15 @@ DLLLOCAL void qore_raise_not_call_reference(ExceptionSink* xsink, const QoreProg
 
 //! Raises the exception that a call through @a rcr raises before it evaluates the arguments, if any (issue #5784)
 /** A reference to a method of an object that has been deleted, or of an object whose class's owning Program has been
-    deleted (qore#8098).
+    deleted (qore#8098); with @a lookup, also the error of the lookup of the method of a reference to a method of an
+    object by name, for a call with named arguments if @a named
+    (RunTimeObjectMethodReferenceNode::checkCallBeforeArgs()), which @a call_cache, the cache of the call site if any,
+    spares when it found the method of the reference's name for its object's class and lookup context
 
     @return -1 if the exception was raised, 0 if not
 */
-DLLLOCAL int qore_call_reference_check_target(const ResolvedCallReferenceNode* rcr, ExceptionSink* xsink);
+DLLLOCAL int qore_call_reference_check_target(const ResolvedCallReferenceNode* rcr, ExceptionSink* xsink,
+        bool lookup = false, bool named = false, const QoreCallRefLookupCache* call_cache = nullptr);
 
 //! Gets the parse options of the Program whose code a call reference runs (see qore_call_reference_code_program())
 /** The Program of a user function is the Program that defined it, which can have been deleted while a Program that

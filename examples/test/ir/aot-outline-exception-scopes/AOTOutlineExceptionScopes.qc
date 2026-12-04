@@ -45,7 +45,6 @@ class AOTOutlineExceptionScopesBase inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         #! the library path of the qcc compiles and of the executables
         string lib_env;
 
@@ -57,11 +56,6 @@ class AOTOutlineExceptionScopesBase inherits QUnit::Test {
         self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
         lib_env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
         addPartCase(1, "exception scopes with the outliner's thresholds forced low, part 1", \testScripts(), 1);
         addPartCase(2, "exception scopes with the outliner's thresholds forced low, part 2", \testScripts(), 2);
@@ -82,6 +76,7 @@ class AOTOutlineExceptionScopesBase inherits QUnit::Test {
         assertTrue(all.size() > 0, "the scripts are found");
         list<string> scripts = map all[$1], xrange(n - 1, all.size(), Parts);
         assertTrue(scripts.size() > 0, sprintf("part %d has scripts", n));
+        *string qcc_bin = TestInterpreter::qcc_compiler();
         foreach string src in (scripts) {
             string name = basename(src);
             # a script can restrict the region sizes with a line "# outline-targets: <n> ...", for a configuration
@@ -98,6 +93,9 @@ class AOTOutlineExceptionScopesBase inherits QUnit::Test {
             assertTrue(expected.size() > 0, sprintf("%s: the AST prints something", name));
             # the compiles: the optimization level, the region size and the environment
             list<hash<auto>> configs = ();
+            if (!qcc_bin) {
+                continue;
+            }
             foreach string opt in (OptLevels) {
                 foreach int target in (targets) {
                     configs += {"opt": opt, "target": target, "env": "", "what": ""};

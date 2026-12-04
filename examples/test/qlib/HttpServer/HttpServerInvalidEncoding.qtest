@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/2 over TLS and HTTP/3 (QUIC) connections
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
 # A request whose target (path or query) or header names are not valid text is answered with status 400 before any

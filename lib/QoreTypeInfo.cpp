@@ -58,6 +58,9 @@
 #include "qore/QoreIteratorBase.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreBufferNodePrivate.h"
+#include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreTeardownSafeTls.h"
+#include "qore/intern/QorePendingClassIntern.h"
 
 #include <algorithm>
 #include <memory>
@@ -67,216 +70,218 @@
 #include <typeinfo>
 #include <unordered_map>
 
-const QoreAnyTypeInfo staticAnyTypeInfo;
-const QoreAutoTypeInfo staticAutoTypeInfo;
-const QoreAutoNoNarrowTypeInfo staticAutoNoNarrowTypeInfo;
+// the builtin types are never destroyed: code run at exit (the Program of a module that a static object deletes
+// at exit()) can still match types (qore#8450); the pointers below are still constant-initialized
+static const QoreNeverDestroyed<QoreAnyTypeInfo> staticAnyTypeInfo;
+static const QoreNeverDestroyed<QoreAutoTypeInfo> staticAutoTypeInfo;
+static const QoreNeverDestroyed<QoreAutoNoNarrowTypeInfo> staticAutoNoNarrowTypeInfo;
 
-const QoreBigIntTypeInfo staticBigIntTypeInfo;
-const QoreBigIntOrNothingTypeInfo staticBigIntOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreBigIntTypeInfo> staticBigIntTypeInfo;
+static const QoreNeverDestroyed<QoreBigIntOrNothingTypeInfo> staticBigIntOrNothingTypeInfo;
 
-const QoreStringTypeInfo staticStringTypeInfo;
-const QoreStringOrNothingTypeInfo staticStringOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreStringTypeInfo> staticStringTypeInfo;
+static const QoreNeverDestroyed<QoreStringOrNothingTypeInfo> staticStringOrNothingTypeInfo;
 
-const QoreBoolTypeInfo staticBoolTypeInfo;
-const QoreBoolOrNothingTypeInfo staticBoolOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreBoolTypeInfo> staticBoolTypeInfo;
+static const QoreNeverDestroyed<QoreBoolOrNothingTypeInfo> staticBoolOrNothingTypeInfo;
 
-const QoreCharTypeInfo staticCharTypeInfo;
-const QoreCharOrNothingTypeInfo staticCharOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreCharTypeInfo> staticCharTypeInfo;
+static const QoreNeverDestroyed<QoreCharOrNothingTypeInfo> staticCharOrNothingTypeInfo;
 
-const QoreBinaryTypeInfo staticBinaryTypeInfo;
-const QoreBinaryOrNothingTypeInfo staticBinaryOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreBinaryTypeInfo> staticBinaryTypeInfo;
+static const QoreNeverDestroyed<QoreBinaryOrNothingTypeInfo> staticBinaryOrNothingTypeInfo;
 
-const QoreSoftBinaryTypeInfo staticSoftBinaryTypeInfo;
-const QoreSoftBinaryOrNothingTypeInfo staticSoftBinaryOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreSoftBinaryTypeInfo> staticSoftBinaryTypeInfo;
+static const QoreNeverDestroyed<QoreSoftBinaryOrNothingTypeInfo> staticSoftBinaryOrNothingTypeInfo;
 
-const QoreHexBinaryTypeInfo staticHexBinaryTypeInfo;
-const QoreHexBinaryOrNothingTypeInfo staticHexBinaryOrNothingTypeInfo;
-const QoreBase64BinaryTypeInfo staticBase64BinaryTypeInfo;
-const QoreBase64BinaryOrNothingTypeInfo staticBase64BinaryOrNothingTypeInfo;
-const QoreBase64UrlBinaryTypeInfo staticBase64UrlBinaryTypeInfo;
-const QoreBase64UrlBinaryOrNothingTypeInfo staticBase64UrlBinaryOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreHexBinaryTypeInfo> staticHexBinaryTypeInfo;
+static const QoreNeverDestroyed<QoreHexBinaryOrNothingTypeInfo> staticHexBinaryOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreBase64BinaryTypeInfo> staticBase64BinaryTypeInfo;
+static const QoreNeverDestroyed<QoreBase64BinaryOrNothingTypeInfo> staticBase64BinaryOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreBase64UrlBinaryTypeInfo> staticBase64UrlBinaryTypeInfo;
+static const QoreNeverDestroyed<QoreBase64UrlBinaryOrNothingTypeInfo> staticBase64UrlBinaryOrNothingTypeInfo;
 
-const QoreObjectTypeInfo staticObjectTypeInfo;
-const QoreObjectOrNothingTypeInfo staticObjectOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreObjectTypeInfo> staticObjectTypeInfo;
+static const QoreNeverDestroyed<QoreObjectOrNothingTypeInfo> staticObjectOrNothingTypeInfo;
 
-const QoreDateTypeInfo staticDateTypeInfo;
-const QoreDateOrNothingTypeInfo staticDateOrNothingTypeInfo;
-const QoreAbsoluteDateTypeInfo staticAbsoluteDateTypeInfo;
-const QoreAbsoluteDateOrNothingTypeInfo staticAbsoluteDateOrNothingTypeInfo;
-const QoreRelativeDateTypeInfo staticRelativeDateTypeInfo;
-const QoreRelativeDateOrNothingTypeInfo staticRelativeDateOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreDateTypeInfo> staticDateTypeInfo;
+static const QoreNeverDestroyed<QoreDateOrNothingTypeInfo> staticDateOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreAbsoluteDateTypeInfo> staticAbsoluteDateTypeInfo;
+static const QoreNeverDestroyed<QoreAbsoluteDateOrNothingTypeInfo> staticAbsoluteDateOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreRelativeDateTypeInfo> staticRelativeDateTypeInfo;
+static const QoreNeverDestroyed<QoreRelativeDateOrNothingTypeInfo> staticRelativeDateOrNothingTypeInfo;
 
-const QoreHashTypeInfo staticHashTypeInfo;
-const QoreHashOrNothingTypeInfo staticHashOrNothingTypeInfo;
-const QoreEmptyHashTypeInfo staticEmptyHashTypeInfo;
+static const QoreNeverDestroyed<QoreHashTypeInfo> staticHashTypeInfo;
+static const QoreNeverDestroyed<QoreHashOrNothingTypeInfo> staticHashOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreEmptyHashTypeInfo> staticEmptyHashTypeInfo;
 
-const QoreAutoHashTypeInfo staticAutoHashTypeInfo;
-const QoreAutoHashOrNothingTypeInfo staticAutoHashOrNothingTypeInfo;
-const QoreAutoNoNarrowHashTypeInfo staticAutoNoNarrowHashTypeInfo;
-const QoreAutoNoNarrowHashOrNothingTypeInfo staticAutoNoNarrowHashOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreAutoHashTypeInfo> staticAutoHashTypeInfo;
+static const QoreNeverDestroyed<QoreAutoHashOrNothingTypeInfo> staticAutoHashOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreAutoNoNarrowHashTypeInfo> staticAutoNoNarrowHashTypeInfo;
+static const QoreNeverDestroyed<QoreAutoNoNarrowHashOrNothingTypeInfo> staticAutoNoNarrowHashOrNothingTypeInfo;
 
-const QoreListTypeInfo staticListTypeInfo;
-const QoreListOrNothingTypeInfo staticListOrNothingTypeInfo;
-const QoreEmptyListTypeInfo staticEmptyListTypeInfo;
+static const QoreNeverDestroyed<QoreListTypeInfo> staticListTypeInfo;
+static const QoreNeverDestroyed<QoreListOrNothingTypeInfo> staticListOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreEmptyListTypeInfo> staticEmptyListTypeInfo;
 
-const QoreBufferTypeInfo staticBufferTypeInfo;
-const QoreBufferOrNothingTypeInfo staticBufferOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreBufferTypeInfo> staticBufferTypeInfo;
+static const QoreNeverDestroyed<QoreBufferOrNothingTypeInfo> staticBufferOrNothingTypeInfo;
 
-const QoreAutoListTypeInfo staticAutoListTypeInfo;
-const QoreAutoListOrNothingTypeInfo staticAutoListOrNothingTypeInfo;
-const QoreAutoNoNarrowListTypeInfo staticAutoNoNarrowListTypeInfo;
-const QoreAutoNoNarrowListOrNothingTypeInfo staticAutoNoNarrowListOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreAutoListTypeInfo> staticAutoListTypeInfo;
+static const QoreNeverDestroyed<QoreAutoListOrNothingTypeInfo> staticAutoListOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreAutoNoNarrowListTypeInfo> staticAutoNoNarrowListTypeInfo;
+static const QoreNeverDestroyed<QoreAutoNoNarrowListOrNothingTypeInfo> staticAutoNoNarrowListOrNothingTypeInfo;
 
-const QoreNothingTypeInfo staticNothingTypeInfo;
+static const QoreNeverDestroyed<QoreNothingTypeInfo> staticNothingTypeInfo;
 
-const QoreNullTypeInfo staticNullTypeInfo;
-const QoreNullOrNothingTypeInfo staticNullOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreNullTypeInfo> staticNullTypeInfo;
+static const QoreNeverDestroyed<QoreNullOrNothingTypeInfo> staticNullOrNothingTypeInfo;
 
-const QoreClosureTypeInfo staticClosureTypeInfo;
-const QoreClosureOrNothingTypeInfo staticClosureOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreClosureTypeInfo> staticClosureTypeInfo;
+static const QoreNeverDestroyed<QoreClosureOrNothingTypeInfo> staticClosureOrNothingTypeInfo;
 
-const QoreCallReferenceTypeInfo staticCallReferenceTypeInfo;
-const QoreCallReferenceOrNothingTypeInfo staticCallReferenceOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreCallReferenceTypeInfo> staticCallReferenceTypeInfo;
+static const QoreNeverDestroyed<QoreCallReferenceOrNothingTypeInfo> staticCallReferenceOrNothingTypeInfo;
 
-const QoreReferenceTypeInfo staticReferenceTypeInfo;
-const QoreReferenceOrNothingTypeInfo staticReferenceOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreReferenceTypeInfo> staticReferenceTypeInfo;
+static const QoreNeverDestroyed<QoreReferenceOrNothingTypeInfo> staticReferenceOrNothingTypeInfo;
 
-const QoreHardReferenceTypeInfo staticHardReferenceTypeInfo;
-const QoreHardReferenceOrNothingTypeInfo staticHardReferenceOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreHardReferenceTypeInfo> staticHardReferenceTypeInfo;
+static const QoreNeverDestroyed<QoreHardReferenceOrNothingTypeInfo> staticHardReferenceOrNothingTypeInfo;
 
-const QoreNumberTypeInfo staticNumberTypeInfo;
-const QoreNumberOrNothingTypeInfo staticNumberOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreNumberTypeInfo> staticNumberTypeInfo;
+static const QoreNeverDestroyed<QoreNumberOrNothingTypeInfo> staticNumberOrNothingTypeInfo;
 
-const QoreFloatTypeInfo staticFloatTypeInfo;
-const QoreFloatOrNothingTypeInfo staticFloatOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreFloatTypeInfo> staticFloatTypeInfo;
+static const QoreNeverDestroyed<QoreFloatOrNothingTypeInfo> staticFloatOrNothingTypeInfo;
 
-const QoreCodeTypeInfo staticCodeTypeInfo;
-const QoreCodeOrNothingTypeInfo staticCodeOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreCodeTypeInfo> staticCodeTypeInfo;
+static const QoreNeverDestroyed<QoreCodeOrNothingTypeInfo> staticCodeOrNothingTypeInfo;
 
-const QoreDataTypeInfo staticDataTypeInfo;
-const QoreDataOrNothingTypeInfo staticDataOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreDataTypeInfo> staticDataTypeInfo;
+static const QoreNeverDestroyed<QoreDataOrNothingTypeInfo> staticDataOrNothingTypeInfo;
 
-const QoreSoftBigIntTypeInfo staticSoftBigIntTypeInfo;
-const QoreSoftBigIntOrNothingTypeInfo staticSoftBigIntOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreSoftBigIntTypeInfo> staticSoftBigIntTypeInfo;
+static const QoreNeverDestroyed<QoreSoftBigIntOrNothingTypeInfo> staticSoftBigIntOrNothingTypeInfo;
 
-const QoreSoftFloatTypeInfo staticSoftFloatTypeInfo;
-const QoreSoftFloatOrNothingTypeInfo staticSoftFloatOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreSoftFloatTypeInfo> staticSoftFloatTypeInfo;
+static const QoreNeverDestroyed<QoreSoftFloatOrNothingTypeInfo> staticSoftFloatOrNothingTypeInfo;
 
-const QoreSoftNumberTypeInfo staticSoftNumberTypeInfo;
-const QoreSoftNumberOrNothingTypeInfo staticSoftNumberOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreSoftNumberTypeInfo> staticSoftNumberTypeInfo;
+static const QoreNeverDestroyed<QoreSoftNumberOrNothingTypeInfo> staticSoftNumberOrNothingTypeInfo;
 
-const QoreSoftBoolTypeInfo staticSoftBoolTypeInfo;
-const QoreSoftBoolOrNothingTypeInfo staticSoftBoolOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreSoftBoolTypeInfo> staticSoftBoolTypeInfo;
+static const QoreNeverDestroyed<QoreSoftBoolOrNothingTypeInfo> staticSoftBoolOrNothingTypeInfo;
 
-const QoreSoftCharTypeInfo staticSoftCharTypeInfo;
-const QoreSoftCharOrNothingTypeInfo staticSoftCharOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreSoftCharTypeInfo> staticSoftCharTypeInfo;
+static const QoreNeverDestroyed<QoreSoftCharOrNothingTypeInfo> staticSoftCharOrNothingTypeInfo;
 
-const QoreSoftStringTypeInfo staticSoftStringTypeInfo;
-const QoreSoftStringOrNothingTypeInfo staticSoftStringOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreSoftStringTypeInfo> staticSoftStringTypeInfo;
+static const QoreNeverDestroyed<QoreSoftStringOrNothingTypeInfo> staticSoftStringOrNothingTypeInfo;
 
-const QoreSoftDateTypeInfo staticSoftDateTypeInfo;
-const QoreSoftDateOrNothingTypeInfo staticSoftDateOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreSoftDateTypeInfo> staticSoftDateTypeInfo;
+static const QoreNeverDestroyed<QoreSoftDateOrNothingTypeInfo> staticSoftDateOrNothingTypeInfo;
 
-const QoreSoftListTypeInfo staticSoftListTypeInfo;
-const QoreSoftListOrNothingTypeInfo staticSoftListOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreSoftListTypeInfo> staticSoftListTypeInfo;
+static const QoreNeverDestroyed<QoreSoftListOrNothingTypeInfo> staticSoftListOrNothingTypeInfo;
 
-const QoreSoftAutoListTypeInfo staticSoftAutoListTypeInfo;
-const QoreSoftAutoListOrNothingTypeInfo staticSoftAutoListOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreSoftAutoListTypeInfo> staticSoftAutoListTypeInfo;
+static const QoreNeverDestroyed<QoreSoftAutoListOrNothingTypeInfo> staticSoftAutoListOrNothingTypeInfo;
 
-const QoreTimeoutTypeInfo staticTimeoutTypeInfo;
-const QoreTimeoutOrNothingTypeInfo staticTimeoutOrNothingTypeInfo;
+static const QoreNeverDestroyed<QoreTimeoutTypeInfo> staticTimeoutTypeInfo;
+static const QoreNeverDestroyed<QoreTimeoutOrNothingTypeInfo> staticTimeoutOrNothingTypeInfo;
 
-const QoreIntOrFloatTypeInfo staticIntOrFloatTypeInfo;
+static const QoreNeverDestroyed<QoreIntOrFloatTypeInfo> staticIntOrFloatTypeInfo;
 
-const QoreIntFloatOrNumberTypeInfo staticIntFloatOrNumberTypeInfo;
+static const QoreNeverDestroyed<QoreIntFloatOrNumberTypeInfo> staticIntFloatOrNumberTypeInfo;
 
-const QoreFloatOrNumberTypeInfo staticFloatOrNumberTypeInfo;
+static const QoreNeverDestroyed<QoreFloatOrNumberTypeInfo> staticFloatOrNumberTypeInfo;
 
-const QoreTypeInfo* anyTypeInfo = &staticAnyTypeInfo,
-   *autoTypeInfo = &staticAutoTypeInfo,
-   *autoNoNarrowTypeInfo = &staticAutoNoNarrowTypeInfo,
-   *bigIntTypeInfo = &staticBigIntTypeInfo,
-   *floatTypeInfo = &staticFloatTypeInfo,
-   *boolTypeInfo = &staticBoolTypeInfo,
-   *charTypeInfo = &staticCharTypeInfo,
-   *stringTypeInfo = &staticStringTypeInfo,
-   *binaryTypeInfo = &staticBinaryTypeInfo,
-   *dateTypeInfo = &staticDateTypeInfo,
-   *dateAbsoluteTypeInfo = &staticAbsoluteDateTypeInfo,
-   *dateRelativeTypeInfo = &staticRelativeDateTypeInfo,
-   *objectTypeInfo = &staticObjectTypeInfo,
-   *hashTypeInfo = &staticHashTypeInfo,
-   *emptyHashTypeInfo = &staticEmptyHashTypeInfo,
-   *autoHashTypeInfo = &staticAutoHashTypeInfo,
-   *autoNoNarrowHashTypeInfo = &staticAutoNoNarrowHashTypeInfo,
-   *listTypeInfo = &staticListTypeInfo,
-   *bufferTypeInfo = &staticBufferTypeInfo,
-   *autoListTypeInfo = &staticAutoListTypeInfo,
-   *autoNoNarrowListTypeInfo = &staticAutoNoNarrowListTypeInfo,
-   *emptyListTypeInfo = &staticEmptyListTypeInfo,
-   *nothingTypeInfo = &staticNothingTypeInfo,
-   *nullTypeInfo = &staticNullTypeInfo,
-   *numberTypeInfo = &staticNumberTypeInfo,
-   *runTimeClosureTypeInfo = &staticClosureTypeInfo,
-   *callReferenceTypeInfo = &staticCallReferenceTypeInfo,
-   *referenceTypeInfo = &staticReferenceTypeInfo,
-   *codeTypeInfo = &staticCodeTypeInfo,
-   *hexBinaryTypeInfo = &staticHexBinaryTypeInfo,
-   *base64BinaryTypeInfo = &staticBase64BinaryTypeInfo,
-   *base64UrlBinaryTypeInfo = &staticBase64UrlBinaryTypeInfo,
-   *softBinaryTypeInfo = &staticSoftBinaryTypeInfo,
-   *softBigIntTypeInfo = &staticSoftBigIntTypeInfo,
-   *softFloatTypeInfo = &staticSoftFloatTypeInfo,
-   *softNumberTypeInfo = &staticSoftNumberTypeInfo,
-   *softBoolTypeInfo = &staticSoftBoolTypeInfo,
-   *softCharTypeInfo = &staticSoftCharTypeInfo,
-   *softStringTypeInfo = &staticSoftStringTypeInfo,
-   *softDateTypeInfo = &staticSoftDateTypeInfo,
-   *softListTypeInfo = &staticSoftListTypeInfo,
-   *softAutoListTypeInfo = &staticSoftAutoListTypeInfo,
-   *dataTypeInfo = &staticDataTypeInfo,
-   *timeoutTypeInfo = &staticTimeoutTypeInfo,
-   *bigIntOrFloatTypeInfo = &staticIntOrFloatTypeInfo,
-   *bigIntFloatOrNumberTypeInfo = &staticIntFloatOrNumberTypeInfo,
-   *floatOrNumberTypeInfo = &staticFloatOrNumberTypeInfo,
+const QoreTypeInfo* anyTypeInfo = &staticAnyTypeInfo.value,
+   *autoTypeInfo = &staticAutoTypeInfo.value,
+   *autoNoNarrowTypeInfo = &staticAutoNoNarrowTypeInfo.value,
+   *bigIntTypeInfo = &staticBigIntTypeInfo.value,
+   *floatTypeInfo = &staticFloatTypeInfo.value,
+   *boolTypeInfo = &staticBoolTypeInfo.value,
+   *charTypeInfo = &staticCharTypeInfo.value,
+   *stringTypeInfo = &staticStringTypeInfo.value,
+   *binaryTypeInfo = &staticBinaryTypeInfo.value,
+   *dateTypeInfo = &staticDateTypeInfo.value,
+   *dateAbsoluteTypeInfo = &staticAbsoluteDateTypeInfo.value,
+   *dateRelativeTypeInfo = &staticRelativeDateTypeInfo.value,
+   *objectTypeInfo = &staticObjectTypeInfo.value,
+   *hashTypeInfo = &staticHashTypeInfo.value,
+   *emptyHashTypeInfo = &staticEmptyHashTypeInfo.value,
+   *autoHashTypeInfo = &staticAutoHashTypeInfo.value,
+   *autoNoNarrowHashTypeInfo = &staticAutoNoNarrowHashTypeInfo.value,
+   *listTypeInfo = &staticListTypeInfo.value,
+   *bufferTypeInfo = &staticBufferTypeInfo.value,
+   *autoListTypeInfo = &staticAutoListTypeInfo.value,
+   *autoNoNarrowListTypeInfo = &staticAutoNoNarrowListTypeInfo.value,
+   *emptyListTypeInfo = &staticEmptyListTypeInfo.value,
+   *nothingTypeInfo = &staticNothingTypeInfo.value,
+   *nullTypeInfo = &staticNullTypeInfo.value,
+   *numberTypeInfo = &staticNumberTypeInfo.value,
+   *runTimeClosureTypeInfo = &staticClosureTypeInfo.value,
+   *callReferenceTypeInfo = &staticCallReferenceTypeInfo.value,
+   *referenceTypeInfo = &staticReferenceTypeInfo.value,
+   *codeTypeInfo = &staticCodeTypeInfo.value,
+   *hexBinaryTypeInfo = &staticHexBinaryTypeInfo.value,
+   *base64BinaryTypeInfo = &staticBase64BinaryTypeInfo.value,
+   *base64UrlBinaryTypeInfo = &staticBase64UrlBinaryTypeInfo.value,
+   *softBinaryTypeInfo = &staticSoftBinaryTypeInfo.value,
+   *softBigIntTypeInfo = &staticSoftBigIntTypeInfo.value,
+   *softFloatTypeInfo = &staticSoftFloatTypeInfo.value,
+   *softNumberTypeInfo = &staticSoftNumberTypeInfo.value,
+   *softBoolTypeInfo = &staticSoftBoolTypeInfo.value,
+   *softCharTypeInfo = &staticSoftCharTypeInfo.value,
+   *softStringTypeInfo = &staticSoftStringTypeInfo.value,
+   *softDateTypeInfo = &staticSoftDateTypeInfo.value,
+   *softListTypeInfo = &staticSoftListTypeInfo.value,
+   *softAutoListTypeInfo = &staticSoftAutoListTypeInfo.value,
+   *dataTypeInfo = &staticDataTypeInfo.value,
+   *timeoutTypeInfo = &staticTimeoutTypeInfo.value,
+   *bigIntOrFloatTypeInfo = &staticIntOrFloatTypeInfo.value,
+   *bigIntFloatOrNumberTypeInfo = &staticIntFloatOrNumberTypeInfo.value,
+   *floatOrNumberTypeInfo = &staticFloatOrNumberTypeInfo.value,
 
-   *bigIntOrNothingTypeInfo = &staticBigIntOrNothingTypeInfo,
-   *floatOrNothingTypeInfo = &staticFloatOrNothingTypeInfo,
-   *numberOrNothingTypeInfo = &staticNumberOrNothingTypeInfo,
-   *stringOrNothingTypeInfo = &staticStringOrNothingTypeInfo,
-   *boolOrNothingTypeInfo = &staticBoolOrNothingTypeInfo,
-   *charOrNothingTypeInfo = &staticCharOrNothingTypeInfo,
-   *binaryOrNothingTypeInfo = &staticBinaryOrNothingTypeInfo,
-   *objectOrNothingTypeInfo = &staticObjectOrNothingTypeInfo,
-   *dateOrNothingTypeInfo = &staticDateOrNothingTypeInfo,
-   *dateAbsoluteOrNothingTypeInfo = &staticAbsoluteDateOrNothingTypeInfo,
-   *dateRelativeOrNothingTypeInfo = &staticRelativeDateOrNothingTypeInfo,
-   *hashOrNothingTypeInfo = &staticHashOrNothingTypeInfo,
-   *autoHashOrNothingTypeInfo = &staticAutoHashOrNothingTypeInfo,
-   *autoNoNarrowHashOrNothingTypeInfo = &staticAutoNoNarrowHashOrNothingTypeInfo,
-   *listOrNothingTypeInfo = &staticListOrNothingTypeInfo,
-   *bufferOrNothingTypeInfo = &staticBufferOrNothingTypeInfo,
-   *autoListOrNothingTypeInfo = &staticAutoListOrNothingTypeInfo,
-   *autoNoNarrowListOrNothingTypeInfo = &staticAutoNoNarrowListOrNothingTypeInfo,
-   *nullOrNothingTypeInfo = &staticNullOrNothingTypeInfo,
-   *codeOrNothingTypeInfo = &staticCodeOrNothingTypeInfo,
-   *dataOrNothingTypeInfo = &staticDataOrNothingTypeInfo,
-   *referenceOrNothingTypeInfo = &staticReferenceOrNothingTypeInfo,
+   *bigIntOrNothingTypeInfo = &staticBigIntOrNothingTypeInfo.value,
+   *floatOrNothingTypeInfo = &staticFloatOrNothingTypeInfo.value,
+   *numberOrNothingTypeInfo = &staticNumberOrNothingTypeInfo.value,
+   *stringOrNothingTypeInfo = &staticStringOrNothingTypeInfo.value,
+   *boolOrNothingTypeInfo = &staticBoolOrNothingTypeInfo.value,
+   *charOrNothingTypeInfo = &staticCharOrNothingTypeInfo.value,
+   *binaryOrNothingTypeInfo = &staticBinaryOrNothingTypeInfo.value,
+   *objectOrNothingTypeInfo = &staticObjectOrNothingTypeInfo.value,
+   *dateOrNothingTypeInfo = &staticDateOrNothingTypeInfo.value,
+   *dateAbsoluteOrNothingTypeInfo = &staticAbsoluteDateOrNothingTypeInfo.value,
+   *dateRelativeOrNothingTypeInfo = &staticRelativeDateOrNothingTypeInfo.value,
+   *hashOrNothingTypeInfo = &staticHashOrNothingTypeInfo.value,
+   *autoHashOrNothingTypeInfo = &staticAutoHashOrNothingTypeInfo.value,
+   *autoNoNarrowHashOrNothingTypeInfo = &staticAutoNoNarrowHashOrNothingTypeInfo.value,
+   *listOrNothingTypeInfo = &staticListOrNothingTypeInfo.value,
+   *bufferOrNothingTypeInfo = &staticBufferOrNothingTypeInfo.value,
+   *autoListOrNothingTypeInfo = &staticAutoListOrNothingTypeInfo.value,
+   *autoNoNarrowListOrNothingTypeInfo = &staticAutoNoNarrowListOrNothingTypeInfo.value,
+   *nullOrNothingTypeInfo = &staticNullOrNothingTypeInfo.value,
+   *codeOrNothingTypeInfo = &staticCodeOrNothingTypeInfo.value,
+   *dataOrNothingTypeInfo = &staticDataOrNothingTypeInfo.value,
+   *referenceOrNothingTypeInfo = &staticReferenceOrNothingTypeInfo.value,
 
-   *hexBinaryOrNothingTypeInfo = &staticHexBinaryOrNothingTypeInfo,
-   *base64BinaryOrNothingTypeInfo = &staticBase64BinaryOrNothingTypeInfo,
-   *base64UrlBinaryOrNothingTypeInfo = &staticBase64UrlBinaryOrNothingTypeInfo,
-   *softBinaryOrNothingTypeInfo = &staticSoftBinaryOrNothingTypeInfo,
-   *softBigIntOrNothingTypeInfo = &staticSoftBigIntOrNothingTypeInfo,
-   *softFloatOrNothingTypeInfo = &staticSoftFloatOrNothingTypeInfo,
-   *softNumberOrNothingTypeInfo = &staticSoftNumberOrNothingTypeInfo,
-   *softBoolOrNothingTypeInfo = &staticSoftBoolOrNothingTypeInfo,
-   *softCharOrNothingTypeInfo = &staticSoftCharOrNothingTypeInfo,
-   *softStringOrNothingTypeInfo = &staticSoftStringOrNothingTypeInfo,
-   *softDateOrNothingTypeInfo = &staticSoftDateOrNothingTypeInfo,
-   *softListOrNothingTypeInfo = &staticSoftListOrNothingTypeInfo,
-   *softAutoListOrNothingTypeInfo = &staticSoftAutoListOrNothingTypeInfo,
-   *timeoutOrNothingTypeInfo = &staticTimeoutOrNothingTypeInfo;
+   *hexBinaryOrNothingTypeInfo = &staticHexBinaryOrNothingTypeInfo.value,
+   *base64BinaryOrNothingTypeInfo = &staticBase64BinaryOrNothingTypeInfo.value,
+   *base64UrlBinaryOrNothingTypeInfo = &staticBase64UrlBinaryOrNothingTypeInfo.value,
+   *softBinaryOrNothingTypeInfo = &staticSoftBinaryOrNothingTypeInfo.value,
+   *softBigIntOrNothingTypeInfo = &staticSoftBigIntOrNothingTypeInfo.value,
+   *softFloatOrNothingTypeInfo = &staticSoftFloatOrNothingTypeInfo.value,
+   *softNumberOrNothingTypeInfo = &staticSoftNumberOrNothingTypeInfo.value,
+   *softBoolOrNothingTypeInfo = &staticSoftBoolOrNothingTypeInfo.value,
+   *softCharOrNothingTypeInfo = &staticSoftCharOrNothingTypeInfo.value,
+   *softStringOrNothingTypeInfo = &staticSoftStringOrNothingTypeInfo.value,
+   *softDateOrNothingTypeInfo = &staticSoftDateOrNothingTypeInfo.value,
+   *softListOrNothingTypeInfo = &staticSoftListOrNothingTypeInfo.value,
+   *softAutoListOrNothingTypeInfo = &staticSoftAutoListOrNothingTypeInfo.value,
+   *timeoutOrNothingTypeInfo = &staticTimeoutOrNothingTypeInfo.value;
 
 QoreListNode* emptyList;
 QoreHashNode* emptyHash;
@@ -286,28 +291,36 @@ QoreNumberNode* ZeroNumber, * NaNumber, * InfinityNumber, * piNumber;
 
 // map from names used when parsing to types
 typedef std::map<const char* , const QoreTypeInfo* , ltstr> str_typeinfo_map_t;
-static str_typeinfo_map_t str_typeinfo_map;
-static str_typeinfo_map_t str_ornothingtypeinfo_map;
+static QoreNeverDestroyed<str_typeinfo_map_t> str_typeinfo_map_storage;
+static str_typeinfo_map_t& str_typeinfo_map = str_typeinfo_map_storage.value;
+static QoreNeverDestroyed<str_typeinfo_map_t> str_ornothingtypeinfo_map_storage;
+static str_typeinfo_map_t& str_ornothingtypeinfo_map = str_ornothingtypeinfo_map_storage.value;
 
 // map from types to type info
 typedef std::map<qore_type_t, const QoreTypeInfo* > type_typeinfo_map_t;
-static type_typeinfo_map_t type_typeinfo_map;
-static type_typeinfo_map_t type_ornothingtypeinfo_map;
+static QoreNeverDestroyed<type_typeinfo_map_t> type_typeinfo_map_storage;
+static type_typeinfo_map_t& type_typeinfo_map = type_typeinfo_map_storage.value;
+static QoreNeverDestroyed<type_typeinfo_map_t> type_ornothingtypeinfo_map_storage;
+static type_typeinfo_map_t& type_ornothingtypeinfo_map = type_ornothingtypeinfo_map_storage.value;
 
 // global external type map
-static type_typeinfo_map_t extern_type_info_map;
+static QoreNeverDestroyed<type_typeinfo_map_t> extern_type_info_map_storage;
+static type_typeinfo_map_t& extern_type_info_map = extern_type_info_map_storage.value;
 
 // map from types to names
 typedef std::map<qore_type_t, const char* > type_str_map_t;
-static type_str_map_t type_str_map;
+static QoreNeverDestroyed<type_str_map_t> type_str_map_storage;
+static type_str_map_t& type_str_map = type_str_map_storage.value;
 
 // map from "or nothing" types to simple types
 typedef std::map<const QoreTypeInfo*, const QoreTypeInfo*> typeinfo_map_t;
-static typeinfo_map_t typeinfo_or_nothing_map;
+static QoreNeverDestroyed<typeinfo_map_t> typeinfo_or_nothing_map_storage;
+static typeinfo_map_t& typeinfo_or_nothing_map = typeinfo_or_nothing_map_storage.value;
 
 // the or-nothing types of the builtin types, found with QoreTypeInfo::getBuiltinOrNothingIndex() - 1; filled by
 // init_qore_types() before other threads run
-static std::vector<const QoreTypeInfo*> builtin_or_nothing_types;
+static QoreNeverDestroyed<std::vector<const QoreTypeInfo*>> builtin_or_nothing_types_storage;
+static std::vector<const QoreTypeInfo*>& builtin_or_nothing_types = builtin_or_nothing_types_storage.value;
 
 static void set_builtin_or_nothing_type(const QoreTypeInfo* typeInfo, const QoreTypeInfo* orNothingTypeInfo) {
     builtin_or_nothing_types.push_back(orNothingTypeInfo);
@@ -316,9 +329,11 @@ static void set_builtin_or_nothing_type(const QoreTypeInfo* typeInfo, const Qore
     typeInfo->setBuiltinOrNothingIndex(static_cast<uint16_t>(builtin_or_nothing_types.size()));
 }
 
-static QoreThreadLock ctl; // complex type lock
+// complex type lock
+static QoreNeverDestroyed<QoreThreadLock> ctl_storage;
+static QoreThreadLock& ctl = ctl_storage.value;
 // the type caches can be used in a child process created with fork() (see QoreForkHandlers.h)
-static QoreForkThreadLock ctl_fork_handler(ctl, QFLR_LEAF, "complex_types");
+static QoreNeverDestroyed<QoreForkThreadLock> ctl_fork_handler(ctl, QFLR_LEAF, "complex_types");
 
 const type_vec_t* QoreLegacyTypeVec::make(const orphanable_type_vec_t& src) const {
     // under the lock that refresh() takes: a copy made while the types are orphaned reads their tombstones
@@ -462,10 +477,14 @@ protected:
     }
 };
 
-static std::mutex aot_deferred_type_info_mutex;
-static std::unordered_map<std::string, std::unique_ptr<QoreAOTDeferredTypeInfo>> aot_deferred_type_info_map;
-static QoreForkStdMutex aot_deferred_type_info_fork_handler(aot_deferred_type_info_mutex, QFLR_LEAF,
-    "aot_deferred_types");
+static QoreNeverDestroyed<std::mutex> aot_deferred_type_info_mutex_storage;
+static std::mutex& aot_deferred_type_info_mutex = aot_deferred_type_info_mutex_storage.value;
+static QoreNeverDestroyed<std::unordered_map<std::string, std::unique_ptr<QoreAOTDeferredTypeInfo>>>
+    aot_deferred_type_info_map_storage;
+static std::unordered_map<std::string, std::unique_ptr<QoreAOTDeferredTypeInfo>>& aot_deferred_type_info_map
+    = aot_deferred_type_info_map_storage.value;
+static QoreNeverDestroyed<QoreForkStdMutex> aot_deferred_type_info_fork_handler(aot_deferred_type_info_mutex,
+    QFLR_LEAF, "aot_deferred_types");
 
 static std::string aotDeferredTypeQorePath(const char* qore_path) {
     if (!qore_path) {
@@ -579,15 +598,24 @@ qore_type_t QoreAcceptSpec::getFastType(const QoreTypeSpec& spec) {
 }
 
 typedef std::map<const QoreTypeInfo*, QoreTypeInfo*> tmap_t;
-tmap_t ch_map,          // complex hash map
-   chon_map,            // complex hash or nothing map
-   cl_map,              // complex list map
-   clon_map,            // complex list or nothing map
-   chr_map,             // complex hard reference map
-   cr_map,              // complex reference map
-   cron_map,            // complex reference or nothing map
-   csl_map,             // complex softlist map
-   cslon_map;           // complex softlist or nothing map
+static QoreNeverDestroyed<tmap_t> ch_map_storage;
+tmap_t& ch_map = ch_map_storage.value;                                  // complex hash map
+static QoreNeverDestroyed<tmap_t> chon_map_storage;
+tmap_t& chon_map = chon_map_storage.value;                              // complex hash or nothing map
+static QoreNeverDestroyed<tmap_t> cl_map_storage;
+tmap_t& cl_map = cl_map_storage.value;                                  // complex list map
+static QoreNeverDestroyed<tmap_t> clon_map_storage;
+tmap_t& clon_map = clon_map_storage.value;                              // complex list or nothing map
+static QoreNeverDestroyed<tmap_t> chr_map_storage;
+tmap_t& chr_map = chr_map_storage.value;                                // complex hard reference map
+static QoreNeverDestroyed<tmap_t> cr_map_storage;
+tmap_t& cr_map = cr_map_storage.value;                                  // complex reference map
+static QoreNeverDestroyed<tmap_t> cron_map_storage;
+tmap_t& cron_map = cron_map_storage.value;                              // complex reference or nothing map
+static QoreNeverDestroyed<tmap_t> csl_map_storage;
+tmap_t& csl_map = csl_map_storage.value;                                // complex softlist map
+static QoreNeverDestroyed<tmap_t> cslon_map_storage;
+tmap_t& cslon_map = cslon_map_storage.value;                            // complex softlist or nothing map
 
 struct ComplexBufferCacheKey {
     QoreBufferElementType elementType;
@@ -602,13 +630,17 @@ struct ComplexBufferCacheKey {
 };
 
 typedef std::map<ComplexBufferCacheKey, QoreTypeInfo*> complex_buffer_map_t;
-static complex_buffer_map_t cb_map,       // complex buffer map
-                            cbon_map;     // complex buffer or nothing map
+static QoreNeverDestroyed<complex_buffer_map_t> cb_map_storage;
+static complex_buffer_map_t& cb_map = cb_map_storage.value;             // complex buffer map
+static QoreNeverDestroyed<complex_buffer_map_t> cbon_map_storage;
+static complex_buffer_map_t& cbon_map = cbon_map_storage.value;         // complex buffer or nothing map
 
 // Cache for union types - keyed by sorted vector of member types
 typedef std::map<type_vec_t, QoreUnionTypeInfo*> union_map_t;
-static union_map_t union_map,       // union types
-                   union_on_map;    // union or-nothing types
+static QoreNeverDestroyed<union_map_t> union_map_storage;
+static union_map_t& union_map = union_map_storage.value;                // union types
+static QoreNeverDestroyed<union_map_t> union_on_map_storage;
+static union_map_t& union_on_map = union_on_map_storage.value;          // union or-nothing types
 
 // Cache key for typed callable types: (returnType, paramTypes, varargs, or_nothing)
 struct ComplexCodeCacheKey {
@@ -630,7 +662,8 @@ struct ComplexCodeCacheKey {
 
 // Cache for typed callable types
 typedef std::map<ComplexCodeCacheKey, QoreComplexCodeTypeInfo*> complex_code_map_t;
-static complex_code_map_t complex_code_map;
+static QoreNeverDestroyed<complex_code_map_t> complex_code_map_storage;
+static complex_code_map_t& complex_code_map = complex_code_map_storage.value;
 
 struct ParameterizedClassCacheKey {
     const QoreClass* baseClass;
@@ -648,7 +681,8 @@ struct ParameterizedClassCacheKey {
 };
 
 typedef std::map<ParameterizedClassCacheKey, QoreParameterizedClassTypeInfo*> parameterized_class_map_t;
-static parameterized_class_map_t parameterized_class_map;
+static QoreNeverDestroyed<parameterized_class_map_t> parameterized_class_map_storage;
+static parameterized_class_map_t& parameterized_class_map = parameterized_class_map_storage.value;
 
 enum TypeParameterOwnerKind : unsigned {
     TPO_CLASS = 0,
@@ -671,7 +705,8 @@ struct TypeParameterCacheKey {
 };
 
 typedef std::map<TypeParameterCacheKey, QoreTypeParameterTypeInfo*> type_parameter_map_t;
-static type_parameter_map_t type_parameter_map;
+static QoreNeverDestroyed<type_parameter_map_t> type_parameter_map_storage;
+static type_parameter_map_t& type_parameter_map = type_parameter_map_storage.value;
 
 struct WildcardTypeCacheKey {
     QoreWildcardKind kind;
@@ -686,20 +721,23 @@ struct WildcardTypeCacheKey {
 };
 
 typedef std::map<WildcardTypeCacheKey, QoreWildcardTypeInfo*> wildcard_type_map_t;
-static wildcard_type_map_t wildcard_type_map;
+static QoreNeverDestroyed<wildcard_type_map_t> wildcard_type_map_storage;
+static wildcard_type_map_t& wildcard_type_map = wildcard_type_map_storage.value;
 
 //! Every type and type-parameter owner some derived-type cache entry is keyed by, guarded by ctl
 /** Lets qore_purge_derived_types() return at once for the great majority of destroyed types, which no
     derived type was ever built on, instead of scanning every cache for each one.
 */
-static std::unordered_set<const void*> derived_type_keys;
+static QoreNeverDestroyed<std::unordered_set<const void*>> derived_type_keys_storage;
+static std::unordered_set<const void*>& derived_type_keys = derived_type_keys_storage.value;
 
 //! The declarations (and signatures) that own a type parameter type of type_parameter_map, guarded by ctl
 /** Kept apart from derived_type_keys: a declaration's own type parameter types do not name it for the decision to
     keep it after its last reference is released (type_owner_derived()), as only its own code and the types derived
     from them use them; they are orphaned and retired when it is destroyed (issue #6419)
 */
-static std::unordered_set<const void*> type_param_owner_keys;
+static QoreNeverDestroyed<std::unordered_set<const void*>> type_param_owner_keys_storage;
+static std::unordered_set<const void*>& type_param_owner_keys = type_param_owner_keys_storage.value;
 
 //! Records the keys of a new derived-type cache entry; the caller holds ctl
 static void noteDerivedTypeKeys(const void* first, const type_vec_t& types) {
@@ -712,8 +750,10 @@ static void noteDerivedTypeKeys(const void* first, const type_vec_t& types) {
 }
 
 // rwlock for global type map
-static QoreRWLock extern_type_info_map_lock;
-static QoreForkRWLock extern_type_info_map_fork_handler(extern_type_info_map_lock, QFLR_LEAF, "external_types");
+static QoreNeverDestroyed<QoreRWLock> extern_type_info_map_lock_storage;
+static QoreRWLock& extern_type_info_map_lock = extern_type_info_map_lock_storage.value;
+static QoreNeverDestroyed<QoreForkRWLock> extern_type_info_map_fork_handler(extern_type_info_map_lock, QFLR_LEAF,
+    "external_types");
 
 static void do_maps(qore_type_t t, const char* name, const QoreTypeInfo* typeInfo,
         const QoreTypeInfo* orNothingTypeInfo) {
@@ -798,9 +838,11 @@ void init_qore_types() {
 }
 
 //! derived types removed from the caches because a type they refer to was destroyed; deleted at library cleanup
-static std::vector<QoreTypeInfo*> retired_derived_types;
+static QoreNeverDestroyed<std::vector<QoreTypeInfo*>> retired_derived_types_storage;
+static std::vector<QoreTypeInfo*>& retired_derived_types = retired_derived_types_storage.value;
 //! the retirement epoch of each element of retired_derived_types (see qore_type_retire_epoch), guarded by ctl
-static std::vector<uint64_t> retired_derived_type_epochs;
+static QoreNeverDestroyed<std::vector<uint64_t>> retired_derived_type_epochs_storage;
+static std::vector<uint64_t>& retired_derived_type_epochs = retired_derived_type_epochs_storage.value;
 
 std::atomic<uint64_t> qore_type_retire_epoch{1};
 
@@ -1144,7 +1186,8 @@ static void qore_purge_derived_types_intern(const void* owner, std::set<const Qo
 
 //! The class, hashdecl and enum declarations retired and not freed yet (issue #5790; see QoreTypeOwner), guarded by
 //! ctl
-static std::vector<QoreTypeOwner*> retired_type_owners;
+static QoreNeverDestroyed<std::vector<QoreTypeOwner*>> retired_type_owners_storage;
+static std::vector<QoreTypeOwner*>& retired_type_owners = retired_type_owners_storage.value;
 //! true while retired declarations wait to be freed, read without the lock (see qore_type_retirement_free())
 std::atomic<bool> qore_type_retirement_pending{false};
 //! true once library cleanup has started: retired declarations are no longer orphaned or freed before it (issue #6419)
@@ -1306,7 +1349,8 @@ struct QoreTypeOwnerGroup {
 };
 
 //! The groups not collected yet, guarded by ctl
-static std::set<QoreTypeOwnerGroup*> type_owner_groups;
+static QoreNeverDestroyed<std::set<QoreTypeOwnerGroup*>> type_owner_groups_storage;
+static std::set<QoreTypeOwnerGroup*>& type_owner_groups = type_owner_groups_storage.value;
 
 //! The declarations whose names are counted (they hold references to the declarations that they name), guarded by ctl
 /** Not destroyed: declarations are freed at static destruction too.  Library cleanup frees the declarations that only
@@ -1528,9 +1572,12 @@ public:
 private:
     QoreTypeOwnerReleaseQueue& q;
 };
-}
 
-static thread_local QoreTypeOwnerReleaseQueue type_owner_release_queue;
+struct type_owner_release_queue_tag {};
+//! the release queue of the thread; not a thread_local object with a destructor, as code run at exit by the static
+//! objects releases declarations after exit() destroyed the thread-local objects of its thread (qore#8448)
+using type_owner_release_queue_tls = QoreTeardownSafeTls<QoreTypeOwnerReleaseQueue, type_owner_release_queue_tag>;
+}
 
 //! Releases references to declarations; the caller does not hold ctl
 /** A release can free a declaration whose destructor releases others in turn: they are queued and released here, so a
@@ -1540,7 +1587,17 @@ static void type_owner_release(std::vector<QoreTypeOwner*>& release_list) {
     if (release_list.empty()) {
         return;
     }
-    QoreTypeOwnerReleaseQueue& q = type_owner_release_queue;
+    // called by destructors: it must not throw, so without the queue (no memory for it), the references are released
+    // here, and a chain of declarations is then freed with recursion
+    QoreTypeOwnerReleaseQueue* qp = type_owner_release_queue_tls::tryGet();
+    if (!qp) {
+        for (QoreTypeOwner* o : release_list) {
+            o->derefTypeOwner();
+        }
+        release_list.clear();
+        return;
+    }
+    QoreTypeOwnerReleaseQueue& q = *qp;
     if (q.active) {
         q.pending.insert(q.pending.end(), release_list.begin(), release_list.end());
         return;
@@ -1588,7 +1645,12 @@ static QoreTypeOwner* qore_user_decl_type_owner(const QoreTypeInfo* ti) {
     if (!ti) {
         return nullptr;
     }
-    if (dynamic_cast<const QoreClassTypeInfo*>(ti)) {
+    if (const QoreClassTypeInfo* cti = dynamic_cast<const QoreClassTypeInfo*>(ti)) {
+        // the type of a Program-scoped pending class is its placeholder's, also once its specs name the class bound
+        // (qore#7703)
+        if (const QoreClass* ph = cti->getPendingPlaceholder()) {
+            return qore_user_class_owner(ph);
+        }
         return qore_user_class_owner(ti->getAcceptSpecs()[0].spec.getClass());
     }
     if (dynamic_cast<const QoreHashDeclTypeInfo*>(ti)) {
@@ -1803,7 +1865,38 @@ private:
 /** A retired derived type is orphaned from the declaration whose retirement retired it; the pointers to the other user
     declarations that it names are orphaned when they are retired in turn (see QoreDerivedTypeOrphaner)
 */
-static std::map<QoreTypeOwner*, std::set<const QoreTypeInfo*>> retired_derived_naming;
+static QoreNeverDestroyed<std::map<QoreTypeOwner*, std::set<const QoreTypeInfo*>>> retired_derived_naming_storage;
+static std::map<QoreTypeOwner*, std::set<const QoreTypeInfo*>>& retired_derived_naming
+    = retired_derived_naming_storage.value;
+
+QoreThreadLock& qore_complex_type_lock() {
+    return ctl;
+}
+
+void qore_type_note_derived_key_locked(const void* key) {
+    derived_type_keys.insert(key);
+}
+
+void qore_type_note_named_locked(QoreTypeOwner* owner, const QoreTypeInfo* ti) {
+    retired_derived_naming[owner].insert(ti);
+}
+
+void qore_type_unnote_named(const QoreTypeInfo* t1, const QoreTypeInfo* t2) {
+    AutoLocker al(ctl);
+    qore_type_unnote_named_locked(t1, t2);
+}
+
+void qore_type_unnote_named_locked(const QoreTypeInfo* t1, const QoreTypeInfo* t2) {
+    for (auto i = retired_derived_naming.begin(), e = retired_derived_naming.end(); i != e;) {
+        i->second.erase(t1);
+        i->second.erase(t2);
+        if (i->second.empty()) {
+            i = retired_derived_naming.erase(i);
+        } else {
+            ++i;
+        }
+    }
+}
 
 //! Purges the derived types built on a declaration's types and orphans the derived types retired (issue #6419)
 /** @param key the declaration's key in the caches (see qore_purge_derived_types())
@@ -1826,8 +1919,14 @@ static void qore_purge_and_orphan_derived_types(const void* key, const QoreTypeI
         && !type_retirement_off.load(std::memory_order_acquire);
     std::vector<QoreTypeInfo*> retired;
     qore_purge_derived_types_intern(key, dead, orphan ? &retired : nullptr);
+    // the retired derived types are not bound with the pending classes whose specs they copied (qore#7703)
+    qore_pending_class_untrack_copied_types(retired);
     // the derived types retired before that name the declaration being retired
     std::set<const QoreTypeInfo*> named_before;
+    // the placeholder classes of the pending classes of a Program bound to the declaration, kept while their types
+    // are orphaned (qore#7703)
+    std::vector<const QoreClass*> held;
+    ON_BLOCK_EXIT([&held] () { qore_pending_class_release_held(held); });
     if (orphan && retiring) {
         AutoLocker al(ctl);
         auto i = retired_derived_naming.find(retiring);
@@ -1835,6 +1934,8 @@ static void qore_purge_and_orphan_derived_types(const void* key, const QoreTypeI
             named_before.swap(i->second);
             retired_derived_naming.erase(i);
         }
+        // the types of the pending classes of a Program bound to the class, and their copies (qore#7703)
+        qore_pending_class_collect_named_locked(retiring, named_before, held);
     }
     if (!retired.empty() || !named_before.empty()) {
         // the declaration being destroyed, if any, whose pointers are left
@@ -1937,6 +2038,11 @@ bool qore_type_owner_released(QoreTypeOwner* owner) {
             type_owner_mark_forever_names(owner);
         }
     }
+#ifdef DEBUG
+    // a test can hold the retirement of a placeholder class of a pending class here, while its count is zero
+    // (qore#7703)
+    qore_dbg_pending_placeholder_retiring(owner);
+#endif
     // the caches drop the entries built on the types; the derived types are retired, as their addresses are kept, and
     // orphaned: they name the declaration's tombstone from now on (issue #6419)
     qore_purge_and_orphan_derived_types(owner->getTypeOwnerKey(), owner->getTypeOwnerType(),
@@ -2040,8 +2146,13 @@ void qore_type_owner_destroyed(QoreTypeOwner* owner) {
 
 //! Returns the declaration (class, hashdecl or enum) whose own type or or-nothing type \a ti is, or nullptr
 static QoreTypeOwner* type_owner_of_decl_type(const QoreTypeInfo* ti) {
-    if (dynamic_cast<const QoreClassTypeInfo*>(ti)) {
-        const QoreClass* qc = QoreTypeInfo::getReturnClass(ti);
+    if (const QoreClassTypeInfo* cti = dynamic_cast<const QoreClassTypeInfo*>(ti)) {
+        // the type of a Program-scoped pending class is its placeholder's, also once its specs name the class bound
+        // (qore#7703)
+        const QoreClass* qc = cti->getPendingPlaceholder();
+        if (!qc) {
+            qc = QoreTypeInfo::getReturnClass(ti);
+        }
         if (qc) {
             qore_class_private* priv = qore_class_private::get(*const_cast<QoreClass*>(qc));
             if (priv) {
@@ -3054,6 +3165,8 @@ void delete_qore_types() {
 
     // the tombstones of the declarations freed after their retirement (issue #6419)
     qore_free_type_tombstones();
+    // the pending classes and their placeholder classes, whose types derived types can name (qore#7703)
+    qore_free_pending_classes();
 
     // dereference global default values
     NullString->deref();
@@ -4085,10 +4198,20 @@ static const QoreTypeInfo* qore_get_wildcard_type_intern(QoreWildcardKind kind, 
         return i->second;
     }
 
-    QoreWildcardTypeInfo* ti = new QoreWildcardTypeInfo(kind, bound);
+    std::unique_ptr<QoreWildcardTypeInfo> ti(new QoreWildcardTypeInfo(kind, bound));
     derived_type_keys.insert(key.bound);
-    wildcard_type_map.insert(i, wildcard_type_map_t::value_type(key, ti));
-    return ti;
+    wildcard_type_map_t::iterator ni = wildcard_type_map.insert(i, wildcard_type_map_t::value_type(key, ti.get()));
+    // a wildcard type with a bound copies its specs: the copies of the specs of a pending class's types are bound with
+    // it (qore#7703); the registration registers all of them or none
+    if (bound) {
+        try {
+            qore_pending_class_track_copied_specs(ti.get());
+        } catch (...) {
+            wildcard_type_map.erase(ni);
+            throw;
+        }
+    }
+    return ti.release();
 }
 
 const QoreTypeInfo* qore_get_wildcard_type() {
@@ -4928,10 +5051,13 @@ static QoreUnionTypeInfo* qore_make_union_type(const type_vec_t& key, bool or_no
     QoreString path = build_union_name(key, or_nothing && !has_nothing, true);
 
     // Create the union type
-    QoreUnionTypeInfo* ti = new QoreUnionTypeInfo(std::move(accept_vec), std::move(return_vec), name, path, key,
-        or_nothing || has_nothing);
+    std::unique_ptr<QoreUnionTypeInfo> ti(new QoreUnionTypeInfo(std::move(accept_vec), std::move(return_vec), name,
+        path, key, or_nothing || has_nothing));
     ti->initExactMembers(value_types);
-    return ti;
+    // the union copies the specs of its members: the copies of the specs of a pending class's types are bound with it
+    // (qore#7703)
+    qore_pending_class_track_copied_specs(ti.get());
+    return ti.release();
 }
 
 const QoreTypeInfo* qore_get_union_type(const type_vec_t& member_types, bool or_nothing) {
@@ -4984,8 +5110,17 @@ const QoreTypeInfo* qore_get_union_type(const type_vec_t& member_types, bool or_
             }
             if (!value_types.empty()) {
                 QoreUnionTypeInfo* ti = qore_make_union_type(key, or_nothing, has_nothing, value_types);
-                noteDerivedTypeKeys(nullptr, key);
-                cache[key] = ti;
+                try {
+                    noteDerivedTypeKeys(nullptr, key);
+                    cache[key] = ti;
+                } catch (...) {
+                    // the union is not published: its registrations with the pending classes are removed before it
+                    // is freed (qore#7703)
+                    qore_type_unnote_named_locked(ti, nullptr);
+                    qore_pending_class_untrack_copied_types({ti});
+                    delete ti;
+                    throw;
+                }
                 return ti;
             }
         }
@@ -5674,6 +5809,25 @@ const QoreTypeInfo* qore_get_complex_code_or_nothing_type(const QoreTypeInfo* re
     return qore_get_complex_code_type(return_type, param_types, varargs, true);
 }
 
+static const QoreTypeInfo* get_substituted_or_nothing_arg(const QoreTypeInfo* arg) {
+    if (const QoreTypeParameterTypeInfo* arg_tpi = qore_get_type_parameter_type_info(arg)) {
+        if (arg_tpi->isOrNothing()) {
+            return arg;
+        }
+        if (const QoreClass* oc = arg_tpi->getOwnerClass()) {
+            return qore_get_type_parameter_type(oc, arg_tpi->getIndex(), arg_tpi->getParameterName().c_str(), true);
+        }
+        if (const TypedHashDecl* oh = arg_tpi->getOwnerHashDecl()) {
+            return oh->getTypeParameterType(arg_tpi->getIndex(), arg_tpi->getParameterName().c_str(), true);
+        }
+        if (const UserSignature* os = arg_tpi->getOwnerSignature()) {
+            return os->getTypeParameterType(arg_tpi->getIndex(), true);
+        }
+        return arg;
+    }
+    return get_or_nothing_type_check(arg);
+}
+
 static const QoreTypeInfo* get_substituted_type_param_arg(const QoreTypeParameterTypeInfo* tpi,
         const QoreTypeInfo* receiver_type_info, const QoreTypeParamInstantiation* type_param_inst) {
     // the declaration of the type parameter was destroyed: no receiver or instantiation can be of it (issue #6419)
@@ -5687,7 +5841,7 @@ static const QoreTypeInfo* get_substituted_type_param_arg(const QoreTypeParamete
         }
 
         const QoreTypeInfo* arg = type_param_inst->type_args[tpi->getIndex()];
-        return tpi->isOrNothing() ? get_or_nothing_type_check(arg) : arg;
+        return tpi->isOrNothing() ? get_substituted_or_nothing_arg(arg) : arg;
     }
 
     if (const TypedHashDecl* owner_hashdecl = tpi->getOwnerHashDecl()) {
@@ -5708,7 +5862,7 @@ static const QoreTypeInfo* get_substituted_type_param_arg(const QoreTypeParamete
         }
 
         const QoreTypeInfo* arg = args[tpi->getIndex()];
-        return tpi->isOrNothing() ? get_or_nothing_type_check(arg) : arg;
+        return tpi->isOrNothing() ? get_substituted_or_nothing_arg(arg) : arg;
     }
 
     const QoreParameterizedClassTypeInfo* receiver_pti = QoreTypeInfo::getParameterizedClassType(receiver_type_info);
@@ -5720,7 +5874,7 @@ static const QoreTypeInfo* get_substituted_type_param_arg(const QoreTypeParamete
             const QoreParameterizedClassTypeInfo* owner_pti = QoreTypeInfo::getParameterizedClassType(owner_type);
             if (owner_pti && tpi->getIndex() < owner_pti->getArgCount()) {
                 const QoreTypeInfo* arg = owner_pti->getTypeArgs()[tpi->getIndex()];
-                return tpi->isOrNothing() ? get_or_nothing_type_check(arg) : arg;
+                return tpi->isOrNothing() ? get_substituted_or_nothing_arg(arg) : arg;
             }
         }
         const qore_class_private* owner = qore_class_private::get(*tpi->getOwnerClass());
@@ -5740,7 +5894,7 @@ static const QoreTypeInfo* get_substituted_type_param_arg(const QoreTypeParamete
     }
 
     const QoreTypeInfo* arg = owner_pti->getTypeArgs()[tpi->getIndex()];
-    return tpi->isOrNothing() ? get_or_nothing_type_check(arg) : arg;
+    return tpi->isOrNothing() ? get_substituted_or_nothing_arg(arg) : arg;
 }
 
 const QoreTypeInfo* qore_get_object_receiver_type_info(const QoreObject* self) {
@@ -6329,13 +6483,18 @@ const char* QoreTypeSpec::getSimpleTypeName() const {
     return nullptr;
 }
 
-static const std::string& getQoreTypeSpecMatchRegistryValidationError() {
-    static const std::string error = []() {
+//! returns the error of the validation of the type spec match registry, or nullptr if the registry is valid
+/** The error is computed once and never destroyed: code run by static destructors and atexit handlers can still use it
+    (qore#8424).  A pointer, null when the registry is valid, as every QoreTypeSpec::match() reads it: the test costs no
+    more than that of the empty string at a fixed address before qore#8424
+*/
+static const std::string* getQoreTypeSpecMatchRegistryValidationError() {
+    static const std::string* const error = []() -> const std::string* {
         std::string validation_error;
         if (!qore_type_spec_validate_match_registry(validation_error)) {
-            return validation_error;
+            return new std::string(std::move(validation_error));
         }
-        return std::string();
+        return nullptr;
     }();
     return error;
 }
@@ -6343,9 +6502,9 @@ static const std::string& getQoreTypeSpecMatchRegistryValidationError() {
 qore_type_result_e QoreTypeSpec::match(const QoreTypeSpec& t, bool& may_not_match, bool& may_need_filter,
         qore_type_result_e& max_result, bool known_initial_assignment) const {
     //printd(5, "QoreTypeSpec::match() typespec: %d t.typespec: %d\n", (int)typespec, (int)t.typespec);
-    const std::string& registry_error = getQoreTypeSpecMatchRegistryValidationError();
-    assert(registry_error.empty());
-    if (!registry_error.empty()) {
+    const std::string* registry_error = getQoreTypeSpecMatchRegistryValidationError();
+    assert(!registry_error);
+    if (registry_error) {
         max_result = QTI_NOT_EQUAL;
         return QTI_NOT_EQUAL;
     }
@@ -8634,10 +8793,10 @@ const QoreTypeInfo* QoreTypeInfo::getHardReference(const QoreTypeInfo* ti) {
         return ti;
     }
     if (ti == referenceTypeInfo) {
-        return &staticHardReferenceTypeInfo;
+        return &staticHardReferenceTypeInfo.value;
     }
     if (ti == referenceOrNothingTypeInfo) {
-        return &staticHardReferenceOrNothingTypeInfo;
+        return &staticHardReferenceOrNothingTypeInfo.value;
     }
     {
         const QoreComplexReferenceTypeInfo* type = dynamic_cast<const QoreComplexReferenceTypeInfo*>(ti);
@@ -8738,6 +8897,50 @@ static const QoreTypeInfo* qore_resolve_parse_default_type_arg(const char* defau
     return arg ? arg : autoTypeInfo;
 }
 
+namespace {
+//! A check of a bound of a type parameter in progress on the thread: the frames of the checks are an intrusive stack
+/** A bound that names its own generic type (class Self<T: Self<int>>) is checked again while it is resolved; the
+    check in progress decides it, so a nested check of the same bound is not made, which would never end (qore#5774).
+    The stack has no thread-local object with a destructor: code run at exit by the static objects can check bounds
+    after exit() destroyed the thread-local objects of its thread (qore#8448)
+*/
+class QoreBoundCheckScope {
+public:
+    //! pushes the check of \a bound on the stack whose top is \a top
+    QoreBoundCheckScope(QoreBoundCheckScope*& top, const char* bound) : top(top), bound(bound), prev(top) {
+        top = this;
+    }
+
+    ~QoreBoundCheckScope() {
+        assert(top == this);
+        top = prev;
+    }
+
+    QoreBoundCheckScope(const QoreBoundCheckScope&) = delete;
+    QoreBoundCheckScope& operator=(const QoreBoundCheckScope&) = delete;
+
+    //! returns true if a check of \a bound is in progress on the stack whose top is \a top
+    static bool inCheck(const QoreBoundCheckScope* top, const char* bound) {
+        for (; top; top = top->prev) {
+            if (top->bound == bound) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    QoreBoundCheckScope*& top;
+    const char* bound;
+    QoreBoundCheckScope* prev;
+};
+
+//! the bound checks of parsing in progress on the thread (qore_check_parse_type_arg_bound())
+constinit thread_local QoreBoundCheckScope* parse_bounds_in_check = nullptr;
+//! the bound checks at run time in progress on the thread (qore_runtime_type_arg_satisfies_bound())
+constinit thread_local QoreBoundCheckScope* runtime_bounds_in_check = nullptr;
+}
+
 static const QoreTypeInfo* qore_resolve_runtime_default_type_arg(const char* default_type) {
     std::unique_ptr<QoreParseTypeInfo> default_pti(qore_parse_type_string_to_pti(default_type));
     return default_pti ? QoreParseTypeInfo::resolveRuntime(default_pti.get()) : nullptr;
@@ -8753,12 +8956,10 @@ static int qore_check_parse_type_arg_bound(const QoreProgramLocation* loc, const
     // a bound that names its own generic type (class Self<T: Self<int>>) is checked again while it is resolved here;
     // the check in progress decides it with the bound resolved, so a nested check of the same bound is not made,
     // which would never end (qore#5774)
-    thread_local std::vector<const char*> bounds_in_check;
-    if (std::find(bounds_in_check.begin(), bounds_in_check.end(), bound_type) != bounds_in_check.end()) {
+    if (QoreBoundCheckScope::inCheck(parse_bounds_in_check, bound_type)) {
         return 0;
     }
-    bounds_in_check.push_back(bound_type);
-    ON_BLOCK_EXIT([] () { bounds_in_check.pop_back(); });
+    QoreBoundCheckScope bound_check(parse_bounds_in_check, bound_type);
 
     int err = 0;
     std::unique_ptr<QoreParseTypeInfo> bound_pti(qore_parse_type_string_to_pti(bound_type));
@@ -8792,12 +8993,10 @@ static bool qore_runtime_type_arg_satisfies_bound(const char* bound_type, const 
 
     // as in qore_check_parse_type_arg_bound(): a bound that names its own generic type is decided by the check in
     // progress, not checked again while it is resolved (qore#5774)
-    thread_local std::vector<const char*> bounds_in_check;
-    if (std::find(bounds_in_check.begin(), bounds_in_check.end(), bound_type) != bounds_in_check.end()) {
+    if (QoreBoundCheckScope::inCheck(runtime_bounds_in_check, bound_type)) {
         return true;
     }
-    bounds_in_check.push_back(bound_type);
-    ON_BLOCK_EXIT([] () { bounds_in_check.pop_back(); });
+    QoreBoundCheckScope bound_check(runtime_bounds_in_check, bound_type);
 
     std::unique_ptr<QoreParseTypeInfo> bound_pti(qore_parse_type_string_to_pti(bound_type));
     if (!bound_pti) {
@@ -10127,14 +10326,21 @@ void map_get_plain_list_lvalue(QoreValue& n, ExceptionSink* xsink, LValueHelper*
     n.assign(copy.release());
 }
 
+// the copy is made first and the value is released only once n holds the copy: a copy that fails (std::bad_alloc)
+// leaves n with the value and its reference, which the caller releases with the other values of the call, as the
+// functions above do (qore#8081); releasing it first left n with a node that had no reference of its own
 void map_get_plain_hash(QoreValue& n, ExceptionSink* xsink) {
-    ReferenceHolder<QoreHashNode> h(n.get<QoreHashNode>(), xsink);
-    n.assign(copy_strip_complex_types(*h));
+    QoreHashNode* h = n.get<QoreHashNode>();
+    AbstractQoreNode* copy = copy_strip_complex_types(h);
+    n.assign(copy);
+    h->deref(xsink);
 }
 
 void map_get_plain_list(QoreValue& n, ExceptionSink* xsink) {
-    ReferenceHolder<QoreListNode> l(n.get<QoreListNode>(), xsink);
-    n.assign(copy_strip_complex_types(*l));
+    QoreListNode* l = n.get<QoreListNode>();
+    AbstractQoreNode* copy = copy_strip_complex_types(l);
+    n.assign(copy);
+    l->deref(xsink);
 }
 
 // Normalize a container stored under a no-narrow lvalue type: hash<auto!> and
@@ -10534,6 +10740,7 @@ int QoreTypeInfo::doTypeException(const char* arg_type, int param_num, const cha
     QoreTypeInfo::ptext(**desc, arg_type, param_num, param_name);
     describeTypeMismatch(**desc, n);
     desc->concat(" instead");
+    appendPendingClassNote(**desc, n);
     // the structured diagnostic of the error, for tools and coding assistants; see QoreRuntimeDiagnostic.h
     const char* container = nullptr;
     // At runtime we can prove that the rejected target type came from a container, but not whether
@@ -10559,6 +10766,17 @@ int QoreTypeInfo::doTypeException(const char* arg_type, int param_num, const cha
     ReferenceHolder<QoreHashNode> diag(makeRuntimeDiagnostic(n, container), nullptr);
     xsink->raiseExceptionArg("RUNTIME-TYPE-ERROR", diag.release(), desc.release());
     return -1;
+}
+
+void QoreTypeInfo::appendPendingClassNote(QoreString& desc, const QoreValue& n) const {
+    // no object of the class of an unbound pending class can exist yet (qore#7703)
+    qore_type_t t = n.getType();
+    if (t != NT_OBJECT && t != NT_WEAKREF) {
+        return;
+    }
+    if (const char* path = qore_type_unbound_pending_class_path(this)) {
+        desc.sprintf("; class '%s' is not available yet", path);
+    }
 }
 
 QoreHashNode* QoreTypeInfo::makeRuntimeDiagnostic(const QoreValue& n, const char* container) const {
@@ -10599,6 +10817,7 @@ int QoreTypeInfo::doObjectHashDeclTypeException(const char* arg_type, const char
     desc->sprintf("%s '%s' ", arg_type, param_name);
     describeTypeMismatch(**desc, n);
     desc->concat(" instead");
+    appendPendingClassNote(**desc, n);
     ReferenceHolder<QoreHashNode> diag(makeRuntimeDiagnostic(n, nullptr), nullptr);
     xsink->raiseExceptionArg("RUNTIME-TYPE-ERROR", diag.release(), desc.release());
     return -1;
@@ -11541,7 +11760,8 @@ bool qore_arith_value_types(const QoreTypeInfo* ti, std::vector<qore_arith_value
 
 // every value type, for an operand whose type does not restrict its values
 const std::vector<qore_arith_value_t>& qore_arith_all_value_types() {
-    static const std::vector<qore_arith_value_t> all = {
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const std::vector<qore_arith_value_t>& all = *new std::vector<qore_arith_value_t>{
         {NT_NOTHING, nothingTypeInfo}, {NT_INT, nullptr}, {NT_FLOAT, nullptr}, {NT_NUMBER, nullptr},
         {NT_STRING, nullptr}, {NT_DATE, nullptr}, {NT_BOOLEAN, nullptr}, {NT_BINARY, nullptr}, {NT_LIST, nullptr},
         {NT_HASH, nullptr}, {NT_OBJECT, nullptr}, {NT_NULL, nullptr}, {NT_BUFFER, nullptr},
@@ -11729,12 +11949,14 @@ QoreArithParseResult qore_arith_parse_result_type(QoreArithParseOp op, const Qor
     // the members are ordered so that a value of each result type is taken by its own member: a union takes a value
     // with its first member that accepts it, and a float accepts an int by converting it, so an int result type comes
     // before a float result type (ex: union<int, float> for *float + int, not union<float, int>, which made 2.0 of 2)
-    static const std::vector<qore_type_t> order = {
+    // a constant array: nothing to destroy (qore#8424)
+    static constexpr qore_type_t order[] = {
         NT_INT, NT_FLOAT, NT_NUMBER, NT_STRING, NT_DATE, NT_BOOLEAN, NT_BINARY, NT_LIST, NT_HASH, NT_OBJECT,
     };
     std::stable_sort(types.begin(), types.end(), [](const std::pair<qore_type_t, const QoreTypeInfo*>& a,
             const std::pair<qore_type_t, const QoreTypeInfo*>& b) {
-        return std::find(order.begin(), order.end(), a.first) < std::find(order.begin(), order.end(), b.first);
+        return std::find(std::begin(order), std::end(order), a.first)
+            < std::find(std::begin(order), std::end(order), b.first);
     });
     type_vec_t result_types;
     result_types.reserve(types.size());

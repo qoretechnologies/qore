@@ -28,7 +28,7 @@
           "message": "使用已設定連線的驗證向 **Xero** 發出自訂 HTTP / REST API 呼叫。\n\n指定 HTTP 方法、URI 路徑 (相對於連線的 API 基礎 URL)、選填的查詢參數、標頭以及請求內文。回應將以包含狀態碼、回應標頭與回應內文的雜湊形式傳回。\n\n針對此應用程式尚未公開為頂級動作的端點使用此動作。"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "HTTP 方法"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
@@ -136,7 +136,7 @@
           "message": "HTTP `TRACE`"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
+          "source": "URI path",
           "message": "URI 路徑"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "相於連線 API 基本 URL 的 URI 路徑。可能包含從 `path_vars` 替換的 `{name}` 預留位置。範例：`/users/{id}/comments`。"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
+          "source": "Body type",
           "message": "主體類型"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
@@ -156,7 +156,7 @@
           "message": "主體如何序列化以及傳送何種 Content-Type"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
           "message": "選擇主體序列化模式與相應的 `Content-Type` 標頭。變更此欄位會重塑 `body` 編輯器 - 選擇 JSON 會顯示 JSON 編輯器，選擇 Multipart Form 會顯示檔案選擇器，依此類推。"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -196,7 +196,7 @@
           "message": "將表單欄位的雜湊序列化為 `application/x-www-form-urlencoded`。主體必須是值為純量 (字串/數字/布林值) 的雜湊。"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
+          "source": "Multipart form",
           "message": "Multipart 表單"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
@@ -232,7 +232,7 @@
           "message": "將主體作為 YAML 傳送。若主體為雜湊，則會序列化為 YAML；若為字串，則原樣傳送。設定 `Content-Type: application/x-yaml`。"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "純文字"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
@@ -244,7 +244,7 @@
           "message": "將主體作為純文字傳送。主體必須是字串。設定 `Content-Type: text/plain`。"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
+          "source": "Raw binary",
           "message": "原始二進位"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
@@ -268,7 +268,7 @@
           "message": "請求主體。有效類型取決於 `body_type`：JSON/表單/YAML 預期為雜湊，XML/文字預期為字串，multipart 預期為檔案結構，二進位預期為原始位元組。"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
+          "source": "Path variables",
           "message": "路徑變數"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "替換至 URI 路徑中 `{name}` 預留位置的值 Hash。範例：使用 `path = /users/{id}` 與 `path_vars = {id: 123}` 時，框架會傳送 `/users/123`。數值均經過 URL 編碼。"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "查詢引數"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "要附加至 URI 路徑的查詢字串參數 Hash。數值均經過 URL 編碼；清單值會使用 `,` 連接。"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "自訂標頭"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
@@ -304,7 +304,7 @@
           "message": "新增至請求的自訂標頭雜湊。這些會覆寫由 `body_type` 設定的任何預設標頭 (例如：在此處提供 `Content-Type` 會優先於主體類型的預設值)。"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
+          "source": "Expected status codes",
           "message": "預期的狀態碼"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
@@ -316,7 +316,7 @@
           "message": "視為成功的選擇性 HTTP 狀態碼清單。若已設定且回應狀態不在此清單中，該動作將拋出 `REST-STATUS-ERROR`。未設定時，套用 REST 用戶端的預設行為 (通常：2xx 代表成功，非 2xx 拋出例外)。"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
+          "source": "Return errors as data",
           "message": "將錯誤作為資料返回"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -328,7 +328,7 @@
           "message": "若為 `True`，非 2xx 的 HTTP 回應將作為正常的回應雜湊 (包含實際狀態碼) 返回，而不是引發 `REST-RESPONSE-ERROR`。適用於將 4xx/5xx 作為資料處理 - 例如檢查資源是否存在。僅針對本次呼叫覆寫連線的 `error_passthru` 設定。"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
+          "source": "Include debug info",
           "message": "包含除錯資訊"
         },
         "app.WGVybw.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
@@ -436,7 +436,7 @@
           "message": "例如 page=1 - 單次 API 呼叫最多傳回 100 個聯絡人。"
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.WGVybw.action.Z2V0Q29udGFjdHM.option.cGFnZVNpemU.short_desc": {
@@ -3612,7 +3612,7 @@
           "message": "例如 page=1－單次 API 呼叫最多傳回 100 筆發票，並顯示每筆的明細項目"
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.WGVybw.action.Z2V0SW52b2ljZXM.option.cGFnZVNpemU.short_desc": {
@@ -6764,7 +6764,7 @@
           "message": "實體地址的區域或州"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.QWNjb3VudENvZGU.display_name": {
-          "source": "Account Code",
+          "source": "Account code",
           "message": "帳戶代碼"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.QWNjb3VudENvZGU.short_desc": {
@@ -6860,7 +6860,7 @@
           "message": "項目名稱（最大長度 = 50）"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.SXRlbUNvZGU.display_name": {
-          "source": "Item Code",
+          "source": "Item code",
           "message": "項目代碼"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.SXRlbUNvZGU.short_desc": {
@@ -7096,7 +7096,7 @@
           "message": "SYSGST/USSPECIAL"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.VGF4VHlwZQ.display_name": {
-          "source": "Tax Type",
+          "source": "Tax type",
           "message": "稅務類型"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZKYm5admFXTmxjdzpMaW5lSXRlbSM2YWVjMDVlMDYwZDNkZjJlOTdhMGNmNGFkNTgyYmEwMTk4N2MxMGFlMzY5ZTUxNzgwNmRiYjI1OWM2NGU0NDU0.field.VGF4VHlwZQ.short_desc": {
@@ -8016,7 +8016,7 @@
           "message": "無稅"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVJbnZvaWNlcw.option.SW52b2ljZXM.field.TGluZUl0ZW1z.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "明細項目"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVJbnZvaWNlcw.option.SW52b2ljZXM.field.TGluZUl0ZW1z.short_desc": {
@@ -12140,7 +12140,7 @@
           "message": "NOTAX"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVRdW90ZXM.option.UXVvdGVz.field.TGluZUl0ZW1z.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "明細項目"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVRdW90ZXM.option.UXVvdGVz.field.TGluZUl0ZW1z.short_desc": {
@@ -12252,7 +12252,7 @@
           "message": "項目名稱（最大長度 = 50）"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZSZFc5MFpYTTpMaW5lSXRlbSM4NWQ2NTY1OGJjYzNlOTFjNjM3OTJmMGM2MTFjMzA4NjE1MjBkODAyNzFhYjg3Mzg0MjE5ZDE2MTBkMTRmMGIx.field.SXRlbUNvZGU.display_name": {
-          "source": "Item Code",
+          "source": "Item code",
           "message": "項目代碼"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZSZFc5MFpYTTpMaW5lSXRlbSM4NWQ2NTY1OGJjYzNlOTFjNjM3OTJmMGM2MTFjMzA4NjE1MjBkODAyNzFhYjg3Mzg0MjE5ZDE2MTBkMTRmMGIx.field.SXRlbUNvZGU.short_desc": {
@@ -12488,7 +12488,7 @@
           "message": "SYSGST/USSPECIAL"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZSZFc5MFpYTTpMaW5lSXRlbSM4NWQ2NTY1OGJjYzNlOTFjNjM3OTJmMGM2MTFjMzA4NjE1MjBkODAyNzFhYjg3Mzg0MjE5ZDE2MTBkMTRmMGIx.field.VGF4VHlwZQ.display_name": {
-          "source": "Tax Type",
+          "source": "Tax type",
           "message": "稅務類型"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZSZFc5MFpYTTpMaW5lSXRlbSM4NWQ2NTY1OGJjYzNlOTFjNjM3OTJmMGM2MTFjMzA4NjE1MjBkODAyNzFhYjg3Mzg0MjE5ZDE2MTBkMTRmMGIx.field.VGF4VHlwZQ.short_desc": {
@@ -16504,7 +16504,7 @@
           "message": "無稅"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.field.TGluZUl0ZW1z.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "明細項目"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVSZXBlYXRpbmdJbnZvaWNlcw.option.UmVwZWF0aW5nSW52b2ljZXM.field.TGluZUl0ZW1z.short_desc": {
@@ -16516,7 +16516,7 @@
           "message": "查看明細項目"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.QWNjb3VudENvZGU.display_name": {
-          "source": "Account Code",
+          "source": "Account code",
           "message": "帳戶代碼"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.QWNjb3VudENvZGU.short_desc": {
@@ -16616,7 +16616,7 @@
           "message": "項目名稱（最大長度 = 50）"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.SXRlbUNvZGU.display_name": {
-          "source": "Item Code",
+          "source": "Item code",
           "message": "項目代碼"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.SXRlbUNvZGU.short_desc": {
@@ -16852,7 +16852,7 @@
           "message": "SYSGST/USSPECIAL"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.VGF4VHlwZQ.display_name": {
-          "source": "Tax Type",
+          "source": "Tax type",
           "message": "稅務類型"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZTWlhCbFlYUnBibWRKYm5admFXTmxjdzpMaW5lSXRlbSM1YjhhYTc2OWViZjgwNGNlZDZjMWMwYWUwZmUwNzAyOTNkYzNlODRjN2Q3ZDkyN2ExZWZmN2U3M2FjZmYzZDY3.field.VGF4VHlwZQ.short_desc": {
@@ -17276,7 +17276,7 @@
           "message": "單次 API 呼叫最多傳回 100 筆付款"
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.WGVybw.action.Z2V0UGF5bWVudHM.option.cGFnZVNpemU.short_desc": {
@@ -32400,7 +32400,7 @@
           "message": "例如 page=1－單次 API 呼叫最多傳回 100 筆貸方通知單，並顯示每筆的明細項目"
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.WGVybw.action.Z2V0Q3JlZGl0Tm90ZXM.option.cGFnZVNpemU.short_desc": {
@@ -43488,7 +43488,7 @@
           "message": "單次 API 呼叫最多傳回 100 筆銀行交易，並含明細項目詳細資料"
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.WGVybw.action.Z2V0QmFua1RyYW5zYWN0aW9ucw.option.cGFnZVNpemU.short_desc": {
@@ -48212,7 +48212,7 @@
           "message": "無稅"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.field.TGluZUl0ZW1z.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "明細項目"
         },
         "app.WGVybw.action.dXBkYXRlT3JDcmVhdGVCYW5rVHJhbnNhY3Rpb25z.option.QmFua1RyYW5zYWN0aW9ucw.field.TGluZUl0ZW1z.short_desc": {
@@ -48224,7 +48224,7 @@
           "message": "查看明細項目"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.QWNjb3VudENvZGU.display_name": {
-          "source": "Account Code",
+          "source": "Account code",
           "message": "帳戶代碼"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.QWNjb3VudENvZGU.short_desc": {
@@ -48324,7 +48324,7 @@
           "message": "項目名稱（最大長度 = 50）"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.SXRlbUNvZGU.display_name": {
-          "source": "Item Code",
+          "source": "Item code",
           "message": "項目代碼"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.SXRlbUNvZGU.short_desc": {
@@ -48560,7 +48560,7 @@
           "message": "SYSGST/USSPECIAL"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.VGF4VHlwZQ.display_name": {
-          "source": "Tax Type",
+          "source": "Tax type",
           "message": "稅務類型"
         },
         "app.WGVybw.type.YWN0aW9uOmRYQmtZWFJsVDNKRGNtVmhkR1ZDWVc1clZISmhibk5oWTNScGIyNXo6TGluZUl0ZW0jZTk5ZGNlYjZlMTE2MTcwOTM4MDg3ZTEwNWRjNjVhOWQ3ZTRmMDA1MmYyMzliZGEyMTRmZWVmYmQ4MjE4MTdhYg.field.VGF4VHlwZQ.short_desc": {
@@ -49308,7 +49308,7 @@
           "message": "DELETED"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.RGF0ZUZyb20.display_name": {
-          "source": "Date From",
+          "source": "Date from",
           "message": "開始日期"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.RGF0ZUZyb20.short_desc": {
@@ -49320,7 +49320,7 @@
           "message": "依採購單日期篩選（例如 GET https://.../PurchaseOrders?DateFrom=2015-12-01&DateTo=2015-12-31\n\n此值以格式為 \"YYYY-MM-DD\" 的日曆日期傳送。"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.RGF0ZVRv.display_name": {
-          "source": "Date To",
+          "source": "Date to",
           "message": "結束日期"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.RGF0ZVRv.short_desc": {
@@ -49356,7 +49356,7 @@
           "message": "若要指定頁面，請在 URL 後加上 page 參數，例如 ?page=1。若回應含有 100 筆記錄，需取得下一頁（例如 ?page=2）以確認是否還有資料，並持續此程序直到不再傳回結果為止。"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.WGVybw.action.Z2V0UHVyY2hhc2VPcmRlcnM.option.cGFnZVNpemU.short_desc": {
@@ -49440,7 +49440,7 @@
           "message": "預設值為 1。分頁回應中請求的頁碼 - 必須是大於 0 的數字。"
         },
         "app.WGVybw.action.Z2V0UHJvamVjdHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.WGVybw.action.Z2V0UHJvamVjdHM.option.cGFnZVNpemU.short_desc": {
@@ -49528,7 +49528,7 @@
           "message": "預設值為 1。分頁回應中請求的頁碼 - 必須是大於 0 的數字。"
         },
         "app.WGVybw.action.Z2V0UHJvamVjdFVzZXJz.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.WGVybw.action.Z2V0UHJvamVjdFVzZXJz.option.cGFnZVNpemU.short_desc": {
@@ -49612,7 +49612,7 @@
           "message": "預設值為 1。分頁回應中請求的頁數 - 必須是大於 0 的數字。"
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.WGVybw.action.Z2V0VGFza3M.option.cGFnZVNpemU.short_desc": {

@@ -259,6 +259,13 @@ class DeadlockTest inherits QUnit::Test {
         }
     }
 
+    #! waits until the thread is blocked in a cancellable wait (debug builds only)
+    private static waitBlocked(int tid) {
+        if (!call_function("dbg_wait_for_cancellable_wait", tid, 3600000)) {
+            throw "TEST-ERROR", sprintf("thread %d did not block", tid);
+        }
+    }
+
     counter_test(Counter c, int n) {
         try {
             c.waitForZero();
@@ -387,34 +394,37 @@ class DeadlockTest inherits QUnit::Test {
         assertThrows('RWLOCK-ERROR', "RWLock object deleted", sub () {delete rw1;});
         done.waitForZero();
 
-        # make sure threads sleeping on a counter wake up with an exception
-        # when the counter is deleted
-        Counter c1();
-        c1.inc();
-        done.inc();
-        done.inc();
-        background sub () { counter_test(c1, 1); done.dec(); }();
-        background sub () { counter_test(c1, 2); done.dec(); }();
-        # sleep until there are 2 counter variables waiting on this Counter
-        while (c1.getWaiting() != 2) {
-            usleep(10ms);
-        }
-        assertThrows('COUNTER-ERROR', "Counter deleted while", sub () {delete c1;});
-        done.waitForZero();
+        # the Counter and Queue tests below need two threads blocked in their waits, which only a debug build of
+        # the library can report (dbg_wait_for_cancellable_wait()): unlike a condition wait above, these waits
+        # release no lock that the test could take to know it
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # make sure threads sleeping on a counter wake up with an exception
+            # when the counter is deleted
+            Counter c1();
+            c1.inc();
+            done.inc();
+            done.inc();
+            int tid1 = background sub () { counter_test(c1, 1); done.dec(); }();
+            int tid2 = background sub () { counter_test(c1, 2); done.dec(); }();
+            waitBlocked(tid1);
+            waitBlocked(tid2);
+            assertEq(2, c1.getWaiting());
+            assertThrows('COUNTER-ERROR', "Counter deleted while", sub () {delete c1;});
+            done.waitForZero();
 
-        # make sure threads sleeping on a Queue wake up with an exception
-        # when the Queue is deleted
-        Queue q();
-        done.inc();
-        done.inc();
-        background sub () { queue_test(q, 1); done.dec(); }();
-        background sub () { queue_test(q, 2); done.dec(); }();
-        # sleep until there are 2 threads waiting on this Queue
-        while (q.getWaiting() != 2) {
-            usleep(10ms);
+            # make sure threads sleeping on a Queue wake up with an exception
+            # when the Queue is deleted
+            Queue q();
+            done.inc();
+            done.inc();
+            tid1 = background sub () { queue_test(q, 1); done.dec(); }();
+            tid2 = background sub () { queue_test(q, 2); done.dec(); }();
+            waitBlocked(tid1);
+            waitBlocked(tid2);
+            assertEq(2, q.getWaiting());
+            assertThrows('QUEUE-ERROR', "Queue deleted while", sub () {delete q;});
+            done.waitForZero();
         }
-        assertThrows('QUEUE-ERROR', "Queue deleted while", sub () {delete q;});
-        done.waitForZero();
 
         # test thread resource tracking checks
         done.inc();

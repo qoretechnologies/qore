@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - AOT serialization and loading of default argument expressions
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -71,10 +70,7 @@ class AotDefaultArgTopLevelLocalTest inherits QUnit::Test {
 
     #! a module has no top-level locals: a closure default of its function binds as before, and the module loads
     testModuleDefaultClosure() {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         foreach string opt in (("0", "3")) {
             TmpDir tmp("qore-aot-default-closure-module-");
             string src = tmp.path + "/AotDefClosure.qm";
@@ -115,10 +111,7 @@ public auto sub run(code c = auto sub () { return Base + 2; }) {
     }
 
     testCompiled() {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-aot-default-arg-toplevel-local-");
         foreach string name in (Programs) {
             foreach string opt in (("0", "3")) {

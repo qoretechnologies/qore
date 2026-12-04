@@ -5,6 +5,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires ConnectionProvider
 %requires QUnit
 %requires QoreRagTypes
 %requires QoreRagUtils
@@ -27,9 +28,11 @@ public class PineconeRestClientTest inherits QUnit::Test {
     }
 
     private connectionSchemeTest() {
+        assertEq("Pinecone Admin connection",
+            ConnectionProvider::ConnectionSchemeCache::getSchemeEx("pinecone-admin").display_name);
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("pinecone");
-        assertEq("Pinecone Vector Database Connection", info.display_name);
+        assertEq("Pinecone vector database connection", info.display_name);
         assertTrue(info.schemes.pinecone);
         assertEq("apikey", info.required_options);
     }

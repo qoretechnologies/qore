@@ -8,7 +8,7 @@
           "message": "連線至 Zoho Books REST API，用於會計與發票"
         },
         "connection.Wm9ob0Jvb2tzUmVzdENsaWVudA.scheme.Wm9ob0Jvb2tzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Zoho Books REST Connection",
+          "source": "Zoho Books REST connection",
           "message": "Zoho Books REST 連線"
         },
         "connection.Wm9ob0Jvb2tzUmVzdENsaWVudA.scheme.Wm9ob0Jvb2tzUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

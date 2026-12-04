@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - qcc and JIT native code generation of the reads of locals whose type converts assigned values
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -26,7 +25,6 @@
 class IRAssignmentConversionTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string fixture;
         #! the AST output that every other tier must reproduce
@@ -67,11 +65,6 @@ class IRAssignmentConversionTest inherits QUnit::Test {
     constructor() : QUnit::Test("IRAssignmentConversionTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
         fixture = get_script_dir() + "/IRAssignmentConversionScenario.qr";
 
         addTestCase("ast", \testAst());
@@ -106,15 +99,12 @@ class IRAssignmentConversionTest inherits QUnit::Test {
     }
 
     testAot() {
-        if (!is_file(qcc_bin) && !backquote("command -v " + qcc_bin + " 2>/dev/null")) {
-            testSkip("qcc not available");
-        }
         TmpDir tmp("qore-ir-assignment-conversion-");
         foreach int level in ((0, 3)) {
             string exe = sprintf("%s/scenario-O%d", tmp.path, level);
             # in a debug build, the compile asserts that every native read of a local is native
             string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s -O%d -o %s %s 2>&1",
-                shellQuote(libqore_dir), shellQuote(qcc_bin), level, shellQuote(exe), shellQuote(fixture)));
+                shellQuote(libqore_dir), shellQuote(TestInterpreter::require_qcc_compiler()), level, shellQuote(exe), shellQuote(fixture)));
             assertTrue(is_file(exe), sprintf("AOT -O%d compile produced an executable: %s", level, compile_out));
             assertEq(astOutput(), ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s",
                 shellQuote(libqore_dir), shellQuote(exe))), sprintf("AOT -O%d output matches AST", level));

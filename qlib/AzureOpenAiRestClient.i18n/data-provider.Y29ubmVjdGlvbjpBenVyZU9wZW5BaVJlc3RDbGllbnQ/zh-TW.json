@@ -8,7 +8,7 @@
           "message": "連接到 Azure OpenAI 資源以進行模型推論、檔案、批次和檢索。使用資源 API 金鑰或 Microsoft Entra ID 進行驗證。連接測試會驗證認證，而不會產生內容。"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Azure OpenAI Connection",
+          "source": "Azure OpenAI connection",
           "message": "Azure OpenAI 連接"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.desc": {

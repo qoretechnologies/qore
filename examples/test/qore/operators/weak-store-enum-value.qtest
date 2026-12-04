@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT and AOT code generation and linking of weak and opaque stores and their reference counts
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -73,15 +72,7 @@ class WeakStoreEnumValueTest inherits QUnit::Test {
     }
 
     testCompiled() {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            *string path = backquote("command -v qcc 2>/dev/null");
-            trim path;
-            if (!path) {
-                testSkip("qcc is not available");
-            }
-            qcc_bin = path;
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("qore-weak-store-enum-value-");
         foreach string name in (Programs) {
             foreach string opt in (("0", "3")) {

@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.V2F2ZVJlc3RDbGllbnQ.scheme.V2F2ZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Wave REST Connection",
-          "message": "Wave REST Connection"
+          "source": "Wave REST connection",
+          "message": "Wave REST connection"
         },
         "connection.V2F2ZVJlc3RDbGllbnQ.scheme.V2F2ZVJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the Wave GraphQL API",

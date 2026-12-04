@@ -101,6 +101,7 @@ public class ChromaDataProviderTest inherits QUnit::Test {
             $1.action != AbstractDataProvider::GenericApiCallActionName;
         assertEq(1, actions.size());
         assertEq("vector-search", actions[0].action);
+        assertEq("Query embeddings", actions[0].options.query_embeddings.display_name);
         # the vector search sends only a POST query, which reads the collection: the action declares that it is read-only (qore#7454)
         assertEq(NT_BOOLEAN, actions[0].mutates_state.typeCode());
         assertFalse(actions[0].mutates_state);

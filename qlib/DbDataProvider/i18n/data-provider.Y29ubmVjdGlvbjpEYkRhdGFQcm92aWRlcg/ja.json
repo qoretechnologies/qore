@@ -8,7 +8,7 @@
           "message": "データソース接続文字列を使用してデータベースサーバーへの接続"
         },
         "connection.RGJEYXRhUHJvdmlkZXI.scheme.RGF0YXNvdXJjZUNvbm5lY3Rpb24.display_name": {
-          "source": "Database Connection",
+          "source": "Database connection",
           "message": "データベース接続"
         },
         "connection.RGJEYXRhUHJvdmlkZXI.scheme.RGF0YXNvdXJjZUNvbm5lY3Rpb24.option.bWF4.desc": {

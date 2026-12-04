@@ -43,7 +43,7 @@ public class QoreEWMAProcessor inherits AbstractDataProviderMLProcessor {
         #! Constructor options
         const ConstructorOptions = {
             "fields": <DataProviderOptionInfo>{
-                "display_name": "Numeric Fields to Smooth",
+                "display_name": "Numeric fields to smooth",
                 "short_desc": "Which numeric fields to compute EWMA for",
                 "desc": "The numeric fields from your data that should have exponential "
                     "weighted moving averages computed. For example, select `temperature`, "
@@ -55,7 +55,7 @@ public class QoreEWMAProcessor inherits AbstractDataProviderMLProcessor {
                 "input_field_names": True,
             },
             "alpha": <DataProviderOptionInfo>{
-                "display_name": "Smoothing Factor",
+                "display_name": "Smoothing factor",
                 "short_desc": "How much weight to give the latest value (0 to 1)",
                 "desc": "Controls how quickly the moving average reacts to new values. "
                     "A value close to `1.0` makes the average track the latest value closely "
@@ -94,7 +94,7 @@ public class QoreEWMAProcessor inherits AbstractDataProviderMLProcessor {
                     },
                     <AllowedValueInfo>{
                         "value": 0.9,
-                        "display_name": "Very Reactive (0.9)",
+                        "display_name": "Very reactive (0.9)",
                         "desc": "Almost no smoothing — tracks the raw signal closely, best "
                             "for detecting sudden shifts immediately",
                     },

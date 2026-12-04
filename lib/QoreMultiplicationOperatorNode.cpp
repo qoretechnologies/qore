@@ -29,12 +29,17 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreArithmeticParseType.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/qore_date_private.h"
 
-QoreString QoreMultiplicationOperatorNode::multiplication_str("* operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreMultiplicationOperatorNode_multiplication_str_storage(
+    "* operator expression");
+QoreString& QoreMultiplicationOperatorNode::multiplication_str
+    = QoreMultiplicationOperatorNode_multiplication_str_storage.value;
 
 static void set_binary_analysis_mul(QoreParseContext& parse_context,
         const QoreParseAnalysis& left,
@@ -84,7 +89,7 @@ QoreValue QoreMultiplicationOperatorNode::evalImpl(bool& needs_deref, ExceptionS
     }
 
     if (lt == NT_INT || rt == NT_INT || lt == NT_CHAR || rt == NT_CHAR) {
-        return lh->getAsBigInt() * rh->getAsBigInt();
+        return qore_int_mul(lh->getAsBigInt(), rh->getAsBigInt());
     }
 
     return QoreValue();

@@ -57,6 +57,13 @@ public class DgcCollectDeleteRaceTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     #! Makes the pair and passes B to the collecting thread in \a q; returns C
     static DgcRaceC makePair(Queue q) {
         DgcRaceB b();
@@ -68,6 +75,7 @@ public class DgcCollectDeleteRaceTest inherits QUnit::Test {
     }
 
     collectDuringDeleteTest() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the hook that holds the collecting thread is only in debug builds");
         }

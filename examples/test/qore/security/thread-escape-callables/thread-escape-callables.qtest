@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - every check runs the probe script in a child process that sets its own --exec-mode, or AOT
-# test-platform: macos - threads started by the asynchronous I/O controller and thread pools for restricted callables
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -105,15 +104,12 @@ class ThreadEscapeCallablesTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string env;
     }
 
     constructor() : QUnit::Test("thread escape of restricted callables", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         # the children load this repository's modules, which the restricted Programs require
         string qlib = realpath(get_script_dir() + "/../../../../../qlib");
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s", libqore_dir,
@@ -153,6 +149,7 @@ class ThreadEscapeCallablesTest inherits QUnit::Test {
     # the helper module compiled with qcc: its native code and the serialized IR of its closures give the callee of
     # each background expression, so that its results are those of the module loaded from its source (qore#7087)
     aotModuleTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }
@@ -171,6 +168,7 @@ class ThreadEscapeCallablesTest inherits QUnit::Test {
     }
 
     aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }

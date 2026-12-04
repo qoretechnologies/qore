@@ -95,38 +95,38 @@ module KatanaDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "is_sellable": <ActionOptionInfo>{
-                    "display_name": "Is Sellable",
+                    "display_name": "Is sellable",
                     "short_desc": "Filter by sellable flag",
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
                 "is_producible": <ActionOptionInfo>{
-                    "display_name": "Is Producible",
+                    "display_name": "Is producible",
                     "short_desc": "Filter by producible flag",
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
                 "is_purchasable": <ActionOptionInfo>{
-                    "display_name": "Is Purchasable",
+                    "display_name": "Is purchasable",
                     "short_desc": "Filter by purchasable flag",
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
                 "category_name": <ActionOptionInfo>{
-                    "display_name": "Category Name",
+                    "display_name": "Category name",
                     "short_desc": "Filter by category",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "default_supplier_id": <ActionOptionInfo>{
-                    "display_name": "Default Supplier ID",
+                    "display_name": "Default supplier ID",
                     "short_desc": "Filter by default supplier",
                     "type": AbstractDataProviderTypeMap."*int",
                     "ref_data": "suppliers",
                 },
                 "batch_tracked": <ActionOptionInfo>{
-                    "display_name": "Batch Tracked",
+                    "display_name": "Batch tracked",
                     "short_desc": "Filter by batch tracking flag",
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
                 "serial_tracked": <ActionOptionInfo>{
-                    "display_name": "Serial Tracked",
+                    "display_name": "Serial tracked",
                     "short_desc": "Filter by serial tracking flag",
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
@@ -136,12 +136,12 @@ module KatanaDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "is_auto_assembly": <ActionOptionInfo>{
-                    "display_name": "Is Auto Assembly",
+                    "display_name": "Is auto assembly",
                     "short_desc": "Filter by auto-assembly flag",
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
                 "include_archived": <ActionOptionInfo>{
-                    "display_name": "Include Archived",
+                    "display_name": "Include archived",
                     "short_desc": "Include archived products",
                     "type": AbstractDataProviderTypeMap."*bool",
                     "desc": "If `True`, includes archived products in the response",
@@ -242,18 +242,18 @@ module KatanaDataProvider {
                     "preselected": True,
                 },
                 "category_name": <ActionOptionInfo>{
-                    "display_name": "Category Name",
+                    "display_name": "Category name",
                     "short_desc": "Filter by category",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "default_supplier_id": <ActionOptionInfo>{
-                    "display_name": "Default Supplier ID",
+                    "display_name": "Default supplier ID",
                     "short_desc": "Filter by default supplier",
                     "type": AbstractDataProviderTypeMap."*int",
                     "ref_data": "suppliers",
                 },
                 "batch_tracked": <ActionOptionInfo>{
-                    "display_name": "Batch Tracked",
+                    "display_name": "Batch tracked",
                     "short_desc": "Filter by batch tracking",
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
@@ -466,12 +466,12 @@ module KatanaDataProvider {
                     "ref_data": "locations",
                 },
                 "order_no": <ActionOptionInfo>{
-                    "display_name": "Order Number",
+                    "display_name": "Order number",
                     "short_desc": "Filter by order number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "is_linked_to_sales_order": <ActionOptionInfo>{
-                    "display_name": "Linked To Sales Order",
+                    "display_name": "Linked to sales order",
                     "short_desc": "Filter MOs linked to a sales order",
                     "type": AbstractDataProviderTypeMap."*bool",
                     "desc": "If `True`, returns only MOs created from a sales order; "
@@ -586,7 +586,7 @@ module KatanaDataProvider {
                     "ref_data": "locations",
                 },
                 "order_no": <ActionOptionInfo>{
-                    "display_name": "Order Number",
+                    "display_name": "Order number",
                     "short_desc": "Filter by order number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -596,40 +596,40 @@ module KatanaDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "invoicing_status": <ActionOptionInfo>{
-                    "display_name": "Invoicing Status",
+                    "display_name": "Invoicing status",
                     "short_desc": "Filter by invoicing status",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "product_availability": <ActionOptionInfo>{
-                    "display_name": "Product Availability",
+                    "display_name": "Product availability",
                     "short_desc": "Filter by product availability",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": SoProductAvailabilityAllowed,
                 },
                 "ingredient_availability": <ActionOptionInfo>{
-                    "display_name": "Ingredient Availability",
+                    "display_name": "Ingredient availability",
                     "short_desc": "Filter by ingredient availability",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": SoIngredientAvailabilityAllowed,
                 },
                 "production_status": <ActionOptionInfo>{
-                    "display_name": "Production Status",
+                    "display_name": "Production status",
                     "short_desc": "Filter by production status",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": SoProductionStatusAllowed,
                 },
                 "ecommerce_store_name": <ActionOptionInfo>{
-                    "display_name": "Ecommerce Store Name",
+                    "display_name": "Ecommerce store name",
                     "short_desc": "Filter by ecommerce store",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "ecommerce_order_id": <ActionOptionInfo>{
-                    "display_name": "Ecommerce Order ID",
+                    "display_name": "Ecommerce order ID",
                     "short_desc": "Filter by ecommerce order ID",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "ecommerce_order_type": <ActionOptionInfo>{
-                    "display_name": "Ecommerce Order Type",
+                    "display_name": "Ecommerce order type",
                     "short_desc": "Filter by ecommerce order type",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -729,7 +729,7 @@ module KatanaDataProvider {
                     "ref_data": "sales_order_rows",
                 },
                 "sales_order_id": <ActionOptionInfo>{
-                    "display_name": "Sales Order ID",
+                    "display_name": "Sales order ID",
                     "short_desc": "Filter by parent sales order",
                     "type": AbstractDataProviderTypeMap."*int",
                     "ref_data": "sales_orders",
@@ -831,14 +831,14 @@ module KatanaDataProvider {
                     "ref_data": "sales_order_addresses",
                 },
                 "sales_order_id": <ActionOptionInfo>{
-                    "display_name": "Sales Order ID",
+                    "display_name": "Sales order ID",
                     "short_desc": "Filter by sales order",
                     "type": AbstractDataProviderTypeMap."*int",
                     "ref_data": "sales_orders",
                     "preselected": True,
                 },
                 "entity_type": <ActionOptionInfo>{
-                    "display_name": "Entity Type",
+                    "display_name": "Entity type",
                     "short_desc": "Filter by entity type",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": AddressEntityTypeAllowed,
@@ -952,12 +952,12 @@ module KatanaDataProvider {
                     "ref_data": "locations",
                 },
                 "order_no": <ActionOptionInfo>{
-                    "display_name": "Order Number",
+                    "display_name": "Order number",
                     "short_desc": "Filter by order number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "entity_type": <ActionOptionInfo>{
-                    "display_name": "Entity Type",
+                    "display_name": "Entity type",
                     "short_desc": "Filter by entity type (regular or outsourced)",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": PoEntityTypeAllowed,
@@ -1003,7 +1003,7 @@ module KatanaDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaCreatePurchaseOrderRequestDataType::Fields) + {
                 "entity_type": <ActionOptionInfo>{
-                    "display_name": "Entity Type",
+                    "display_name": "Entity type",
                     "short_desc": "Entity type",
                     "desc": "Whether the purchase order is `regular` or `outsourced`. "
                         "Selecting `outsourced` exposes the `tracking_location_id` field.",
@@ -1033,7 +1033,7 @@ module KatanaDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaUpdatePurchaseOrderRequestDataType::Fields) + {
                 "entity_type": <ActionOptionInfo>{
-                    "display_name": "Entity Type",
+                    "display_name": "Entity type",
                     "short_desc": "Entity type",
                     "desc": "Whether the purchase order is `regular` or `outsourced`. "
                         "Selecting `outsourced` exposes the `tracking_location_id` field.",
@@ -1080,7 +1080,7 @@ module KatanaDataProvider {
                     "ref_data": "purchase_order_rows",
                 },
                 "purchase_order_id": <ActionOptionInfo>{
-                    "display_name": "Purchase Order ID",
+                    "display_name": "Purchase order ID",
                     "short_desc": "Filter by parent purchase order",
                     "type": AbstractDataProviderTypeMap."*int",
                     "ref_data": "purchase_orders",
@@ -1188,12 +1188,12 @@ module KatanaDataProvider {
                     "preselected": True,
                 },
                 "first_name": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "Filter by first name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "last_name": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "Filter by last name",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1325,7 +1325,7 @@ module KatanaDataProvider {
                     "preselected": True,
                 },
                 "entity_type": <ActionOptionInfo>{
-                    "display_name": "Entity Type",
+                    "display_name": "Entity type",
                     "short_desc": "Filter by entity type",
                     "type": AbstractDataProviderTypeMap."*string",
                     "allowed_values": AddressEntityTypeAllowed,
@@ -1575,7 +1575,7 @@ module KatanaDataProvider {
                     "preselected": True,
                 },
                 "include_archived": <ActionOptionInfo>{
-                    "display_name": "Include Archived",
+                    "display_name": "Include archived",
                     "short_desc": "Include archived items",
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
@@ -1641,7 +1641,7 @@ module KatanaDataProvider {
                     "ref_data": "locations",
                 },
                 "stock_adjustment_number": <ActionOptionInfo>{
-                    "display_name": "Adjustment Number",
+                    "display_name": "Adjustment number",
                     "short_desc": "Filter by adjustment number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1748,7 +1748,7 @@ module KatanaDataProvider {
                     "ref_data": "locations",
                 },
                 "batch_number": <ActionOptionInfo>{
-                    "display_name": "Batch Number",
+                    "display_name": "Batch number",
                     "short_desc": "Filter by batch number",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -1768,7 +1768,7 @@ module KatanaDataProvider {
             "action_code": DPAT_FIND,
             "options": {
                 "id": <ActionOptionInfo>{
-                    "display_name": "Tax Rate ID",
+                    "display_name": "Tax rate ID",
                     "short_desc": "Get a specific tax rate",
                     "type": AbstractDataProviderTypeMap."*int",
                     "ref_data": "tax_rates",

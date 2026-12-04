@@ -45,7 +45,7 @@ public class InstantlyPatchCustomTagRequestDataType inherits HashDataType {
             },
             "resource_type": {
                 "type": StringOrNothingType,
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "Updated resource type",
                 "desc": "The updated resource type for the custom tag",
             },

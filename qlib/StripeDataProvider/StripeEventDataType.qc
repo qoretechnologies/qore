@@ -40,7 +40,7 @@ public class StripeEventDataTypeBase inherits HashDataType {
                     "already processed; that is what makes handling **idempotent**.",
             },
             "type": {
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "The type of event",
                 "type": StringType,
                 "desc": "The type of event, such as `charge.succeeded` or `invoice.payment_failed`",
@@ -52,7 +52,7 @@ public class StripeEventDataTypeBase inherits HashDataType {
                 "desc": "When the event occurred, as a count of seconds since the epoch",
             },
             "api_version": {
-                "display_name": "API Version",
+                "display_name": "API version",
                 "short_desc": "The Stripe API version the payload is formatted to",
                 "type": StringOrNothingType,
                 "desc": "The Stripe API version the payload is formatted to.\n\n"

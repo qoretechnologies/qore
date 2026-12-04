@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - global and static variable writes in JIT and qcc-compiled native code, sandbox governance
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -31,7 +30,6 @@
 class ModulePublicVarReadOnlyTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string fixture_dir;
     }
@@ -63,8 +61,6 @@ class ModulePublicVarReadOnlyTest inherits QUnit::Test {
     constructor() : QUnit::Test("restricted code cannot change a trusted module's state", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         fixture_dir = get_script_dir() + "module-public-var-readonly";
 
         addTestCase("restricted code cannot change a module's state in any execution mode", \sourceTest());
@@ -239,6 +235,7 @@ class ModulePublicVarReadOnlyTest inherits QUnit::Test {
 
     private hash<auto> compile(string dir, string src, string target, bool module) {
         int status;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s "
             "%s-o %s %s 2>&1", libqore_dir, libqore_dir, libqore_dir, getModuleDir(dir), qcc_bin,
             module ? "--module --strip-source " : "", dir + DirSep + target, dir + DirSep + src), \status);

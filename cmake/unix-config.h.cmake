@@ -16,6 +16,7 @@
 #cmakedefine HAVE_NETINET_IN_H
 #cmakedefine HAVE_NETINET_TCP_H
 #cmakedefine HAVE_NET_IF_DL_H
+#cmakedefine HAVE_VALGRIND_VALGRIND_H
 #cmakedefine HAVE_POLL_H
 #cmakedefine HAVE_PWD_H
 #cmakedefine HAVE_SPAWN_H
@@ -219,6 +220,7 @@
 #cmakedefine HAVE_GCC_VISIBILITY
 #cmakedefine HAVE_LIBATOMIC
 #cmakedefine HAVE_LLVM_BUG_22050
+#cmakedefine QORE_LLVM_HAVE_UNCONDBRINST
 #cmakedefine HAVE_LSTAT_EMPTY_STRING_BUG
 #cmakedefine HAVE_NAMESPACES
 #cmakedefine HAVE_PTHREAD

@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run qcc and the executables that it links in child processes
-# test-platform: macos - the link of qcc script objects into an executable with the system linker
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -23,7 +22,6 @@
 */
 class AOTBatchRefusedErrorOutputTest inherits QUnit::Test {
     private {
-        string qcc_bin;
         string env;
         string libqore_dir;
     }
@@ -31,8 +29,6 @@ class AOTBatchRefusedErrorOutputTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTBatchRefusedErrorOutputTest", "1.0", \ARGV) {
         string qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
             libqore_dir);
 
@@ -57,15 +53,13 @@ class AOTBatchRefusedErrorOutputTest inherits QUnit::Test {
     #! a class whose base class is in an object that is not linked: the batch cannot resolve it (it fails in
     #! resolveAll(); a batch with an object of another runtime fails in the same place of the glue)
     testRefusedBatch(int opt) {
-        if (!is_file(qcc_bin)) {
-            testSkip("qcc is not available at " + qcc_bin);
-        }
         FsUtil::TmpDir tmp("qore-aot-batch-refused-");
         string obj_dir = tmp.path + "/o";
         mkdir(obj_dir);
         write(tmp.path + "/b.qr", "class B {\n    string name() { return \"B\"; }\n}\n");
         write(tmp.path + "/a.qr", "class A inherits B {\n}\n"
             "sub main() {\n    A a();\n    printf(\"name: %s\\n\", a.name());\n}\n");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         hash<ExecModeHarness::ModeRunResult> r = run(sprintf("%s -O%d -c -o %s/b.qo %s/b.qr", qcc_bin, opt, obj_dir,
             tmp.path));
         assertEq(0, r.rc, "b compiles: " + r.out);

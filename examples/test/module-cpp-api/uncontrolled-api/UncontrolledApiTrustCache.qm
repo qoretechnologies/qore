@@ -6,6 +6,12 @@
 # uncontrolled-api-library-trust-lock.qtest
 
 %modern
+# a library module is parsed with its own options (qore#6874), so the module gives itself what its own code needs: it
+# applies library modules to the containers it keeps (Program::loadApplyToUserModule()), an injection, and
+# %no-child-restrictions lets it create the containers with PO_ALLOW_REPARSE, so that a module can be applied to a
+# container after its callers' code was parsed in it
+%allow-injection
+%no-child-restrictions
 
 module UncontrolledApiTrustCache {
     version = "1.0";

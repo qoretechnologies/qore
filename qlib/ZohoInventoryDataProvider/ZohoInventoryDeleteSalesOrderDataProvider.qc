@@ -40,7 +40,7 @@ public class ZohoInventoryDeleteSalesOrderDataProvider inherits ZohoInventoryDat
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "salesorder_id": <DataProviderOptionInfo>{
-                "display_name": "Sales Order ID",
+                "display_name": "Sales order ID",
                 "short_desc": "The sales order to delete",
                 "type": AbstractDataProviderType::get(SoftStringType),
                 "desc": "The ID of the sales order to delete",
@@ -52,7 +52,7 @@ public class ZohoInventoryDeleteSalesOrderDataProvider inherits ZohoInventoryDat
         const RequestType = new HashDataType("ZohoInventoryDeleteSalesOrderRequest",
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "salesorder_id": {
-                "display_name": "Sales Order ID",
+                "display_name": "Sales order ID",
                 "type": SoftStringType,
                 "desc": "The ID of the sales order to delete",
             },

@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT and AOT code generation of in-place string appends and list pushes after exception handlers
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -91,14 +90,12 @@ class InPlaceAppendAfterTryTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string cases;
     }
 
     constructor() : QUnit::Test("InPlaceAppendAfterTry", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         cases = get_script_dir() + DirSep + "cases.q";
 
         addTestCase("every execution mode gives the AST result", \testModes());
@@ -125,6 +122,7 @@ class InPlaceAppendAfterTryTest inherits QUnit::Test {
         TmpDir tmp("qore-in-place-append-after-try-");
         foreach string opt in (("-O0", "-O3")) {
             string exe = tmp.path + DirSep + "cases" + opt;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("QORE_LIBDIR=%s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s %s -o %s %s 2>&1",
                 libqore_dir, libqore_dir, libqore_dir, qcc_bin, opt, exe, cases));
             assertTrue(is_file(exe), sprintf("%s compiled the executable: %s", opt, out));

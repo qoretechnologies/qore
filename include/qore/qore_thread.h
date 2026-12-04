@@ -38,6 +38,8 @@
     Provides definitions relative to threading in Qore.
  */
 
+#include <qore/common.h>
+
 #include <cstdio>
 #include <pthread.h>
 
@@ -51,6 +53,16 @@ class AbstractThreadResource;
 struct QoreProgramLocation;
 class AbstractStatement;
 class QoreStackLocation;
+class ExceptionSink;
+class ResolvedCallReferenceNode;
+class QoreHashNode;
+class QoreListNode;
+class QoreObject;
+class QoreValue;
+class QoreString;
+class QoreStringNode;
+class QoreClass;
+class QoreSandboxManager;
 
 //! pointer to a qore thread destructor function
 typedef void (*qtdest_t)(void *);
@@ -745,7 +757,7 @@ struct qore_cancel_scope;
 /** A scope bounds the code that its thread runs while it is active with a request of its own: its deadline, or
     @ref qore_cancel_scope_cancel() from any thread.  Once requested, \c THREAD-CANCELLED is raised at every
     cancellation point of the thread (outside a cancellation deferral) until the scope is left; the exception's
-    \c arg is a \c hash<ThreadCancelInfo> whose \c scope_id is the scope's ID (see
+    \c arg is an untyped hash with the keys of a \c hash<ThreadCancelInfo> whose \c scope_id is the scope's ID (see
     @ref qore_cancel_scope_owns_exception()).  Leaving the scope withdraws only its own request: an external
     request, the request of another scope, a sandbox limit and a %Program interrupt stay pending.
 

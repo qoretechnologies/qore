@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - QUIC connections over UDP sockets, reset by a server that restarted on the same port
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

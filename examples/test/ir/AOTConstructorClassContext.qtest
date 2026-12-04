@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - qcc compilation and loading of source-stripped modules
 %modern
 %no-child-restrictions
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
@@ -15,7 +14,6 @@ class AOTConstructorClassContextTest inherits QUnit::Test {
     private {
         string qore_bin = executablePath(TestInterpreter::qore_interpreter());
         string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? lib_dir + "/qcc";
         #! bounds each command so that a hang fails the test instead of stalling the run
         string timeout_prefix = timeoutPrefix(90);
     }
@@ -89,6 +87,7 @@ class AOTConstructorClassContextTest inherits QUnit::Test {
         foreach string level in ("-O0", "-O3") {
             TmpDir dir("qore-ctor-context-aot-");
             fixture(dir.path, "qmod");
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             run((qcc_bin, level, "--strip-source", "-m", dir.path + "/ConstructorContextFixture.qm",
                 "-o", dir.path + "/ConstructorContextFixture.qmod"));
             assertEq(Expected, run((qore_bin, "-b", "--enable-debug", dir.path + "/run.qr")));

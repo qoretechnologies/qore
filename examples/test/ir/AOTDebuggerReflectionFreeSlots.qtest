@@ -70,15 +70,12 @@ printf(\"%y\\n\", DrfCycle::findCycle((\"q\", \"a\", \"a\", \"a\", \"a\")));
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTDebuggerReflectionFreeSlotsTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("a reflection-free body of a debuggable executable compiles and matches AST", \testExecutable());
         addTestCase("a reflection-free body of a debuggable module compiles and matches AST", \testModule());
@@ -139,6 +136,7 @@ printf(\"%y\\n\", DrfCycle::findCycle((\"q\", \"a\", \"a\", \"a\", \"a\")));
 
         foreach string level in (("-O0", "-O3")) {
             string exe = tmp.path + "/prog" + level;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string compile_out = run(env() + quote(qcc_bin) + " " + level + " -o " + quote(exe) + " " + quote(src),
                 \status);
             assertEq(0, status, compile_out);
@@ -165,6 +163,7 @@ printf(\"%y\\n\", DrfCycle::findCycle((\"q\", \"a\", \"a\", \"a\", \"a\")));
         foreach string level in (("-O0", "-O3")) {
             # a per-source object, as the batch builds of applications compile them, takes the same slot map walk
             string obj = tmp.path + "/" + ModuleName + level + ".qo";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string obj_out = run(env(src_dir) + quote(qcc_bin) + " " + level + " --module -c -o " + quote(obj) + " "
                 + quote(module_src), \status);
             assertEq(0, status, obj_out);

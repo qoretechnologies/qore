@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - AOT code generation and linking of qcc executables and of a qcc-compiled module
 
 %modern
 
@@ -75,7 +74,6 @@ for (int i = 0; i < 4; ++i) {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string expected;
         #! the expected lines of each run
         list<string> expected_lines;
@@ -84,8 +82,6 @@ for (int i = 0; i < 4; ++i) {
     constructor() : QUnit::Test("HashdeclMemberDefaultTypeParam", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         for (int i = 0; i < 4; ++i) {
             map expected_lines += sprintf("%d: %s: %s", i, $1[0], $1[1]), Expected;
         }
@@ -133,6 +129,7 @@ for (int i = 0; i < 4; ++i) {
             "%s 2>&1", env, qore_bin, file)), "tiered, promoted");
         foreach string opt in (("-O0", "-O3")) {
             string exe = file + opt;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
                 file));
             assertTrue(is_file(exe), sprintf("qcc %s compiled the executable: %s", opt, out));
@@ -169,7 +166,7 @@ for (int i = 0; i < 4; ++i) {
             }
             string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s "
                 "QORE_MODULE_DIR=%s %s %s --module --strip-source -o %s %s 2>&1", libqore_dir, libqore_dir,
-                libqore_dir, tmp.path, qcc_bin, opt, qmod, src));
+                libqore_dir, tmp.path, TestInterpreter::require_qcc_compiler(), opt, qmod, src));
             assertTrue(is_file(qmod), sprintf("qcc %s compiled the module: %s", opt, out));
             # the child must load the compiled module: there is no source to fall back to
             unlink(src);

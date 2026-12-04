@@ -8,7 +8,7 @@
           "message": "[Groq](https://groq.com) LPU 추론 REST API에 연결.\n\nGroq는 자체 LPU 하드웨어를 통해 OpenAI 호환 API 표면을 통해 매우 높은 처리량으로 오픈웨이트 모델을 제공합니다; 현재 사용 가능한 모델은 [Groq 모델 문서](https://console.groq.com/docs/models)를 참조하세요.\n\nBearer 인증을 위해 API 키가 필요합니다. [Groq 콘솔](https://console.groq.com/keys)에서 API 키를 획득하세요."
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Groq REST Connection",
+          "source": "Groq REST connection",
           "message": "Groq REST 연결"
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {

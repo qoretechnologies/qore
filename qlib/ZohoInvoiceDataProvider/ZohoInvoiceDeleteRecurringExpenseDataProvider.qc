@@ -40,7 +40,7 @@ public class ZohoInvoiceDeleteRecurringExpenseDataProvider inherits ZohoInvoiceD
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "recurring_expense_id": <DataProviderOptionInfo>{
-                "display_name": "Recurring Expense ID",
+                "display_name": "Recurring expense ID",
                 "short_desc": "The recurring expense to delete",
                 "type": AbstractDataProviderType::get(SoftStringType),
                 "desc": "The ID of the recurring expense to delete",
@@ -51,7 +51,7 @@ public class ZohoInvoiceDeleteRecurringExpenseDataProvider inherits ZohoInvoiceD
         #! Request type
         const RequestType = new HashDataType("DeleteRecurringExpenseRequest", {
             "recurring_expense_id": {
-                "display_name": "Recurring Expense ID",
+                "display_name": "Recurring expense ID",
                 "type": SoftStringType,
                 "desc": "The ID of the recurring expense to delete",
             },

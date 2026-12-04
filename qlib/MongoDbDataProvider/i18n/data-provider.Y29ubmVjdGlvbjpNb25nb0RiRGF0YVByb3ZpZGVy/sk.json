@@ -8,7 +8,7 @@
           "message": "Pripojenie k serveru [MongoDB](https://www.mongodb.com) alebo k klastru [MongoDB Atlas](https://www.mongodb.com/atlas) pre ukladanie, načítanie, agregáciu a vyhľadávanie vektora v Atlas.\n\nPoužite `mongodb://` URL pre server alebo replikovú množinu s známymi hostiteľmi a `mongodb+srv://` URL pre Atlas, kde sa hostitelia objavujú cez DNS a TLS je implicitný. Pripojací reťazec Atlas má tvar `mongodb+srv://cluster0.abcde.mongodb.net`.\n\nPoužite možnosti `username` a `password` na poskytnutie prihlasovacích údajov namiesto URL: budú uložené ako možnosti pripojenia – heslo ako heslo – a budú URL-encodingované pri vytváraní klienta, takže heslo obsahujúce `@`, `:` alebo `/` bude fungovať bez nutnosti, aby volajúci ho kódovanie vykonal."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.display_name": {
-          "source": "MongoDB Connection",
+          "source": "MongoDB connection",
           "message": "Pripojenie k MongoDB"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

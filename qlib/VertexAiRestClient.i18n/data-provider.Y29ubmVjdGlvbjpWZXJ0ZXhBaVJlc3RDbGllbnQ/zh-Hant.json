@@ -8,7 +8,7 @@
           "message": "連接到 Google Vertex AI，透過區域 REST 端點存取生成式模型。認證方式為應用程式預設憑證或明確的服務帳戶 JSON 憑證檔案。"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Google Vertex AI Connection",
+          "source": "Google Vertex AI connection",
           "message": "Google Vertex AI 連接"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {

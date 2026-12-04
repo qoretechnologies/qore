@@ -83,7 +83,7 @@ public class NdjsonReadDataProvider inherits DataProvider::AbstractDataProvider 
         #! Constructor options
         const ConstructorOptions = {
             "path": <DataProviderOptionInfo>{
-                "display_name": "File Path",
+                "display_name": "File path",
                 "short_desc": "The path to the NDJSON file to read",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The filesystem path to the NDJSON file to read",
@@ -117,7 +117,7 @@ public class NdjsonReadDataProvider inherits DataProvider::AbstractDataProvider 
                 "default_value": False,
             },
             "max_line_length": <DataProviderOptionInfo>{
-                "display_name": "Max Line Length",
+                "display_name": "Max line length",
                 "short_desc": "Maximum line length in bytes",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "Maximum allowed length for a single line in bytes (default: 10 MB)",

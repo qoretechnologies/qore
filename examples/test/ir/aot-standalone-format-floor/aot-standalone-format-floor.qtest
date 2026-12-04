@@ -44,7 +44,6 @@ class AotStandaloneFormatFloorTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string env;
         string dir;
     }
@@ -52,8 +51,6 @@ class AotStandaloneFormatFloorTest inherits QUnit::Test {
     constructor() : QUnit::Test("standalone AOT format floor", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", shellQuote(libqore_dir),
             shellQuote(libqore_dir), shellQuote(libqore_dir));
         dir = get_script_dir();
@@ -118,7 +115,7 @@ class AotStandaloneFormatFloorTest inherits QUnit::Test {
         string fixture = dir + "/../../qore/misc/set-time-zone-compiled/TzAmbient.qm";
         int rc;
         string out = backquote(sprintf("%s %s -O0 -m --strip-source -o %s %s 2>&1",
-            env, shellQuote(qcc_bin), shellQuote(image), shellQuote(fixture)), \rc);
+            env, shellQuote(TestInterpreter::require_qcc_compiler()), shellQuote(image), shellQuote(fixture)), \rc);
         assertEq(0, rc, out);
         binary data = ReadOnlyFile::readBinaryFile(image);
         assertTrue(getU16(data, formatVersionOffset(data)) > 55, "a v55 reader predates ambient date records");
@@ -144,6 +141,7 @@ class AotStandaloneFormatFloorTest inherits QUnit::Test {
         TmpDir tmp("aot-v51-wildcard-module-");
         string image = tmp.path + "/WildcardFloor.qmod";
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s %s -O0 -m -o %s %s 2>&1", env, shellQuote(qcc_bin),
             shellQuote(image), shellQuote(dir + "/WildcardFloor.qm")), \rc);
         assertEq(0, rc, out);
@@ -168,6 +166,7 @@ class AotStandaloneFormatFloorTest inherits QUnit::Test {
     #! returns the format version that the qcc of this build writes
     private int currentFormat() {
         int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s %s --version 2>&1", env, shellQuote(qcc_bin)), \rc);
         assertEq(0, rc, out);
         *string v = (out =~ x/AOT binary format: ([0-9]+)/)[0];
@@ -295,6 +294,7 @@ class AotStandaloneFormatFloorTest inherits QUnit::Test {
     }
 
     private compileAndRun(string exe) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }

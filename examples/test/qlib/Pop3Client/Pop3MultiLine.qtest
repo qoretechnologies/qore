@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - POP3 sessions over loopback sockets, read with the poll pipelines of the client
 #
 # Copyright 2026 Qore Technologies, s.r.o.
 #

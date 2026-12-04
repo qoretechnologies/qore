@@ -65,7 +65,7 @@ public class FirecrawlScrapeOptionsDataType inherits HashDataType {
                 "type": SoftBoolOrNothingType,
             },
             "includeTags": {
-                "display_name": "Include Tags",
+                "display_name": "Include tags",
                 "short_desc": "HTML tags to include",
                 "desc": "List of HTML tags to include in the output (e.g., `article`, `main`)",
                 "type": SoftListOrNothingType,

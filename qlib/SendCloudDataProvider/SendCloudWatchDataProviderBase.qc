@@ -32,7 +32,7 @@ public class SendCloudWatchDataProviderBase inherits SendCloudDataProviderBase,
         #! Watch constructor options (extend with per-subclass options if needed)
         const WatchConstructorOptions = BaseConstructorOptions + {
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "Polling interval in seconds",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Polling interval in seconds (minimum `" + MinPollInterval + "`, default `"
@@ -40,7 +40,7 @@ public class SendCloudWatchDataProviderBase inherits SendCloudDataProviderBase,
                 "default_value": DefaultPollInterval,
             },
             "start_date": <DataProviderOptionInfo>{
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "Start watching from this date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
                 "desc": "Only emit events for records updated on or after this timestamp "

@@ -74,6 +74,8 @@ public class WeaviateDataProviderTest inherits QUnit::Test {
     }
 
     private registrationTest() {
+        assertEq("API key",
+            WeaviateDataProvider::WeaviateDataProviderCommon::ConstructorOptions{"apikey"}.display_name);
         DataProvider::AbstractDataProviderFactory f =
             DataProvider::DataProvider::getFactory("weaviate");
         assertEq("weaviate", f.getInfo().name);

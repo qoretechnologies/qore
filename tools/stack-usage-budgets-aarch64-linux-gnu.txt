@@ -44,6 +44,10 @@
 80 evalAndRef
 96 AbstractQoreNode::eval
 192 AbstractMethodCallNode::exec
+# the dynamic dispatch of a call with pre-evaluated arguments whose lookup may hand a Program entry over to the call
+# (qore#8207), out of line so that its QoreMethodDispatchEntry does not enlarge exec(); not measured on aarch64 (CI
+# checks only x86_64): the frame measured on x86_64 (224 B, its Lexical instance) plus the margin (32 B)
+256 AbstractMethodCallNode::execByNameTmpArgsDispatchEntry
 816 NormalMethodFunction::evalMethodTmpArgs
 816 StaticMethodFunction::evalMethodTmpArgs
 864 qore_method_private::evalNormalVariant

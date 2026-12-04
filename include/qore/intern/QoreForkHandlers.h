@@ -132,6 +132,10 @@ enum QoreForkLockRank : int {
     //! holders take no other registered lock (qore#7812: at the leaf rank, a fork() took them before the complex
     //! types lock while a thread that held that lock waited for one of them)
     QFLR_CLASS_DATA = 1010,
+    //! the registry of the pending classes (qore#7703): taken with the complex types lock held, when a union or a
+    //! wildcard type made from the types of a pending class registers its copies of their specs
+    //! (qore_pending_class_track_copied_specs()); its holders take no other registered lock
+    QFLR_PENDING_CLASSES = 1015,
     //! the registry of the generic caches by the types their keys name: taken with the complex types lock held, its
     //! holders take only the locks of the caches themselves (not registered)
     QFLR_GENERIC_CACHE_REGISTRY = 1020,
@@ -314,6 +318,12 @@ private:
 /** The hook is called with the handler's name and the registry lock held; see the fork unit tests in ql_debug.cpp
 */
 DLLLOCAL extern std::atomic<void (*)(const char* name)> qore_fork_prepare_hook;
+
+//! a test hook called when a fork prepare handler tries to lock a std::mutex and finds it contended
+/** The hook runs in the forking thread with the registry lock and all fork locks taken so far held, so it must not
+    take any fork-registered lock; see the fork unit tests in ql_debug.cpp
+*/
+DLLLOCAL extern std::atomic<void (*)(const std::mutex* m) noexcept> qore_fork_contended_hook;
 
 //! returns the registered handler with the given name, or nullptr; for tests
 DLLLOCAL QoreForkHandler* qore_fork_find_handler(const char* name);

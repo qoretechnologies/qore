@@ -29,8 +29,12 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
-QoreString QorePostDecrementOperatorNode::op_str("-- (post-decrement) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QorePostDecrementOperatorNode_op_str_storage(
+    "-- (post-decrement) operator expression");
+QoreString& QorePostDecrementOperatorNode::op_str = QorePostDecrementOperatorNode_op_str_storage.value;
 
 int QorePostDecrementOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     int err = parseInitIntern("-- (post-decrement)", parse_context);

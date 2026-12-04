@@ -24,9 +24,12 @@ class CancellationScopeTest inherits QUnit::Test {
         #! the expected results of each case; see cancellation-scope-worker.q
         const Expected = {
             "basic": "active:True,requested:False,tc-before:False,cancel:True,"
-                "THREAD-CANCELLED/scope/own reason/requested,own:True,id:True,tid:True,desc:True,decl:True,short:False,no-arg:False,forged:True:False,"
+                "THREAD-CANCELLED/scope/own reason/requested,own:True,id:True,tid:True,desc:True,untyped:True,short:False,no-arg:False,forged:True:False,"
                 "again:THREAD-CANCELLED/scope/own reason/requested,tc:True,info:scope:True,released:none,"
                 "tc-after:False,info-after:null,state:False:True:False,cancel-released:False,deadline:null",
+            "generic handler": "thread:THREAD-CANCELLED:-1:null:external reason:source/reason/scope_id/expired/tid,info:hash<ThreadCancelInfo>:expired/reason/scope_id/source/tid,"
+                "scope:THREAD-CANCELLED:-1:null:scope reason:source/reason/scope_id/expired/tid,own:True,after:none,"
+                "noreason:THREAD-CANCELLED:-1:null:-:source/reason/scope_id/expired/tid",
             "at once": "THREAD-CANCELLED/scope/-/expired:True:True,THREAD-CANCELLED/scope/-/expired:True:True,"
                 "THREAD-CANCELLED/scope/-/expired:True:True",
             "deadline fire": Option::HAVE_LIBRARY_DEBUGGING
@@ -88,15 +91,12 @@ class CancellationScopeTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string env;
     }
 
     constructor() : Test("CancellationScopeTest", "1.0") {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
         addTestCase("cancellation scopes in every execution mode", \modesTest());
         addTestCase("cancellation scopes on the IR tier", \irTierTest());
@@ -115,6 +115,7 @@ class CancellationScopeTest inherits QUnit::Test {
     }
 
     aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }

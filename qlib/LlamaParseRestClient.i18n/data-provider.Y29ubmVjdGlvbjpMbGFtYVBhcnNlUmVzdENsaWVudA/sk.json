@@ -8,7 +8,7 @@
           "message": "Spojenie s [LlamaParse](https://docs.cloud.llamaindex.ai/llamaparse/getting_started), platformou dokumentov LlamaIndex: spracovanie dokumentov na markdown, text a štruktúrované položky, extrakcia štruktúrovaných dát podľa schémy, triedenie dokumentov podľa pravidiel a rozdelenie dokumentu obsahujúceho viacero položiek.\n\nVyžaduje API kľúč pre overenie Bearer. Získajte svoj API kľúč na [dashboard LlamaCloud](https://cloud.llamaindex.ai/).\n\nAPI kľúč patrí jednej oblasti a je zamietnutý v druhej. Keď je konfigurovaná oblasť kľúč zamietnu, spojenie sa pokúsi o inú známu oblasť pri ďalšom pingovaní a presunie sa do tej, ktorá ho prijme."
         },
         "connection.TGxhbWFQYXJzZVJlc3RDbGllbnQ.scheme.TGxhbWFQYXJzZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "LlamaParse Connection",
+          "source": "LlamaParse connection",
           "message": "Spojenie LlamaParse"
         },
         "connection.TGxhbWFQYXJzZVJlc3RDbGllbnQ.scheme.TGxhbWFQYXJzZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.desc": {

@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Close CRM per gestire lead, contatti, opportunità, attività e compiti"
         },
         "connection.Q2xvc2VSZXN0Q2xpZW50.scheme.Q2xvc2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Close CRM REST Connection",
+          "source": "Close CRM REST connection",
           "message": "Connessione REST di Close CRM"
         },
         "connection.Q2xvc2VSZXN0Q2xpZW50.scheme.Q2xvc2VSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

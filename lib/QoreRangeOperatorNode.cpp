@@ -29,9 +29,12 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_program_private.h"
 
-QoreString QoreRangeOperatorNode::op_str(".. (range) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreRangeOperatorNode_op_str_storage(".. (range) operator expression");
+QoreString& QoreRangeOperatorNode::op_str = QoreRangeOperatorNode_op_str_storage.value;
 
 int QoreRangeOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     // turn off "return value ignored" flags
@@ -151,15 +154,9 @@ FunctionalOperatorInterface* QoreRangeOperatorNode::getFunctionalIteratorImpl(Ru
     int64 stop = rh->getAsBigInt();
 
     value_type = list;
-    bool broken_range = semantic_policy.brokenRange();
-    if (!broken_range) {
-        if (start <= stop) {
-            ++stop;
-        } else {
-            --stop;
-        }
-    }
-    return new QoreFunctionalRangeOperator(start, stop, broken_range, xsink);
+    // the range includes its end, with and without %broken-range, which affects only range() and xrange(); the end is
+    // not moved past it, which would overflow for the smallest or the largest integer (qore#8330)
+    return new QoreFunctionalRangeOperator(start, stop, xsink);
 }
 
 bool QoreFunctionalRangeOperator::getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) {

@@ -734,12 +734,15 @@ void Http2ClientConnection::sendStreamDataWaitingForDrain(int64_t stream_id, con
             return;
         }
         if (rc == 1) {
+#ifdef DEBUG
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::SendDrainAfterTimeout, this);
+#endif
             // no drain within the timeout: a stall only if the connection took nothing of the stream's data
             int64_t taken_after = qore_socket_object_h2_stream_taken(sock_priv, stream_id, xsink);
             if (*xsink) {
                 return;
             }
-            if (taken_after <= taken_before) {
+            if (taken_after >= 0 && taken_after <= taken_before) {
                 xsink->raiseException("HTTP2-FLOW-CONTROL", "stream %lld: the peer took none of the stream's "
                     "buffered data for %d ms; the data was not sent", (long long)stream_id, stall_timeout_ms);
                 return;
@@ -910,4 +913,47 @@ void Http2ClientConnection::setIdleTimeoutHook(int64_t timeout_us) {
         return;
     }
     poll_op_priv->setIdleTimeout(timeout_us);
+}
+
+// documented in QoreHttp2ClientConnection.h
+std::string Http2ClientConnection::describeStream(int64_t stream_id) const {
+    // the lifetime barrier of the connection's methods (see HttpClientConnectionBase::MethodGuard): empty while the
+    // connection closes
+    MethodGuard g(const_cast<Http2ClientConnection*>(this));
+    if (!g.acquired()) {
+        return std::string();
+    }
+    Http2ClientPollOperationPriv* op = poll_op_priv;
+    if (!op || stream_id < 0 || stream_id > INT32_MAX) {
+        return std::string();
+    }
+    return op->describeStream(static_cast<int32_t>(stream_id));
+}
+
+// documented in QoreHttp2ClientConnection.h
+std::string qore_http2_describe_request_stream(HttpClientConnectionBase* conn, int64_t stream_id) {
+    Http2ClientConnection* h2 = dynamic_cast<Http2ClientConnection*>(conn);
+    return h2 ? h2->describeStream(stream_id) : std::string();
+}
+
+// documented in QoreHttp2ClientConnection.h
+void qore_http2_append_request_stream_state(ExceptionSink* xsink, HttpClientConnectionBase* conn,
+        int64_t stream_id) noexcept {
+    assert(xsink);
+    if (!*xsink || !conn) {
+        return;
+    }
+    // the diagnostics never keep the caller from abandoning the request: a failure leaves them out, and the timeout
+    // is reported as it is
+    try {
+        // only the timeout of the request's wait (the error code can be an inline short string, issue #7038)
+        if (QoreStringDataHelper(xsink->getExceptionErr()) != "FUTURE-TIMEOUT") {
+            return;
+        }
+        std::string desc = qore_http2_describe_request_stream(conn, stream_id);
+        if (!desc.empty()) {
+            xsink->appendLastDescription("; %s", desc.c_str());
+        }
+    } catch (...) {
+    }
 }

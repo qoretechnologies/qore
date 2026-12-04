@@ -40,7 +40,7 @@ static void tpt_start_thread(ExceptionSink* xsink, ThreadPoolThread* tpt) {
    tpt->worker(xsink);
 }
 
-thread_local ThreadPoolThread* ThreadPoolThread::current = nullptr;
+thread_local constinit ThreadPoolThread* ThreadPoolThread::current = nullptr;
 
 ThreadPoolThread::ThreadPoolThread(ThreadPool& n_tp, ExceptionSink* xsink) : tp(n_tp) {
     // a worker runs the tasks of every submitter, each under the sandbox the task captured when it was submitted

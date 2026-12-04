@@ -8,7 +8,7 @@
           "message": "連線至 Kit REST API，用於電子郵件行銷，包含訂閱者、標籤、自訂欄位、廣播、表單、序列及購買紀錄"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Kit REST Connection",
+          "source": "Kit REST connection",
           "message": "Kit REST 連線"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

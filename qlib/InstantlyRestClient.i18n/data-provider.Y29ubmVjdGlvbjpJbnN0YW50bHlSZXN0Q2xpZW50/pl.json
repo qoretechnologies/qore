@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem API REST Instantly do wysyłania e-maili i automatyzacji sprzedaży.\n\nInstantly to platforma do wysyłania e-maili cold outreach, umożliwiająca zarządzanie kampaniami, leadami, kontami e-mailowymi oraz śledzenie metryk zaangażowania.\n\n**Wersja API:** v2\n**Uwierzytelnianie:** token nośnik (klucz API)"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Instantly REST Connection",
+          "source": "Instantly REST connection",
           "message": "Połączenie REST Instantly"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

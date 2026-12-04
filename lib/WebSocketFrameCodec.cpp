@@ -36,6 +36,7 @@
 #include "qore/intern/QoreUtf8.h"
 
 #include <openssl/rand.h>
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 
 #include <cstring>
 #include <cassert>
@@ -361,6 +362,7 @@ BinaryNode* WebSocketFrameEncoder::encode(WsOpcode opcode, const void* payload,
     if (mask) {
         uint8_t mask_key[4];
         // Use OpenSSL RAND_bytes for cryptographically secure masking key
+        QoreOpenSSLErrorScope err_scope;
         if (RAND_bytes(mask_key, 4) != 1) {
             // Fallback: use random() if RAND_bytes fails (should not happen in practice)
             uint32_t r = static_cast<uint32_t>(random());

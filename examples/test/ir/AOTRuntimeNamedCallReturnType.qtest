@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - AOT code generation of pseudo-method calls on the values of named calls resolved at run time
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -32,7 +31,6 @@
 class AOTRuntimeNamedCallReturnTypeTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
 
         const Modes = ("ast", "ir", "tiered", "jit");
@@ -57,8 +55,6 @@ printf(\"%y %y %y %y %y\\n\", namedSize(1), namedSize(1.5), positionalSize(2), n
         # the paths are made absolute, because the compiler runs in a temporary directory
         qore_bin = AOTRuntimeNamedCallReturnTypeTest::absolutePath(TestInterpreter::qore_interpreter());
         libqore_dir = normalize_dir(ENV.QORE_LIBDIR ?? dirname(qore_bin));
-        qcc_bin = AOTRuntimeNamedCallReturnTypeTest::absolutePath(ENV.QORE_QCC_EXECUTABLE ?? ENV.QCC ?? ENV.QORE_QCC
-            ?? (libqore_dir + DirSep + "qcc"));
         addTestCase("native shape", \testNativeShape());
         addTestCase("values", \testValues());
         set_return_value(main());
@@ -101,15 +97,12 @@ printf(\"%y %y %y %y %y\\n\", namedSize(1), namedSize(1.5), positionalSize(2), n
 
     #! Compiles the script to an executable and returns the compiler output
     private string compile(string dir, string env = "") {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         return backquote(sprintf("cd %s && QORE_LIBDIR=%s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s %s -o rn rn.q 2>&1",
             dir, libqore_dir, libqore_dir, libqore_dir, env, qcc_bin));
     }
 
     testNativeShape() {
-        if (!is_file(qcc_bin)) {
-            testSkip("qcc is unavailable");
-            return;
-        }
         TmpDir tmp("qore-aot-runtime-named-shape-");
         write(tmp.path + "/rn.q", Source);
         string dump = compile(tmp.path, "QORE_DUMP_LLVM_IR=1");
@@ -139,7 +132,7 @@ printf(\"%y %y %y %y %y\\n\", namedSize(1), namedSize(1.5), positionalSize(2), n
                 libqore_dir, libqore_dir, libqore_dir, qore_bin, mode, tmp.path);
             assertEq(expected, backquote(cmd), "mode " + mode + ": " + cmd);
         }
-        if (!is_file(qcc_bin)) {
+        if (!TestInterpreter::qcc_compiler()) {
             return;
         }
         string out = compile(tmp.path);

@@ -55,7 +55,7 @@ public class InstantlyLeadListDataType inherits HashDataType {
                 "desc": "Whether auto-enrichment is enabled for this lead list",
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "type": DateOrNothingType,
                 "desc": "The date and time the lead list was created",

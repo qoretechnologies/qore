@@ -1,0 +1,367 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# test-platform: macos - AOT code generation and linking of guarded inline calls of method overrides
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+
+%exec-class AOTOverrideInliningTest
+
+#! #5578 step 5a-1: AOT code calls the bodies of a method's overrides inline behind a guard of the receiver's class
+/** A call of a unary int or float method with at most 3 public overrides, each with a pure body summary, on a
+    receiver whose class is known (a typed parameter, local or expression), checks the receiver's exact class for the
+    method's class (the fast entry) and then for each override's class (qore_rt_object_has_exact_aot_override_v1()),
+    whose body it calls inline, before it makes the ordinary call.  The fixture's results are the same in every
+    execution mode and in qcc executables at -O0 and -O3, with and without the inlining
+    (QORE_DISABLE_AOT_POLYMORPHIC_SCALAR_IMPORT); the generated code has the guard for the calls of the families that
+    fit, and none for a family with more overrides or for an overloaded method, nor in code compiled with qcc -g,
+    whose method calls are made through the runtime; the per-file objects of a module (qcc -c), whose slot tables a
+    metadata-only compile writes, import no override.
+*/
+class AOTOverrideInliningTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string fixture;
+
+        #! the fixture's output
+        const Expected = "OiBase:8:8:8:4.0:17\nOiA:9:9:9:2.0:18\nOiB:21:21:21:4.0:19\nOiC:2:2:2:2.0:20\n"
+            "OiD:8:8:8:4.0:21\nloop:30:100\nrebind:45\ndelete-in-loop:2:OBJECT-ALREADY-DELETED\n"
+            "deleted:OBJECT-ALREADY-DELETED\noverload:7\nother:27,28,29,30,31\n"
+            "wide:108/109/107,109/110/108,110/111/109,111/112/110,100/50/DIVISION-BY-ZERO:OiD::wide\n"
+            "fwide:3.0/5.0/7.0,4.5/7.5/10.5,6.0/10.0/14.0,7.5/12.5/17.5,1.0/2.0/3.0\n"
+            "throwing:DIVISION-BY-ZERO:OiThrow::div:50\n"
+            "final:OBJECT-ALREADY-DELETED:OBJECT-ALREADY-DELETED\nchild:9\nchild-loop:27\n"
+            "override-inlining: ok\n";
+
+        #! a script whose int and float methods with 4 overrides the runtime dispatches, which prints for each the sum of
+        #! the results and the number of calls that took the native entries of the overrides' bodies (debug builds)
+        const CountScript = "%modern
+class CB { int m(int v) { return v + 1; } }
+class C1 inherits CB { int m(int v) { return v + 2; } }
+class C2 inherits CB { int m(int v) { return v + 3; } }
+class C3 inherits CB { int m(int v) { return v + 4; } }
+class C4 inherits CB { int m(int v) { return v + 5; } }
+class FB { float m(float v) { return v * 2.0; } }
+class F1 inherits FB { float m(float v) { return v * 3.0; } }
+class F2 inherits FB { float m(float v) { return v * 4.0; } }
+class F3 inherits FB { float m(float v) { return v * 5.0; } }
+class F4 inherits FB { float m(float v) { return v * 6.0; } }
+int sub call(CB o, int v) { return o.m(v); }
+float sub fcall(FB o, float v) { return o.m(v); }
+list<CB> objs = (new C1(), new C2(), new C3(), new C4());
+list<FB> fobjs = (new F1(), new F2(), new F3(), new F4());
+int b = call_function(\"dbg_get_aot_native_method_entry_count\");
+int t = 0;
+for (int i = 0; i < 40; ++i) {
+    t += call(objs[i % 4], i);
+}
+int fb = call_function(\"dbg_get_aot_native_method_entry_count\");
+float ft = 0.0;
+for (int i = 0; i < 40; ++i) {
+    ft += fcall(fobjs[i % 4], float(i));
+}
+printf(\"%d %d %d %d\\n\", t, fb - b, ft, call_function(\"dbg_get_aot_native_method_entry_count\") - fb);
+";
+
+        #! a script that dispatches the calls of an int method with 4 overrides before, while and after a debugger is
+        #! attached, which prints the sum of the results and the number of calls that took the native entries of the
+        #! overrides' bodies for each (debug builds; #8379)
+        const DebugCountScript = "%modern
+%allow-debugger
+class CB { int m(int v) { return v + 1; } }
+class C1 inherits CB { int m(int v) { return v + 2; } }
+class C2 inherits CB { int m(int v) { return v + 3; } }
+class C3 inherits CB { int m(int v) { return v + 4; } }
+class C4 inherits CB { int m(int v) { return v + 5; } }
+class Dbg inherits DebugProgram {
+    onAttach(ProgramControl pgm, reference rs, reference rts) { rs = DebugStep; }
+    onDetach(ProgramControl pgm, reference rs, reference rts) { rs = DebugDetach; }
+    onStep(ProgramControl pgm, int blk, *int sid, *int bid, reference flow, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) { rs = DebugStep; }
+    onFunctionExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {}
+    onExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+}
+int sub call(CB o, int v) { return o.m(v); }
+our list<CB> objs = (new C1(), new C2(), new C3(), new C4());
+int sub run() {
+    int t = 0;
+    for (int i = 0; i < 40; ++i) {
+        t += call(objs[i % 4], i);
+    }
+    return t;
+}
+int c0 = call_function(\"dbg_get_aot_native_method_entry_count\");
+int before = run();
+int c1 = call_function(\"dbg_get_aot_native_method_entry_count\");
+Dbg dbg();
+ProgramControl pc = ProgramControl::getProgram();
+int attached;
+Counter done(1);
+background sub () {
+    on_exit done.dec();
+    dbg.addProgram(pc);
+    on_exit dbg.removeProgram(pc);
+    attached = run();
+}();
+done.waitForZero();
+int c2 = call_function(\"dbg_get_aot_native_method_entry_count\");
+int after = run();
+int c3 = call_function(\"dbg_get_aot_native_method_entry_count\");
+printf(\"%d %d %d %d %d %d\\n\", before, c1 - c0, attached, c2 - c1, after, c3 - c2);
+";
+
+        #! the functions whose calls have the guard of the overrides
+        const Guarded = ("oiParam", "oiLocal", "oiTernary", "oiFloat", "oiLoop", "oiDeleted", "oiThrowing",
+            "oiRebind", "oiDeleteInLoop");
+        #! the functions with a loop, whose override branches read the overrides' classes once per invocation (#5578
+        #! step 5a-3); the others check each override with the combined guard
+        const Looped = {"oiLoop": True, "oiRebind": True, "oiDeleteInLoop": True};
+        #! the functions whose receivers are the entry values of parameters that the function holds for the whole
+        #! invocation, whose class is read once per invocation and whose status at each call (#5578 step 5a-2)
+        const Retained = {"oiLoop": True, "oiDeleteInLoop": True};
+
+        #! the functions whose calls have no guard of the overrides (a final method has no override, and its summary
+        #! is not run for a typed receiver, which can hold a deleted object)
+        const Unguarded = ("oiMany", "oiOverload", "oiFinalParam", "oiFinalLocal", "oiWide", "oiFWide", "oiOther");
+    }
+
+    constructor() : QUnit::Test("AOT override inlining", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        fixture = get_script_dir() + "/aot-method-dispatch/AOTOverrideInlining.qr";
+        addTestCase("results in every mode", \modes());
+        addTestCase("guards in the generated code and results of qcc executables", \executables());
+        addTestCase("per-file objects import no override", \perFileObjects());
+        addTestCase("native entries of methods that the runtime dispatches", \nativeEntries());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string env() {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", quote(libqore_dir), quote(libqore_dir));
+    }
+
+    modes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(Expected, ExecModeHarness::run(sprintf("%s %s -b --exec-mode=%s %s", env(), quote(qore_bin),
+                mode, quote(fixture))), mode);
+        }
+    }
+
+    #! compiles a source with qcc and returns the LLVM IR that it dumps
+    private string compile(string flags, string exe, string source, string prefix = "") {
+        int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string out = backquote(sprintf("%s%s QORE_DUMP_LLVM_IR=1 %s %s -o %s %s 2>&1", prefix, env(),
+            quote(qcc_bin), flags, quote(exe), quote(source)), \rc);
+        assertEq(0, rc, "qcc " + flags + ": " + out);
+        return out;
+    }
+
+    #! returns the body of the LLVM function of a Qore function in dumped IR (its normal entry)
+    private string body(string ir, string name) {
+        *list<*string> found = regex_extract(ir, "(?s)\ndefine [^\n]*@" + name
+            + "_[^\n]*\\(ptr %ctx, ptr [^\n]*%xsink\\)[^\n]*\n(.*?)\n\\}");
+        assertTrue(!!found, name + ": its LLVM function is in the IR");
+        return found[0] ?? "";
+    }
+
+    executables() {
+        TmpDir dir("qore-aot-override-inlining-");
+        # the guard of an override: in a function with a loop the receiver's class, checked at every call for all of
+        # the call's overrides, compared with each override's class, which is read once per invocation (#5578 step
+        # 5a-3); elsewhere, and with QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST, the combined guard (step 5a-1)
+        foreach string prefix in (("", "QORE_DISABLE_AOT_RETAINED_OVERRIDE_RECEIVER=1 ",
+                "QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST=1 ", "QORE_DISABLE_AOT_POLYMORPHIC_SCALAR_IMPORT=1 ")) {
+            bool combined = prefix.equalPartial("QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST");
+            foreach string flags in (("-O0 --strip-source", "-O3 --strip-source", "-g -O0 --strip-source")) {
+                # code compiled with qcc -g makes its method calls through the runtime, which a debugger sees
+                bool inlined = !prefix.equalPartial("QORE_DISABLE_AOT_POLYMORPHIC_SCALAR_IMPORT")
+                    && !flags.equalPartial("-g ");
+                string exe = dir.path + "/fixture";
+                string ir = compile(flags, exe, fixture, prefix);
+                string label = prefix + flags;
+                foreach string name in (Guarded) {
+                    string fn = body(ir, name);
+                    # only a function with a loop reads the overrides' classes once per invocation
+                    bool hoisted = inlined && !combined && Looped{name};
+                    bool retained = hoisted && Retained{name}
+                        && !prefix.equalPartial("QORE_DISABLE_AOT_RETAINED_OVERRIDE_RECEIVER");
+                    assertEq(retained, regex(fn, "retained_receiver_live_status"),
+                        name + ": retained receiver: " + label);
+                    assertEq(inlined && !hoisted, regex(fn, "call i32 @qore_rt_object_has_exact_aot_override_v1"),
+                        name + ": combined override guard: " + label);
+                    assertEq(hoisted, regex(fn, "call ptr @qore_rt_get_live_aot_override_receiver_class_v1"),
+                        name + ": receiver class: " + label);
+                    assertEq(hoisted, regex(fn, "call ptr @qore_rt_get_aot_override_class_v1"),
+                        name + ": override class: " + label);
+                    # the helpers are weak: a runtime without them takes the ordinary call
+                    if (inlined) {
+                        if (!hoisted) {
+                            assertRegex("icmp ne ptr @qore_rt_object_has_exact_aot_override_v1, null", fn,
+                                name + ": weak guard: " + label);
+                        } else {
+                            assertRegex("icmp ne ptr @qore_rt_get_live_aot_override_receiver_class_v1, null", fn,
+                                name + ": weak receiver class helper: " + label);
+                            assertRegex("icmp ne ptr @qore_rt_get_aot_override_class_v1, null", fn,
+                                name + ": weak override class helper: " + label);
+                            # the storage of each override's class is cleared at the function's entry, where no helper
+                            # is called
+                            assertRegex("store ptr null, ptr %override_target_class_slot", fn,
+                                name + ": the override class is read once per invocation: " + label);
+                        }
+                    }
+                }
+                foreach string name in (Unguarded) {
+                    assertFalse(regex(body(ir, name),
+                        "@qore_rt_object_has_exact_aot_override_v1|@qore_rt_get_live_aot_override_receiver_class_v1"
+                        "|@qore_rt_get_aot_override_class_v1"), name + ": no override guard: " + label);
+                }
+                hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", env(), quote(exe)), NOTHING,
+                    "QORE_JIT_TIMING=1");
+                assertEq(Expected, r.out, label);
+                assertEq(0, r.rc, label + ": exit status");
+            }
+        }
+        string ir = compile("-O0 --strip-source", dir.path + "/fixture", fixture);
+        assertRegex("extern_weak[^\n]*@qore_rt_get_live_aot_override_receiver_class_v1", ir,
+            "the receiver class helper is declared weak");
+        assertRegex("extern_weak[^\n]*@qore_rt_get_aot_override_class_v1", ir,
+            "the override class helper is declared weak");
+    }
+
+    #! #5578 step 5a-4: the normal body of a method of one int parameter returning int publishes its native entry,
+    #! which a call that the runtime dispatches (a method with more overrides than inlined) takes in place of the body
+    nativeEntries() {
+        TmpDir dir("qore-aot-native-entries-");
+        foreach string prefix in (("", "QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY=1 ")) {
+            string exe = dir.path + "/fixture";
+            string ir = compile("-O0 --strip-source", exe, fixture, prefix);
+            foreach string cls in (("OiBase", "OiA", "OiB", "OiC", "OiD")) {
+                assertEq(!prefix, regex(body(ir, cls + "__wide"), "call void @qore_rt_bind_method_int_unary_v1"),
+                    cls + "::wide(): native entry publication: " + prefix);
+                assertEq(!prefix, regex(body(ir, cls + "__fwide"), "call void @qore_rt_bind_method_float_unary_v1"),
+                    cls + "::fwide(): native entry publication: " + prefix);
+            }
+            if (!prefix) {
+                assertRegex("extern_weak[^\n]*@qore_rt_bind_method_int_unary_v1", ir, "the publication is weak");
+                assertRegex("extern_weak[^\n]*@qore_rt_bind_method_float_unary_v1", ir,
+                    "the float publication is weak");
+            }
+            # the native entries are taken unless disabled when the code runs too
+            foreach string runtime in (("", "QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY=1 ")) {
+                hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s %s", runtime, env(), quote(exe)),
+                    NOTHING, "QORE_JIT_TIMING=1");
+                assertEq(Expected, r.out, prefix + runtime);
+            }
+        }
+        # the calls that the runtime dispatches take the native entries (a debug build counts them)
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        string script = dir.path + "/count.qr";
+        writeFile(script, CountScript);
+        string exe = dir.path + "/count";
+        compile("-O3 --strip-source", exe, script);
+        foreach string runtime in (("", "QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY=1 ")) {
+            hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s %s", runtime, env(), quote(exe)),
+                NOTHING, "QORE_JIT_TIMING=1");
+            *list<*string> m = (r.stdout =~ x/^(\d+) (\d+) (\d+) (\d+)$/m);
+            assertEq(4, m ? m.size() : 0, "the count script's output: " + r.out);
+            # the 40 calls of 4 receivers: the first call of each runs its normal body, which publishes the entry
+            assertEq("920", m[0], "the int results: " + runtime);
+            assertEq("3560", m[2], "the float results: " + runtime);
+            if (runtime) {
+                assertEq("0", m[1], "no native int entry when disabled");
+                assertEq("0", m[3], "no native float entry when disabled");
+            } else {
+                assertTrue(m[1].toInt() >= 36, "the native int entries ran: " + m[1]);
+                assertTrue(m[3].toInt() >= 36, "the native float entries ran: " + m[3]);
+            }
+        }
+
+        # code compiled with debugging, to which a debugger is attached and detached (#8379): the calls give the
+        # results of the AST interpreter before, while and after it is attached; the native entries are taken before
+        # it and not while it is attached (the call is not made on the fast path); after it, the overrides' bodies
+        # keep the debug IR that it materialized and are called through their normal entries, a limitation accepted
+        # so that the native-entry test costs a call of a JIT body nothing (it is made for a body without IR only)
+        script = dir.path + "/debug-count.qr";
+        writeFile(script, DebugCountScript);
+        exe = dir.path + "/debug-count";
+        compile("-g -O3 --strip-source", exe, script);
+        hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", env(), quote(exe)), NOTHING,
+            "QORE_JIT_TIMING=1");
+        *list<*string> m = (r.stdout =~ x/^(\d+) (\d+) (\d+) (\d+) (\d+) (\d+)$/m);
+        assertEq(0, r.rc, "the debug count script's exit code: " + r.out);
+        assertEq(6, m ? m.size() : 0, "the debug count script's output: " + r.out);
+        assertEq(("920", "920", "920"), (m[0], m[2], m[4]), "the results before, while and after the debugger");
+        assertTrue(m[1].toInt() >= 36, "the native entries ran before the debugger: " + m[1]);
+        assertEq("0", m[3], "no native entry while the debugger is attached");
+        assertEq("0", m[5], "no native entry for a body with debug IR");
+    }
+
+    #! a separated module compiled from per-file objects: the objects' code has no guard of the overrides, and the
+    #! module linked from them gives the results of the module compiled at once
+    perFileObjects() {
+        TmpDir tmp("qore-aot-override-objects-");
+        string name = sprintf("OiObjects%d", getpid());
+        string dir = tmp.path + "/" + name;
+        mkdir(dir);
+        writeFile(dir + "/" + name + ".qm", sprintf("%%modern\nmodule %s {\n    version = \"1.0\";\n    desc = \"t\";\n"
+            "    author = \"t\";\n    url = \"t\";\n    license = \"MIT\";\n}\n", name));
+        writeFile(dir + "/Classes.qc", "public class OmBase { int next(int v) { return v + 1; } }\n"
+            "public class OmA inherits OmBase { int next(int v) { return v + 2; } }\n");
+        writeFile(dir + "/Calls.qc", "public namespace Om { public int sub call(OmBase receiver, int v) { "
+            "return receiver.next(v); } }\n");
+        # the module compiled at once imports the override, so that the check of the objects means something
+        assertRegex("call i32 @qore_rt_object_has_exact_aot_override_v1",
+            compile("-m", tmp.path + "/whole.qmod", dir), "the module compiled at once has the override guard");
+        string obj_dir = tmp.path + "/obj";
+        mkdir(obj_dir);
+        list<string> objs = ();
+        foreach string file in ((name + ".qm", "Classes.qc", "Calls.qc")) {
+            string obj = obj_dir + "/" + file + ".qo";
+            string ir = compile("-c --context=" + quote(dir), obj, dir + "/" + file);
+            assertFalse(regex(ir,
+                "@qore_rt_object_has_exact_aot_override_v1|@qore_rt_get_live_aot_override_receiver_class_v1"
+                "|@qore_rt_get_aot_override_class_v1"), file + ": no override guard");
+            objs += obj;
+        }
+        string mod_dir = tmp.path + "/mod";
+        mkdir(mod_dir);
+        int rc;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string out = backquote(sprintf("%s %s -m --from-objects --context=%s -o %s %s 2>&1", env(), quote(qcc_bin),
+            quote(dir), quote(mod_dir + "/" + name + ".qmod"), (map quote($1), objs).join(" ")), \rc);
+        assertEq(0, rc, "module from objects: " + out);
+        string script = tmp.path + "/use.qr";
+        writeFile(script, sprintf("%%modern\n%%requires %s\nprintf(\"%%d:%%d\\n\", Om::call(new OmBase(), 7), "
+            "Om::call(new OmA(), 7));\n", name));
+        hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s QORE_MODULE_DIR=%s %s -b %s", env(),
+            quote(mod_dir), quote(qore_bin), quote(script)), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq("8:9\n", r.stdout, "the module linked from the objects: " + r.out);
+    }
+
+    private static writeFile(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+        f.write(text);
+        f.close();
+    }
+}

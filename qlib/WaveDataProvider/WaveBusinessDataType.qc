@@ -76,13 +76,13 @@ public class WaveBusinessDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the business was created",
                 "desc": "The date and time when the business was created",
             },
             "modifiedAt": {
                 "type": DateOrNothingType,
-                "display_name": "Modified At",
+                "display_name": "Modified at",
                 "short_desc": "When the business was last modified",
                 "desc": "The date and time when the business was last modified",
             },

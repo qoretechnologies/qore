@@ -26,7 +26,6 @@ class AOTConstructorParameterReceiverLifetimeTest inherits QUnit::Test {
     }
 
     private {
-        string qcc_bin;
         string libqore_dir;
         string source_root;
         string env;
@@ -35,8 +34,6 @@ class AOTConstructorParameterReceiverLifetimeTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTConstructorParameterReceiverLifetimeTest", "1.0", \ARGV) {
         string qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         source_root = realpath(dirname(get_script_path()) + "/../../..");
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_INCLUDE_DIR=%s",
             libqore_dir, libqore_dir, source_root + "/include");
@@ -188,6 +185,7 @@ int main(int, char**) {
 }
 ");
 
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string qo_out = run(sprintf("%s %s -%s -c --output-dir=%s %s %s %s",
             env, qcc_bin, optimization, qo_dir, process, client, entry));
         assertTrue(qo_out.find("script-context .qo") != -1,

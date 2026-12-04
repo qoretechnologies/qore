@@ -62,6 +62,29 @@ class HostHolder {
     }
 }
 
+#! a host class whose private:internal member holds a value that its caller gives it (qore#6929)
+class HostInternalHolder {
+    private:internal {
+        auto ip;
+    }
+
+    setInternal(auto v) {
+        ip = v;
+    }
+}
+
+#! a host subclass with a private:internal member of its own: an object of it has the private:internal members of two
+#! classes, the first in the object's set and the other in its map of further classes (qore#6929)
+class HostInternalHolderSub inherits HostInternalHolder {
+    private:internal {
+        auto ip2;
+    }
+
+    setInternal2(auto v) {
+        ip2 = v;
+    }
+}
+
 #! a host class with a member of a builtin class whose private data holds no Qore value
 class HostMutexHolder {
     public {
@@ -177,6 +200,11 @@ code sub host_lazy_capture_get() {
 #! the host creates a holder object for its caller
 HostHolder sub host_holder() {
     return new HostHolder();
+}
+
+#! the host creates an object with the private:internal members of two classes
+HostInternalHolderSub sub host_internal_holder() {
+    return new HostInternalHolderSub();
 }
 
 #! the host creates a call reference to the method of a holder object
@@ -671,6 +699,40 @@ string sub private_member_closure() {
     });
 }
 
+string sub internal_member_closure() {
+    return run(sub () {
+        code c = sub () {};
+        object o = SandboxManager::callDetached(sub () { return host_internal_holder(); });
+        # the closure is in the private:internal member of the first class whose members are set, data in the other's
+        o.setInternal(c);
+        o.setInternal2(1);
+        set_app_registry('q6929-internal-member', o);
+        return 'registered';
+    });
+}
+
+string sub internal_map_member_closure() {
+    return run(sub () {
+        code c = sub () {};
+        object o = SandboxManager::callDetached(sub () { return host_internal_holder(); });
+        # data in the private:internal member of the first class whose members are set, the closure in the other's
+        o.setInternal(1);
+        o.setInternal2(c);
+        set_app_registry('q6929-internal-map-member', o);
+        return 'registered';
+    });
+}
+
+string sub internal_member_data() {
+    return run(sub () {
+        object o = SandboxManager::callDetached(sub () { return host_internal_holder(); });
+        o.setInternal(1);
+        o.setInternal2('two');
+        set_app_registry('q6929-internal-member-data', o);
+        return 'registered';
+    });
+}
+
 string sub method_ref_member_closure() {
     return run(sub () {
         code c = sub () {};
@@ -1124,7 +1186,7 @@ string sub check_no_value() {
     private static Program tenant(SandboxManager sm) {
         Program p(PO_NEW_STYLE);
         foreach string f in (("keep", "host_new", "host_factory", "host_closure", "interrupt_me",
-                "host_restricted_factory", "host_register_exit_hook", "host_logger", "host_format", "host_holder", "host_wrap", "host_queue", "host_lazy", "host_lazy_data", "host_treemap",
+                "host_restricted_factory", "host_register_exit_hook", "host_logger", "host_format", "host_holder", "host_internal_holder", "host_wrap", "host_queue", "host_lazy", "host_lazy_data", "host_treemap",
                 "host_mutex_holder", "host_logger_holder", "host_socket_holder", "host_logger_data", "host_logger_layout",
                 "host_logger_appender", "host_locked_appender", "host_open_locked",
                 "host_logger_deleted_appender", "host_filter", "host_logger_pattern", "host_event", "host_appender_queue",
@@ -1350,6 +1412,12 @@ string sub check_no_value() {
         assertNothing(get_app_registry("q7745-member"));
         assertNothing(get_app_registry("q7745-private-member"));
         assertNothing(get_app_registry("q7745-nested-member"));
+        # the private:internal members of each class, in the object's set and in its map of further classes (qore#6929)
+        check("internal_member_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("internal_map_member_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q6929-internal-member"));
+        assertNothing(get_app_registry("q6929-internal-map-member"));
+        check("internal_member_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
         # the values that a closure of library code captured: a closure of the governed Program, also nested, is
         # refused; data passes
         check("captured_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");

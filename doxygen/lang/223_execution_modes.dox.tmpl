@@ -122,8 +122,9 @@ QORE_JIT_SYNC_COMPILE=1 qore --exec-mode=jit script.qr
     debuggers can see the JIT functions and their source lines after the code is
     compiled and registered; without it (the default, which saves compile time and
     memory), debuggers do not see the JIT functions.  The code
-    of a deleted Program is removed from the JIT and unregistered from the
-    interface (LLVM itself does not unregister it; see
+    of a deleted Program is removed from the JIT and, with the LLVM versions that
+    Qore has been checked with (up to LLVM 23), unregistered from the interface
+    (LLVM itself does not unregister it; see
     <a href="https://github.com/llvm/llvm-project/issues/242224">llvm-project#242224</a>).
 
     @code{.sh}
@@ -229,12 +230,28 @@ QORE_JIT_MAX_IR_INSTRUCTIONS=50000 qore --exec-mode=jit script.qr
     The IR instruction count does not tell how large the native code of a function is: an instruction on an untyped
     value (\c auto) lowers to about three times the LLVM code of one on a typed value, and LLVM's optimization and
     code generation, which take nearly all the time of a native compilation, grow faster than the size of the
-    function.  The lowered LLVM code of a function or batch is therefore also checked before it is optimized: one
-    over 150000 LLVM instructions stays on the IR tier (the largest function of the standard modules' tests lowers to
-    about 66000).  The limit is set with the \c QORE_JIT_MAX_LLVM_INSTRUCTIONS environment variable; \c 0 means "no
-    limit", and when it is not set and \c QORE_JIT_MAX_IR_INSTRUCTIONS is \c 0, there is no limit either.  With
-    \c QORE_JIT_TIMING, a compilation skipped for it is reported with the lowered size (since %Qore 3.0;
-    <a href="https://github.com/qoretechnologies/qore/issues/7174">issue 7174</a>).
+    function.  The lowered LLVM code of a function or batch is therefore also checked before it is optimized, by its
+    compile cost: the time of LLVM's optimization and code generation of a function grows with the square of its size
+    in LLVM instructions, and the cost of a module is the sum of the costs of its functions (the parts of a split
+    function, the members of a batch).  Code is compiled to native code if its cost is at most that of one function of
+    the size given by the \c QORE_JIT_MAX_LLVM_INSTRUCTIONS environment variable, so a function compiles up to that size
+    exactly; larger code stays on the IR tier.  The default is the size of one function that compiles in about 3
+    seconds of CPU: 73000 LLVM instructions at JIT optimization level 0, 64000 at level 1, 66000 at level 2 and 52000
+    at level 3 (the largest function of the standard tests lowers to about 41000); \c QORE_JIT_MAX_LLVM_INSTRUCTIONS
+    sets it for every level, \c 0 means "no limit", and when it is not set and \c QORE_JIT_MAX_IR_INSTRUCTIONS is
+    \c 0, there is no limit either.  The decision depends only on instruction counts, so it is the same on every host.
+    With \c QORE_JIT_TIMING, a compilation skipped for it is reported with the effective size of the code: the
+    smallest size of one function whose cost is at least the code's, a budget of which compiles it; when the code
+    with the size reductions below already decides it, its size is reported as a lower bound (\c "at least") of the
+    size that the budget is compared with (since %Qore 3.0;
+    <a href="https://github.com/qoretechnologies/qore/issues/7174">issue 7174</a>,
+    <a href="https://github.com/qoretechnologies/qore/issues/8296">issue 8296</a>).  The size is that of the code
+    before the reductions of its size that the JIT makes (such as the release of the locals of a function with many
+    exception checks with a table): a function whose code they made smaller is lowered again without them to
+    measure it, unless the bounds of the instructions that they saved decide it, so that the reductions make the
+    functions that compile natively cheaper without making more functions compile natively; \c QORE_JIT_TIMING
+    reports that measurement as a size reference lowering
+    (<a href="https://github.com/qoretechnologies/qore/issues/8186">issue 8186</a>).
 
     The native code that runs the pending \c on_exit, \c on_success and \c on_error handlers of a function publishes
     the locals of the function to the runtime before they run and reloads them afterwards.  Written at each place
@@ -246,6 +263,18 @@ QORE_JIT_MAX_IR_INSTRUCTIONS=50000 qore --exec-mode=jit script.qr
     a time that grows with its size.  A second budget, \c QORE_JIT_MAX_HANDLER_COST (120000 estimated instructions by
     default, \c 0 for no limit), keeps a function that is expensive in spite of that on the IR tier like one over the
     first budget; with the tables it is reached by more than 900 handlers.
+
+    The native code releases the temporary values of the statements of a function at the end of each statement and
+    on each exception edge; it releases the first temporaries of the function inline and the others with runtime
+    helpers and tables, and the exits of a function whose temporaries may hold values on some paths only run the
+    helpers if a flag that the statements set is set.  Both the inline releases and the stores of that flag grow
+    with the statements that hold temporaries, so a function with thousands of them could go over the JIT budget.
+    \c QORE_JIT_TEMP_CODE_BUDGET (\c 256 by default; \c 0 for no limit) bounds both in each function: when the
+    inline releases that tables could make instead would go over it, the function releases every eligible temporary
+    (one that has an entry in the tables of the function) from there on with tables, and when the flag would be stored by more statements than that, the helpers run at each
+    exit without it.  It changes only the form of the code, not what it does, and it is the same in every execution
+    mode, so it changes the code that \c qcc compiles (\ref exec_mode_aot) too (since %Qore 3.0;
+    <a href="https://github.com/qoretechnologies/qore/issues/8411">issue 8411</a>).
 
     @subsubsection jit_function_split Splitting Large Functions
 
@@ -268,8 +297,8 @@ QORE_JIT_MAX_IR_INSTRUCTIONS=50000 qore --exec-mode=jit script.qr
     tier: a function that can return to the IR tier from native code, one over 200000 IR instructions
     (\c QORE_JIT_MAX_SPLIT_IR_INSTRUCTIONS; \c 0 for no limit), or one with no place to cut.  The parts of a split
     function have the debugging steps of its statements, as the whole function has.  A split function is checked
-    against \c QORE_JIT_MAX_LLVM_INSTRUCTIONS part by part, and is not compiled in the batch of a function that calls
-    it.  Each call of a part releases and reloads the locals that the part shares with the coordinator; when that code
+    against \c QORE_JIT_MAX_LLVM_INSTRUCTIONS by the sum of the compile costs of its parts, and is not compiled in the
+    batch of a function that calls it.  Each call of a part releases and reloads the locals that the part shares with the coordinator; when that code
     would be over \c QORE_JIT_OBE_TABLE_BUDGET, the calls use runtime helpers with tables of the locals, as the places
     that run handlers do, so the coordinator grows little with the function.  With \c QORE_JIT_TIMING, a split function
     is reported with the number of its parts, the size of the largest and the size of the coordinator.
@@ -321,6 +350,12 @@ qore --exec-mode=tiered --jit-ir-threshold=50 --jit-jit-threshold=500 script.qr
     carries QORD metadata with format version, feature flags, maximum IR opcode,
     dependencies, and optional diagnostic build information.
 
+    On Windows, a MinGW import-library link can omit the COFF weak external reference to
+    \c qore_rt_object_param_mark even when the \c libqore DLL exports it. A dynamically linked AOT
+    executable may therefore always call \c qore_rt_object_slot_replace to mark object parameters.
+    This fallback preserves program behavior but misses the faster marking operation. Verification
+    with the native Windows loader is pending.
+
     Unlike direct script execution with \c qore, a generated AOT executable
     dispatches a named Qore entry function. The default entry is \c main(); use
     \c -e \c FN or \c --entry=FN to select another function. Code intended to
@@ -334,7 +369,7 @@ qore --exec-mode=tiered --jit-ir-threshold=50 --jit-jit-threshold=500 script.qr
 
     |!Option|!Description
     |<tt>-b</tt>|Disables signal handling, as <tt>qore -b</tt> (<tt>--disable-signals</tt>) does: no signal thread \
-    is started and @ref Qore::HAVE_SIGNAL_HANDLING is @ref False; use it to run an executable under a tool that \
+    is started and @ref Qore::Option::HAVE_SIGNAL_HANDLING is @ref False; use it to run an executable under a tool that \
     intercepts signals itself, such as \c valgrind
     |<tt>-G</tt>, <tt>--enable-debug</tt>|Accepted as by \c qore and not given to the program; the \
     \c @@assert and \c @@debug statements of the compiled code are not enabled by it
@@ -612,7 +647,7 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
 
     |!Option|!Description
     |\c -o, \c --output=FILE|Output file path
-    |\c -O, \c --opt-level=N|LLVM optimization level 0-3, default 3
+    |\c -O, \c --opt-level=N|LLVM optimization level 0-3, default 3; \c -O0 also generates the machine code without optimization, which compiles faster
     |\c -m, \c --module|Compile a user module to <tt>.qmod</tt>
     |\c -c, \c --compile-only|Compile to a <tt>.qo</tt> relocatable object
     |\c --context=DIR|Context directory for split-module or per-file object compilation

@@ -58,7 +58,7 @@ public class InstantlyAccountDataType inherits HashDataType {
                 ),
             },
             "provider_code": {
-                "display_name": "Provider Code",
+                "display_name": "Provider code",
                 "short_desc": "Email provider code",
                 "type": IntOrNothingType,
                 "desc": "The email provider code: `1` = Custom IMAP/SMTP, `2` = Google, `3` = Microsoft, "
@@ -98,7 +98,7 @@ public class InstantlyAccountDataType inherits HashDataType {
                 "desc": "The custom tracking domain configured for this account",
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "type": DateOrNothingType,
                 "desc": "The date and time the account was created",

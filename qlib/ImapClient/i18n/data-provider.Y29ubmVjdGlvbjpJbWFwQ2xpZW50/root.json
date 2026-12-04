@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.display_name": {
-          "source": "IMAP Connection",
-          "message": "IMAP Connection"
+          "source": "IMAP connection",
+          "message": "IMAP connection"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to an IMAP server",

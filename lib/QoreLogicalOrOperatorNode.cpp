@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreStatementTemps.h"
 
 namespace {
@@ -58,7 +59,10 @@ QoreValue QoreLogicalOrOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* 
 }
 
 
-QoreString QoreLogicalOrOperatorNode::logical_or_str("logical or (&&) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreLogicalOrOperatorNode_logical_or_str_storage(
+    "logical or (&&) operator expression");
+QoreString& QoreLogicalOrOperatorNode::logical_or_str = QoreLogicalOrOperatorNode_logical_or_str_storage.value;
 
 template <bool StrictBoolean>
 QORE_INTERN_ALWAYS_INLINE QoreValue QoreLogicalOrOperatorNode::evalCommon(bool& needs_deref, ExceptionSink* xsink) const {

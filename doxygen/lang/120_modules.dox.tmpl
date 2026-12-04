@@ -19,6 +19,37 @@
     test processes to use an explicitly controlled module set without accidentally loading artifacts from the
     runtime's installation prefix.
 
+    @anchor module_relocated_install
+    <b>Relocated Installations</b>\n
+    On UNIX systems, an installation of %Qore can be moved or copied to another directory and finds its modules
+    there: when \c libqore is loaded, it replaces the configured install prefix in the directories of items 2 through
+    5 (and in <tt>${QORE_PREFIX}</tt> of @ref append-module-path "%append-module-path" and
+    @ref prepend-module-path "%prepend-module-path") with the prefix of the directory that it was loaded from, under
+    one rule:
+    - <tt>cmake --install</tt> (and every %Qore package, which is built with it) writes the <b>install marker</b>
+      <tt>libqore-20.install</tt> beside the installed library, in the library directory (ex:
+      <tt>/usr/lib/x86_64-linux-gnu/libqore-20.install</tt>); its one line names the version of %Qore and the library
+      directory relative to the prefix (ex: <tt>qore-install 1 3.0.0 lib/x86_64-linux-gnu</tt>).  A build tree never
+      has it.
+    - the library relocates only when the real directory of the loaded library (after resolving all links) holds a
+      marker that names its own version and library directory, and that directory is the library directory below a
+      prefix (also through a link such as <tt>lib64 -> lib</tt>); the module directories are then those of that
+      prefix, whether they exist or not.  The prefix is taken from the real directory of the library, so that a
+      link to the library directory from elsewhere (as <tt>/lib -> /usr/lib</tt>) does not make the link's parent the
+      prefix.
+    - an installation that was not moved, whose configured library directory is the real directory of the loaded
+      library (also through a link of its library directory into another tree), or whose library directory holds a
+      link to the loaded library (a symlink farm such as GNU Stow's), keeps its configured directories; so does an
+      installation moved away that left a link to its library in the configured library directory (link the whole
+      prefix to the new place instead, or set \c QORE_MODULE_DIR).
+    - otherwise (no marker, a marker of another version, a library linked statically into a program, a build tree),
+      the configured directories are used.
+
+    Directories configured outside the install prefix are always used as configured, and \c QORE_MODULE_DIR is
+    searched before all of them.  To relocate an installation, move or copy its prefix (or at least its library
+    directory with the marker) as a whole; to use a library without its installation's modules, remove the marker
+    or set \c QORE_MODULE_DIR_ONLY.  On Windows, the configured directories are always used.
+
     Modules can also be loaded directly by using a path relative to the Qore script or module requiring them when using @ref requires "%requires" or @ref try-module "%try-module" parse directives:
     @code{.py}
 %requires ../../directory/Module.qm
@@ -1338,6 +1369,9 @@ ModuleName/
 
     Binary modules are written in C++ and delivered in binary form. They must conform to the %Qore Module API and have the file extension \c "*.qmod". Binary modules normally depend on other shared libraries and therefore can only be loaded if the libraries they require are present on the system and can be found in the library path.
 
+    C++20 module code can include individual public SDK headers, such as \c qore/QoreObject.h, directly.
+    Each supplies the declarations it needs. The umbrella header \c qore/Qore.h is also available.
+
     Binary modules are merged into @ref Qore::Program "Program" objects in the same way as the static system namespace objects are imported.  It is possible to import a binary module and be able to use only part of its functionality, for example, if the importing @ref Qore::Program "Program" cannot access the filesystem, and the module has functions that access the filesystem, only the functions that access the filesystem will not be available.  User modules are either completely imported or not at all; their functions and methods can declare @ref function_domains "functional domains" as builtin functions and methods do, which a %Program that may not use them cannot reference.
 
     Please note that as of version 0.7.0 onwards, the source code for binary modules has been split from the main %Qore library source code into separate projects; see <a href="http://www.qore.org">%Qore's home page</a> for more information.
@@ -1443,6 +1477,14 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     requires (a require cycle), loads nothing, as when the module is loaded from source.  A compilation of a module
     whose name another thread of the process is loading at the time fails with \c LOAD-MODULE-ERROR without
     parsing the module, and a load of the name in another thread during a compilation waits for it to end.
+
+    @subsection module_teardown_loading Loading Modules During Process Shutdown
+    If a destructor loads a module during process teardown, %Qore rebuilds the module teardown dependency graph so the
+    late-loaded module is deleted before any provider module it requires.  To prevent endless reload loops at shutdown,
+    reloading a module whose deletion is currently in progress (for example, a self-requiring cycle from its own
+    destructor) raises \c LOAD-MODULE-ERROR; a module that was already unloaded earlier in the same shutdown may be
+    reloaded at most once, and any subsequent reload of the same module name during that shutdown raises
+    \c LOAD-MODULE-ERROR.
 
     @subsection aot_module_runtime_identity AOT Module Runtime Compatibility
 

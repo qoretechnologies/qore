@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - cancellation, program interrupts and sandbox limits of waits in cleanup critical sections
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

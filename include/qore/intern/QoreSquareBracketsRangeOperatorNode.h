@@ -89,7 +89,7 @@ public:
 protected:
     const QoreTypeInfo* typeInfo = nullptr;
 
-    DLLLOCAL static QoreString op_str;
+    DLLLOCAL static QoreString& op_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
     DLLLOCAL virtual QoreValue evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const;
@@ -128,9 +128,10 @@ protected:
     bool or_nothing;
 
 public:
+    //! the slice of the elements from \a begin to \a end, both included, in either direction
     DLLLOCAL QoreFunctionalSquareBracketsRangeOperator(ValueEvalRefHolder& old_seq, int64 begin, int64 end,
-            bool broken_range, ExceptionSink* xsink, bool or_nothing = false)
-            : RangeIterator(begin, end, 1, &Nothing, broken_range, xsink), seq(*old_seq, old_seq.isTemp(), xsink), start(begin),
+            ExceptionSink* xsink, bool or_nothing = false)
+            : RangeIterator(begin, end, 1, &Nothing, true, xsink), seq(*old_seq, old_seq.isTemp(), xsink), start(begin),
             stop(end), or_nothing(or_nothing) {
         old_seq.clearTemp();
     }

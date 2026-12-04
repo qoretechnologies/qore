@@ -8,7 +8,7 @@
           "message": "저장소, 이슈, 풀 리퀘스트, 릴리스 및 Actions 시크릿을 위한 [GitHub](https://github.com)에 대한 연결입니다.\n\n**인증**은 다음 중 하나입니다:\n- **개인용 액세스 토큰**을 `token`에 포함하여 베어러 토큰으로 전송합니다. 세부 토큰은 단일 저장소에 한정될 수 있으며, 가장 좁은 범위입니다. 또는\n- GitHub에서 등록된 OAuth 앱에서 `oauth2_client_id`과 `oauth2_client_secret`를 사용한 **OAuth2 인증 코드 흐름**입니다.\n\n모든 요청은 `X-GitHub-Api-Version: 2022-11-28`을 전송합니다. GitHub은 REST API 버전을 날짜로 버전 관리하기 때문에, 버전을 전송하지 않으면 현재 기본값을 수락하게 됩니다.\n\nGitHub는 GitHub, Inc.의 상표입니다."
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitHub REST Connection",
+          "source": "GitHub REST connection",
           "message": "GitHub REST 연결"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.aGVhZGVycw.desc": {

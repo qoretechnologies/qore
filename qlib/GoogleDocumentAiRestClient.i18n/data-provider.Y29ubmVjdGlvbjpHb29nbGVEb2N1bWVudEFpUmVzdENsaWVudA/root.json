@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Google Document AI Connection",
-          "message": "Google Document AI Connection"
+          "source": "Google Document AI connection",
+          "message": "Google Document AI connection"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to Google Document AI",

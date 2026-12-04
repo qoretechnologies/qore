@@ -76,7 +76,7 @@
           "message": "파일이 폴링되기 전의 최소 파일 연령(초)을 지정하는 정수입니다. 이는 비원자적 파일 전송 작업을 우회하기 위한 것입니다.\n\n이 옵션이 필요한 경우, 파일을 전송하는 데 걸리는 가장 긴 시간보다 큰 값으로 설정하세요."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -196,7 +196,7 @@
           "message": "내림차순 정렬입니다. 지정되지 않고 `sort_type`이 제공된 경우 오름차순 정렬로 간주됩니다."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF90eXBl.display_name": {
-          "source": "Sort Type",
+          "source": "Sort type",
           "message": "정렬 유형"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF90eXBl.short_desc": {

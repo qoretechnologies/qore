@@ -30,6 +30,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/EncryptionTransforms.h"
 #include "qore/intern/ql_crypto.h"
 #include "qore/intern/QoreHashNodeIntern.h"
@@ -51,9 +52,11 @@ typedef std::map<std::string, std::string> strmap_t;
 // refs #4910: EVP_CIPHER_fetch() returns references that must be freed
 typedef std::map<std::string, EVP_CIPHER*, ltstrcase> cipher_cache_t;
 static cipher_cache_t cipher_cache;
-static QoreThreadLock cipher_cache_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreThreadLock> cipher_cache_lock_storage;
+static QoreThreadLock& cipher_cache_lock = cipher_cache_lock_storage.value;
 // the cipher cache can be used in a child process created with fork() (see QoreForkHandlers.h)
-static QoreForkThreadLock cipher_cache_fork_handler(cipher_cache_lock, QFLR_LEAF, "cipher_cache");
+static QoreNeverDestroyed<QoreForkThreadLock> cipher_cache_fork_handler(cipher_cache_lock, QFLR_LEAF, "cipher_cache");
 
 // map old cipher names -> new cipher names for backwards compatibility
 static strmap_t cipher_compat_aliases = {
@@ -102,6 +105,7 @@ public:
         }
 
         state = STATE_OK;
+        QoreOpenSSLErrorScope err_scope;
 
         EVP_CipherInit_ex(*ctx, ce.cipher_type, nullptr, nullptr, nullptr, do_crypt);
 
@@ -182,6 +186,7 @@ public:
             return std::make_pair(0, 0);
         }
 
+        QoreOpenSSLErrorScope err_scope;
         if (!src) {
             // if the input is done
             int tmplen;
@@ -387,6 +392,7 @@ const EVP_CIPHER* q_lookup_cipher(const char* cipher) {
     }
 
     // fetch and cache
+    QoreOpenSSLErrorScope err_scope;
     EVP_CIPHER* c = EVP_CIPHER_fetch(nullptr, cipher, nullptr);
     if (c) {
         cipher_cache[cipher] = c;

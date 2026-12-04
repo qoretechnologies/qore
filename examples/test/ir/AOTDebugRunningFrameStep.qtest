@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes or are qcc executables
-# test-platform: macos - qcc links and runs native executables whose statements make step events
 # Copyright (C) 2026 Qore Technologies, s.r.o.  SPDX-License-Identifier: MIT
 
 # Regression test: a debugger that attaches while AOT code compiled with debugging (qcc -g) is already running gets the
@@ -26,9 +25,8 @@
 class AOTDebugRunningFrameStepTest inherits QUnit::Test {
     public {
         #! the output of the AST interpreter, the benchmark: 10 step events while worker() and the top-level code run
-        #! from the attach to the end of worker(), then 16, sorted
-        const Expected = "rv=3 running=10 after=16\n"
-            "step probe.q:29\n"
+        #! from the attach to the end of worker(), then 15, sorted
+        const Expected = "rv=3 running=10 after=15\n"
             "step probe.q:30\n"
             "step probe.q:31\n"
             "step probe.q:31\n"
@@ -63,7 +61,10 @@ class AOTDebugRunningFrameStepTest inherits QUnit::Test {
         string tmp_dir;
 
         # worker() is running, blocked on a queue, when the recorder attaches; the main thread's top-level code is
-        # running too.  The steps of both after the attach must be recorded, then those of a call entered afterwards
+        # running too.  The steps of both after the attach must be recorded, then those of a call entered afterwards.
+        # worker() signals the main thread and blocks in one statement, whose step event is therefore always made
+        # before the attach: with the signal in a statement of its own, the worker could be between the two
+        # statements when the recorder attached, and then made the step event of the blocking statement too (#8314)
         const ProbeSource = "%modern
 %allow-debugger
 
@@ -92,8 +93,8 @@ our Queue started();
 our Queue go();
 
 int sub worker() {
-    started.push(1);
-    go.get();
+    # the signal and the wait in one statement (see the test): push() returns NOTHING, so get() waits forever
+    go.get(started.push(1) ?? 0);
     int sum = 0;
     for (int i = 0; i < 3; ++i) {
         sum += i;
@@ -130,6 +131,8 @@ foreach string e in (sort(r.seen)) {
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         tmp_dir = tmp.path;
         addTestCase("code running when a debugger attaches steps its statements", \testRunningFrameSteps());
+        addTestCase("the step events do not depend on where the worker is when the debugger attaches",
+            \testWorkerHeldAtAttach());
         set_return_value(main());
     }
 
@@ -160,6 +163,63 @@ foreach string e in (sort(r.seen)) {
             assertEq(ast_out, run(sprintf("LD_LIBRARY_PATH=%s %s -b", libqore_dir, exe)), "qcc " + opt + " -g");
             unlink(exe);
         }
+    }
+
+    #! the worker held after its signal until the recorder has attached, the interleaving of #8314 forced
+    testWorkerHeldAtAttach() {
+        # the probe's form: the step event of the blocking statement is made before the attach all the same
+        string src = writeHeldProbe("held", "    # held\n    go.get(started.push(1) ?? attached.get() ?? 0);");
+        string out = run(sprintf("%s -b --exec-mode=ast %s", qore_bin, src));
+        assertEq(Expected, out, "ast, worker held");
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(out, run(sprintf("%s -b --exec-mode=%s %s", qore_bin, mode, src)), mode + ", worker held");
+        }
+
+        # the form of #8314, the signal and the wait in two statements: the step event of the wait is made after the
+        # attach, so the running code makes one more
+        src = writeHeldProbe("held-split", "    attached.get(started.push(1) ?? 0);\n    go.get();");
+        string exp = "rv=3 running=11 after=16\nstep probe.q:29\nstep probe.q:30\n"
+            + Expected.substr(Expected.find("\n") + 1);
+        out = run(sprintf("%s -b --exec-mode=ast %s", qore_bin, src));
+        assertEq(exp, out, "ast, worker held, split");
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(out, run(sprintf("%s -b --exec-mode=%s %s", qore_bin, mode, src)),
+                mode + ", worker held, split");
+        }
+    }
+
+    #! writes the probe with the worker held after its signal until the main thread has attached the recorder, with
+    #! the given two lines in place of worker()'s signal and wait, so that the line numbers are those of the probe;
+    #! the file is probe.q in a directory of the given name, as the step events give the file's name
+    private string writeHeldProbe(string dir, string worker_stmts) {
+        string src = ProbeSource;
+        list<list<string>> repl = (
+            ("our Queue go();\n\n", "our Queue go();\nour Queue attached();\n"),
+            ("    # the signal and the wait in one statement (see the test): push() returns NOTHING, so get() waits "
+                "forever\n    go.get(started.push(1) ?? 0);",
+                worker_stmts),
+            # the release is in the statement of the attach, so the main thread makes no other step event; the
+            # worker takes NOTHING (the return value of addProgram()), so that the next operand of ?? is evaluated
+            ("r.addProgram(pc);", "attached.push(r.addProgram(pc));"),
+            # the second call of worker() is released in the statement that releases it from its wait
+            ("go.push(1); call_function", "attached.push(go.push(1)); call_function"),
+        );
+        foreach list<string> r in (repl) {
+            int i = src.find(r[0]);
+            if (i < 0 || src.find(r[0], i + 1) >= 0) {
+                throw "PROBE-ERROR", sprintf("%y does not occur exactly once in the probe", r[0]);
+            }
+            src = src.substr(0, i) + r[1] + src.substr(i + r[0].length());
+        }
+        string path = tmp_dir + "/" + dir;
+        if (mkdir(path)) {
+            throw "PROBE-ERROR", sprintf("cannot create %y: %s", path, strerror());
+        }
+        path += "/probe.q";
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(src);
+        return path;
     }
 
     #! runs a command and returns its output, apart from the module loader's warnings and the native compilation

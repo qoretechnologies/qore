@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/StatementBlock.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/qore_string_private.h"
@@ -71,7 +72,9 @@ FunctionalOperatorInterface* QoreSelectOperatorNode::getFunctionalIteratorImpl(F
 }
 
 
-QoreString QoreSelectOperatorNode::select_str("select operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreSelectOperatorNode_select_str_storage("select operator expression");
+QoreString& QoreSelectOperatorNode::select_str = QoreSelectOperatorNode_select_str_storage.value;
 
 // if del is true, then the returned QoreString * should be selectd, if false, then it must not be
 QoreString* QoreSelectOperatorNode::getAsString(bool& del, int foff, ExceptionSink *xsink) const {

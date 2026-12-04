@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - the fixtures run in child interpreters and qcc executables
-# test-platform: macos - JIT and AOT compilation of shared declarations in generic classes
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -40,7 +39,6 @@ class GenericSharedDeclarationsTest inherits QUnit::Test {
     private checkDeclarations() {
         string dir = get_script_dir();
         string qore = TestInterpreter::qore_interpreter();
-        string qcc = TestInterpreter::qcc_compiler() ?? "qcc";
         TmpDir tmp("qore-shared-declarations-");
         foreach string mode in (ExecModeHarness::ExecModes) {
             string cmd = sprintf("'%s' --exec-mode=%s ", qore, mode);
@@ -52,6 +50,7 @@ class GenericSharedDeclarationsTest inherits QUnit::Test {
         }
         assertEq(Expected, ExecModeHarness::run_ir_tier(sprintf("'%s' --exec-mode=tiered '%s/valid.q'", qore, dir)),
             "tiered IR");
+        string qcc = TestInterpreter::require_qcc_compiler();
         foreach string opt in (("-O0", "-O3")) {
             foreach string fixture in (keys Rejected) {
                 string exe = tmp.path + "/" + fixture + opt;

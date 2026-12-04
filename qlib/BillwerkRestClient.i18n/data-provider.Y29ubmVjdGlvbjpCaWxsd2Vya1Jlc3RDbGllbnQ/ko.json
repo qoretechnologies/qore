@@ -8,7 +8,7 @@
           "message": "Billwerk REST API를 사용한 연결"
         },
         "connection.QmlsbHdlcmtSZXN0Q2xpZW50.scheme.QmlsbHdlcmtSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Billwerk Connection",
+          "source": "Billwerk connection",
           "message": "Billwerk 연결"
         },
         "connection.QmlsbHdlcmtSZXN0Q2xpZW50.scheme.QmlsbHdlcmtSZXN0Q29ubmVjdGlvbg.option.Y2xpZW50X2lk.desc": {

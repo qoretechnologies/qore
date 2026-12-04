@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Http3ReadNextRequestMaxBody.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# test-platform: macos - HTTP/3 connections accepted over QUIC by an Http3ServerPollOperation
 # The limits that an Http3ServerPollOperation was created with apply to the connections that it accepts after
 # startReadNextRequest(), which reads the next request with a new QUIC server operation, as to those that it accepted
 # before

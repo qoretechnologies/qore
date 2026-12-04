@@ -122,7 +122,7 @@ public class GmailMessageEventDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "From": {
-                "display_name": "From Address",
+                "display_name": "From address",
                 "short_desc": "From address",
                 "desc": "From address",
                 "type": AbstractDataProviderTypeMap."*string",

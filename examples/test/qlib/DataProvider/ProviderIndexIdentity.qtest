@@ -1,5 +1,4 @@
 #!/usr/bin/env qore
-# test-platform: macos - child processes under another TZ, qcc-compiled .qmod loaded in place of its source
 # Copyright 2026 Qore Technologies, s.r.o.
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -15,8 +14,6 @@
 class ProviderIndexIdentityTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
-        string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(dirname(qore_bin) + "/qcc") ? dirname(qore_bin) + "/qcc" : "qcc");
         string fixture = get_script_dir() + "/index-identity/IndexIdentityFixture.qm";
         string worker = get_script_dir() + "/index-identity/worker.qr";
     }
@@ -113,6 +110,7 @@ class ProviderIndexIdentityTest inherits QUnit::Test {
         assertEq(from_source.index_yaml, repeated.index_yaml, "native bytes are timezone-independent");
 
         string binary_path = tmp.path + "/IndexIdentityFixture.qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string compiler = backquote(env(tmp.path) + quote(qcc_bin) + " -m -o " + quote(binary_path)
             + " " + quote(source) + " 2>&1");
         assertTrue(is_file(binary_path), "fixture AOT compilation succeeds: " + compiler);

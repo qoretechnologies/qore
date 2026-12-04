@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
-# test-platform: macos - JIT code generation and AOT code generation and linking of qcc executables
 # Copyright 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 
@@ -25,7 +24,6 @@ class ListJoinFastPathFramesTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = ENV.QCC ?? libdir + "/qcc";
         string fixture = get_script_dir() + "/ListJoinFastPathFrames.qr";
         *string expected;
         # every child process is ended after this time, so a hang fails the test instead of outliving it
@@ -156,6 +154,7 @@ class ListJoinFastPathFramesTest inherits QUnit::Test {
         foreach string prefix in (("", "QORE_AOT_EH=1 ")) {
             foreach string level in (("-O0", "-O3")) {
                 string label = prefix + level;
+                string qcc = TestInterpreter::require_qcc_compiler();
                 string out = run((qcc, level, "-o", executable, fixture), prefix);
                 # negative: the compile does not refuse any function
                 assertNRegex("cannot serialize function|slot map walk did not assign", out, label);

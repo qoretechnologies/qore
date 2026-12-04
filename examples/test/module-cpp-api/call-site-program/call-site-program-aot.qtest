@@ -234,15 +234,12 @@ check_site(\"host-background\", host, q.get());
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("builtin call-site Program in AOT code", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("a qcc module that a sandboxed Program loads", \moduleTest());
         addTestCase("a qcc executable as the host", \executableTest());
@@ -267,6 +264,7 @@ check_site(\"host-background\", host, q.get());
             string mod_dir = tmp.path + "/qmod" + level;
             mkdir(mod_dir);
             string qmod = mod_dir + "/" + ModuleName + ".qmod";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string compile_out = run(env(src_dir) + quote(qcc_bin) + " " + level + " --module -o " + quote(qmod)
                 + " " + quote(src_dir + "/" + ModuleName + ".qm"), \status);
             assertEq(0, status, compile_out);
@@ -288,6 +286,7 @@ check_site(\"host-background\", host, q.get());
         foreach string level in (("-O0", "-O3")) {
             string exe = tmp.path + "/main" + level;
             int status;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string compile_out = run(env(src_dir) + quote(qcc_bin) + " " + level + " -o " + quote(exe) + " "
                 + quote(main), \status);
             assertEq(0, status, compile_out);

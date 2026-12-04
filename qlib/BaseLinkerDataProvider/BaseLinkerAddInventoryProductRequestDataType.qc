@@ -29,7 +29,7 @@ public class BaseLinkerAddInventoryProductRequestDataType inherits HashDataType 
                 "depends_on": ("inventory_id",),
             },
             "parent_id": {
-                "display_name": "Parent Product ID",
+                "display_name": "Parent product ID",
                 "short_desc": "Parent product (for bundles / variants)",
                 "type": SoftStringOrNothingType,
                 "desc": "Identifier of the parent product when this product is a variant "
@@ -63,7 +63,7 @@ public class BaseLinkerAddInventoryProductRequestDataType inherits HashDataType 
                 "example_value": "WIDGET-001",
             },
             "tax_rate": {
-                "display_name": "Tax Rate",
+                "display_name": "Tax rate",
                 "short_desc": "Tax percentage",
                 "type": SoftFloatOrNothingType,
                 "desc": "Tax rate as a percentage (e.g. `23` for 23%). "
@@ -167,7 +167,7 @@ public class BaseLinkerAddInventoryProductRequestDataType inherits HashDataType 
                     "where `variant_id` is optional.",
             },
             "average_cost": {
-                "display_name": "Average Cost",
+                "display_name": "Average cost",
                 "short_desc": "Average purchase cost",
                 "type": SoftFloatOrNothingType,
             },

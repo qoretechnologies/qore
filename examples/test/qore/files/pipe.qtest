@@ -94,12 +94,15 @@ class PipeTest inherits QUnit::Test {
             sprintf("zero timeout did not return promptly after %d us", elapsed_us));
 
         Counter writer_done(1);
+        int reader_tid = gettid();
         background sub() {
-            usleep(50ms);
+            on_exit writer_done.dec();
+            if (!waitBlocked(reader_tid)) {
+                usleep(50ms);
+            }
             w.write("x");
-            writer_done.dec();
         }();
-        assertEq(binary("x"), r.readShortBinary(1, 1000),
+        assertEq(binary("x"), r.readShortBinary(1, 60000),
             "data arriving after initial unavailability is returned");
 
         writer_done.waitForZero();
@@ -154,20 +157,26 @@ class PipeTest inherits QUnit::Test {
         File w();
         w.open2(fifo_path, O_WRONLY | O_NONBLOCK);
 
+        # the second byte is written once the read has read the first one and waits for more (see waitBlocked())
+        int reader_tid = gettid();
         w.write("a");
         background sub() {
-            usleep(50ms);
+            if (!waitBlocked(reader_tid)) {
+                usleep(50ms);
+            }
             w.write("b");
         }();
-        assertEq(binary("ab"), r.readBinary(2, 1000),
+        assertEq(binary("ab"), r.readBinary(2, 60000),
             "full binary read waits for the requested size");
 
         w.write("c");
         background sub() {
-            usleep(50ms);
+            if (!waitBlocked(reader_tid)) {
+                usleep(50ms);
+            }
             w.write("d");
         }();
-        assertEq("cd", r.read(2, 1000), "full string read waits for the requested size");
+        assertEq("cd", r.read(2, 60000), "full string read waits for the requested size");
 
         w.write("ef");
         assertEq(binary("ef"), r.readShortBinary(10, 1000),
@@ -192,19 +201,33 @@ class PipeTest inherits QUnit::Test {
             Counter done(2);
             Queue results();
 
-            background competingRead(r1, ready, done, results);
-            background competingRead(r2, ready, done, results);
+            int tid1 = background competingRead(r1, ready, done, results);
+            int tid2 = background competingRead(r2, ready, done, results);
             ready.waitForZero();
-            usleep(10ms);
+            bool observed = waitBlocked(tid1);
+            if (observed) {
+                waitBlocked(tid2);
+            } else {
+                usleep(10ms);
+            }
 
             w.write("a");
-            usleep(2ms);
+            auto first;
+            if (observed) {
+                # Wait until one reader has consumed the first byte before waking the other reader.
+                first = results.get(30s);
+            } else {
+                usleep(2ms);
+            }
             w.write("b");
+            if (!observed) {
+                first = results.get(30s);
+            }
+            auto second = results.get(30s);
 
-            assertEq(0, done.waitForZero(2000),
+            # the timeout is only a hang guard
+            assertEq(0, done.waitForZero(60000),
                 sprintf("competing nonblocking reads completed in iteration %d", i));
-            auto first = results.get(1000);
-            auto second = results.get(1000);
             assertEq(NT_BINARY, first.typeCode(),
                 sprintf("first competing read returned data in iteration %d: %y", i, first));
             assertEq(NT_BINARY, second.typeCode(),
@@ -240,18 +263,37 @@ class PipeTest inherits QUnit::Test {
         }();
 
         ready.waitForZero();
-        usleep(50ms);
+        # Give the reader time to block on builds without the debug hook.
+        if (!waitBlocked(tid)) {
+            usleep(50ms);
+        }
         assertTrue(cancel_thread(tid, "nonblocking file-read test"),
             "cancellation request was delivered");
-        assertEq(0, done.waitForZero(2000), "infinite nonblocking read responded to cancellation");
+        # the timeout is only a hang guard
+        assertEq(0, done.waitForZero(60000), "infinite nonblocking read responded to cancellation");
         assertEq("THREAD-CANCELLED", result.get(1000),
             "infinite nonblocking read propagated the cancellation exception");
+    }
+
+    #! waits until the thread is blocked in a cancellable wait; returns False with builds that cannot tell
+    /** A debug build of the library reports when a thread has registered a cancellable wait, as a read registers its
+        wait for its descriptor once it has found no data. Callers give the reader time to block on other builds.
+    */
+    private static bool waitBlocked(int tid) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return False;
+        }
+        if (!call_function("dbg_wait_for_cancellable_wait", tid, 10000)) {
+            throw "TEST-ERROR", sprintf("thread %d did not block", tid);
+        }
+        return True;
     }
 
     private competingRead(ReadOnlyFile r, Counter ready, Counter done, Queue results) {
         ready.dec();
         try {
-            results.push(r.readShortBinary(1, 1000));
+            # the timeout is only a hang guard
+            results.push(r.readShortBinary(1, 60000));
         } catch (hash<ExceptionInfo> ex) {
             results.push(ex.err);
         }

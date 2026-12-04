@@ -126,7 +126,32 @@ auto sub nest(Program h, Program h2) { return t(auto sub () { return h.callFunct
 code sub getref(Program h) { return h.getCallReference(\"info\"); }
 auto sub cfa1(Program h, string f, Program a) { return t(auto sub () { return h.callFunctionArgs(f, (a,)); }); }
 auto sub thr(Program h) { return t(auto sub () { return LentHelper::thr(h, \"info\"); }); }
+auto sub frefloop(Program h, string f, int n) {
+    # the calls are made by the function itself, not by a closure (t()), as the compiled modes make the calls of a
+    # function without the generic call path
+    try {
+        code c = h.getCallReference(f);
+        auto v;
+        for (int i = 0; i < n; ++i) {
+            v = c();
+        }
+        return v;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
 ", "borrower");
+
+# a host Program with the borrower's restrictions and no temporary directory of its own (qore#7860): its function
+# references are called as the borrower's own calls are, in the compiled modes without the generic call path
+# (qore#8342); the calls are lent calls all the same
+Program host3(PO_MODERN | PO_NO_EXTERNAL_INFO | PO_NO_FILESYSTEM);
+host3.setExecMode(mode);
+host3.loadModule("Util");
+host3.parse("string sub loc() { try { return tmp_location(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+bool sub may() { return SandboxManager::callerMayReadExternalInfo(); }
+string sub info() { return sprintf(\"%s|%y\", loc(), may()); }
+", "host3");
 
 printf("host: %s\n", showInfo(host.callFunction("info")));
 printf("borrower callFunction: %s\n", showInfo(r.callFunction("cf", host, "info")));
@@ -135,6 +160,8 @@ printf("borrower callStaticMethod: %s\n", showInfo(r.callFunction("csm", host)))
 printf("borrower callStaticMethodArgs: %s\n", showInfo(r.callFunction("csma", host)));
 printf("borrower function reference: %s\n", showInfo(r.callFunction("fref", host, "info")));
 printf("borrower method reference: %s\n", showInfo(r.callFunction("mref", host)));
+printf("borrower function reference to a host with its restrictions, called repeatedly: %s\n",
+    showInfo(r.callFunction("frefloop", host3, "info", 200)));
 # an Expression that the restricted borrower compiles in the lent Program, which has fewer restrictions than the
 # borrower, is refused (qore#7860): the borrower compiles its expressions in its own Program; the borrower is
 # restricted from external information and the lent Program is not, which is checked first (SANDBOX-ACCESS-ERROR,

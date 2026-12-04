@@ -28,8 +28,8 @@
           "message": "Read YAML document data from a specific file location.\n\nThe YAML file may contain one or more documents separated by `---` markers. Each document is iterated as a separate record.\n\n**Key Options**\n- `path`: the file location to read from (required)\n- `encoding`: character encoding (default: `UTF-8`)\n- `skip_empty_documents`: skip empty documents (default: `True`)\n- `max_documents`: maximum number of documents to read (`0` = unlimited)\n"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
-          "message": "File Path"
+          "source": "File path",
+          "message": "File path"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.cGF0aA.short_desc": {
           "source": "Path to YAML file",
@@ -220,8 +220,8 @@
           "message": "Write YAML document records as a multi-document stream to a specific file location.\n\nRecords are accumulated and written with `---` document separators when the action completes.\n\n**Key Options**\n- `path`: the output file location (required)\n- `flow_style`: use compact inline YAML output (default: `False`)\n- `encoding`: character encoding (default: `UTF-8`)\n"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
-          "message": "File Path"
+          "source": "File path",
+          "message": "File path"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.cGF0aA.short_desc": {
           "source": "Path to YAML output file",

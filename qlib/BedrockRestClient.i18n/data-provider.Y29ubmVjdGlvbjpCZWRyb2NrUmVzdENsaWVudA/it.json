@@ -8,7 +8,7 @@
           "message": "Una connessione a [AWS Bedrock](https://aws.amazon.com/bedrock/) per azioni di chat, embedding e gestione modelli tramite chiamate REST firmate con SigV4.\n\nL'endpoint di runtime è derivato da `aws_region`. L'autenticazione utilizza chiavi di accesso esplicite se fornite, altrimenti la configurazione AWS standard, il ruolo del compito ECS o la catena di credenziali IMDSv2. Un ARN di ruolo opzionale applica STS AssumeRole dopo aver risolto le credenziali di base. Il ping della connessione effettua una richiesta autenticata e priva di inferenza `ListFoundationModels`."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AWS Bedrock Connection",
+          "source": "AWS Bedrock connection",
           "message": "Connessione AWS Bedrock"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.desc": {

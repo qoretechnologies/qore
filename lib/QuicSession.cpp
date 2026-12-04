@@ -31,6 +31,7 @@
 
 #include <climits>
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreAbstractLoggerInterface.h>
 #include <qore/QoreSSLCertificate.h>
 #include <qore/QoreSSLPrivateKey.h>
@@ -46,7 +47,7 @@
 #include <openssl/rand.h>
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
-#include <openssl/err.h>
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 
 #include "qore/intern/QoreDatagramDispatcher.h"
 #include "qore/intern/QuicSessionTicketCache.h"
@@ -302,6 +303,7 @@ SSL_CTX* qore_socket_private::getOrCreateQuicServerSslCtx(QoreSSLCertificate* ce
     assert(cert);
     assert(pk);
 
+    QoreOpenSSLErrorClearer err_clearer;
     SSL_CTX* ctx = SSL_CTX_new(TLS_server_method());
     if (!ctx) {
         xsink->raiseException("QUIC-SSL-ERROR", "failed to create shared server SSL_CTX");
@@ -402,8 +404,10 @@ std::string QuicSession::getCipherVersion() const {
 #ifdef DEBUG
 //! Protects the state of qore_quic_test_hold_client_settings() and qore_quic_test_wait_settings_waiters()
 static std::mutex quic_test_settings_m;
-// a leaf lock: its holder takes only the settings_wait_lock_ of sessions; a test process can fork (see QoreForkHandlers.h)
-static QoreForkStdMutex quic_test_settings_fork_handler(quic_test_settings_m, QFLR_LEAF, "quic_test_settings");
+// a leaf lock: its holder takes no other lock, and the references to sessions that it collects are released after it;
+// a test process can fork (see QoreForkHandlers.h)
+static QoreNeverDestroyed<QoreForkStdMutex> quic_test_settings_fork_handler(quic_test_settings_m, QFLR_LEAF,
+    "quic_test_settings");
 //! Signaled when quic_test_settings_waiters changes
 static std::condition_variable quic_test_settings_cond;
 //! True while the server's SETTINGS are held back from client sessions
@@ -431,18 +435,37 @@ public:
 };
 
 void qore_quic_test_hold_client_settings(bool hold) {
-    std::lock_guard<std::mutex> g(quic_test_settings_m);
-    quic_test_hold_settings = hold;
-    if (hold) {
-        return;
+    // the sessions, each with the SETTINGS that it holds (read with quic_test_settings_m held, as they were recorded),
+    // are kept alive by the references taken here, which are released after quic_test_settings_m: the last reference
+    // of a session can be one of them, and its destructor takes quic_test_settings_m to remove itself
+    std::vector<std::pair<std::shared_ptr<QuicSession>, bool>> sessions;
+    {
+        std::lock_guard<std::mutex> g(quic_test_settings_m);
+        // reserved before anything changes: a failed allocation while a reference is held could release the last
+        // reference with quic_test_settings_m held, whose destructor takes it
+        if (!hold) {
+            sessions.reserve(quic_test_held_sessions.size());
+        }
+        quic_test_hold_settings = hold;
+        if (hold) {
+            return;
+        }
+        // a session whose destructor waits for quic_test_settings_m to remove itself is skipped: its reference count
+        // is zero, so it cannot be locked
+        for (auto& i : quic_test_held_sessions) {
+            std::shared_ptr<QuicSession> session = i.second.lock();
+            if (session) {
+                session->test_settings_held_ = false;
+                bool enable_connect = session->test_held_enable_connect_;
+                sessions.emplace_back(std::move(session), enable_connect);
+            }
+        }
+        quic_test_held_sessions.clear();
     }
     // record the held SETTINGS as they were received; applyRemoteSettings() takes only settings_wait_lock_
-    for (auto& i : quic_test_held_sessions) {
-        QuicSession* session = i.first;
-        session->test_settings_held_ = false;
-        session->applyRemoteSettings(session->test_held_enable_connect_);
+    for (auto& i : sessions) {
+        i.first->applyRemoteSettings(i.second);
     }
-    quic_test_held_sessions.clear();
 }
 
 int64_t qore_quic_test_idle_close_held_client_sessions() {
@@ -451,6 +474,8 @@ int64_t qore_quic_test_idle_close_held_client_sessions() {
     std::vector<std::shared_ptr<QuicSession>> sessions;
     {
         std::lock_guard<std::mutex> g(quic_test_settings_m);
+        // reserved first, as in qore_quic_test_hold_client_settings()
+        sessions.reserve(quic_test_held_sessions.size());
         for (auto& i : quic_test_held_sessions) {
             std::shared_ptr<QuicSession> session = i.second.lock();
             if (session) {
@@ -499,12 +524,24 @@ static std::string quic_test_describe_undelivered();
 //! Set by the first advance of the QUIC test clock: datagrams are counted from then on (see quic_test_undelivered())
 static std::atomic<bool> quic_test_clock_used{false};
 
+//! The sends of datagrams that the QUIC connections of the process made since the first advance of the QUIC test
+//! clock, never taken back: a pass of qore_quic_test_advance_clock() is quiet only if no datagram was sent in it
+static std::atomic<int64_t> quic_test_send_count{0};
+
+//! Serializes the advances of the QUIC test clock: an advance parks the I/O threads of the controller, which one
+//! caller at a time does (see AsyncIoControllerPriv::dbgParkIoThreads())
+/** It has no fork handler: a process must not fork while an advance runs, or the child finds it locked (and the I/O
+    threads of the parent parked), and its own advances wait forever
+*/
+static std::mutex quic_test_advance_m;
+
 int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
     if (ms < 0) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "the QUIC test clock only goes forward; got %lld ms",
             (long long)ms);
         return -1;
     }
+    std::lock_guard<std::mutex> advance_guard(quic_test_advance_m);
     ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(xsink), xsink);
     if (*xsink || !ctl_obj) {
         return -1;
@@ -549,22 +586,40 @@ int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
             "their commands within 30 seconds; the QUIC test clock was not advanced");
         return -1;
     };
+    // the state of the connections is compared from one pass to the next while the I/O threads are parked (see
+    // AsyncIoControllerPriv::dbgParkIoThreads()), and the clock is advanced while they are parked: a step of an
+    // operation (for a wake, an event or a timer) that ran after the check and before the advance could otherwise
+    // send a packet that its peer processes on the new clock (a pass waited for the commands of the I/O threads, which
+    // they take before they run the steps that they start, so the steps of the operations that a pass woke ran while
+    // the pass checked) (qore#8472)
+    struct QuietState {
+        int64_t client = -1, server = -1, completed = -1, sent = -1;
+
+        bool operator==(const QuietState& other) const {
+            return client == other.client && server == other.server && completed == other.completed
+                && sent == other.sent;
+        }
+    };
+    QuietState prev;
     bool quiet = false;
+    // false for a pass after one whose workers were busy when the I/O threads were parked: it waits for them without
+    // waking the operations again, which would give the workers new steps
+    bool wake = true;
     for (int pass = 0; pass < 100 && !quiet; ++pass) {
-        int64_t client_before, server_before;
-        qore_quic_test_packets_received(client_before, server_before);
-        int64_t completed_before;
-        if (!ctrl->dbgWaitWorkersIdle(30000, completed_before)) {
+        int64_t completed;
+        if (!ctrl->dbgWaitWorkersIdle(30000, completed)) {
             xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the worker threads of the async I/O controller did not "
                 "become idle within 30 seconds; the QUIC test clock was not advanced");
             return -1;
         }
-        ctrl->dbgWakeAllSockets();
+        if (wake) {
+            ctrl->dbgWakeAllSockets();
+        }
+        wake = true;
         if (wait_io()) {
             return -1;
         }
-        int64_t completed_after;
-        if (!ctrl->dbgWaitWorkersIdle(30000, completed_after)) {
+        if (!ctrl->dbgWaitWorkersIdle(30000, completed)) {
             xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the worker threads of the async I/O controller did not "
                 "become idle within 30 seconds; the QUIC test clock was not advanced");
             return -1;
@@ -572,31 +627,85 @@ int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
         if (wait_io()) {
             return -1;
         }
-        int64_t client_after, server_after;
-        qore_quic_test_packets_received(client_after, server_after);
+#ifdef DEBUG
+        // a test holds the advance here, with the worker threads idle and before the I/O threads are parked
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicClockBeforePark);
+#endif
+        // the steps that the I/O threads started (for the wakes above, for an event or a timer) have run when they
+        // are parked
+        if (!ctrl->dbgParkIoThreads(30000)) {
+            xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the I/O threads of the async I/O controller did not stop "
+                "between two steps within 30 seconds; the QUIC test clock was not advanced");
+            return -1;
+        }
+        // the I/O threads are unparked whatever happens below, once
+        struct Unpark {
+            AsyncIoControllerPriv* ctrl;
+            bool parked = true;
+
+            void unpark() {
+                if (parked) {
+                    parked = false;
+                    ctrl->dbgUnparkIoThreads();
+                }
+            }
+
+            ~Unpark() {
+                unpark();
+            }
+        } unpark{*ctrl};
+#ifdef DEBUG
+        // a test holds the advance here, with the I/O threads parked
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicClockParked);
+#endif
+        // a step of an operation implemented in Qore or a callback that the I/O threads gave a worker thread (in
+        // Phase 2 of their iteration, which waitForProcessing() does not wait for) is not waited for here: one that
+        // waits for the I/O threads (a synchronous QUIC call of a socket, AsyncIoController::waitForProcessing())
+        // would wait until they are unparked; the threads are unparked, and the next pass waits for the workers
+        // before it parks the threads again, without waking the operations
+        if (!ctrl->dbgWaitWorkersIdle(0, completed)) {
+            unpark.unpark();
+            wake = false;
+            continue;
+        }
+        QuietState now;
+        qore_quic_test_packets_received(now.client, now.server);
+        now.completed = completed;
+        now.sent = quic_test_send_count.load(std::memory_order_acquire);
         std::vector<int> undelivered;
         bool in_flight = quic_test_undelivered(undelivered);
-        quiet = client_after == client_before && server_after == server_before && completed_after == completed_before
-            && !in_flight && !quic_test_pending_input();
+        // quiet: the worker threads are idle; since the threads were last parked, every operation ran again, and no
+        // connection processed or sent a packet, and no operation completed; and no datagram is on its way or waits
+        // in a socket
+        quiet = now == prev && !in_flight && !quic_test_pending_input();
+        prev = now;
+        if (quiet) {
+            int64_t total = quic_test_clock_offset_ns.fetch_add(ms * 1000000LL, std::memory_order_acq_rel)
+                + ms * 1000000LL;
+            unpark.unpark();
+            // the operations of the connections handle the timers that are due on the new clock now
+            ctrl->dbgWakeAllSockets();
+            return total / 1000000LL;
+        }
         // waits until the datagrams that are still on their way have been read by the connections they were sent to;
         // the I/O threads read a datagram when it is in its socket, so the next pass sees what it caused
-        if (!quiet && in_flight && !quic_test_wait_delivered(30000)) {
-            xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "datagrams sent to sockets of the process were not read "
-                "within 30 seconds (%s); the QUIC test clock was not advanced",
-                quic_test_describe_undelivered().c_str());
-            return -1;
+        unpark.unpark();
+        if (in_flight) {
+            if (!quic_test_wait_delivered(30000)) {
+                xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "datagrams sent to sockets of the process were not "
+                    "read within 30 seconds (%s); the QUIC test clock was not advanced",
+                    quic_test_describe_undelivered().c_str());
+                return -1;
+            }
         }
     }
-    if (!quiet) {
-        xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the connections still processed packets after 100 passes; the "
-            "QUIC test clock was not advanced");
-        return -1;
-    }
-    int64_t total = quic_test_clock_offset_ns.fetch_add(ms * 1000000LL, std::memory_order_acq_rel)
-        + ms * 1000000LL;
-    // the operations of the connections handle the timers that are due on the new clock now
-    ctrl->dbgWakeAllSockets();
-    return total / 1000000LL;
+    xsink->raiseException("DBG-QUIC-CLOCK-ERROR", "the connections still processed packets, or the worker threads of "
+        "the asynchronous I/O controller were still busy, after 100 passes; the QUIC test clock was not advanced");
+    return -1;
+}
+
+int64_t qore_quic_test_clock_advance_ms() {
+    return quic_test_clock_offset_ns.load(std::memory_order_acquire) / 1000000LL;
 }
 
 void qore_quic_test_packets_received(int64_t& client, int64_t& server) {
@@ -712,6 +821,7 @@ bool qore_quic_test_note_sent(int fd, const struct sockaddr* addr, socklen_t add
     if (!quic_test_clock_used.load(std::memory_order_acquire)) {
         return false;
     }
+    quic_test_send_count.fetch_add(count, std::memory_order_acq_rel);
     return quic_test_add_sent(fd, addr, count);
 }
 
@@ -1041,6 +1151,7 @@ static ngtcp2_tstamp quic_test_clock_step_back_ns() {
 // ===== Constructor / Destructor =====
 
 QuicSession::QuicSession() : session_id_(next_session_id_.fetch_add(1, std::memory_order_relaxed)) {
+    ngtcp2_ccerr_default(&local_ccerr_);
     // conn_ref_ is value-initialized (zero) by the brace initializer in the header
 }
 
@@ -1220,7 +1331,13 @@ static const char quic_sr_hkdf_info[] = "qore QUIC stateless reset key v1";
 
     @return true if the key was derived
 */
+static int quic_rand_bytes(unsigned char* buf, int num) {
+    QoreOpenSSLErrorScope err_scope;
+    return RAND_bytes(buf, num);
+}
+
 static bool quic_derive_stateless_reset_key(EVP_PKEY* pkey, uint8_t* out, size_t outlen) {
+    QoreOpenSSLErrorScope err_scope;
     unsigned char* der = nullptr;
     int derlen = i2d_PrivateKey(pkey, &der);
     if (derlen <= 0 || !der) {
@@ -1312,7 +1429,7 @@ size_t QoreDatagramDispatcher::makeStatelessReset(const uint8_t* pkt, size_t pkt
         return 0;
     }
     uint8_t rand[StatelessResetMaxRandLen];
-    if (RAND_bytes(rand, static_cast<int>(randlen)) != 1) {
+    if (quic_rand_bytes(rand, static_cast<int>(randlen)) != 1) {
         return 0;
     }
     ngtcp2_ssize n = ngtcp2_pkt_write_stateless_reset(out, outlen, token, rand, randlen);
@@ -1325,7 +1442,7 @@ static const uint8_t* quic_retry_secret(size_t& len) {
     static std::once_flag once;
     static bool ok = false;
     std::call_once(once, [] {
-        ok = RAND_bytes(secret, sizeof(secret)) == 1;
+        ok = quic_rand_bytes(secret, sizeof(secret)) == 1;
     });
     len = sizeof(secret);
     return ok ? secret : nullptr;
@@ -1349,7 +1466,7 @@ ssize_t QuicSession::writeRetry(uint8_t* buf, size_t buflen, const ngtcp2_pkt_hd
     }
     ngtcp2_cid scid;
     scid.datalen = NGTCP2_MAX_CIDLEN;
-    if (RAND_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
+    if (quic_rand_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
         return -1;
     }
     uint8_t token[NGTCP2_CRYPTO_MAX_RETRY_TOKENLEN2];
@@ -1598,6 +1715,7 @@ static std::string quic_ticket_cache_key(const char* host, uint16_t port, int ss
     }
     // the client identity is part of the session
     if (client_cert && client_cert->getData()) {
+        QoreOpenSSLErrorScope err_scope;
         unsigned char md[EVP_MAX_MD_SIZE];
         unsigned int md_len = 0;
         if (X509_digest(client_cert->getData(), EVP_sha256(), md, &md_len)) {
@@ -1614,6 +1732,7 @@ static std::string quic_ticket_cache_key(const char* host, uint16_t port, int ss
 
 int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, ExceptionSink* xsink,
                                     QoreSSLCertificate* client_cert, QoreSSLPrivateKey* client_pk) {
+    QoreOpenSSLErrorClearer err_clearer;
     ssl_ctx_ = SSL_CTX_new(TLS_client_method());
     if (!ssl_ctx_) {
         xsink->raiseException("QUIC-SSL-ERROR", "failed to create SSL_CTX");
@@ -1638,7 +1757,6 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
             unsigned long err = ERR_get_error();
             char buf[256];
             ERR_error_string_n(err, buf, sizeof(buf));
-            ERR_clear_error();
             xsink->raiseException("QUIC-SSL-ERROR", "cannot load the CA certificates (file: '%s', path: '%s'): %s",
                 sock_->ssl_ca_file.c_str(), sock_->ssl_ca_path.c_str(), buf);
             return -1;
@@ -1700,7 +1818,7 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
     // accepted, whatever host it was issued for
     if (ssl_verify_mode != SSL_VERIFY_NONE && !accept_all) {
         SSL_set_hostflags(ssl_, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
-        if (!SSL_set1_host(ssl_, host)) {
+        if (!qore_ssl_set1_host(ssl_, host)) {
             xsink->raiseException("QUIC-SSL-ERROR", "failed to set the host name '%s' for certificate verification",
                 host);
             return -1;
@@ -1739,6 +1857,7 @@ int QuicSession::setupServerSslCtx(QoreSSLCertificate* cert, QoreSSLPrivateKey* 
                                     ExceptionSink* xsink, SSL_CTX* shared_ssl_ctx,
                                     int ssl_verify_mode,
                                     bool ssl_accept_all_certs) {
+    QoreOpenSSLErrorClearer err_clearer;
     // When mTLS is requested, we must create a per-session SSL_CTX with
     // SSL_CTX_set_verify() — the shared context cannot be used because it
     // was created without client certificate verification. This means 0-RTT
@@ -1914,12 +2033,12 @@ int QuicSession::initClient(qore_socket_private* sock, ExceptionSink* xsink,
     // Generate random connection IDs
     ngtcp2_cid dcid, scid;
     dcid.datalen = NGTCP2_MIN_INITIAL_DCIDLEN;
-    if (RAND_bytes(dcid.data, static_cast<int>(dcid.datalen)) != 1) {
+    if (quic_rand_bytes(dcid.data, static_cast<int>(dcid.datalen)) != 1) {
         xsink->raiseException("QUIC-ERROR", "failed to generate random DCID");
         return -1;
     }
     scid.datalen = QUIC_CLIENT_SCID_LEN;
-    if (RAND_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
+    if (quic_rand_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
         xsink->raiseException("QUIC-ERROR", "failed to generate random SCID");
         return -1;
     }
@@ -2110,7 +2229,7 @@ int QuicSession::initServer(qore_socket_private* sock, ExceptionSink* xsink,
     // Generate server CID and store it
     ngtcp2_cid scid;
     scid.datalen = NGTCP2_MAX_CIDLEN;
-    if (RAND_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
+    if (quic_rand_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
         xsink->raiseException("QUIC-ERROR", "failed to generate random server CID");
         return -1;
     }
@@ -2224,7 +2343,7 @@ int QuicSession::initServer(qore_socket_private* sock, ExceptionSink* xsink,
     if (!dispatcher_ || !dispatcher_->makeStatelessResetToken(scid.data, scid.datalen,
             params.stateless_reset_token)) {
         uint8_t secret[32];
-        if (RAND_bytes(secret, sizeof(secret)) != 1) {
+        if (quic_rand_bytes(secret, sizeof(secret)) != 1) {
             OPENSSL_cleanse(secret, sizeof(secret));
             xsink->raiseException("QUIC-ERROR", "failed to generate random secret");
             return -1;
@@ -2544,8 +2663,8 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
         xsink->raiseException("QUIC-ERROR", "QUIC connection not initialized");
         return -1;
     }
-    // a dropped connection must not process further packets (see dropped_)
-    if (dropped_.load(std::memory_order_acquire)) {
+    // a dropped or fatally-errored connection must not process further packets
+    if (dropped_.load(std::memory_order_acquire) || fatal_error_.load(std::memory_order_acquire)) {
         return 0;
     }
 
@@ -2558,9 +2677,20 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
     last_rx_ts_ = nowLocked();
     // the TLS handshake runs in ngtcp2_conn_read_pkt(): the error queue must only hold the errors it raises, so that
     // raiseReadErrorLocked() can tell why it failed (the queue is per thread, and this thread drives other
-    // connections too)
-    ERR_clear_error();
-    int rv = ngtcp2_conn_read_pkt(conn_, &path, &pi, data, len, last_rx_ts_);
+    // connections too), and any errors left on early return or success are drained on exit
+    QoreOpenSSLErrorClearer err_clearer;
+    int rv;
+#ifdef DEBUG
+    bool hook_handled = false;
+    if (auto hook = qore_dbg_quic_read_pkt_hook.load(std::memory_order_acquire)) {
+        rv = hook(this, 0, hook_handled);
+    }
+    if (!hook_handled) {
+        rv = ngtcp2_conn_read_pkt(conn_, &path, &pi, data, len, last_rx_ts_);
+    }
+#else
+    rv = ngtcp2_conn_read_pkt(conn_, &path, &pi, data, len, last_rx_ts_);
+#endif
     if (rv != 0) {
         // Handle specific error codes
         if (rv == NGTCP2_ERR_DRAINING || rv == NGTCP2_ERR_CLOSING) {
@@ -2584,11 +2714,19 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
         if (is_server_ && (rv == NGTCP2_ERR_RETRY || rv == NGTCP2_ERR_DROP_CONN)) {
             retry_requested_.store(rv == NGTCP2_ERR_RETRY, std::memory_order_release);
             dropped_.store(true, std::memory_order_release);
+            wakeSettingsWaiters();
+            notifyStreamDrain();
             xsink->raiseException("QUIC-DROP-CONN", "the client Initial does not start the ClientHello "
                 "(%s); dropping the connection without CONNECTION_CLOSE so the client retransmits",
                 ngtcp2_strerror(rv));
             return -1;
         }
+        recordLocalCloseErrorLocked(rv);
+        if (ngtcp2_err_is_fatal(rv)) {
+            fatal_error_.store(true, std::memory_order_release);
+        }
+        wakeSettingsWaiters();
+        notifyStreamDrain();
         raiseReadErrorLocked(rv, xsink);
         return -1;
     }
@@ -2611,6 +2749,19 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
 #endif
 
     return 0;
+}
+
+void QuicSession::recordLocalCloseErrorLocked(int rv) {
+    if (has_local_ccerr_) {
+        return;
+    }
+    if (rv == NGTCP2_ERR_CRYPTO) {
+        uint8_t alert = conn_ ? ngtcp2_conn_get_tls_alert2(conn_) : 0;
+        ngtcp2_ccerr_set_tls_alert(&local_ccerr_, alert, nullptr, 0);
+    } else {
+        ngtcp2_ccerr_set_liberr(&local_ccerr_, rv, nullptr, 0);
+    }
+    has_local_ccerr_ = true;
 }
 
 void QuicSession::raiseReadErrorLocked(int rv, ExceptionSink* xsink) {
@@ -2677,14 +2828,37 @@ int QuicSession::clientVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx
     return preverify_ok;
 }
 
+#ifdef DEBUG
+namespace {
+struct QuicClientStreamClosedGuard {
+    std::atomic<bool>& flag;
+    ~QuicClientStreamClosedGuard() {
+        if (flag.exchange(false, std::memory_order_acq_rel)) {
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::ClientStreamClosed);
+        }
+    }
+};
+}
+#endif
+
 int QuicSession::readPacket(const uint8_t* data, size_t len,
                             const ngtcp2_path& path, ExceptionSink* xsink) {
+#ifdef DEBUG
+    QuicClientStreamClosedGuard stream_closed_guard{dbg_stream_closed_};
+#endif
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     return readPacketLocked(data, len, path, xsink);
 }
 
+#ifdef DEBUG
+std::atomic<QuicReadPktTestHook> qore_dbg_quic_read_pkt_hook{nullptr};
+#endif
+
 int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
                                   ExceptionSink* xsink) {
+#ifdef DEBUG
+    QuicClientStreamClosedGuard stream_closed_guard{dbg_stream_closed_};
+#endif
     std::lock_guard<std::recursive_mutex> lock(mtx_);
 
     if (!conn_) {
@@ -2696,47 +2870,82 @@ int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
     if (count > 0 && sock_) {
         sock_->markDataReceived();
     }
+    bool any_read = false;
     for (int i = 0; i < count; ++i) {
         ngtcp2_pkt_info pi{};
 
-        if (dropped_.load(std::memory_order_acquire)) {
-            break;  // a dropped connection processes no further packets (see dropped_)
+        if (dropped_.load(std::memory_order_acquire) || fatal_error_.load(std::memory_order_acquire)) {
+            break;  // a dropped or fatally-errored connection processes no further packets
         }
         last_rx_ts_ = nowLocked();
-        int rv = ngtcp2_conn_read_pkt(conn_, &packets[i].path, &pi,
-                                       packets[i].data, packets[i].len, last_rx_ts_);
+        // guard ngtcp2_conn_read_pkt() just like readPacketLocked() so failed packet reads
+        // cannot leave stale OpenSSL errors on the thread's error queue (qore#8271)
+        QoreOpenSSLErrorClearer err_clearer;
+        int rv;
+#ifdef DEBUG
+        bool hook_handled = false;
+        if (auto hook = qore_dbg_quic_read_pkt_hook.load(std::memory_order_acquire)) {
+            rv = hook(this, i, hook_handled);
+        }
+        if (!hook_handled) {
+            rv = ngtcp2_conn_read_pkt(conn_, &packets[i].path, &pi,
+                                      packets[i].data, packets[i].len, last_rx_ts_);
+        }
+#else
+        rv = ngtcp2_conn_read_pkt(conn_, &packets[i].path, &pi,
+                                  packets[i].data, packets[i].len, last_rx_ts_);
+#endif
         if (rv != 0) {
             if (rv == NGTCP2_ERR_DRAINING || rv == NGTCP2_ERR_CLOSING) {
-                // see readPacketLocked()
+                // see readPacketLocked(): connection shutting down — no further packets processed or transmitted
                 wakeSettingsWaiters();
                 notifyStreamDrain();
-                break;  // connection shutting down — no more packets can be processed
+                return 0;
             }
             // see readPacketLocked(): drop silently so the client's retransmitted Initial starts
-            // a new connection; the session is reaped as closed
+            // a new connection; the session is reaped as closed without CONNECTION_CLOSE
             if (is_server_ && (rv == NGTCP2_ERR_RETRY || rv == NGTCP2_ERR_DROP_CONN)) {
                 retry_requested_.store(rv == NGTCP2_ERR_RETRY, std::memory_order_release);
                 dropped_.store(true, std::memory_order_release);
-                break;
+                wakeSettingsWaiters();
+                notifyStreamDrain();
+                xsink->raiseException("QUIC-DROP-CONN", "the client Initial does not start the ClientHello "
+                    "(%s); dropping the connection without CONNECTION_CLOSE so the client retransmits",
+                    ngtcp2_strerror(rv));
+                return -1;
             }
-            // Log per-packet errors and continue (matching existing batch error handling)
-            printd(1, "QuicSession::readPacketBatch(): packet %d/%d failed: %s (rv=%d)\n",
-                i, count, ngtcp2_strerror(rv), rv);
-            continue;
+            // Per ngtcp2 contract (ngtcp2.h: ngtcp2_conn_read_pkt), recoverable packet drops already return 0;
+            // every other negative error (NGTCP2_ERR_CRYPTO, transport/protocol errors, and fatal errors
+            // where ngtcp2_err_is_fatal(rv) is true) requires stopping immediately, recording the local
+            // close error for writeConnectionClose(), and terminating the connection (qore#8355).
+            recordLocalCloseErrorLocked(rv);
+            if (ngtcp2_err_is_fatal(rv)) {
+                fatal_error_.store(true, std::memory_order_release);
+            }
+            wakeSettingsWaiters();
+            notifyStreamDrain();
+            raiseReadErrorLocked(rv, xsink);
+            return -1;
         }
+        if (!is_server_) {
+            noteReceivedDcidLocked(packets[i].data, packets[i].len);
+        }
+        any_read = true;
 #ifdef DEBUG
         quic_test_count_rx(is_server_);
 #endif
     }
 
-    // Signal pending write once for the entire batch
-    pending_write_.store(true, std::memory_order_release);
+    if (any_read) {
+        // Signal pending write once for the entire batch
+        pending_write_.store(true, std::memory_order_release);
 #ifdef DEBUG
-    // the packets can have acknowledged the data in flight (issue #7354)
-    if (qore_dbg_quic_idle_waiters.load(std::memory_order_acquire)) {
-        qore_dbg_quic_notify_idle_waiters();
-    }
+        // the packets can have acknowledged the data in flight (issue #7354)
+        if (qore_dbg_quic_idle_waiters.load(std::memory_order_acquire)) {
+            qore_dbg_quic_notify_idle_waiters();
+        }
 #endif
+    }
 
     return 0;
 }
@@ -3244,7 +3453,7 @@ void QuicSession::closeIdleLocked() {
 static std::mutex quic_test_idle_close_lock;
 static std::string quic_test_idle_close_last_token;
 // a leaf lock: its holder only compares and copies the string; a test process can fork (see QoreForkHandlers.h)
-static QoreForkStdMutex quic_test_idle_close_fork_handler(quic_test_idle_close_lock, QFLR_LEAF,
+static QoreNeverDestroyed<QoreForkStdMutex> quic_test_idle_close_fork_handler(quic_test_idle_close_lock, QFLR_LEAF,
     "quic_test_idle_close_at_submit");
 
 //! Test hook: idle-closes the session of the next client request submitted after QORE_QUIC_TEST_IDLE_CLOSE_AT_SUBMIT
@@ -4094,6 +4303,18 @@ int QuicSession::sendOnClosedStream(int64_t stream_id, size_t len, bool end_stre
     return -1;
 }
 
+int QuicSession::sendOnClosedConnection(int64_t stream_id, ExceptionSink* xsink) {
+    CloseReason reason = getCloseReason();
+    printd(2, "QuicSession::sendStreamData() stream " QLLD ": the send buffer is full on a closed connection (%s)\n",
+        (int64)stream_id, getCloseReasonName(reason));
+    // closed_ without a close cause: the session was closed locally without a CONNECTION_CLOSE written, or released
+    // from its socket (markClosed())
+    xsink->raiseException("QUIC-STREAM-CLOSED", "cannot send data on stream %" PRId64 ": the QUIC connection is "
+        "closed (%s); the data was not sent", stream_id,
+        reason == CloseReason::Open ? "closed locally" : getCloseReasonName(reason));
+    return -1;
+}
+
 int QuicSession::sendStreamData(int64_t stream_id, const void* data, size_t len,
                                  bool end_stream, ExceptionSink* xsink, bool ignore_limit) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
@@ -4170,6 +4391,13 @@ int QuicSession::sendStreamData(int64_t stream_id, const void* data, size_t len,
         ? (data && len > 0 && !sbd.data.empty() && sbd.data.size() + len > sbd.send_limit)
         : (sbd.data.size() > QUIC_MAX_STREAM_BODY && (data && len > 0)));
     if (over_limit) {
+        // a closed connection sends nothing more, and the stream's data record, which outlives the close, never
+        // drains: a sender told to wait for room (1) would find the wait ended at once (waitForStreamDrain() returns
+        // -1) and the record full again, with no end (qore#8432).  The close is reported instead; data within the
+        // limit is staged as before, and dropped with the session
+        if (closed_.load(std::memory_order_acquire) || isClosed()) {
+            return sendOnClosedConnection(stream_id, xsink);
+        }
         ASYNC_IO_TRACE("QuicSession::sendStreamData BACKPRESSURE session=%lld stream_id=%lld len=%zu pending=%zu sent_bufs=%zu\n",
             (long long)getSessionId(), (long long)stream_id, len,
             sbd.data.size(), sbd.sent_bufs.size());
@@ -4344,7 +4572,8 @@ int QuicSession::waitForStreamDrain(int64_t stream_id, int timeout_ms) {
     }
 
     // a connection that the peer closed, or that is closing, sends nothing more: the stream will not drain
-    // (qoretechnologies/qore#7282); isClosed() also covers an idle close and a dropped connection
+    // (qoretechnologies/qore#7282); isClosed() also covers an idle close and a dropped connection.  The send made
+    // again after the wait reports the closed connection (sendOnClosedConnection(), qore#8432)
     return (closed_.load(std::memory_order_acquire) || isClosed()) ? -1 : 1;
 }
 
@@ -5454,6 +5683,24 @@ uint64_t QuicSession::getBytesInFlight() const {
 }
 
 #ifdef DEBUG
+bool QuicSession::isSendIdle() const {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    if (!conn_) {
+        return true;
+    }
+    if (pending_write_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    for (const auto& [sid, sbd] : streaming_body_data_) {
+        if (!sbd.data.empty() || !sbd.sent_bufs.empty()) {
+            return false;
+        }
+    }
+    ngtcp2_conn_info cinfo;
+    ngtcp2_conn_get_conn_info(conn_, &cinfo);
+    return cinfo.bytes_in_flight == 0;
+}
+
 bool QuicSession::getPacketCounts(uint64_t& sent, uint64_t& lost) const {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     if (!conn_) {
@@ -5759,8 +6006,8 @@ QuicSession::CloseReason QuicSession::getCloseReason() const {
     if (idle_closed_.load(std::memory_order_acquire)) {
         return peer_unresponsive_.load(std::memory_order_acquire) ? CloseReason::Unresponsive : CloseReason::Idle;
     }
-    // a server connection dropped without CONNECTION_CLOSE (see dropped_) is a local teardown
-    if (dropped_.load(std::memory_order_acquire)) {
+    // a server connection dropped without CONNECTION_CLOSE (see dropped_) or a fatal ngtcp2 error is a local teardown
+    if (dropped_.load(std::memory_order_acquire) || fatal_error_.load(std::memory_order_acquire)) {
         return CloseReason::LocalClose;
     }
     std::lock_guard<std::recursive_mutex> lock(mtx_);
@@ -5830,7 +6077,7 @@ void qore_quic_test_silent_server_close(bool silent) {
 
 ssize_t QuicSession::writeConnectionClose(uint8_t* buf, size_t buflen) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
-    if (!conn_ || ngtcp2_conn_in_draining_period(conn_)) {
+    if (!conn_ || ngtcp2_conn_in_draining_period(conn_) || ngtcp2_conn_in_closing_period(conn_)) {
         return 0;
     }
 #ifdef DEBUG
@@ -5844,11 +6091,10 @@ ssize_t QuicSession::writeConnectionClose(uint8_t* buf, size_t buflen) {
     ngtcp2_path_storage_zero(&ps);
     ngtcp2_pkt_info pi{};
 
-    // Use the connection's actual close error (set by ngtcp2 when
-    // a TLS alert is detected or by the application via set_tls_alert).
-    // This ensures the CONNECTION_CLOSE frame carries the correct error code
-    // (e.g., TLS certificate_required) rather than a generic NO_ERROR.
-    const ngtcp2_ccerr* ccerr = ngtcp2_conn_get_ccerr(conn_);
+    // Prefer the locally recorded terminal error (set by recordLocalCloseErrorLocked() on NGTCP2_ERR_CRYPTO
+    // or transport/fatal errors): ngtcp2_conn_get_ccerr2() returns only the *received* close error (NO_ERROR
+    // when no CONNECTION_CLOSE was received from the peer; qore#8355).
+    const ngtcp2_ccerr* ccerr = has_local_ccerr_ ? &local_ccerr_ : ngtcp2_conn_get_ccerr2(conn_);
     ngtcp2_ccerr default_ccerr;
     if (!ccerr) {
         ngtcp2_ccerr_default(&default_ccerr);
@@ -6105,7 +6351,7 @@ ngtcp2_conn* QuicSession::getConnFromRef(ngtcp2_crypto_conn_ref* conn_ref) {
 void QuicSession::randCallback(uint8_t* dest, size_t destlen,
                                const ngtcp2_rand_ctx* /* rand_ctx */) {
     assert(destlen <= INT_MAX);
-    if (RAND_bytes(dest, static_cast<int>(destlen)) != 1) {
+    if (quic_rand_bytes(dest, static_cast<int>(destlen)) != 1) {
         // Void return — cannot propagate errors.  Falling back to zeros would
         // produce predictable CIDs and tokens, so abort to avoid silent
         // security degradation.
@@ -6118,7 +6364,7 @@ int QuicSession::getNewConnectionIdCallback(ngtcp2_conn* /* conn */,
                                             ngtcp2_cid* cid,
                                             uint8_t* token, size_t cidlen,
                                             void* user_data) {
-    if (RAND_bytes(cid->data, static_cast<int>(cidlen)) != 1) {
+    if (quic_rand_bytes(cid->data, static_cast<int>(cidlen)) != 1) {
         return NGTCP2_ERR_CALLBACK_FAILURE;
     }
     cid->datalen = cidlen;
@@ -6132,7 +6378,7 @@ int QuicSession::getNewConnectionIdCallback(ngtcp2_conn* /* conn */,
     // (qore#6931); a client's, or one of a listener without the key, is random
     if (!session->is_server_ || !session->dispatcher_
             || !session->dispatcher_->makeStatelessResetToken(cid->data, cid->datalen, token)) {
-        if (RAND_bytes(token, NGTCP2_STATELESS_RESET_TOKENLEN) != 1) {
+        if (quic_rand_bytes(token, NGTCP2_STATELESS_RESET_TOKENLEN) != 1) {
             return NGTCP2_ERR_CALLBACK_FAILURE;
         }
     }
@@ -6420,6 +6666,11 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         // Clean up body data
         session->body_data_.erase(stream_id);
         session->streaming_body_data_.erase(stream_id);
+#ifdef DEBUG
+        if (!session->is_server_) {
+            session->dbg_stream_closed_.store(true, std::memory_order_release);
+        }
+#endif
         {
             std::lock_guard<std::recursive_mutex> lock(session->mtx_);
             session->endSendRateWaitUnlocked(stream_id);

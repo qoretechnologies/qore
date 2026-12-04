@@ -46,6 +46,7 @@
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreDsConnectionName.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/qore_ds_private.h"
 
 #include <map>
 #include <deque>
@@ -54,6 +55,7 @@
 #include <vector>
 
 class qore_ds_option_setter;
+class ManagedDatasource;
 
 typedef std::map<int, int> thread_use_t;   // for marking a datasource in use
 typedef std::deque<int> free_list_t;       // for the free list
@@ -86,6 +88,12 @@ protected:
         Declared before \c opts, so that it is created before the reference to the options is taken
     */
     std::shared_ptr<const std::vector<std::shared_ptr<const qore_ds_option_setter>>> creators;
+    //! the setter of each connection value, or nullptr if it is \c opt_setter (qore#8320)
+    /** Set for a pool made from a datasource (Datasource::newPool()), whose values have setters of their own
+    */
+    qore_ds_setter_t param_setters[QDCP_COUNT];
+    //! the setter of each option, if it is not \c opt_setter (qore#8320); see \c param_setters
+    qore_ds_option_setter_map_t opt_setters;
     // options
     QoreHashNode* opts;
     // event queue
@@ -97,18 +105,48 @@ protected:
 
 public:
     //! creates the configuration of a pool; the calling code is recorded as the setter of the options
+    /** With \a source, the creator is recorded for the choice of the code of \a source (qore#8320)
+    */
     DLLLOCAL DatasourceConfig(DBIDriver* n_driver, const char* n_user, const char* n_pass, const char* n_db,
                                 const char* n_encoding, const char* n_host, int n_port,
-                                const QoreHashNode* n_opts, Queue* n_q, QoreValue n_arg);
+                                const QoreHashNode* n_opts, Queue* n_q, QoreValue n_arg,
+                                const qore_ds_option_setter* source = nullptr);
 
     //! copies the configuration of a pool for a copy of the pool, which \a copier makes (qore#6142)
     /** The creators of the copy are \a copier and the creators of \a old; the setter of the values and options stays
-        the code that configured \a old
+        the code that configured \a old; the event queue of \a old is kept only with \a events
     */
-    DLLLOCAL DatasourceConfig(const DatasourceConfig& old, const std::shared_ptr<const qore_ds_option_setter>& copier);
+    DLLLOCAL DatasourceConfig(const DatasourceConfig& old, const std::shared_ptr<const qore_ds_option_setter>& copier,
+            bool events = true);
+
+    //! creates the configuration of a pool from the copy snapshot of a datasource (qore#8320)
+    /** The values, the options and the code that set each of them, and the creators (the copier and the creators of
+        the datasource) are those of \a snap, which is taken; the first creator of the original that is not a copier is
+        the fallback setter (\c opt_setter)
+    */
+    DLLLOCAL DatasourceConfig(DBIDriver* n_driver, qore_ds_copy_snapshot&& snap);
 
     //! a copy must name the code that makes it
     DatasourceConfig(const DatasourceConfig& old) = delete;
+
+    //! returns a new datasource with the configuration of the pool, which \a copier makes (qore#8320)
+    /** The creators of the datasource are \a copier and the creators of the pool, and its values and options keep
+        their setters, as for a connection of the pool; it has no event queue
+
+        @return the new datasource, or nullptr if an exception was raised
+    */
+    DLLLOCAL ManagedDatasource* newDatasource(const qore_ds_setter_t& copier, ExceptionSink* xsink) const;
+
+    //! returns the setter of the connection value \a p
+    DLLLOCAL const qore_ds_setter_t& getValueSetter(qore_ds_conn_param p) const {
+        return param_setters[p] ? param_setters[p] : opt_setter;
+    }
+
+    //! returns the setter of the option \a name
+    DLLLOCAL const qore_ds_setter_t& getOptionSetter(const char* name) const {
+        qore_ds_option_setter_map_t::const_iterator i = opt_setters.find(name);
+        return i != opt_setters.end() && i->second ? i->second : opt_setter;
+    }
 
     DLLLOCAL ~DatasourceConfig() {
         assert(!q);
@@ -180,20 +218,39 @@ class DatasourcePool : public AbstractThreadResource, public QoreCondition, publ
     friend class DatasourcePoolActionHelper;
 protected:
     //! the connections of the pool; the first \c cmax are created, and the destructor deletes them
-    /** owned by the pool, so that it is freed if the constructor fails before the pool is created
+    /** Has room for \c capacity connections: \c min when the pool is created, and grown with the connections that
+        the pool opens up to \c max (see reserveStorage()), so that a pool with a large maximum does not allocate it
+        up front (qore#8328).  Replaced when it grows, so it is read with the pool lock held, or when no other thread
+        can use the pool; the first connection, which never changes, is \c first_ds.
+
+        Owned by the pool, so that it is freed if the constructor fails before the pool is created
     */
     std::unique_ptr<Datasource*[]> pool;
-    //! the TID of the thread holding each connection, or 0 if the connection is free
+    //! the TID of the thread holding each connection, or 0 if the connection is free; room for \c capacity
     /** Kept beside tmap and free_list in an array of integers, so that it is consistent in a child process created
-        with fork() while a thread of the parent was changing them; see forkCheckUnlocked()
+        with fork() while a thread of the parent was changing them; see forkCheckUnlocked() and reserveStorage()
     */
     std::unique_ptr<int[]> tid_list;
-    thread_use_t tmap;        // map from tids to pool index
-    free_list_t free_list;
+    //! the first connection of the pool, opened by init(); nullptr if it could not be opened
+    /** Never changes once the pool is created, so it is read without the pool lock, unlike \c pool, which is
+        replaced when it grows
+    */
+    Datasource* first_ds = nullptr;
+    //! the pool index of the connection that each thread holds, by TID; protected by the pool lock
+    /** A child process created with fork() gives up the inherited map without any operation on it; mutable, as an
+        inherited map is given up when it is first read; see QoreDbiForkContainer
+    */
+    mutable QoreDbiForkContainer<thread_use_t> tmap;
+    //! the indexes of the free connections; protected by the pool lock
+    /** A child process created with fork() gives up the inherited list without any operation on it; see
+        QoreDbiForkContainer
+    */
+    QoreDbiForkContainer<free_list_t> free_list;
 
     unsigned min,
         max,
         cmax,                      // current max
+        capacity,                  // the connections that pool and tid_list have room for
         wait_count,
         wait_max,
         tl_warning_ms;
@@ -203,6 +260,9 @@ protected:
     QoreCondition dbg_waiter_cond;
     //! microseconds added to the measured time of the next wait for a free connection; see dbgAddNextWait()
     int64 dbg_next_wait_us = 0;
+    //! if true, the next growth of the storage of the connections fails with std::bad_alloc; see
+    //! dbgFailNextStorageGrowth()
+    bool dbg_fail_storage_growth = false;
 #endif
 
     int64 tl_timeout_ms,
@@ -293,12 +353,21 @@ protected:
     };
 
     //! copies the pool with the lock of the pool that is copied held, which the caller acquires with \a lock
+    /** With \a mn and \a mx not 0, the copy has those limits instead of those of \a old, and neither the event
+        queue nor the warning callback of \a old: a pool of its own for the code that makes it (newPool(), qore#8320)
+    */
     DLLLOCAL DatasourcePool(const DatasourcePool& old, const std::shared_ptr<const qore_ds_option_setter>& copier,
-            CopyLock&& lock, ExceptionSink* xsink);
+            CopyLock&& lock, ExceptionSink* xsink, unsigned mn = 0, unsigned mx = 0);
 
     //! copies a pool for the code \a copier, which is recorded before the lock of \a old is taken (qore#6142)
     DLLLOCAL DatasourcePool(const DatasourcePool& old, const std::shared_ptr<const qore_ds_option_setter>& copier,
             ExceptionSink* xsink);
+
+    //! makes room in \c pool and \c tid_list for \a n connections (\c cmax < \a n <= \c max)
+    /** The pool lock must be held, or no other thread can use the pool.  The arrays are replaced with larger ones; an
+        allocation that fails throws std::bad_alloc and leaves them unchanged
+    */
+    DLLLOCAL void reserveStorage(unsigned n);
 
     DLLLOCAL Datasource* getAllocatedDS();
     //! returns the connection allocated to the current thread, or nullptr if it holds none
@@ -315,6 +384,9 @@ protected:
         release it again (qore#8226)
     */
     DLLLOCAL void freeDSIfHeld(Datasource* ds, ExceptionSink* xsink);
+    //! ends a DatasourcePoolActionHelper action if this thread still holds \a ds, checking ownership and release
+    //! conditions under one lock acquisition (qore#8226)
+    DLLLOCAL void endActionIfHeld(Datasource* ds, char cmd, bool new_ds, ExceptionSink* xsink);
     // share the code for exec() and execRaw()
     DLLLOCAL QoreValue exec_internal(bool doBind, const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink);
     DLLLOCAL int checkWait(int64 warn_total, ExceptionSink* xsink);
@@ -325,9 +397,23 @@ public:
     QoreString* getAndResetSQL();
 #endif
 
-    // min must be 1 or more, max must be greater than min
-    DLLLOCAL DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, const char* user, const char* pass, const char* db, const char* charset, const char* hostname, unsigned mn, unsigned mx, int port = 0, const QoreHashNode* opts = 0, Queue* q = nullptr, QoreValue a = QoreValue());
+    // 1 <= mn <= mx; init() raises DATASOURCEPOOL-CONSTRUCTOR-ERROR otherwise
+    DLLLOCAL DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, const char* user, const char* pass, const char* db, const char* charset, const char* hostname, unsigned mn, unsigned mx, int port = 0, const QoreHashNode* opts = 0, Queue* q = nullptr, QoreValue a = QoreValue(),
+            const qore_ds_option_setter* source = nullptr);
     DLLLOCAL DatasourcePool(const DatasourcePool& old, ExceptionSink* xsink);
+
+    //! creates a pool with the limits \a mn and \a mx from the copy snapshot of a datasource (Datasource::newPool(),
+    //! qore#8320)
+    DLLLOCAL DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, qore_ds_copy_snapshot&& snap, unsigned mn,
+            unsigned mx);
+
+    //! returns a new pool with the configuration of this pool and the limits \a mn and \a mx, which the calling code
+    //! makes as a copier (qore#8320)
+    DLLLOCAL DatasourcePool* newPool(unsigned mn, unsigned mx, ExceptionSink* xsink) const;
+
+    //! returns a new datasource with the configuration of this pool, which the calling code makes as a copier
+    //! (qore#8320); nullptr if an exception was raised
+    DLLLOCAL ManagedDatasource* newDatasource(ExceptionSink* xsink) const;
 
     DLLLOCAL virtual ~DatasourcePool();
 
@@ -345,7 +431,22 @@ public:
 #endif
         QoreThreadLock::reinitAfterFork();
         wait_count = 0;
+        // a thread of the parent can have been changing them: they are given up when the pool is next used
+        tmap.markInherited();
+        free_list.markInherited();
     }
+
+#ifdef DEBUG
+    //! for tests: the pool index of the connection that each thread holds; see QoreDbiForkContainer
+    DLLLOCAL QoreDbiForkContainer<thread_use_t>& dbgThreadMap() {
+        return tmap;
+    }
+
+    //! for tests: the indexes of the free connections; see QoreDbiForkContainer
+    DLLLOCAL QoreDbiForkContainer<free_list_t>& dbgFreeList() {
+        return free_list;
+    }
+#endif
 
     using AbstractPrivateData::deref;
     DLLLOCAL virtual void deref(ExceptionSink* xsink) {
@@ -390,7 +491,7 @@ public:
     DLLLOCAL void appendMaskedPendingDesc(QoreString& str) const;
     DLLLOCAL const QoreEncoding* getQoreEncoding() const;
     DLLLOCAL const DBIDriver* getDriver() const {
-        return pool[0]->getDriver();
+        return first_ds->getDriver();
     }
     //! sets the name of the connection that the pool was created for, once (qore#7016)
     DLLLOCAL int setConnectionName(const QoreString& name, ExceptionSink* xsink) {
@@ -403,7 +504,7 @@ public:
     }
 
     DLLLOCAL const char* getDriverName() const {
-        return pool[0]->getDriverName();
+        return first_ds->getDriverName();
     }
 
     DLLLOCAL QoreListNode* getCapabilityList() const;
@@ -411,7 +512,7 @@ public:
 
     DLLLOCAL QoreValue getServerVersion(ExceptionSink* xsink);
     DLLLOCAL QoreValue getClientVersion(ExceptionSink* xsink) {
-        return pool[0]->getClientVersion(xsink);
+        return first_ds->getClientVersion(xsink);
     }
 
     DLLLOCAL QoreStringNode* getDriverRealName(ExceptionSink* xsink);
@@ -419,11 +520,11 @@ public:
     DLLLOCAL bool inTransaction();
 
     DLLLOCAL QoreHashNode* getOptionHash() const {
-        return pool[0]->getOptionHash();
+        return first_ds->getOptionHash();
     }
 
     DLLLOCAL QoreValue getOption(const char* opt, ExceptionSink* xsink) {
-        return pool[0]->getOption(opt, xsink);
+        return first_ds->getOption(opt, xsink);
     }
 
     // mutation observer API; the context is owned by the pool config and shared by every connection
@@ -440,7 +541,7 @@ public:
 
 #ifdef DEBUG
     //! arms a one-shot debug connection abort on the pool-wide context; see lib/ql_debug.cpp
-    DLLLOCAL void dbgArmConnectionAbort(const char* op_id, int when);
+    DLLLOCAL void dbgArmConnectionAbort(const char* op_id, int when, bool observer_statement);
 
     //! waits until at least \a count threads wait for a free connection; see lib/ql_debug.cpp
     /** @return true if that many threads are waiting, false if the timeout expired first
@@ -451,6 +552,13 @@ public:
     /** The time is added once, by the next thread that ends a wait, and then reset
     */
     DLLLOCAL void dbgAddNextWait(int64 us);
+
+    //! returns the number of connections that the storage of the pool has room for and the number it created; see
+    //! lib/ql_debug.cpp
+    DLLLOCAL void dbgGetStorage(unsigned& cap, unsigned& connections) const;
+
+    //! makes the next growth of the storage of the connections fail with std::bad_alloc; see lib/ql_debug.cpp
+    DLLLOCAL void dbgFailNextStorageGrowth();
 #endif
 
     // functions supporting DatasourceStatementHelper
@@ -506,7 +614,8 @@ public:
         if (fork_generation != qore_fork_get_generation()) {
             return false;
         }
-        return tmap.find(q_gettid()) != tmap.end();
+        const thread_use_t* tm = tmap.peek();
+        return tm && tm->find(q_gettid()) != tm->end();
     }
 
     DLLLOCAL QoreHashNode* getConfigHash(ExceptionSink* xsink);

@@ -67,7 +67,7 @@ public class LemlistActivityDataType inherits HashDataType {
             },
             "sequenceStepId": {
                 "type": StringOrNothingType,
-                "display_name": "Sequence Step ID",
+                "display_name": "Sequence step ID",
                 "short_desc": "Associated sequence step identifier",
                 "desc": "The identifier of the sequence step that triggered this activity",
             },
@@ -79,7 +79,7 @@ public class LemlistActivityDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Activity timestamp",
                 "desc": "ISO 8601 timestamp when the activity occurred",
             },

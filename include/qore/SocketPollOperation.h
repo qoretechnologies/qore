@@ -162,6 +162,8 @@ private:
 */
 class SocketPollSocketOperationBase : public SocketPollOperationBase, public SocketPollOperationMembers {
     friend class qore_socket_poll_socket_operation_base_ops;
+    //! the release of the operation's claim on its socket (include/qore/intern/QC_SocketPollOperation.h; qore#8298)
+    friend class qore_socket_poll_claim;
 public:
     //! Creates the operation with a QoreObject self reference (for Qore-space ops)
     DLLEXPORT SocketPollSocketOperationBase(QoreObject* self);
@@ -194,6 +196,16 @@ protected:
         from it.
     */
     bool ended_with_error = false;
+    //! true while a step of the operation runs (qore_socket_poll_op_continue()); with the socket's lock held (qore#8298)
+    /** Also in the padding after \c set_non_block
+    */
+    bool step_active = false;
+    //! true from an abort that the shared abort entry (qore_socket_poll_op_abort()) took while a step ran, or that it
+    //! runs, until the abort has ended; with the socket's lock held (qore#8311)
+    /** In the last byte of the padding after \c set_non_block: no step begins while it is set, and an abort requested
+        while a step runs is made when the step ends, so that no step uses the socket after its claim was handed over
+    */
+    bool abort_pending = false;
     //! Direction flags for this operation (NB_SEND, NB_RECV, or NB_ALL)
     unsigned non_block_direction = NB_ALL;
 
@@ -202,16 +214,6 @@ protected:
 
     //! Base abort implementation; caller must hold the socket lock.
     DLLEXPORT void abortLocked(ExceptionSink* xsink);
-
-    //! Releases the operation's claim on its socket (the socket's non-blocking mode in the operation's direction) once
-    /** The flag of the socket and the operation's ownership bit (\c set_non_block) change in one transition under the
-        socket's lock: an operation that has released its claim never clears that of a later operation on the socket
-        (qore#8298).  The caller holds the socket's lock.
-    */
-    DLLLOCAL void releaseNonBlockClaimLocked();
-
-    //! releaseNonBlockClaimLocked() with the socket's lock taken here
-    DLLLOCAL void releaseNonBlockClaim();
 };
 
 //! Non-blocking TCP connect (with optional TLS upgrade)

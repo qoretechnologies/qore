@@ -911,6 +911,8 @@ class SalesforceTest inherits QUnit::Test {
     }
 
     connectionTest() {
+        assertEq("Salesforce REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("sfrests").display_name);
         hash<auto> opts = {
             "oauth2_client_id": sfopts.oauth2_client_id ?? get_random_string(),
             "oauth2_client_secret": sfopts.oauth2_client_secret ?? get_random_string(),

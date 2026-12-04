@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 
@@ -198,11 +199,25 @@ QoreForkRegistry::QoreForkRegistry() {
 
 #ifdef DEBUG
 std::atomic<void (*)(const char*)> qore_fork_prepare_hook{nullptr};
+std::atomic<void (*)(const std::mutex*) noexcept> qore_fork_contended_hook{nullptr};
 
 QoreForkHandler* qore_fork_find_handler(const char* name) {
     return qore_fork_registry().find(name);
 }
 #endif
+
+static inline void qore_fork_acquire_mutex(std::mutex& m) noexcept {
+#ifdef DEBUG
+    if (void (*hook)(const std::mutex*) noexcept = qore_fork_contended_hook.load(std::memory_order_acquire)) {
+        if (!m.try_lock()) {
+            hook(&m);
+            m.lock();
+        }
+        return;
+    }
+#endif
+    m.lock();
+}
 
 unsigned qore_fork_get_generation() {
     return qore_fork_generation.load(std::memory_order_relaxed);
@@ -405,7 +420,7 @@ void QoreForkRWLock::child() noexcept {
 
 void QoreForkStdMutex::prepare() noexcept {
     if (mode == QFLM_ACQUIRE) {
-        m.lock();
+        qore_fork_acquire_mutex(m);
         acquired = true;
     } else if (mode == QFLM_TRY) {
         acquired = m.try_lock();
@@ -471,7 +486,7 @@ public:
     void prepare() noexcept override {
         if (QFLM_STRIPED == QFLM_ACQUIRE) {
             for (CacheStripe& s : cache_stripes) {
-                s.m.lock();
+                qore_fork_acquire_mutex(s.m);
             }
         }
     }
@@ -498,7 +513,8 @@ public:
     }
 };
 
-CacheStripesForkHandler cache_stripes_fork_handler;
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<CacheStripesForkHandler> cache_stripes_fork_handler;
 }
 
 std::mutex& qore_cache_stripe_lock(const void* obj) {

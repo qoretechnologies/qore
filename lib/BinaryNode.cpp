@@ -321,7 +321,9 @@ void BinaryNode::prepend(const void* nptr, size_t size) {
         return;
     }
     // move memory forward
-    memmove(static_cast<char*>(ptr) + size, ptr, len);
+    if (len) {
+        memmove(static_cast<char*>(ptr) + size, ptr, len);
+    }
     if (self) {
         assert(self_offset + size <= len);
         src = static_cast<const char*>(ptr) + size + self_offset;
@@ -523,10 +525,15 @@ void BinaryNode::splice(qore_offset_t offset, qore_offset_t length, const void* 
         if (end != ol)
             memmove((char*)ptr + (end - length + data_len), (char*)ptr + end, ol - end);
     }
-    else if (length > (qore_offset_t)data_len) // make smaller
-        memmove((char*)ptr + offset + data_len, (char*)ptr + offset + length, len - offset - length);
+    else if (length > (qore_offset_t)data_len) { // make smaller
+        if (end != len) {
+            memmove((char*)ptr + offset + data_len, (char*)ptr + end, len - end);
+        }
+    }
 
-    memcpy((char*)ptr + offset, data, data_len);
+    if (data_len) {
+        memcpy((char*)ptr + offset, data, data_len);
+    }
 
     // calculate new length
     len = len - length + data_len;

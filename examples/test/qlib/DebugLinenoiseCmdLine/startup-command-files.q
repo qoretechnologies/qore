@@ -12,10 +12,9 @@ class StartupCommandFilesTest inherits QUnit::Test {
     }
 
     private startupFiles() {
-        # The debugger reads the environment captured at interpreter startup.
-        assertTrue(ENV.QORE_TEST_DEBUG_HOME.val());
-        assertEq(ENV.QORE_TEST_DEBUG_HOME, ENV.HOME);
-        string startup = ENV.HOME + DirSep + DebugLinenoiseCommandLine::defaultInitFileName;
+        # The parent supplies its temporary directory for the fixture and for debugger discovery.
+        assertTrue(ARGV[0].val());
+        string startup = ARGV[0] + DirSep + DebugLinenoiseCommandLine::defaultInitFileName;
         Program caller(PO_NEW_STYLE | PO_NO_FILESYSTEM);
         caller.parse("sub check(hash<auto> options) { DebugLinenoiseCommandLine::getStartupCommandFiles(options); }",
             "startup-files-caller");

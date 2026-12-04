@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child qore processes started without an execution mode
-# test-platform: macos - threads: the start of the AsyncIoController's callback workers fails, and starts again when a thread has been joined
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

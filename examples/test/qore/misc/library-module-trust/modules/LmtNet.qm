@@ -1,0 +1,20 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# module of library-module-trust.qtest (qore#8287): a library module that uses the network
+
+%modern
+
+module LmtNet {
+    version = "1.0";
+    desc = "a library module that uses the network";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace LmtNet {
+    public string sub run(*string arg) {
+        Socket s();
+        return "net ran";
+    }
+}

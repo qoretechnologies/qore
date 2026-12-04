@@ -89,13 +89,14 @@ static int expectedOperands(QoreIROpcode op) {
 }
 
 static const std::string& getOpcodeRegistryValidationError() {
-    static const std::string registry_error = []() {
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    static const std::string& registry_error = *new std::string([]() {
         std::string error;
         if (!qore_ir_validate_opcode_registry(error)) {
             return "IR opcode registry validation failed: " + error;
         }
         return std::string();
-    }();
+    }());
     return registry_error;
 }
 
@@ -353,9 +354,11 @@ int qore_ir_verify_released_operand(const QoreIRInstruction& inst, QoreIRVerifyR
     arguments of a fold) changes no container of the function (qore#5809).
 */
 const std::vector<QoreIROpcode>* qore_ir_verify_container_definers(const QoreIRInstruction& inst) {
-    static const std::vector<QoreIROpcode> lists = {QoreIROpcode::CreateEmptyList, QoreIROpcode::CreateSizedList,
+    // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+    using opcodes_t = std::vector<QoreIROpcode>;
+    static const opcodes_t& lists = *new opcodes_t{QoreIROpcode::CreateEmptyList, QoreIROpcode::CreateSizedList,
         QoreIROpcode::MakeList};
-    static const std::vector<QoreIROpcode> hashes = {QoreIROpcode::MakeHash};
+    static const opcodes_t& hashes = *new opcodes_t{QoreIROpcode::MakeHash};
     // a SetImplicitArgv with two operands sets the values themselves in a list of its own (qore#5809)
     if (inst.opcode == QoreIROpcode::SetImplicitArgv && inst.operands.size() == 2) {
         return nullptr;
@@ -3285,11 +3288,13 @@ static const QoreValue* getInstructionExpr(const QoreIRInstruction* inst) {
         case QoreIROpcode::CastComplexHash:
         case QoreIROpcode::CastObject:
         case QoreIROpcode::CastEnum: {
+            assert(qore_ir_inst_cast<const QoreIRExprInstruction*>(inst));
             const auto* expr_inst = static_cast<const QoreIRExprInstruction*>(inst);
             return expr_inst->operands.empty() ? &expr_inst->expr : nullptr;
         }
 
         case QoreIROpcode::ListAssignAny: {
+            assert(qore_ir_inst_cast<const QoreIRExprInstruction*>(inst));
             const auto* expr_inst = static_cast<const QoreIRExprInstruction*>(inst);
             return expr_inst->operands.size() >= 2 ? nullptr : &expr_inst->expr;
         }
@@ -3343,6 +3348,7 @@ static const QoreValue* getInstructionExpr(const QoreIRInstruction* inst) {
             if (qore_ir_inst_cast<const QoreIRBackgroundInstruction*>(inst)) {
                 return nullptr;
             }
+            assert(qore_ir_inst_cast<const QoreIRExprInstruction*>(inst));
             return &static_cast<const QoreIRExprInstruction*>(inst)->expr;
 
         default:
@@ -3549,18 +3555,12 @@ static void collectLocalsFromIRFunction(const QoreIRFunction& func,
 }
 
 bool QoreIRFunction::isDirectParamsRuntimeSafe() const {
-    if (!direct_params_eligible) {
-        return false;
-    }
-
-    for (const auto& i : param_local_vars) {
-        const LocalVar* lv = i.second;
-        if (lv && lv->closureUse()) {
-            return false;
-        }
-    }
-
-    return true;
+    // the runtime's fast calls (qore_rt_call_fast() and the other calls of user code in JITRuntime.cpp) bind the
+    // parameters on the runtime stack: when the IR body cannot run a call, they run it again on the AST interpreter
+    // (execJITWithDeopt()), which finds the parameters there; with direct parameters, which are only in the IR frame's
+    // slots, it would run without them.  Direct parameters are taken by the IR interpreter's inline calls, which make
+    // such a call again from its arguments (qore#8300)
+    return false;
 }
 
 // documented in QoreIR.h
@@ -4440,6 +4440,28 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
         }
     }
     unreferenced_params_computed = true;
+
+    // the parameters of the type hash<auto> or list<auto> that the function only reads in a way that cannot tell a
+    // container with a complex type from a plain one (qore#8015, step 2b): the same exclusions as above, the walk of
+    // their uses decides the rest
+    insensitive_read_param_locals.clear();
+    if (!has_delegate_to_ast && !unknown_node_found && !reference_created
+            && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_INSENSITIVE_READ_PARAM_FAST_ENTRY")) {
+        std::unordered_set<const void*> candidates;
+        for (const auto& [idx, param] : param_local_vars) {
+            const void* key = reinterpret_cast<const void*>(param);
+            if (idx >= 0 && param && !param->closureUse() && !param->isTopLevel()
+                    && (param->getTypeInfo() == autoHashTypeInfo || param->getTypeInfo() == autoListTypeInfo)
+                    && !ast_referenced_locals.count(key) && !cow_container_locals.count(key)
+                    && !lvalue_path_locals.count(key) && !stored_locals.count(key)
+                    && !weak_store_locals.count(key) && !reference_store_locals.count(key)) {
+                candidates.insert(key);
+            }
+        }
+        if (qore_ir_collect_insensitive_read_params(*this, candidates)) {
+            insensitive_read_param_locals = std::move(candidates);
+        }
+    }
 
     // If the function has delegate-to-AST statements, ALL locals are AST-visible
     // because the AST execution could access any local through the thread-local stack.

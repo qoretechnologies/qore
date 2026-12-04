@@ -8,7 +8,7 @@
           "message": "회계 및 송장 발행을 위한 Wave GraphQL API에 대한 연결"
         },
         "connection.V2F2ZVJlc3RDbGllbnQ.scheme.V2F2ZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Wave REST Connection",
+          "source": "Wave REST connection",
           "message": "Wave REST 연결"
         },
         "connection.V2F2ZVJlc3RDbGllbnQ.scheme.V2F2ZVJlc3RDb25uZWN0aW9u.short_desc": {

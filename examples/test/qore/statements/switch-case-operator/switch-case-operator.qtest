@@ -30,15 +30,12 @@ class SwitchCaseOperatorTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string env;
     }
 
     constructor() : QUnit::Test("switch case operator", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
         addTestCase("AST semantics", \astTest());
@@ -87,6 +84,7 @@ class SwitchCaseOperatorTest inherits QUnit::Test {
     #! compiles the script with qcc -O0 and -O3 and checks that the executables give the output of the AST
     #! interpreter
     private aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }
@@ -106,6 +104,7 @@ class SwitchCaseOperatorTest inherits QUnit::Test {
     #! a case value that is a date literal without a zone is a date of the time zone of the process that runs the
     #! code: qcc compiles it in one zone, and the executable runs in another (qore#8045 follow-up)
     private aotZoneTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }
@@ -140,6 +139,7 @@ class SwitchCaseOperatorTest inherits QUnit::Test {
             assertTrue(out =~ /duplicate case values in switch/, "interpreter " + mode + ": " + out);
             assertFalse(out =~ /first|second/, "interpreter " + mode + ": " + out);
         }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }

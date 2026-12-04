@@ -45,7 +45,6 @@ class AOTInvokeCleanupArraySizeTest inherits QUnit::Test {
     }
 
     private {
-        string qcc_bin;
         string libqore_dir;
         string env;
     }
@@ -53,7 +52,6 @@ class AOTInvokeCleanupArraySizeTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTInvokeCleanupArraySizeTest", "1.0", \ARGV) {
         string qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
         addTestCase("helper-path cleanup array is sized to its registered slots",
@@ -113,6 +111,7 @@ class AOTInvokeCleanupArraySizeTest inherits QUnit::Test {
         src.file.close();
 
         TmpFile ir("aot_cleanup_array_ir_", ".ll");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s QORE_DUMP_IR_BEFORE_OPT=1 %s -o %s %s 2>%s", env, qcc_bin, bin,
             src.path, ir.path));
         if (!is_file(bin)) {
@@ -167,7 +166,8 @@ class AOTInvokeCleanupArraySizeTest inherits QUnit::Test {
         assertGt(0, bodies.size(), "big_cleanup_probe was lowered");
 
         foreach string body in (bodies) {
-            *list<*string> alloc = body =~ x/%cleanup_frame = alloca i64, i64 ([0-9]+)/;
+            # before the optimizer, the frame is a call of qore.frame.new, which becomes an alloca after it (qore#8380)
+            *list<*string> alloc = body =~ x/%cleanup_frame = call [^@\n]*@qore\.frame\.new\(i64 ([0-9]+)\)/;
             assertTrue(exists alloc, "helper-path function allocates a cleanup frame");
             int size = alloc[0].toInt();
             assertGe(BigTemps, size, "the cleanup frame holds at least one slot per temporary");
@@ -230,7 +230,8 @@ class AOTInvokeCleanupArraySizeTest inherits QUnit::Test {
                 "inline-path function does not call the runtime helper for invoke cleanup");
         }
         # the large function in the same module still uses the frame
-        assertGt(0, (select getBodies(fns, "big_cleanup_probe"), $1.find("%cleanup_frame = alloca") != -1).size(),
+        assertGt(0, (select getBodies(fns, "big_cleanup_probe"), $1 =~ /%cleanup_frame = call [^@\n]*@qore\.frame\.new\(/)
+            .size(),
             "the large function in the same module keeps its cleanup frame");
     }
 

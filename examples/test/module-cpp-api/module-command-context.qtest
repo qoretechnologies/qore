@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - binary module command handlers, qcc executables that replay recorded module commands
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -187,7 +186,6 @@ try {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string module_path;
         TmpDir tmp("qore-module-command-context-");
@@ -197,8 +195,6 @@ try {
     constructor() : QUnit::Test("ModuleCommandContextTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         module_path = sprintf("%s/modules/cmdctxaware:%s/modules/cmdctxlegacy:%s", libqore_dir, libqore_dir,
             realpath(get_script_dir() + "/module-command"));
         if (ENV.QORE_MODULE_DIR) {
@@ -255,6 +251,7 @@ try {
 
     #! compiles \a src with qcc at \a opt, returns the output of qcc and sets the exit status
     private string compile(string src, string exe, string opt, reference<int> rc) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         return backquote(sprintf("%s %s -O%s -o %s %s 2>&1", env(), qcc_bin, opt, exe, src), \rc);
     }
 
@@ -284,7 +281,7 @@ try {
         string qmod_dir = tmp.path + "/qmod";
         mkdir(qmod_dir);
         string src = realpath(get_script_dir() + "/module-command/CmdCtxDirectiveH.qm");
-        string out = backquote(sprintf("%s %s -m -o %s %s 2>&1", env(), qcc_bin,
+        string out = backquote(sprintf("%s %s -m -o %s %s 2>&1", env(), TestInterpreter::require_qcc_compiler(),
             qmod_dir + "/CmdCtxDirectiveH.qmod", src));
         if (!is_file(qmod_dir + "/CmdCtxDirectiveH.qmod")) {
             testSkip("qcc is not available or cannot compile the module: " + out);
@@ -321,6 +318,7 @@ try {
                 ("CmdCtxDirectiveK", chosen_dir, chosen_qmod_dir),
                 ("CmdCtxDirectiveL", chosen_dir, chosen_qmod_dir))) {
             string qmod = sprintf("%s/%s.qmod", m[2], m[0]);
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("%s %s -m -o %s %s/%s.qm 2>&1", env(), qcc_bin, qmod, m[1], m[0]));
             if (!is_file(qmod)) {
                 testSkip("qcc is not available or cannot compile the module: " + out);

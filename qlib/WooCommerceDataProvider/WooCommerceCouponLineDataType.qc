@@ -51,13 +51,13 @@ public class WooCommerceCouponLineDataType inherits HashDataType {
                 "example_value": "10.00",
             },
             "discount_tax": {
-                "display_name": "Discount Tax",
+                "display_name": "Discount tax",
                 "short_desc": "Tax on discount",
                 "type": StringOrNothingType,
                 "desc": "The tax applied to the discount",
             },
             "meta_data": {
-                "display_name": "Meta Data",
+                "display_name": "Meta data",
                 "short_desc": "Coupon line meta data",
                 "type": new ListDataType("CouponLineMetaData", new WooCommerceMetaDataType(), True),
                 "desc": "Per-line metadata key-value pairs",

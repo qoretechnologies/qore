@@ -12977,7 +12977,8 @@ string sql = table.getCreateTableSql();
 
     private execNontransactionalPartitionSql(string sql) {
         assertNontransactionalPartitionExecution();
-        Datasource exec_ds(ds.getConfigHash());
+        # keeps the code that chose the connection (qore#8320)
+        Datasource exec_ds = cast<Datasource>(ds.newDatasource());
         exec_ds.setAutoCommit(True);
         exec_ds.open();
         exec_ds.execRaw(sql);
@@ -15181,6 +15182,7 @@ on_exit printf("SQL> %s\n", sql);
     */
     static AbstractTable getTable(string dsstr, string nname, *hash<auto> opts) [dom=DATABASE] {
         check_caller_database();
+        check_caller_raw_datasource();
         Datasource nds(dsstr);
         return AbstractTable::getTable(nds, nname, opts);
     }
@@ -15198,6 +15200,7 @@ on_exit printf("SQL> %s\n", sql);
     */
     static AbstractTable getTable(hash<auto> dsh, string nname, *hash<auto> opts) [dom=DATABASE] {
         check_caller_database();
+        check_caller_raw_datasource();
         Datasource nds(dsh);
         return AbstractTable::getTable(nds, nname, opts);
     }

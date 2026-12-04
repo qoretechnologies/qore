@@ -53,6 +53,8 @@
 
 #include <utility>
 
+struct DataWatchPendingNote;
+
 /** The non-virtual DLLLOCAL member functions of several classes were declared in the public headers although no module can call them (they are
     not exported); they are members of the classes below, in the implementation of the library.  Each class is a friend
     of the class it serves; call an operation through a temporary object:
@@ -153,6 +155,13 @@ public:
     DLLLOCAL static void addMemberNotificationImpl(AutoVLock* b, QoreObject* o, const char* member);
     DLLLOCAL void addMemberNotification(QoreObject* o, const char* member) {
         addMemberNotificationImpl(b, o, member);
+    }
+
+    //! makes the record of the write of a member of an object that a data breakpoint watches for the other Programs
+    //! when the lock is released, after the value is stored (qore_data_watch_publish_object_write(), qore#5565)
+    DLLLOCAL static void addDataWatchNoteImpl(AutoVLock* b, const DataWatchPendingNote& note);
+    DLLLOCAL void addDataWatchNote(const DataWatchPendingNote& note) {
+        addDataWatchNoteImpl(b, note);
     }
 
     //! drops the member notifications added, for a store that is made again, which adds them again (qore#7391)
@@ -675,13 +684,46 @@ public:
     DLLLOCAL void releaseClaimIfEnded(bool error) {
         releaseClaimIfEndedImpl(b, error);
     }
-    //! returns true if the operation ended with an error (qore#8298)
-    DLLLOCAL static bool endedWithErrorImpl(SocketPollSocketOperationBase* b);
-    DLLLOCAL bool endedWithError() {
-        return endedWithErrorImpl(b);
-    }
     DLLLOCAL void releaseSocketClaim() {
         releaseSocketClaimImpl(b);
+    }
+    //! begins a step under the socket's lock: raises SOCKET-POLL-OPERATION-ENDED for an operation that ended with an
+    //! error, and SOCKET-POLL-OPERATION-ERROR for one whose step runs in another thread; returns 0 if the step can run
+    //! (qore#8298)
+    DLLLOCAL static int beginStepImpl(SocketPollSocketOperationBase* b, ExceptionSink* xsink);
+    DLLLOCAL int beginStep(ExceptionSink* xsink) {
+        return beginStepImpl(b, xsink);
+    }
+    //! checks under the socket's lock whether the operation was marked ended after step admission (qore#8311)
+    DLLLOCAL static int checkEndedImpl(SocketPollSocketOperationBase* b, ExceptionSink* xsink);
+    DLLLOCAL int checkEnded(ExceptionSink* xsink) {
+        return checkEndedImpl(b, xsink);
+    }
+    //! ends a step under the socket's lock: an operation whose step raised an error or was marked ended releases its
+    //! claim, and one that reached its goal releases its claim, unless an abort is pending, which releases it; returns
+    //! QORE_POLL_STEP_ENDED if the operation was marked ended while the step succeeded and QORE_POLL_STEP_ABORT if an
+    //! abort waits for the step (qore#8298, qore#8311)
+    DLLLOCAL static int endStepImpl(SocketPollSocketOperationBase* b, bool error);
+    DLLLOCAL int endStep(bool error) {
+        return endStepImpl(b, error);
+    }
+    //! takes an abort for the shared abort entry under the socket's lock: returns a QORE_POLL_ABORT_* outcome (the
+    //! caller makes it and then calls finishAbort(), a step that runs makes it when it ends, or an abort that is
+    //! pending or runs is the same abort); a pending abort owns the disposal of the claim (qore#8311)
+    DLLLOCAL static int requestAbortImpl(SocketPollSocketOperationBase* b);
+    DLLLOCAL int requestAbort() {
+        return requestAbortImpl(b);
+    }
+    //! ends an abort that requestAbort() took: the operation has ended and is not continued again (qore#8311)
+    DLLLOCAL static void finishAbortImpl(SocketPollSocketOperationBase* b);
+    DLLLOCAL void finishAbort() {
+        finishAbortImpl(b);
+    }
+    //! ends the operation with an error without using the socket's descriptor: marks it ended and releases its claim
+    //! unless a step is currently active (in which case endStep() releases the claim, qore#8298, qore#8311)
+    DLLLOCAL static void endWithErrorImpl(SocketPollSocketOperationBase* b);
+    DLLLOCAL void endWithError() {
+        endWithErrorImpl(b);
     }
 
 };

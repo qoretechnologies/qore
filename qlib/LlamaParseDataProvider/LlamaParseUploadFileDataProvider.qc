@@ -48,7 +48,7 @@ public class LlamaParseUploadFileRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*data",
             },
             "file_path": {
-                "display_name": "File Path",
+                "display_name": "File path",
                 "short_desc": "The path of a local document to upload",
                 "desc": "The path of a local document to upload.  Supply this or `file_data`, not "
                     "both.",
@@ -56,7 +56,7 @@ public class LlamaParseUploadFileRequestDataType inherits HashDataType {
                 "example_value": "/data/invoices/2026-08.pdf",
             },
             "filename": {
-                "display_name": "File Name",
+                "display_name": "File name",
                 "short_desc": "The name to store the document under",
                 "desc": "The name to store the document under.  Defaults to the base name of "
                     "`file_path`, and to `document` when the contents are given inline, so set it "
@@ -65,7 +65,7 @@ public class LlamaParseUploadFileRequestDataType inherits HashDataType {
                 "example_value": "invoices-2026-08.pdf",
             },
             "content_type": {
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "short_desc": "The MIME type of the document",
                 "desc": "The MIME type of the document.  Defaults to "
                     "`application/octet-stream`, which lets LlamaParse decide from the file name.",
@@ -82,7 +82,7 @@ public class LlamaParseUploadFileRequestDataType inherits HashDataType {
                 "allowed_values": LlamaParseFilePurposeValues,
             },
             "external_file_id": {
-                "display_name": "External File ID",
+                "display_name": "External file ID",
                 "short_desc": "The ID this document has in your own system",
                 "desc": "The ID this document has in your own system, stored alongside the file so "
                     "that it can be found again with **List Files**.",
@@ -117,13 +117,13 @@ public class LlamaParseUploadFileResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "name": {
-                "display_name": "File Name",
+                "display_name": "File name",
                 "short_desc": "The name the file is stored under",
                 "desc": "The name the file is stored under.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "file_type": {
-                "display_name": "File Type",
+                "display_name": "File type",
                 "short_desc": "The type LlamaIndex determined for the file",
                 "desc": "The type LlamaIndex determined for the file.",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -135,7 +135,7 @@ public class LlamaParseUploadFileResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "external_file_id": {
-                "display_name": "External File ID",
+                "display_name": "External file ID",
                 "short_desc": "The caller-supplied ID stored with the file",
                 "desc": "The caller-supplied ID stored with the file.",
                 "type": AbstractDataProviderTypeMap."*string",

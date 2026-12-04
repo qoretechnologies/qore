@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - removal graph and work-count checks run in children with explicit modes or qcc executables
-# test-platform: macos - JIT/AOT compilation and linking of graph-removal checks
 
 %modern
 %no-child-restrictions
@@ -17,7 +16,6 @@ class DgcRemovalScalingTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QORE_QCC_EXECUTABLE ?? libdir + "/qcc";
         string worker = get_script_dir() + "/worker.q";
         string prefix;
         const Count = 19;
@@ -56,6 +54,7 @@ class DgcRemovalScalingTest inherits QUnit::Test {
     checkAot() {
         TmpDir tmp("dgc-removal-scaling-");
         string exe = tmp.path + "/worker";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         hash<ExecModeHarness::ModeRunResult> compiled = ExecModeHarness::run_command(prefix + quote(qcc_bin)
             + " -O2 -o " + quote(exe) + " " + quote(worker));
         assertEq(0, compiled.rc, compiled.stdout + compiled.stderr);

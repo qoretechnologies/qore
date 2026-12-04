@@ -28,7 +28,7 @@ public namespace Cin7CoreDataProvider {
 #! Watch constructor options for Cin7Core polling triggers
 public const WatchConstructorOptions = Cin7CoreDataProviderBase::BaseConstructorOptions + {
     "poll_interval": <DataProviderOptionInfo>{
-        "display_name": "Poll Interval",
+        "display_name": "Poll interval",
         "short_desc": "Polling interval in seconds",
         "type": AbstractDataProviderType::get(SoftIntOrNothingType),
         "desc": "The polling interval in seconds (minimum " + MinPollInterval + ", default " + DefaultPollInterval + ")",

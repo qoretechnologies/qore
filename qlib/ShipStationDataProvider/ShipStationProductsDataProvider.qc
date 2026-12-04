@@ -64,7 +64,7 @@ public class ShipStationProductsDataProvider inherits ShipStationDataProviderBas
                 "desc": "Filter products by category ID",
             },
             "productTypeId": <DataProviderOptionInfo>{
-                "display_name": "Product Type ID",
+                "display_name": "Product type ID",
                 "short_desc": "Filter by product type",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Filter products by product type ID",
@@ -77,13 +77,13 @@ public class ShipStationProductsDataProvider inherits ShipStationDataProviderBas
                 "ref_data": "tags",
             },
             "includeInactive": <DataProviderOptionInfo>{
-                "display_name": "Include Inactive",
+                "display_name": "Include inactive",
                 "short_desc": "Include inactive products",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "Include inactive products in results",
             },
             "sortBy": <DataProviderOptionInfo>{
-                "display_name": "Sort By",
+                "display_name": "Sort by",
                 "short_desc": "Field to sort by",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Sort results by this field",
@@ -94,7 +94,7 @@ public class ShipStationProductsDataProvider inherits ShipStationDataProviderBas
                 ),
             },
             "sortDir": <DataProviderOptionInfo>{
-                "display_name": "Sort Direction",
+                "display_name": "Sort direction",
                 "short_desc": "Sort direction",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Sort direction (ASC or DESC)",
@@ -110,7 +110,7 @@ public class ShipStationProductsDataProvider inherits ShipStationDataProviderBas
                 "desc": "Page number for pagination (starting at 1)",
             },
             "pageSize": <DataProviderOptionInfo>{
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Number of results per page (max 500)",

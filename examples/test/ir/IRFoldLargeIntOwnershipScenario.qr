@@ -1,0 +1,170 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The integer folds that native code computes in a loop of its own (sums, products, minimums and maximums of a
+# list<int>, and the fused folds of a map), with a result outside the 48-bit immediate range of an integer, which is
+# a heap node (qore#8367), and the ways of using such a result (a local that a loop assigns again, a conditional, a
+# hash, a list, an argument): one line "<case>: <result>" for each case, three times;
+# with the argument "live", the number of heap ints that many evaluations of each case leave behind
+# (dbg_get_live_bigint_count(), which needs library debugging), which must be 0.
+
+#! an integer outside the 48-bit immediate range
+const Big = 1 << 50;
+
+int sub int_foldl_sum(list<int> l) {
+    int r = foldl $1 + $2, l;
+    return r;
+}
+
+auto sub auto_foldl_sum(list<int> l) {
+    auto r = foldl $1 + $2, l;
+    return r;
+}
+
+int sub ret_foldl_sum(list<int> l) {
+    return foldl $1 + $2, l;
+}
+
+int sub int_foldr_sum(list<int> l) {
+    int r = foldr $1 + $2, l;
+    return r;
+}
+
+int sub int_foldl_prod(list<int> l) {
+    int r = foldl $1 * $2, l;
+    return r;
+}
+
+auto sub auto_foldr_prod(list<int> l) {
+    auto r = foldr $1 * $2, l;
+    return r;
+}
+
+int sub int_foldl_min(list<int> l) {
+    int r = foldl min($1, $2), l;
+    return r;
+}
+
+int sub int_foldl_max(list<int> l) {
+    int r = foldl max($1, $2), l;
+    return r;
+}
+
+int sub int_fused_sum_offset(list<int> l) {
+    int r = foldl $1 + $2, (map $1 + 1, l);
+    return r;
+}
+
+auto sub auto_fused_sum_scale(list<int> l) {
+    auto r = foldl $1 + $2, (map $1 * 2, l);
+    return r;
+}
+
+int sub int_fused_sum_square(list<int> l) {
+    int r = foldl $1 + $2, (map $1 * $1, l);
+    return r;
+}
+
+int sub ret_fused_prod_scale(list<int> l) {
+    return foldl $1 * $2, (map $1 * 2, l);
+}
+
+int sub int_foldr_min(list<int> l) {
+    int r = foldr min($1, $2), l;
+    return r;
+}
+
+int sub int_foldr_max(list<int> l) {
+    int r = foldr max($1, $2), l;
+    return r;
+}
+
+# the result replaces the one of the previous iteration in the same local
+int sub loop_foldl_sum(list<int> l) {
+    int r;
+    for (int i = 0; i < 3; ++i) {
+        r = foldl $1 + $2, l;
+    }
+    return r;
+}
+
+# the result joins another value
+int sub cond_foldl_sum(list<int> l) {
+    return l ? foldl $1 + $2, l : 0;
+}
+
+# the result is stored in a hash
+int sub hash_foldl_sum(list<int> l) {
+    hash<auto> h;
+    h.x = foldl $1 + $2, l;
+    return h.x;
+}
+
+# the result is stored in a list
+int sub list_foldl_sum(list<int> l) {
+    list<auto> r;
+    push r, foldl $1 + $2, l;
+    return r[0];
+}
+
+int sub int_id(int i) {
+    return i;
+}
+
+# the result is passed as an argument
+int sub arg_foldl_sum(list<int> l) {
+    return int_id(foldl $1 + $2, l);
+}
+
+# the fold of an empty list has no value
+int sub empty_foldl_sum(list<int> l) {
+    *int r = foldl $1 + $2, l;
+    return r ?? -1;
+}
+
+#! the cases: name -> the fold and its list
+const Cases = {
+    "int-foldl-sum": (\int_foldl_sum(), (Big, 1)),
+    "auto-foldl-sum": (\auto_foldl_sum(), (Big, 1)),
+    "ret-foldl-sum": (\ret_foldl_sum(), (Big, 1)),
+    "int-foldr-sum": (\int_foldr_sum(), (Big, 1)),
+    "int-foldl-prod": (\int_foldl_prod(), (Big, 3)),
+    "auto-foldr-prod": (\auto_foldr_prod(), (Big, 3)),
+    "int-foldl-min": (\int_foldl_min(), (Big + 5, Big + 2)),
+    "int-foldl-max": (\int_foldl_max(), (Big + 2, Big + 5)),
+    "int-fused-sum-offset": (\int_fused_sum_offset(), (Big, 1)),
+    "auto-fused-sum-scale": (\auto_fused_sum_scale(), (Big, 1)),
+    "int-fused-sum-square": (\int_fused_sum_square(), (1 << 30, 1)),
+    "ret-fused-prod-scale": (\ret_fused_prod_scale(), (Big, 1)),
+    "int-foldr-min": (\int_foldr_min(), (Big + 5, Big + 2)),
+    "int-foldr-max": (\int_foldr_max(), (Big + 2, Big + 5)),
+    "loop-foldl-sum": (\loop_foldl_sum(), (Big, 1)),
+    "cond-foldl-sum": (\cond_foldl_sum(), (Big, 1)),
+    "hash-foldl-sum": (\hash_foldl_sum(), (Big, 1)),
+    "list-foldl-sum": (\list_foldl_sum(), (Big, 1)),
+    "arg-foldl-sum": (\arg_foldl_sum(), (Big, 1)),
+    "empty-foldl-sum": (\empty_foldl_sum(), ()),
+};
+
+# debug-builtin-guard: IRFoldLargeIntOwnership.qtest runs the "live" mode only with library debugging
+if (ARGV[0] == "live") {
+    foreach hash<auto> c in (Cases.pairIterator()) {
+        code f = c.value[0];
+        list<int> l = c.value[1];
+        # the first calls compile the function, which allocates nothing that the count sees after it
+        f(l);
+        f(l);
+        int before = call_function("dbg_get_live_bigint_count");
+        for (int i = 0; i < 50; ++i) {
+            f(l);
+        }
+        printf("%s: %d\n", c.key, call_function("dbg_get_live_bigint_count") - before);
+    }
+} else {
+    for (int round = 0; round < 3; ++round) {
+        foreach hash<auto> c in (Cases.pairIterator()) {
+            code f = c.value[0];
+            printf("%s[%d]: %y\n", c.key, round, f(c.value[1]));
+        }
+    }
+}

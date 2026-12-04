@@ -133,6 +133,7 @@ public:
 
     DLLLOCAL int doCipher(const EVP_CIPHER* type, const char* cipher, int do_crypt, ExceptionSink *xsink) {
         const char *err = (do_crypt ? "ENCRYPT-ERROR" : "DECRYPT-ERROR");
+        QoreOpenSSLErrorScope err_scope;
 
         QoreEvpCipherCtxHelper ctx;
         EVP_CipherInit_ex(*ctx, type, 0, 0, 0, do_crypt);
@@ -261,9 +262,22 @@ static const EVP_MD* q_lookup_digest(const char* digest) {
     }
 
     // fetch and cache
+    QoreOpenSSLErrorScope err_scope;
     EVP_MD* md = EVP_MD_fetch(nullptr, digest, nullptr);
     if (md) {
         digest_cache[digest] = md;
+    }
+    return md;
+}
+
+// returns a digest of OpenSSL's legacy provider (MD2, MD4, MDC2, RIPEMD-160), fetched by name at run time, or raises err and returns
+// nullptr if the OpenSSL library does not provide it: the digest is never referenced at link time, as a library can
+// declare it in its headers but not export it (ex: the system OpenSSL of Fedora does not export the MDC2 digest)
+static const EVP_MD* q_lookup_legacy_digest(const char* err, const char* name, ExceptionSink* xsink) {
+    const EVP_MD* md = q_lookup_digest(name);
+    if (!md) {
+        xsink->raiseException(err, "the %s digest is not available from the OpenSSL library (it is provided by "
+            "OpenSSL's legacy provider, which is not available or does not provide it)", name);
     }
     return md;
 }
@@ -278,6 +292,7 @@ void digest_cache_cleanup() {
 }
 
 int HMACHelper::doHMAC(const char* err, const char* digest, const char* ptr, size_t len, ExceptionSink* xsink) {
+    QoreOpenSSLErrorScope err_scope;
     EVP_MAC* mac = EVP_MAC_fetch(nullptr, "hmac", nullptr);
     if (!mac) {
         xsink->raiseException(err, "error looking up MAC '%s'", digest);
@@ -791,6 +806,7 @@ binary bin = des_random_key();
     calls to it are never elided.
  */
 binary des_random_key() {
+    QoreOpenSSLErrorScope err_scope;
     QoreEvpCipherCtxHelper ctx;
     if (!ctx) {
         xsink->outOfMemory();
@@ -1895,7 +1911,8 @@ string str = MD2("hello"); # returns "a9046c73e00331af68917d3804f70655"
 string MD2(data[doc] data) [flags=NAMED_ARGS] {
 #ifndef OPENSSL_NO_MD2
     DigestHelper dh(args);
-    if (dh.doDigest(MD2_ERR, EVP_md2(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(MD2_ERR, "MD2", xsink);
+    if (!md || dh.doDigest(MD2_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -1924,7 +1941,8 @@ string str = MD4("hello"); # returns "866437cb7a794bce2b727acc0362ee27"
  */
 string MD4(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     DigestHelper dh(args);
-    if (dh.doDigest(MD4_ERR, EVP_md4(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(MD4_ERR, "MD4", xsink);
+    if (!md || dh.doDigest(MD4_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -2210,7 +2228,8 @@ string str = MDC2("hello"); # returns "4517036cf97b2407d6fe22aa5ab878a3"
 string MDC2(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 #ifndef OPENSSL_NO_MDC2
     DigestHelper dh(args);
-    if (dh.doDigest(MDC2_ERR, EVP_mdc2(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(MDC2_ERR, "MDC2", xsink);
+    if (!md || dh.doDigest(MDC2_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -2239,7 +2258,8 @@ string str = RIPEMD160("hello"); # returns "108f07b8382412612c048d07d13f81411844
 */
 string RIPEMD160(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     DigestHelper dh(args);
-    if (dh.doDigest(RIPEMD160_ERR, EVP_ripemd160(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(RIPEMD160_ERR, "RIPEMD160", xsink);
+    if (!md || dh.doDigest(RIPEMD160_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -2272,7 +2292,8 @@ binary bin = MD2_bin("hello");
 binary MD2_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 #ifndef OPENSSL_NO_MD2
     DigestHelper dh(args);
-    if (dh.doDigest(MD2_ERR, EVP_md2(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(MD2_ERR, "MD2", xsink);
+    if (!md || dh.doDigest(MD2_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -2301,7 +2322,8 @@ binary bin = MD4_bin("hello");
 */
 binary MD4_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     DigestHelper dh(args);
-    if (dh.doDigest(MD4_ERR, EVP_md4(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(MD4_ERR, "MD4", xsink);
+    if (!md || dh.doDigest(MD4_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -2573,7 +2595,8 @@ binary bin = MDC2_bin("hello");
 binary MDC2_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 #ifndef OPENSSL_NO_MDC2
     DigestHelper dh(args);
-    if (dh.doDigest(MDC2_ERR, EVP_mdc2(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(MDC2_ERR, "MDC2", xsink);
+    if (!md || dh.doDigest(MDC2_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -2602,7 +2625,8 @@ binary bin = RIPEMD160_bin("hello");
 */
 binary RIPEMD160_binary(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     DigestHelper dh(args);
-    if (dh.doDigest(RIPEMD160_ERR, EVP_ripemd160(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(RIPEMD160_ERR, "RIPEMD160", xsink);
+    if (!md || dh.doDigest(RIPEMD160_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -3700,6 +3724,7 @@ binary pbkdf2(string digest, data password, data salt, int iterations, int key_l
     SimpleRefHolder<BinaryNode> rv(new BinaryNode);
     rv->preallocate(key_length);
 
+    QoreOpenSSLErrorClearer err_clearer;
     EVP_KDF* kdf = EVP_KDF_fetch(nullptr, "PBKDF2", nullptr);
     if (!kdf) {
         xsink->raiseException("PBKDF2-ERROR", "error fetching PBKDF2 KDF implementation");
@@ -3724,8 +3749,8 @@ binary pbkdf2(string digest, data password, data salt, int iterations, int key_l
 
     if (EVP_KDF_derive(ctx, (unsigned char*)rv->getPtr(), key_length, params) <= 0) {
         unsigned long err = ERR_get_error();
-        char buf[121];
-        ERR_error_string(err, buf);
+        char buf[256];
+        ERR_error_string_n(err, buf, sizeof(buf));
         xsink->raiseException("PBKDF2-ERROR", "error deriving PBKDF2 key with digest '%s': %s",
             temp->c_str(), buf);
         return QoreValue();
@@ -3840,11 +3865,12 @@ binary get_random_bytes(int size) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     SimpleRefHolder<BinaryNode> rv(new BinaryNode);
     if (size > 0) {
         rv->preallocate(size);
+        QoreOpenSSLErrorClearer err_clearer;
         int rc = RAND_bytes((unsigned char*)rv->getPtr(), size);
         if (rc <= 0) {
             unsigned long err = ERR_get_error();
-            char buf[121];
-            ERR_error_string(err, buf);
+            char buf[256];
+            ERR_error_string_n(err, buf, sizeof(buf));
             xsink->raiseException("GET-RANDOM-BYTES-ERROR", "the RAND_bytes() returned error code %d with a request "
                 "of length %d: %s", rc, (int)size, buf);
             return QoreValue();

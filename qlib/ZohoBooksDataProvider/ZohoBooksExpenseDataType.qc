@@ -43,13 +43,13 @@ public class ZohoBooksExpenseDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "account_name": {
-                "display_name": "Account Name",
+                "display_name": "Account name",
                 "short_desc": "Account name",
                 "desc": "The name of the expense account",
                 "type": SoftStringOrNothingType,
             },
             "date": {
-                "display_name": "Expense Date",
+                "display_name": "Expense date",
                 "short_desc": "Date of the expense",
                 "desc": "The date of the expense (`YYYY-MM-DD` format)",
                 "type": SoftStringOrNothingType,
@@ -61,7 +61,7 @@ public class ZohoBooksExpenseDataType inherits HashDataType {
                 "type": SoftFloatOrNothingType,
             },
             "tax_amount": {
-                "display_name": "Tax Amount",
+                "display_name": "Tax amount",
                 "short_desc": "Tax amount",
                 "desc": "The tax amount on the expense",
                 "type": SoftFloatOrNothingType,
@@ -79,7 +79,7 @@ public class ZohoBooksExpenseDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "vendor_name": {
-                "display_name": "Vendor Name",
+                "display_name": "Vendor name",
                 "short_desc": "Vendor name",
                 "desc": "The name of the vendor",
                 "type": SoftStringOrNothingType,
@@ -91,7 +91,7 @@ public class ZohoBooksExpenseDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "reference_number": {
-                "display_name": "Reference Number",
+                "display_name": "Reference number",
                 "short_desc": "Reference number",
                 "desc": "An optional reference number",
                 "type": SoftStringOrNothingType,
@@ -109,7 +109,7 @@ public class ZohoBooksExpenseDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "customer_name": {
-                "display_name": "Customer Name",
+                "display_name": "Customer name",
                 "short_desc": "Customer name",
                 "desc": "The name of the customer if billable",
                 "type": SoftStringOrNothingType,
@@ -121,7 +121,7 @@ public class ZohoBooksExpenseDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "currency_code": {
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Currency code",
                 "desc": "The currency code (e.g., USD, EUR)",
                 "type": SoftStringOrNothingType,
@@ -133,13 +133,13 @@ public class ZohoBooksExpenseDataType inherits HashDataType {
                 "type": SoftStringOrNothingType,
             },
             "created_time": {
-                "display_name": "Created Time",
+                "display_name": "Created time",
                 "short_desc": "When the expense was created",
                 "desc": "The timestamp when the expense was created",
                 "type": SoftStringOrNothingType,
             },
             "last_modified_time": {
-                "display_name": "Last Modified Time",
+                "display_name": "Last modified time",
                 "short_desc": "When the expense was last modified",
                 "desc": "The timestamp when the expense was last modified",
                 "type": SoftStringOrNothingType,

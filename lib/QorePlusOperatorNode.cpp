@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreArithmeticParseType.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreHashNodeIntern.h"
@@ -36,7 +37,9 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreStatementTemps.h"
 
-QoreString QorePlusOperatorNode::plus_str("+ operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QorePlusOperatorNode_plus_str_storage("+ operator expression");
+QoreString& QorePlusOperatorNode::plus_str = QorePlusOperatorNode_plus_str_storage.value;
 
 static void set_binary_analysis_plus(QoreParseContext& parse_context,
         const QoreParseAnalysis& left,
@@ -294,7 +297,7 @@ QoreValue QorePlusOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink
     }
 
     if (lt == NT_INT || rt == NT_INT) {
-        return lh->getAsBigInt() + rh->getAsBigInt();
+        return qore_int_add(lh->getAsBigInt(), rh->getAsBigInt());
     }
 
     if (lt == NT_HASH) {

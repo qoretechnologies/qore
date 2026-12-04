@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes whose restricted child Programs set their own execution modes
-# test-platform: macos - AOT module code generation and loading, module trust by module path, and JIT execution of the domain checks
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -40,7 +39,6 @@ class UserFunctionalDomainsModesTest inherits QUnit::Test {
         string qore_bin;
         string libqore_dir;
         string qlib_dir;
-        string qcc_bin;
 
         #! holds the modules and scripts
         TmpDir tmp("qore-user-functional-domains-");
@@ -128,11 +126,6 @@ by name: 1
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         qlib_dir = realpath(get_script_dir() + "/../../../../../qlib");
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc"
-            : dirname(qore_bin) + "/qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
         src_dir = tmp.path + "/src";
         path_dir = tmp.path + "/path";
         mkdir(src_dir);
@@ -586,6 +579,7 @@ printf(\"file: %%s\\n\", get_module_hash().DomMod.filename);
         if (is_file(qmod)) {
             return;
         }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s "
             "--module -%s --output %s %s 2>&1", libqore_dir, libqore_dir, libqore_dir, modulePath(src_dir),
             qcc_bin, opt, qmod, src_dir + "/DomMod.qm"));

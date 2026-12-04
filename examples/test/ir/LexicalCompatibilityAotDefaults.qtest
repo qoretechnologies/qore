@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - checks module defaults in children with explicit modes and a compiled executable
-# test-platform: macos - AOT module compilation, dynamic loading and deferred AST reconstruction
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
@@ -16,8 +15,6 @@ class LexicalCompatibilityAotDefaultsTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QORE_QCC_EXECUTABLE ?? ENV.QCC ?? ENV.QORE_QCC
-            ?? (libqore_dir + DirSep + "qcc");
     }
 
     const ModuleSource = '%modern
@@ -101,10 +98,6 @@ printf("PASS\n");
     }
 
     defaults() {
-        if (!is_file(qcc_bin)) {
-            testSkip("qcc is unavailable");
-            return;
-        }
         TmpDir tmp("lexical-aot-defaults-");
         string src_dir = tmp.path + "/src";
         string qmod_dir = tmp.path + "/qmod";
@@ -117,6 +110,7 @@ printf("PASS\n");
         writeSource(module, ModuleSource);
         writeSource(consumer, ConsumerSource);
         string env = "QORE_LIBDIR=" + shellQuote(libqore_dir) + " ";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         hash<auto> compiled = ExecModeHarness::run_command(env + shellQuote(qcc_bin)
             + " --module --strip-source -o " + shellQuote(qmod) + " " + shellQuote(module));
         assertEq(0, compiled.rc, "qmod compile: " + compiled.stderr);

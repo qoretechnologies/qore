@@ -1,0 +1,72 @@
+#!/usr/bin/env qore
+# test-exec-mode: children - the fixture runs in child interpreters and compiled executables
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires QUnit
+%requires FsUtil
+%exec-class ReferencedLocalIndexTest
+
+#! Tests the '[]' operator, slices and member reads on locals whose reference has been taken
+/** A function that takes a reference to a local reads it with exception edges, and '[]' on a hash read that way
+    raised INVALID-MEMBER for a hashdecl hash in IR, JIT and tiered modes (a key read) instead of giving no value as
+    the interpreter does.  Every mode and compiled executable must match the interpreter.
+*/
+class ReferencedLocalIndexTest inherits QUnit::Test {
+    private {
+        string qore = TestInterpreter::qore_interpreter();
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+    }
+
+    constructor() : Test("referenced local index", "1.0", \ARGV) {
+        addTestCase("[] slices and member reads on referenced locals", \check());
+        if (PlatformOS == "Linux" || PlatformOS == "Darwin") {
+            string var = PlatformOS == "Linux" ? "LD_LIBRARY_PATH" : "DYLD_LIBRARY_PATH";
+            *string old_paths = PlatformOS == "Linux" ? ENV.LD_LIBRARY_PATH : ENV.DYLD_LIBRARY_PATH;
+            setenv(var, libdir + (old_paths ? ":" + old_paths : ""));
+        }
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command and returns its output on stdout; the command must succeed, and a run of the program with
+    #! nothing else on stderr than warnings of the module loader (see ExecModeHarness::run_command())
+    private string run(list<string> args, string prefix = "", bool program = True) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + (map quote($1), args).join(" "),
+            NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        if (program) {
+            assertEq("", r.stderr, r.out);
+        }
+        return r.stdout;
+    }
+
+    private check() {
+        string source = get_script_dir() + "/IRReferencedLocalIndex.qr";
+        string expected = run((qore, "--exec-mode=ast", source));
+        assertRegex("ir-referenced-local-index: ok\n$", expected);
+        # '[]' on a hash gives no value; a member read of an undeclared hashdecl key raises
+        assertRegex("\nhash ti\\[0\\]: null\n", expected);
+        assertRegex("\nlist \\[0\\]\\[0\\]: null\n", expected);
+        assertRegex("\nhash ti.unknown: INVALID-MEMBER: ", expected);
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(expected, run((qore, "--exec-mode=" + mode, source),
+                "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "), mode);
+        }
+        TmpDir dir("qore-referenced-local-index-");
+        foreach string prefix in (("", "QORE_AOT_EH=1 ")) {
+            foreach string level in (("-O0", "-O3")) {
+                string executable = dir.path + "/fixture";
+                string qcc = TestInterpreter::require_qcc_compiler();
+                run((qcc, level, "--strip-source", "-o", executable, source), prefix, False);
+                assertEq(expected, run((executable,)), prefix + level);
+            }
+        }
+    }
+}

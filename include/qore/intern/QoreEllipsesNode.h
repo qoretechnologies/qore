@@ -67,7 +67,7 @@ protected:
     }
 
 private:
-    static QoreString staticEllipses;
+    static QoreString& staticEllipses;
 };
 
 #endif

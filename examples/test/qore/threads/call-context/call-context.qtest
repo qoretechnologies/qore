@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - threads, thread-local run-time parse options, sandboxes and timers of the async I/O controller
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o.

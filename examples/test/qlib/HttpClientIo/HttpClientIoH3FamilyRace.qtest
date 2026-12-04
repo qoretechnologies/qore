@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - QUIC connection attempts over IPv4 and IPv6 UDP sockets, ICMP port unreachable handling
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern

@@ -8,7 +8,7 @@
           "message": "Une connexion à l’API REST de reconnaissance vocale [AssemblyAI](https://www.assemblyai.com).\n\nAssemblyAI propose la transcription de fichiers audio enregistrés et en temps réel, la dictée pour courts extraits audio, des modèles linguistiques, des agents vocaux et l’analyse vocale (résumé, sentiment, détection d’entités, sécurité du contenu, détection de sujets).\n\nNécessite une clé API envoyée dans la valeur de l’en-tête `Authorization` (note : AssemblyAI envoie la clé brute sans préfixe `Bearer` / `Token`). Obtenez votre clé API depuis le [tableau de bord AssemblyAI](https://www.assemblyai.com/app)."
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AssemblyAI REST Connection",
+          "source": "AssemblyAI REST connection",
           "message": "Connexion REST AssemblyAI"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.Y3VzdG9tX3Rva2VuX21ldGhvZA.desc": {

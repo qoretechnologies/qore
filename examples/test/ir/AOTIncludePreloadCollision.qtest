@@ -35,15 +35,12 @@
 class AOTIncludePreloadCollisionTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTIncludePreloadCollisionTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("a target that %includes a preloaded sibling .qo compiles "
             "without a duplicate-declaration error", \testIncludePreloadCollision());
@@ -113,6 +110,7 @@ public class SharedBase {
         string env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
         # compile common.qc into its own AOT object inside the preload dir
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string common_out = run(sprintf("%s %s -c -L %s --parse-option=PO_MODERN -o %s/common.qo %s",
             env, qcc_bin, lib_dir, lib_dir, common_path));
         assertTrue(is_file(lib_dir + "/common.qo"),

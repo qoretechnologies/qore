@@ -56,7 +56,7 @@ public class TableauUpdateProjectRequestDataType inherits HashDataType {
             },
             "parent_project_id": {
                 "type": StringOrNothingType,
-                "display_name": "Parent Project ID",
+                "display_name": "Parent project ID",
                 "short_desc": "The new parent project ID",
                 "desc": "The new parent project ID for moving the project",
                 "example_value": "f1e2d3c4-b5a6-7890-abcd-ef1234567890",

@@ -498,6 +498,8 @@ public class GitHubDataProviderTest inherits QUnit::Test {
     }
 
     private connectionTest() {
+        assertEq("GitHub REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("github").display_name);
         # this application supports OAuth2, so the OAuth2 option set is named FIRST in
         # "required_options": that is what declares OAuth2 support to the platform and makes the
         # authorization-code flow the connection's default rather than a personal access token
@@ -735,6 +737,8 @@ public class GitHubDataProviderTest inherits QUnit::Test {
     }
 
     private recordActionRegistrationTest() {
+        assertEq("REST client",
+            GitHubDataProvider::GitHubDataProvider::ConstructorOptions{"restclient"}.display_name);
         *list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions("Github");
         hash<string, hash<DataProviderActionInfo>> by_action = {};
         map by_action{$1.action} = $1, actions;

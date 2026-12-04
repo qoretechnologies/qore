@@ -22,7 +22,6 @@ class AOTLargeLValuePathCountTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
 
         #! the number of object locals; all but the last two are removed: 262 LValuePath instructions
         const Locals = 264;
@@ -107,13 +106,13 @@ class AOTLargeLValuePathCountTest inherits QUnit::Test {
         # with and without the outliner, which splits this function into helpers
         foreach string prefix in (("", "QORE_AOT_EH=1 ", "QORE_AOT_OUTLINE_FN=0 ")) {
             foreach string level in (("-O0", "-O3")) {
-                run((qcc, level, "--strip-source", "-o", executable, source), prefix);
+                run((TestInterpreter::require_qcc_compiler(), level, "--strip-source", "-o", executable, source), prefix);
                 assertEq(expected, runProgram((executable,)), prefix + level);
             }
         }
 
         # the metadata records all of the function's LValuePath instructions
-        string dump = run((qcc, "--dump-info", executable));
+        string dump = run((TestInterpreter::require_qcc_compiler(), "--dump-info", executable));
         *list<*string> lvpaths = (dump =~ x/ lvpaths=([0-9]+) /);
         assertEq(1, lvpaths.size(), dump);
         assertGe(Locals - 2, lvpaths[0].toInt(), dump);

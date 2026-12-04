@@ -30,8 +30,11 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
+*string qcc_bin = TestInterpreter::qcc_compiler();
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", TestInterpreter::qore_interpreter());
+    return 0;
+}
 
 string source_path = tmp.path + "/metadata-compression.qr";
 {

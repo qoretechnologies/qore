@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - temporary directories of Programs and the environment for restricted callers
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -18,7 +17,9 @@
 #! A host Program lent to restricted code answers the requests of information of the host as the borrower would (qore#7678)
 /** Code restricted from external information that calls into a host Program lent to it (Program::callFunction(),
     callFunctionArgs(), callStaticMethod(), callStaticMethodArgs(), run(), the function and method references of
-    Program::getCallReference(), also through a reference to these methods and in a nested lent call; creating an
+    Program::getCallReference() (also called repeatedly, of a host Program with the borrower's restrictions, whose calls
+    the compiled modes make without the generic call path, qore#8342), also through a reference to these methods and
+    in a nested lent call; creating an
     expression in such a Program is refused since qore#7693) got the host's answers from the requests of information of the host made by the
     Program's code.  They are now answered as for the borrower: the functions of the external-information domain
     (gethostname(), getenv(), getcwd()) are refused, tmp_location() does not give the host Program's directory, and
@@ -73,15 +74,7 @@ class LentProgramInformationTest inherits QUnit::Test {
     }
 
     testCompiled() {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        if (!is_file(qcc_bin)) {
-            *string found = backquote("command -v qcc 2>/dev/null");
-            trim found;
-            if (!found) {
-                testSkip("qcc is not available");
-            }
-            qcc_bin = found;
-        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         TmpDir tmp("lentpgminfo");
         foreach string opt in (("0", "3")) {
             string exe = sprintf("%s/worker-O%s", tmp.path, opt);

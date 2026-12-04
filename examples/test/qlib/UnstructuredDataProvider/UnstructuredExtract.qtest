@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP client deadlines, cancellation of a waiting thread and the sandbox file-system policy of the extract action
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

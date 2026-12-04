@@ -32,7 +32,7 @@ public class InsightlyTagDataType inherits HashDataType {
         const Fields = {
             "TAG_NAME": {
                 "type": SoftStringType,
-                "display_name": "Tag Name",
+                "display_name": "Tag name",
                 "required": True,
                 "short_desc": "The tag name",
                 "desc": "The name of the tag",

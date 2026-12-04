@@ -28,7 +28,7 @@
           "message": "Führen Sie einen benutzerdefinierten HTTP- / REST-API-Aufruf an **Zoho Invoice** unter Verwendung der Authentifizierung der konfigurierten Verbindung durch.\n\nGeben Sie die HTTP-Methode, den URI-Pfad (relativ zur API-Basis-URL der Verbindung), optionale Abfrageparameter, Header und den Anfragetext an. Die Antwort wird als Hash zurückgegeben, der den Statuscode, die Antwort-Header und den Antworttext enthält.\n\nVerwenden Sie diese Aktion für Endpunkte, die in dieser App noch nicht als erstklassige Aktionen verfügbar gemacht wurden."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "HTTP-Methode"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
@@ -136,7 +136,7 @@
           "message": "HTTP `TRACE`"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
+          "source": "URI path",
           "message": "URI-Pfad"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Der URI-Pfad relativ zur API-Basis-URL der Verbindung. Kann `{name}`-Platzhalter enthalten, die aus `path_vars` ersetzt werden. Beispiel: `/users/{id}/comments`."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
+          "source": "Body type",
           "message": "Body-Typ"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
@@ -156,7 +156,7 @@
           "message": "Wie der Body serialisiert wird und welcher Content-Type gesendet wird"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
           "message": "Wählt den Body-Serialisierungsmodus und den entsprechenden Header `Content-Type` aus. Das Ändern dieses Feldes passt den Editor `body` an – die Auswahl von JSON zeigt einen JSON-Editor an, die Auswahl von Multipart Form zeigt eine Dateiauswahl an usw."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -196,7 +196,7 @@
           "message": "Serialisieren Sie einen Hash von Formularfeldern als `application/x-www-form-urlencoded`. Der Body muss ein Hash sein, dessen Werte Skalare sind (Strings/Zahlen/Booleans)."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
+          "source": "Multipart form",
           "message": "Multipart-Formular"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Senden Sie den Body als YAML. Wenn der Body ein Hash ist, wird er zu YAML serialisiert; wenn er ein String ist, wird er wörtlich gesendet. Setzt `Content-Type: application/x-yaml`."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Klartext"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Senden Sie den Body als Klartext. Der Body muss ein String sein. Setzt `Content-Type: text/plain`."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
+          "source": "Raw binary",
           "message": "Rohbinärdaten"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Der Anfragen-Body. Der effektive Typ hängt von `body_type` ab: JSON/form/YAML erwarten einen Hash, XML/Text erwarten einen String, Multipart erwartet eine Dateistruktur, Binary erwartet Rohbytes."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
+          "source": "Path variables",
           "message": "Pfadvariablen"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Hash von Werten, die in `{name}`-Platzhalter im URI-Pfad eingesetzt werden. Beispiel: Bei `path = /users/{id}` und `path_vars = {id: 123}` sendet das Framework `/users/123`. Werte werden URL-codiert."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "Abfrageargumente"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Hash von Abfragezeichenfolgen-Parametern, die an den URI-Pfad angehängt werden sollen. Werte werden URL-codiert; Listenwerte werden mit `,` zusammengefügt."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "Benutzerdefinierte Header"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Hash benutzerdefinierter Header, die der Anfrage hinzugefügt werden. Diese überschreiben alle von `body_type` festgelegten Standard-Header (z. B. überschreibt die Angabe von `Content-Type` hier den Standard für den Body-Typ)."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
+          "source": "Expected status codes",
           "message": "Erwartete Statuscodes"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Optionale Liste von HTTP-Statuscodes, die als Erfolg behandelt werden. Wenn festgelegt und der Antwortstatus nicht in dieser Liste enthalten ist, löst die Aktion `REST-STATUS-ERROR` aus. Wenn nicht festgelegt, gilt das Standardverhalten des REST-Clients (typischerweise: 2xx ist Erfolg, Nicht-2xx löst eine Exception aus)."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
+          "source": "Return errors as data",
           "message": "Fehler als Daten zurückgeben"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -328,7 +328,7 @@
           "message": "Wenn `True`, werden Nicht-2xx-HTTP-Antworten als normaler Antwort-Hash (mit dem tatsächlichen Statuscode) zurückgegeben, anstatt `REST-RESPONSE-ERROR` auszulösen. Nützlich für die Behandlung von 4xx/5xx als Daten – z. B. zum Überprüfen, ob eine Ressource existiert. Überschreibt die Einstellung `error_passthru` der Verbindung nur für diesen Aufruf."
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
+          "source": "Include debug info",
           "message": "Debug-Informationen einschließen"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
@@ -368,7 +368,7 @@
           "message": "Der Kunde für die Rechnung"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Referenznummer"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -380,7 +380,7 @@
           "message": "Externe Referenz wie Bestellnummer oder Vertragsnummer"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZGF0ZQ.display_name": {
-          "source": "Invoice Date",
+          "source": "Invoice date",
           "message": "Rechnungsdatum"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZGF0ZQ.short_desc": {
@@ -392,7 +392,7 @@
           "message": "Das Datum der Rechnung (standardmäßig das heutige Datum, falls nicht angegeben)"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX2RhdGU.display_name": {
-          "source": "Due Date",
+          "source": "Due date",
           "message": "Fälligkeitsdatum"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX2RhdGU.short_desc": {
@@ -404,7 +404,7 @@
           "message": "Das Fälligkeitsdatum der Zahlung"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Zahlungsbedingungen"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -428,7 +428,7 @@
           "message": "Auf die Rechnung angewendeter Rabatt (Betrag oder Prozentsatz)"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "Rabatttyp"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -524,7 +524,7 @@
           "message": "Die zu aktualisierende Rechnung"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Referenznummer"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -536,7 +536,7 @@
           "message": "Externe Referenz wie Bestellnummer oder Vertragsnummer"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.display_name": {
-          "source": "Invoice Date",
+          "source": "Invoice date",
           "message": "Rechnungsdatum"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.short_desc": {
@@ -548,7 +548,7 @@
           "message": "Das Datum der Rechnung"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.display_name": {
-          "source": "Due Date",
+          "source": "Due date",
           "message": "Fälligkeitsdatum"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.short_desc": {
@@ -560,7 +560,7 @@
           "message": "Das Fälligkeitsdatum der Zahlung"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Zahlungsbedingungen"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -584,7 +584,7 @@
           "message": "Auf die Rechnung angewendeter Rabatt (Betrag oder Prozentsatz)"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "Rabatttyp"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Nach Kunde filtern"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1pbnZvaWNlcw.option.ZGF0ZV9zdGFydA.display_name": {
-          "source": "Date Start",
+          "source": "Date start",
           "message": "Startdatum"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1pbnZvaWNlcw.option.ZGF0ZV9zdGFydA.short_desc": {
@@ -784,7 +784,7 @@
           "message": "Rechnungen filtern, die an oder nach diesem Datum erstellt wurden (`YYYY-MM-DD`)"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1pbnZvaWNlcw.option.ZGF0ZV9lbmQ.display_name": {
-          "source": "Date End",
+          "source": "Date end",
           "message": "Enddatum"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1pbnZvaWNlcw.option.ZGF0ZV9lbmQ.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Rechnungen filtern, die an oder vor diesem Datum erstellt wurden (`YYYY-MM-DD`)"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1pbnZvaWNlcw.option.aW52b2ljZV9udW1iZXI.display_name": {
-          "source": "Invoice Number",
+          "source": "Invoice number",
           "message": "Rechnungsnummer"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1pbnZvaWNlcw.option.aW52b2ljZV9udW1iZXI.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Der Kunde für die wiederkehrende Rechnung"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Zahlungsbedingungen"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -964,7 +964,7 @@
           "message": "Auf die Rechnung anzuwendender Rabattbetrag oder -prozentsatz"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "Rabatttyp"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -996,7 +996,7 @@
           "message": "Hinweise, die für den Kunden auf jeder Rechnung sichtbar sind"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
+          "source": "Terms & conditions",
           "message": "Geschäftsbedingungen"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVybXM.short_desc": {
@@ -1040,7 +1040,7 @@
           "message": "Zoho Invoice-Organisation"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyaW5nX2ludm9pY2VfaWQ.display_name": {
-          "source": "Recurring Invoice ID",
+          "source": "Recurring invoice ID",
           "message": "ID der wiederkehrenden Rechnung"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyaW5nX2ludm9pY2VfaWQ.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "Die zu aktualisierende wiederkehrende Rechnung"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Zahlungsbedingungen"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "Auf die Rechnung anzuwendender Rabattbetrag oder -prozentsatz"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "Rabatttyp"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -1104,7 +1104,7 @@
           "message": "Hinweise, die für den Kunden auf jeder Rechnung sichtbar sind"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
+          "source": "Terms & conditions",
           "message": "Geschäftsbedingungen"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVybXM.short_desc": {
@@ -1148,7 +1148,7 @@
           "message": "Zoho Invoice-Organisation"
         },
         "app.Wm9ob0ludm9pY2U.action.Z2V0LXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyaW5nX2ludm9pY2VfaWQ.display_name": {
-          "source": "Recurring Invoice ID",
+          "source": "Recurring invoice ID",
           "message": "ID der wiederkehrenden Rechnung"
         },
         "app.Wm9ob0ludm9pY2U.action.Z2V0LXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyaW5nX2ludm9pY2VfaWQ.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "Zoho Invoice-Organisation"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFyay1yZWN1cnJpbmctaW52b2ljZQ.option.cmVjdXJyaW5nX2ludm9pY2VfaWQ.display_name": {
-          "source": "Recurring Invoice ID",
+          "source": "Recurring invoice ID",
           "message": "ID der wiederkehrenden Rechnung"
         },
         "app.Wm9ob0ludm9pY2U.action.bWFyay1yZWN1cnJpbmctaW52b2ljZQ.option.cmVjdXJyaW5nX2ludm9pY2VfaWQ.short_desc": {
@@ -1248,7 +1248,7 @@
           "message": "Zoho Invoice-Organisation"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9uYW1l.display_name": {
-          "source": "Contact Name",
+          "source": "Contact name",
           "message": "Kontaktname"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9uYW1l.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "Name des Kontakts"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Unternehmensname"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -1316,7 +1316,7 @@
           "message": "Website-URL für den Kontakt oder das Unternehmen"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0cmVldA.display_name": {
-          "source": "Billing Address",
+          "source": "Billing address",
           "message": "Rechnungsadresse"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0cmVldA.short_desc": {
@@ -1328,7 +1328,7 @@
           "message": "Straße für die Rechnungsadresse"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NpdHk.display_name": {
-          "source": "Billing City",
+          "source": "Billing city",
           "message": "Rechnungsort"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NpdHk.short_desc": {
@@ -1340,7 +1340,7 @@
           "message": "Stadt für die Rechnungsadresse"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0YXRl.display_name": {
-          "source": "Billing State",
+          "source": "Billing state",
           "message": "Rechnungs-Bundesland"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0YXRl.short_desc": {
@@ -1364,7 +1364,7 @@
           "message": "Postleitzahl für die Rechnungsadresse"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NvdW50cnk.display_name": {
-          "source": "Billing Country",
+          "source": "Billing country",
           "message": "Rechnungsland"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NvdW50cnk.short_desc": {
@@ -1376,7 +1376,7 @@
           "message": "Land für die Rechnungsadresse"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Zahlungsbedingungen"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -1428,7 +1428,7 @@
           "message": "Der zu aktualisierende Kontakt"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Unternehmensname"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "Website-URL für den Kontakt oder das Unternehmen"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0cmVldA.display_name": {
-          "source": "Billing Address",
+          "source": "Billing address",
           "message": "Rechnungsadresse"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0cmVldA.short_desc": {
@@ -1500,7 +1500,7 @@
           "message": "Straße für die Rechnungsadresse"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NpdHk.display_name": {
-          "source": "Billing City",
+          "source": "Billing city",
           "message": "Rechnungsort"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NpdHk.short_desc": {
@@ -1512,7 +1512,7 @@
           "message": "Stadt für die Rechnungsadresse"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0YXRl.display_name": {
-          "source": "Billing State",
+          "source": "Billing state",
           "message": "Rechnungs-Bundesland"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0YXRl.short_desc": {
@@ -1536,7 +1536,7 @@
           "message": "Postleitzahl für die Rechnungsadresse"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NvdW50cnk.display_name": {
-          "source": "Billing Country",
+          "source": "Billing country",
           "message": "Rechnungsland"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NvdW50cnk.short_desc": {
@@ -1548,7 +1548,7 @@
           "message": "Land für die Rechnungsadresse"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Zahlungsbedingungen"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -1664,7 +1664,7 @@
           "message": "Nur inaktive Kontakte"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1jb250YWN0cw.option.Y29udGFjdF9uYW1l.display_name": {
-          "source": "Contact Name",
+          "source": "Contact name",
           "message": "Kontaktname"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1jb250YWN0cw.option.Y29udGFjdF9uYW1l.short_desc": {
@@ -1676,7 +1676,7 @@
           "message": "Kontakte nach Name suchen (Teilübereinstimmung)"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1jb250YWN0cw.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Unternehmensname"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1jb250YWN0cw.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -1780,7 +1780,7 @@
           "message": "Ausgabenbetrag"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.ZGF0ZQ.display_name": {
-          "source": "Expense Date",
+          "source": "Expense date",
           "message": "Ausgabendatum"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.ZGF0ZQ.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Beschreibung der Ausgabe"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.dmVuZG9yX25hbWU.display_name": {
-          "source": "Vendor Name",
+          "source": "Vendor name",
           "message": "Lieferantenname"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.dmVuZG9yX25hbWU.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "Gibt an, ob diese Ausgabe einem Kunden in Rechnung gestellt werden soll"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Referenznummer"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -1904,7 +1904,7 @@
           "message": "Die zu aktualisierende Ausgabe"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.ZGF0ZQ.display_name": {
-          "source": "Expense Date",
+          "source": "Expense date",
           "message": "Ausgabendatum"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.ZGF0ZQ.short_desc": {
@@ -1928,7 +1928,7 @@
           "message": "Beschreibung der Ausgabe"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.dmVuZG9yX25hbWU.display_name": {
-          "source": "Vendor Name",
+          "source": "Vendor name",
           "message": "Lieferantenname"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.dmVuZG9yX25hbWU.short_desc": {
@@ -1988,7 +1988,7 @@
           "message": "Gibt an, ob diese Ausgabe einem Kunden in Rechnung gestellt werden soll"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Referenznummer"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "Ausgaben nach Kunde filtern (für abrechenbare Ausgaben)"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1leHBlbnNlcw.option.ZGF0ZV9zdGFydA.display_name": {
-          "source": "Date Start",
+          "source": "Date start",
           "message": "Startdatum"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1leHBlbnNlcw.option.ZGF0ZV9zdGFydA.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "Ausgaben an oder nach diesem Datum filtern (`YYYY-MM-DD`)"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1leHBlbnNlcw.option.ZGF0ZV9lbmQ.display_name": {
-          "source": "Date End",
+          "source": "Date end",
           "message": "Enddatum"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1leHBlbnNlcw.option.ZGF0ZV9lbmQ.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "Beschreibung der wiederkehrenden Ausgabe"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.dmVuZG9yX25hbWU.display_name": {
-          "source": "Vendor Name",
+          "source": "Vendor name",
           "message": "Lieferantenname"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.dmVuZG9yX25hbWU.short_desc": {
@@ -2268,7 +2268,7 @@
           "message": "Zoho Invoice-Organisation"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyaW5nX2V4cGVuc2VfaWQ.display_name": {
-          "source": "Recurring Expense ID",
+          "source": "Recurring expense ID",
           "message": "ID der wiederkehrenden Ausgabe"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyaW5nX2V4cGVuc2VfaWQ.short_desc": {
@@ -2288,7 +2288,7 @@
           "message": "Beschreibung der wiederkehrenden Ausgabe"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.dmVuZG9yX25hbWU.display_name": {
-          "source": "Vendor Name",
+          "source": "Vendor name",
           "message": "Lieferantenname"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.dmVuZG9yX25hbWU.short_desc": {
@@ -2368,7 +2368,7 @@
           "message": "Zoho Invoice-Organisation"
         },
         "app.Wm9ob0ludm9pY2U.action.ZGVsZXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyaW5nX2V4cGVuc2VfaWQ.display_name": {
-          "source": "Recurring Expense ID",
+          "source": "Recurring expense ID",
           "message": "ID der wiederkehrenden Ausgabe"
         },
         "app.Wm9ob0ludm9pY2U.action.ZGVsZXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyaW5nX2V4cGVuc2VfaWQ.short_desc": {
@@ -2396,7 +2396,7 @@
           "message": "Zoho Invoice-Organisation"
         },
         "app.Wm9ob0ludm9pY2U.action.Z2V0LXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyaW5nX2V4cGVuc2VfaWQ.display_name": {
-          "source": "Recurring Expense ID",
+          "source": "Recurring expense ID",
           "message": "ID der wiederkehrenden Ausgabe"
         },
         "app.Wm9ob0ludm9pY2U.action.Z2V0LXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyaW5nX2V4cGVuc2VfaWQ.short_desc": {
@@ -2460,7 +2460,7 @@
           "message": "Zahlungsbetrag"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZGF0ZQ.display_name": {
-          "source": "Payment Date",
+          "source": "Payment date",
           "message": "Zahlungsdatum"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZGF0ZQ.short_desc": {
@@ -2472,7 +2472,7 @@
           "message": "Das Datum, an dem die Zahlung eingegangen ist (standardmäßig das heutige Datum, falls nicht angegeben)"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.display_name": {
-          "source": "Payment Mode",
+          "source": "Payment mode",
           "message": "Zahlungsart"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.short_desc": {
@@ -2520,7 +2520,7 @@
           "message": "Beschreibung oder Notizen zu dieser Zahlung"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Referenznummer"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -2532,7 +2532,7 @@
           "message": "Schecknummer, Transaktions-ID oder andere Referenz"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.YmFua19jaGFyZ2Vz.display_name": {
-          "source": "Bank Charges",
+          "source": "Bank charges",
           "message": "Bankgebühren"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.YmFua19jaGFyZ2Vz.short_desc": {
@@ -2544,7 +2544,7 @@
           "message": "Bankgebühren oder Spesen, die von der Zahlung abgezogen wurden"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZXhjaGFuZ2VfcmF0ZQ.display_name": {
-          "source": "Exchange Rate",
+          "source": "Exchange rate",
           "message": "Wechselkurs"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZXhjaGFuZ2VfcmF0ZQ.short_desc": {
@@ -2584,7 +2584,7 @@
           "message": "Die zu aktualisierende Zahlung"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZGF0ZQ.display_name": {
-          "source": "Payment Date",
+          "source": "Payment date",
           "message": "Zahlungsdatum"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZGF0ZQ.short_desc": {
@@ -2596,7 +2596,7 @@
           "message": "Das Datum, an dem die Zahlung eingegangen ist (standardmäßig das heutige Datum, falls nicht angegeben)"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.display_name": {
-          "source": "Payment Mode",
+          "source": "Payment mode",
           "message": "Zahlungsart"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.short_desc": {
@@ -2644,7 +2644,7 @@
           "message": "Beschreibung oder Notizen zu dieser Zahlung"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Referenznummer"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -2656,7 +2656,7 @@
           "message": "Schecknummer, Transaktions-ID oder andere Referenz"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.YmFua19jaGFyZ2Vz.display_name": {
-          "source": "Bank Charges",
+          "source": "Bank charges",
           "message": "Bankgebühren"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.YmFua19jaGFyZ2Vz.short_desc": {
@@ -2668,7 +2668,7 @@
           "message": "Bankgebühren oder Spesen, die von der Zahlung abgezogen wurden"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZXhjaGFuZ2VfcmF0ZQ.display_name": {
-          "source": "Exchange Rate",
+          "source": "Exchange rate",
           "message": "Wechselkurs"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZXhjaGFuZ2VfcmF0ZQ.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "Nach Kunde filtern"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.ZGF0ZV9zdGFydA.display_name": {
-          "source": "Date Start",
+          "source": "Date start",
           "message": "Startdatum"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.ZGF0ZV9zdGFydA.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "Zahlungen an oder nach diesem Datum filtern (`YYYY-MM-DD`)"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.ZGF0ZV9lbmQ.display_name": {
-          "source": "Date End",
+          "source": "Date end",
           "message": "Enddatum"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.ZGF0ZV9lbmQ.short_desc": {
@@ -2788,7 +2788,7 @@
           "message": "Zahlungen an oder vor diesem Datum filtern (`YYYY-MM-DD`)"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.cGF5bWVudF9tb2Rl.display_name": {
-          "source": "Payment Mode",
+          "source": "Payment mode",
           "message": "Zahlungsart"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.cGF5bWVudF9tb2Rl.short_desc": {
@@ -2820,7 +2820,7 @@
           "message": "Andere Zahlungsmethode"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Referenznummer"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wYXltZW50cw.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -2896,7 +2896,7 @@
           "message": "Der Kunde für das Angebot"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Referenznummer"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -2908,7 +2908,7 @@
           "message": "Externe Referenz wie Bestellnummer oder Vertragsnummer"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGF0ZQ.display_name": {
-          "source": "Estimate Date",
+          "source": "Estimate date",
           "message": "Kostenvoranschlagsdatum"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGF0ZQ.short_desc": {
@@ -2920,7 +2920,7 @@
           "message": "Das Datum des Kostenvoranschlags (standardmäßig das heutige Datum, falls nicht angegeben)"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.display_name": {
-          "source": "Expiry Date",
+          "source": "Expiry date",
           "message": "Ablaufdatum"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.short_desc": {
@@ -2932,7 +2932,7 @@
           "message": "Das Datum, an dem dieser Kostenvoranschlag abläuft und nicht mehr gültig ist"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Zahlungsbedingungen"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -2956,7 +2956,7 @@
           "message": "Rabattbetrag oder -prozentsatz, der auf den Kostenvoranschlag angewendet werden soll"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "Rabatttyp"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -2988,7 +2988,7 @@
           "message": "Hinweise, die für den Kunden auf dem Kostenvoranschlag sichtbar sind"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
+          "source": "Terms & conditions",
           "message": "Geschäftsbedingungen"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.dGVybXM.short_desc": {
@@ -3052,7 +3052,7 @@
           "message": "Der zu aktualisierende Kostenvoranschlag"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Referenznummer"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -3064,7 +3064,7 @@
           "message": "Externe Referenz wie Bestellnummer oder Vertragsnummer"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGF0ZQ.display_name": {
-          "source": "Estimate Date",
+          "source": "Estimate date",
           "message": "Kostenvoranschlagsdatum"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGF0ZQ.short_desc": {
@@ -3076,7 +3076,7 @@
           "message": "Das Datum des Kostenvoranschlags (standardmäßig das heutige Datum, falls nicht angegeben)"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.display_name": {
-          "source": "Expiry Date",
+          "source": "Expiry date",
           "message": "Ablaufdatum"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.short_desc": {
@@ -3088,7 +3088,7 @@
           "message": "Das Datum, an dem dieser Kostenvoranschlag abläuft und nicht mehr gültig ist"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment Terms",
+          "source": "Payment terms",
           "message": "Zahlungsbedingungen"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cGF5bWVudF90ZXJtcw.short_desc": {
@@ -3112,7 +3112,7 @@
           "message": "Rabattbetrag oder -prozentsatz, der auf den Kostenvoranschlag angewendet werden soll"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "Rabatttyp"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -3144,7 +3144,7 @@
           "message": "Hinweise, die für den Kunden auf dem Kostenvoranschlag sichtbar sind"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.dGVybXM.display_name": {
-          "source": "Terms & Conditions",
+          "source": "Terms & conditions",
           "message": "Geschäftsbedingungen"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.dGVybXM.short_desc": {
@@ -3360,7 +3360,7 @@
           "message": "Zoho Invoice-Organisation"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.cHJvamVjdF9uYW1l.display_name": {
-          "source": "Project Name",
+          "source": "Project name",
           "message": "Projektname"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.cHJvamVjdF9uYW1l.short_desc": {
@@ -3388,7 +3388,7 @@
           "message": "Detaillierte Beschreibung des Projekts"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YmlsbGluZ190eXBl.display_name": {
-          "source": "Billing Type",
+          "source": "Billing type",
           "message": "Abrechnungstyp"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YmlsbGluZ190eXBl.short_desc": {
@@ -3428,7 +3428,7 @@
           "message": "Stundenabrechnungssatz oder fester Projektpreis (abhängig vom Abrechnungstyp)"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X3R5cGU.display_name": {
-          "source": "Budget Type",
+          "source": "Budget type",
           "message": "Budgettyp"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X3R5cGU.short_desc": {
@@ -3456,7 +3456,7 @@
           "message": "Budget nach Stunden pro Mitarbeiter"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X3ZhbHVl.display_name": {
-          "source": "Budget Value",
+          "source": "Budget value",
           "message": "Budgetwert"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X3ZhbHVl.short_desc": {
@@ -3508,7 +3508,7 @@
           "message": "Detaillierte Beschreibung des Projekts"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YmlsbGluZ190eXBl.display_name": {
-          "source": "Billing Type",
+          "source": "Billing type",
           "message": "Abrechnungstyp"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YmlsbGluZ190eXBl.short_desc": {
@@ -3548,7 +3548,7 @@
           "message": "Stundenabrechnungssatz oder fester Projektpreis (abhängig vom Abrechnungstyp)"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X3R5cGU.display_name": {
-          "source": "Budget Type",
+          "source": "Budget type",
           "message": "Budgettyp"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X3R5cGU.short_desc": {
@@ -3576,7 +3576,7 @@
           "message": "Budget nach Stunden pro Mitarbeiter"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X3ZhbHVl.display_name": {
-          "source": "Budget Value",
+          "source": "Budget value",
           "message": "Budgetwert"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X3ZhbHVl.short_desc": {
@@ -3660,7 +3660,7 @@
           "message": "Inaktive Projekte"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wcm9qZWN0cw.option.cHJvamVjdF9uYW1l.display_name": {
-          "source": "Project Name",
+          "source": "Project name",
           "message": "Projektname"
         },
         "app.Wm9ob0ludm9pY2U.action.bGlzdC1wcm9qZWN0cw.option.cHJvamVjdF9uYW1l.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "Zoho Invoice-Organisation"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.bmFtZQ.display_name": {
-          "source": "Item Name",
+          "source": "Item name",
           "message": "Artikelname"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.bmFtZQ.short_desc": {
@@ -3800,7 +3800,7 @@
           "message": "Standardsteuersatz, der auf diesen Artikel angewendet werden soll"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.aXRlbV90eXBl.display_name": {
-          "source": "Item Type",
+          "source": "Item type",
           "message": "Artikeltyp"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.aXRlbV90eXBl.short_desc": {
@@ -3896,7 +3896,7 @@
           "message": "Standardsteuersatz, der auf diesen Artikel angewendet werden soll"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.aXRlbV90eXBl.display_name": {
-          "source": "Item Type",
+          "source": "Item type",
           "message": "Artikeltyp"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.aXRlbV90eXBl.short_desc": {
@@ -4012,7 +4012,7 @@
           "message": "Zoho Invoice-Organisation"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWludm9pY2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -4040,7 +4040,7 @@
           "message": "Zoho Invoice-Organisation"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -4068,7 +4068,7 @@
           "message": "Zoho Invoice-Organisation"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWVzdGltYXRl.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWVzdGltYXRl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -4096,7 +4096,7 @@
           "message": "Zoho Invoice-Organisation"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWV4cGVuc2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWV4cGVuc2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -4124,7 +4124,7 @@
           "message": "Zoho Invoice-Organisation"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWl0ZW0.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LWl0ZW0.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -4152,7 +4152,7 @@
           "message": "Zoho Invoice-Organisation"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LXByb2plY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.Wm9ob0ludm9pY2U.action.bmV3LXByb2plY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {

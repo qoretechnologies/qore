@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - all checks run in workers with explicit execution modes or as qcc executables
-# test-platform: macos - AOT code generation and the debugger callbacks of threads that enter a Program
 
 %modern
 %no-child-restrictions

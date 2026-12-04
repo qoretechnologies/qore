@@ -7,6 +7,12 @@
 # was never written and a use-after-free in Qore's code, and a value that was never written that Qore's code passes to
 # an LLVM call, are still reported).
 # examples/test/cmake/test_valgrind_suppression_symbols.py checks the libqore fun: frames against the debug build.
+# The libqore frames are those of a debug build, which the CI test jobs run under valgrind; they do not apply to a
+# release build by design (qore#8425): GCC's LTO (the -flto=auto of distribution package flags) renames a file-local
+# function such as optimizeModule() to <name>.lto_priv.<n>, and valgrind (3.28.0) reports and matches the frame with
+# that suffix; a stripped package library without its debug information has no names for such functions at all (its
+# frames are obj: lines); and the entries below that name libqore frames match only Ubuntu's aarch64 libLLVM.so.21.1,
+# which no RPM build links.  This file is not installed, and the package checks run no valgrind.
 #
 # LLVM 21 (libLLVM.so.21.1, Ubuntu's build, arm64), with valgrind 3.22.0 (also with --expensive-definedness-checks=yes):
 # every optimized JIT compile reports "Conditional jump or move depends on uninitialised value(s)" in the two frames
@@ -90,3 +96,38 @@
    fun:_ZL14optimizeModuleRN4llvm6ModuleEiPKSt6atomicIbE
    fun:_ZN7QoreJIT28compileFunctionBatchInternalERK14QoreIRFunctionRNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPvRKSt6vectorINS_11BatchCalleeESaISC_EEPS0_Pb
 }
+#
+# KNOWN VALGRIND FALSE POSITIVE THAT IS NOT SUPPRESSED HERE (qore#8308): invalid reads and writes in the frame of
+# AsyncIoControllerPriv::processCommands() of a restarted async I/O thread
+#
+# Signature: the report is "Invalid read of size 8" or "Invalid write of size 8" (in the first frames of the thread: a
+# 20 to 270 contexts, all in one thread of one run), "Address 0x... is on thread N's stack, in
+# frame #0, created by AsyncIoControllerPriv::processCommands()", and the bottom of the stack is ioThread() <-
+# ioThreadEntry() <- run()/q_run_thread() <- start_thread().  The first report is at the entry of processCommands() (its
+# prologue); frame #0 of the later reports varies (the PollInfo copy constructor, memmove, std::vector and
+# std::string members): all of them lie in a window of about 1.2 KB, the frame of processCommands() itself (0x548 bytes
+# in a debug build), and no frame above or below it is reported.  It is seen under valgrind 3.26.0 (glibc, x86_64) in
+# examples/test/qore/classes/AsyncIoController/asyncio_unit_tests.qtest, in about one run in five to fifteen (runs of
+# the debug build); it is not seen without valgrind.
+#
+# Why it is a false positive (the evidence of a reproduced run fits this and nothing in Qore; a standalone program that
+# reproduces it was not found): valgrind keeps a registry of thread stacks.  For each thread it guesses the stack's
+# range from the address-space segment around the thread's initial SP, and from 3.26 it also clamps the range to the
+# segment of each SP it sees (the "stacks" lines of valgrind -d -d: "segment for SP ... changed stack start limit").
+# Qore calls no VALGRIND_STACK_REGISTER/DEREGISTER, so the ranges are all valgrind's own.  When a thread's stack is
+# mapped directly below the stack of a live thread, the live thread's registered range starts inside the new thread's
+# stack (here 0x19AE8000, the page below which the new stack's frame lies); the new thread's initial SP is inside
+# that range, its first frame crosses the range's start, and valgrind takes the SP move for a switch to another
+# stack and does not mark the new frame addressable (the stack of a thread that ended is not addressable): exactly the
+# frame that crosses the boundary is reported, with an SP move of only 0x548 bytes.  Whether the stacks overlap
+# depends on where the kernel and glibc place the new stack, which is why it is intermittent.
+#
+# What does not help: --max-stackframe (30 runs with 8192: reproduced in run 14, the same report; the registry
+# decides a stack switch before any frame-size threshold).  A suppression is not added: the frames that the reports
+# share are processCommands() and its callees, so a suppression would hide every real invalid access in the async
+# I/O controller's main loop.
+#
+# What to do when a gate shows it: check the signature above (a thread of AsyncIoControllerPriv::ioThread(), frame #0
+# created by processCommands(), addresses within one 1.2 KB window, no report outside it) and rerun the test; a report
+# from any other frame or address is a real error.  Evidence (the stack registrations of a reproduced run, the A bits
+# at the stop with vgdb) is in qore#8308.  Upstream valgrind report: see qore#8308 for the link.

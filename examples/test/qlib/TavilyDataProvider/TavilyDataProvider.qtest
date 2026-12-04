@@ -95,6 +95,9 @@ public class TavilyDataProviderTest inherits QUnit::Test {
     }
 
     private registrationTest() {
+        assertEq("Time range",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Tavily", "search")
+                .options{"time_range"}.display_name);
         AbstractDataProviderFactory f = DataProvider::DataProvider::getFactory("tavily");
         assertEq("tavily", f.getInfo().name);
 

@@ -352,10 +352,21 @@ bool HttpClientConnectionBase::waitForReadyOrError(int64_t timeout_ms, Exception
         return false;
     }
 
-    // Delegate to the AbstractHttpPollConnectionPriv condition-variable wait.
-    bool ready = AbstractHttpPollConnectionPriv::waitForReady(timeout_ms);
+    // the wait for the connection to leave CONNECTING ends at once if the thread is cancelled or its program is
+    // interrupted, as every transition and a cancellation wake it (qore#8301); a timeout of 0 does not wait, and a
+    // negative one waits without a limit, which waitForStateChange() takes as a timeout <= 0
+    int state_now = getState();
+    if (state_now == CONNECTING && timeout_ms) {
+        state_now = waitForStateChange(CONNECTING, timeout_ms < 0 ? 0 : timeout_ms, xsink);
+        if (state_now < 0) {
+            // an exception is raised: normally THREAD-CANCELLED or PROGRAM-INTERRUPTED, or THREAD-CREATION-FAILURE if
+            // the thread that wakes cancelled waits cannot be started
+            assert(*xsink);
+            return false;
+        }
+    }
 
-    if (ready) {
+    if (state_now == READY) {
         return true;
     }
 

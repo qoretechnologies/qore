@@ -152,7 +152,6 @@ class ArithParseResultTypesBase inherits QUnit::Test {
         int part;
 
         string qore_bin;
-        string qcc_bin;
         string env;
     }
 
@@ -160,9 +159,9 @@ class ArithParseResultTypesBase inherits QUnit::Test {
         self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
-        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
+        # the generated top-level fixtures are split functions whose compile cost is over the default budget, which
+        # would keep them on the IR tier (qore#8296): they test native code generation, so they have no budget
+        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_JIT_MAX_LLVM_INSTRUCTIONS=0", libqore_dir, libqore_dir);
 
         addPartCase(1, "matrix cases: AST semantics", \astTest(), (MatrixScript, MatrixCount, MatrixExpected));
         addPartCase(1, "matrix cases: IR", \modesTest(), (MatrixScript, ("ir",), False));
@@ -224,6 +223,7 @@ class ArithParseResultTypesBase inherits QUnit::Test {
         With \a define, the script is parsed and compiled with this parse define, which selects the cases it defines
     */
     private aotTest(string script, bool skip_or_nothing = True, list<string> opts = ("-O0", "-O3"), *string define) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }

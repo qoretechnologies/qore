@@ -29,7 +29,7 @@ public class VoyageEmbeddingsResponseDataType inherits HashDataType {
     public {
         const Fields = {
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Always `list`",
                 "type": AbstractDataProviderTypeMap."string",
             },

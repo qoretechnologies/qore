@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT and AOT code generation of handlers that share their handler functions
 
 %modern
 %no-child-restrictions
@@ -81,14 +80,12 @@ handler writes: 35 35
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string script;
     }
 
     constructor() : QUnit::Test("NestedHandlerLoweringTimeTest", "1.0") {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         script = get_script_dir() + "/NestedHandlerLoweringTime.q";
         foreach string mode in (ExecModeHarness::ExecModes) {
             addTestCase(mode + ": handlers nested 16 deep", \modeTest(), (mode,));
@@ -109,6 +106,7 @@ handler writes: 35 35
     aotTest(int opt) {
         TmpDir tmp("qore-nested-handler-lowering-time-");
         string exe = tmp.path + DirSep + "nested-handler-lowering-time";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_IR_OPT_STATS=1 QORE_LIBDIR=%s %s -O%d -o %s %s 2>&1",
             libqore_dir, qcc_bin, opt, exe, script));
         assertTrue(is_file(exe), "compiled the executable: " + out);

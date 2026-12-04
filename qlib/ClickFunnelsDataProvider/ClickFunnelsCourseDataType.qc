@@ -72,13 +72,13 @@ public class ClickFunnelsCourseDataType inherits HashDataType {
             },
             "created_at": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the course was created",
                 "desc": "The timestamp when the course was created",
             },
             "updated_at": {
                 "type": DateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the course was last updated",
                 "desc": "The timestamp when the course was last updated",
             },

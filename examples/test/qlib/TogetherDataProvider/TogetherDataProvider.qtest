@@ -360,6 +360,12 @@ public class TogetherDataProviderTest inherits QUnit::Test {
             assertTrue(exists chat{name}, name);
         }
         assertFalse(exists chat.stream);
+        assertEq("Max tokens", chat.max_tokens.getDisplayName());
+        assertEq("Tool choice", chat.tool_choice.getDisplayName());
+        hash<string, AbstractDataField> cluster = TogetherSchema::getOperationEx("create-gpu-cluster").getRequestFields();
+        hash<string, string> gpu_labels = map {$1.value: $1.display_name}, cluster.gpu_type.getAllowedValues();
+        assertEq("GPU type", cluster.gpu_type.getDisplayName());
+        assertEq("H100 SXM", gpu_labels.H100_SXM);
         assertEq("chat-models", chat.model.getAttributes().ref_data);
         hash<string, AbstractDataField> image = TogetherSchema::getOperationEx("generate-image").getRequestFields();
         assertTrue(image.response_format.getAllowedValues().size() > 1);

@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.TGluZWFyUmVzdENsaWVudA.scheme.TGluZWFyUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Linear REST Connection",
-          "message": "Linear REST Connection"
+          "source": "Linear REST connection",
+          "message": "Linear REST connection"
         },
         "connection.TGluZWFyUmVzdENsaWVudA.scheme.TGluZWFyUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Linear GraphQL API",

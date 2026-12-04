@@ -27,7 +27,7 @@ public class LlamaParseDataProviderCommon inherits DataProvider::AbstractDataPro
     public {
         const ConstructorOptions = {
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "LlamaParse API key (Bearer)",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "LlamaParse API key.",
@@ -42,7 +42,7 @@ public class LlamaParseDataProviderCommon inherits DataProvider::AbstractDataPro
                 "default_value": "https://api.cloud.llamaindex.ai/api/parsing",
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("LlamaParseRestClient::LlamaParseRestClientIo"),
@@ -184,7 +184,7 @@ public class LlamaParseRequestDataType inherits HashDataType {
                 "example_value": "https://example.com/document.pdf",
             },
             "result_type": {
-                "display_name": "Result Type",
+                "display_name": "Result type",
                 "short_desc": "Output format: markdown, text, or json",
                 "desc": "Result format requested from LlamaParse.",
                 "type": AbstractDataProviderTypeMap."*softstring",
@@ -234,7 +234,7 @@ public class LlamaParseResponseDataType inherits HashDataType {
             "status": {"display_name": "Status",
                 "desc": "Final job status (SUCCESS / ERROR / CANCELLED).",
                 "type": AbstractDataProviderTypeMap."*string"},
-            "result_type": {"display_name": "Result Type",
+            "result_type": {"display_name": "Result type",
                 "desc": "Result type (markdown / text / json).",
                 "type": AbstractDataProviderTypeMap."*string"},
             "content": {"display_name": "Content",

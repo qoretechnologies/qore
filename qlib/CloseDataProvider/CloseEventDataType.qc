@@ -38,7 +38,7 @@ public class CloseEventDataType inherits HashDataType {
             },
             "object_type": {
                 "type": StringOrNothingType,
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "The type of object",
                 "desc": "The type of object (lead, contact, opportunity)",
             },
@@ -68,13 +68,13 @@ public class CloseEventDataType inherits HashDataType {
             },
             "date_created": {
                 "type": StringOrNothingType,
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "short_desc": "When the event was created",
                 "desc": "The timestamp when the event was created (ISO 8601 format)",
             },
             "date_updated": {
                 "type": StringOrNothingType,
-                "display_name": "Date Updated",
+                "display_name": "Date updated",
                 "short_desc": "When the event was last updated",
                 "desc": "The timestamp when the event was last updated (ISO 8601 format)",
             },

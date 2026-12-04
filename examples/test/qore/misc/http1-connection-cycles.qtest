@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - TCP loopback, cancellation of an HTTP/1 poll operation and socket teardown
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -31,7 +30,15 @@ class Http1ConnectionCycles inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     checkCycle(bool through_socket) {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("attaching a backlink to the private transport requires a Debug build");
         }

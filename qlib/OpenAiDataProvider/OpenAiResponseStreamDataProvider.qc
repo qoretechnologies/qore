@@ -32,7 +32,7 @@ public class OpenAiResponseStreamEventDataType inherits HashDataType {
     public {
         const Fields = {
             "type": {
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "The response stream event type",
                 "desc": "The response stream event type",
                 "type": AbstractDataProviderTypeMap."*string",

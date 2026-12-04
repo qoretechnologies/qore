@@ -1,0 +1,27 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# module of library-module-trust.qtest (qore#8287): a library module that uses databases: it creates a datasource
+# and opens it, which loads the datasource's driver (one that does not exist)
+
+%modern
+
+module LmtDb {
+    version = "1.0";
+    desc = "a library module that uses databases";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace LmtDb {
+    #! creates a datasource of a driver that does not exist and opens it; returns the error of the driver's load
+    public string sub run(*string arg) {
+        try {
+            Datasource ds("qore8287nodriver:u/p@db");
+            ds.open();
+            return "db ran: opened";
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("db ran: %s: %s", ex.err, ex.desc);
+        }
+    }
+}

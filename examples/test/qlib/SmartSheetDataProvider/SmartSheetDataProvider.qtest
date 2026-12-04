@@ -163,6 +163,8 @@ public class SmartSheetDataProviderTest inherits QUnit::Test {
     }
 
     metadataTests() {
+        assertEq("First name", DataProviderActionCatalog::getAppActionEx("Smartsheet", "create-user")
+            .options{"firstName"}.display_name);
         *hash<auto> app = DataProviderActionCatalog::getApp("Smartsheet");
         assertEq(True, app.val(), "Smartsheet app registered in action catalog");
         assertEq("Smartsheet", app.display_name);
@@ -230,6 +232,8 @@ public class SmartSheetDataProviderTest inherits QUnit::Test {
     }
 
     dataTypeTests() {
+        assertEq("Created at",
+            (new SmartSheetGroupDataType()).getFields(){"createdAt"}.getDisplayName());
         SmartSheetDataProvider::SmartSheetSheetDataType sheet_type();
         hash<auto> fields = sheet_type.getFields();
         assertEq(True, fields.hasKey("id"), "sheet type has id field");
@@ -279,7 +283,7 @@ public class SmartSheetDataProviderTest inherits QUnit::Test {
     connectionTests() {
         *hash<auto> scheme = ConnectionSchemeCache::getScheme("smartsheetrest");
         assertEq(True, scheme.val(), "smartsheetrest scheme registered");
-        assertEq("Smartsheet REST Connection", scheme.display_name);
+        assertEq("Smartsheet REST connection", scheme.display_name);
         assertEq(True, scheme.options.hasKey("domain"), "scheme has domain option");
         assertEq(True, scheme.required_options.val(), "scheme has required_options");
 

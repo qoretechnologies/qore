@@ -301,7 +301,7 @@ public:
         return "closure";
     }
 
-    DLLLOCAL virtual QoreFunction* getFunction() const {
+    DLLLOCAL virtual QoreFunction* getFunction() const override {
         return closure->getFunction();
     }
 
@@ -376,7 +376,7 @@ private:
     DLLLOCAL QoreClosureNode& operator=(const QoreClosureNode&); // not implemented
 
 protected:
-    DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink);
+    DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink) override;
 
 public:
     DLLLOCAL QoreClosureNode(const QoreClosureParseNode* n_closure, cvv_vec_t* cv = nullptr,
@@ -391,44 +391,44 @@ public:
     DLLLOCAL virtual ~QoreClosureNode() {
     }
 
-    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
             ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual QoreProgram* getProgram() const {
+    DLLLOCAL virtual QoreProgram* getProgram() const override {
         return pgm;
     }
 
     //! returns false unless perl-boolean-evaluation is enabled, in which case it returns true
     /** @return false unless perl-boolean-evaluation is enabled, in which case it returns true
      */
-    DLLEXPORT virtual bool getAsBoolImpl() const;
+    DLLEXPORT virtual bool getAsBoolImpl() const override;
 
-    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const {
+    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const override {
         str.sprintf("function closure (%slambda, %p)", closure->isLambda() ? "" : "non-", this);
         return 0;
     }
 
-    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const override {
         del = true;
         QoreString* rv = new QoreString;
         getAsString(*rv, foff, xsink);
         return rv;
     }
 
-    DLLLOCAL virtual const char* getTypeName() const {
+    DLLLOCAL virtual const char* getTypeName() const override {
         return getStaticTypeName();
     }
 
     DLLLOCAL bool isLambda() const { return closure->isLambda(); }
 
-    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const {
+    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const override {
         return QoreClosureNode::is_equal_hard(v, xsink);
     }
 
-    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const {
+    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const override {
         return v == this;
     }
 };
@@ -452,54 +452,54 @@ public:
         assert(!obj);
     }
 
-    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
             ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual QoreProgram* getProgram() const {
+    DLLLOCAL virtual QoreProgram* getProgram() const override {
         return obj->getProgram();
     }
 
     //! The captured values, and the object that the closure is bound to (qore#7745)
     DLLLOCAL int getCapturedValuesForCheck(std::vector<QoreValue>& values) const override;
 
-    DLLLOCAL virtual QoreObject* refSelfForBackground(ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreObject* refSelfForBackground(ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const {
+    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const override {
         str.sprintf("function closure (%slambda, in object of class '%s', %p)",
             closure->isLambda() ? "" : "non-", obj->getClassName(), this);
         return 0;
     }
 
-    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const override {
         del = true;
         QoreString* rv = new QoreString;
         getAsString(*rv, foff, xsink);
         return rv;
     }
 
-    DLLLOCAL virtual const char* getTypeName() const {
+    DLLLOCAL virtual const char* getTypeName() const override {
         return getStaticTypeName();
     }
 
     DLLLOCAL bool isLambda() const { return closure->isLambda(); }
 
-    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const {
+    DLLLOCAL virtual bool is_equal_soft(const AbstractQoreNode* v, ExceptionSink* xsink) const override {
         return QoreObjectClosureNode::is_equal_hard(v, xsink);
     }
 
-    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const {
+    DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const override {
         return v == this;
     }
 
-    DLLLOCAL virtual QoreObject* getObject() const {
+    DLLLOCAL virtual QoreObject* getObject() const override {
         return obj;
     }
 
 protected:
-    DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink);
+    DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink) override;
 
 private:
     QoreObject* obj;

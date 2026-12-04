@@ -53,7 +53,7 @@ public class DeepSeekDataProviderCommon inherits DataProvider::AbstractDataProvi
                 "default_value": DefaultDeepSeekUrl,
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo"), NOTHING, {
@@ -62,7 +62,7 @@ public class DeepSeekDataProviderCommon inherits DataProvider::AbstractDataProvi
                 "desc": "The REST client object to use",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "The options to use when creating a REST client",
                 "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
                     DTT_ClientOnly: True,
@@ -71,7 +71,7 @@ public class DeepSeekDataProviderCommon inherits DataProvider::AbstractDataProvi
                     "object is created for a call",
             },
             "api": <DataProviderOptionInfo>{
-                "display_name": "API Version",
+                "display_name": "API version",
                 "short_desc": "DeepSeek API version segment",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The default API path for chat requests; beta features select their endpoint automatically.",

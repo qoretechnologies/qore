@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - JIT and AOT code generation of the implicit index of operators and foreach statements
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or qcc
 
@@ -102,7 +101,6 @@ class ImplicitIndexOutsideTest inherits QUnit::Test {
 
     private {
         string qore_bin;
-        string qcc_bin;
         string env;
         string script;
     }
@@ -110,8 +108,6 @@ class ImplicitIndexOutsideTest inherits QUnit::Test {
     constructor() : QUnit::Test("implicit index outside", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
         script = get_script_dir() + "/implicit-index-valid.q";
 
@@ -139,6 +135,7 @@ class ImplicitIndexOutsideTest inherits QUnit::Test {
 
     #! qcc refuses each invalid script when it parses it
     private invalidQccTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }
@@ -191,6 +188,7 @@ class ImplicitIndexOutsideTest inherits QUnit::Test {
 
     #! compiles the valid script with qcc and checks that the executable gives the output of the AST interpreter
     private validAotTest(string opt) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }

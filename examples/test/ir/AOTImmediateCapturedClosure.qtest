@@ -30,11 +30,7 @@ string sub run_executable(string cmd) {
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-if (!is_file(qcc_bin)) {
-    qcc_bin = "qcc";
-}
+*string qcc_bin = TestInterpreter::qcc_compiler();
 
 string sub sourceCode() {
     return "%modern
@@ -173,6 +169,16 @@ string ast_out = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s --e
     libqore_dir, qore_bin, source_path), NOTHING, "QORE_JIT_TIMING=1").out;
 string jit_out = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s --exec-mode=jit %s",
     libqore_dir, qore_bin, source_path), NOTHING, "QORE_JIT_TIMING=1").out;
+string expected = "42:0:0:6.0:1:10:281474976710657:7:7:0:0:5:1:13:22:6:13:21:6:19\n";
+if (ast_out != expected || jit_out != expected) {
+    printf("interpreter output mismatch: ast_out=%y expected=%y jit_out=%y\n", ast_out, expected, jit_out);
+    test_exit(2);
+}
+
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
 string compile_out = backquote(sprintf(
     "QORE_AOT_EH=1 QORE_AOT_DEBUG_NATIVE_CLOSURES=1 LD_LIBRARY_PATH=%s %s -O3 -o %s %s 2>&1",
     libqore_dir, qcc_bin, exe_path, source_path));
@@ -189,8 +195,7 @@ string native_out = run_executable(sprintf("LD_LIBRARY_PATH=%s %s",
     libqore_dir, exe_path));
 string disabled_out = run_executable(sprintf("LD_LIBRARY_PATH=%s %s",
     libqore_dir, disabled_exe_path));
-string expected = "42:0:0:6.0:1:10:281474976710657:7:7:0:0:5:1:13:22:6:13:21:6:19\n";
-if (ast_out != expected || jit_out != expected || native_out != expected
+if (native_out != expected
         || disabled_out != expected || !(compile_out =~ /compiled native closure/)
         || !(compile_out =~ /promoted 1 stable immediate closure capture/)) {
     printf("immediate captured closure mismatch\nAST:\n%sJIT:\n%sNative:\n%sDisabled:\n%sCompile:\n%sDisabled compile:\n%s",

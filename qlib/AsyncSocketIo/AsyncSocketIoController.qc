@@ -244,6 +244,10 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         @ref Qore::EventNotifier::acknowledge() "acknowledge()" to drain the notifier's fd, matching the @c Socket::poll
         pattern the caller is replacing.
 
+        In a debug build, if a completed wait exceeds \a to by more than two seconds, this method logs a warning.
+        When timing data is available, the warning reports the interval from submission to the controller's
+        deadline, when it queued the completion relative to that deadline, and how long the waiter took to resume.
+
         @param notifier the notifier to wait on
         @param to the maximum time to wait; a negative value means wait indefinitely
         @param queue_safety_timeout an @b explicit, opt-in upper bound on the
@@ -262,6 +266,9 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         given, the explicit \a queue_safety_timeout)
     */
     bool waitForNotifier(EventNotifier notifier, timeout to = 30s, *timeout queue_safety_timeout) {
+        # the time of the submission, for the timing that a wait that returns long after its timeout reports (debug
+        # builds of the library, qore#7694)
+        int submit_us = clock_get_monotonic_us();
         NotifierPollOperation op(notifier);
         string owner = sprintf("notifier-wait-%d-%d", gettid(), clock_getmicros());
         object<Queue<hash<SocketPollResultInfo>>> q = submit(<SocketPollOperationInfo>{
@@ -303,8 +310,63 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         } else {
             q.get();
         }
+%ifdef HAVE_LIBRARY_DEBUGGING
+        if (to >= 0ms) {
+            checkNotifierWaitTiming(owner, submit_us, int(to));
+        }
+%endif
         return op.goalReached();
     }
+
+%ifdef HAVE_LIBRARY_DEBUGGING
+    #! Reports the timing of a wait for a notifier that returned long after its operation's timeout (debug builds only)
+    /** The controller records, for the operation of the wait, the deadline that it armed for the operation's timeout
+        and the time at which it pushed the operation's completion (dbg_get_async_io_completion_timing(), called by
+        name; qore#7694).
+        With the time at which the wait returned, they tell a completion that the controller enqueued late (the push
+        is long after the armed deadline) from a waiter that was resumed late (the push is on time, the return is
+        not), and an operation whose deadline was not armed at the time that it should have been (the armed deadline
+        is long after the submission plus the timeout).  All times are on the monotonic clock of the controller
+
+        @param owner the owner that the operation was submitted with
+        @param submit_us the time at which the wait submitted the operation
+        @param to the operation's timeout in milliseconds
+    */
+    private:internal checkNotifierWaitTiming(string owner, int submit_us, int to) {
+        int return_us = clock_get_monotonic_us();
+        # a wait that returns more than 2 s after its timeout is late: a notifier that is signaled returns at once
+        int late_ms = (return_us - submit_us) / 1000 - to;
+        if (late_ms <= 2000) {
+            return;
+        }
+        # the builtin is registered only in a debug build of the library and belongs to a functional domain that a Program
+        # with PO_NO_UNCONTROLLED_APIS does not have, so that a direct call would keep such a Program from loading this
+        # module (and a release build from parsing it): it is called by name, in this block that a release build does
+        # not parse, and a Program that is not allowed to call it just reports the wait without the timing
+        *hash<auto> t;
+        try {
+            t = call_function("dbg_get_async_io_completion_timing", owner);
+        } catch (hash<ExceptionInfo> ex) {
+            log(Qore::Logger::LoggerLevel::WARN, "AsyncSocketIoController::waitForNotifier(): a wait with a timeout of "
+                "%d ms returned %d ms after its timeout (owner %y); the timing of the controller is not available "
+                "(%s)", to, late_ms, owner, ex.err);
+            return;
+        }
+        if (!t) {
+            log(Qore::Logger::LoggerLevel::WARN, "AsyncSocketIoController::waitForNotifier(): a wait with a timeout of "
+                "%d ms returned %d ms after its timeout (owner %y); the controller has no timing for the operation",
+                to, late_ms, owner);
+            return;
+        }
+        log(Qore::Logger::LoggerLevel::WARN, "AsyncSocketIoController::waitForNotifier(): a wait with a timeout of "
+            "%d ms returned %d ms after its timeout (owner %y); the controller armed the deadline %d ms after the "
+            "submission and pushed the completion %s, and the waiter returned %d ms after the push",
+            to, late_ms, owner, t.armed_deadline_us ? (t.armed_deadline_us - submit_us) / 1000 : -1,
+            t.enqueued_us ? sprintf("%d ms after the armed deadline", (t.enqueued_us - t.armed_deadline_us) / 1000)
+                : "never",
+            t.enqueued_us ? (return_us - t.enqueued_us) / 1000 : -1);
+    }
+%endif
 
     #! Cancels the operation with the given Socket's unique hash as the key
     /** @param sock the socket whose operation should be canceled

@@ -45,6 +45,7 @@
 
 #include <atomic>
 #include <memory>
+#include <vector>
 
 // defined inline in "qore/intern/QoreTypeInfo.h"
 DLLLOCAL QORE_INTERN_ALWAYS_INLINE void q_apply_no_narrow_container_type(const QoreTypeInfo* ti, QoreValue& val,
@@ -762,6 +763,10 @@ private:
 
 //! Parses a statement block: the local variables declared in it are created anew each time it runs, and the effects of
 //! its on_exit, on_success and on_error blocks are applied to the assignment state when its parse ends (qore#5937)
+/** The helpers of the blocks being parsed on a thread form a stack through their own members, which the thread refers
+    to with a pointer: the thread has no object with a destructor for them, as code can parse while the static objects
+    of the process are destroyed after the thread-local objects of the thread that calls exit() (qore#8424)
+*/
 class ParseStatementBlockScopeHelper {
 public:
     DLLLOCAL ParseStatementBlockScopeHelper();
@@ -770,7 +775,22 @@ public:
     ParseStatementBlockScopeHelper(const ParseStatementBlockScopeHelper&) = delete;
     ParseStatementBlockScopeHelper& operator=(const ParseStatementBlockScopeHelper&) = delete;
 
+    //! records the effect of an on_exit, on_success or on_error block of the block on a local variable
+    DLLLOCAL void addExitEffect(LocalVar* lvar, bool assigned, bool cleared) {
+        exit_effects.push_back({lvar, assigned, cleared});
+    }
+
 private:
+    //! the effect of an on_exit, on_success or on_error block on a local variable
+    struct exit_effect_t {
+        LocalVar* lvar;
+        bool assigned;
+        bool cleared;
+    };
+    //! the effects of the on_exit, on_success and on_error blocks of the block
+    std::vector<exit_effect_t> exit_effects;
+    //! the helper of the enclosing block being parsed on the thread, if any
+    ParseStatementBlockScopeHelper* prev;
     bool old_in_expression;
 };
 
@@ -997,20 +1017,26 @@ public:
     */
     DLLLOCAL void instantiateHidden(QoreValue nval) {
         assert(!closure_use);
-        LocalVarValue* val = thread_instantiate_lvar();
+        LocalVarValue* val = thread_instantiate_lvar(nval);
         val->set(name.c_str(), this, typeInfo, nval, true, false);
         val->hidden = true;
     }
 
+    //! instantiates the variable with \a nval, which it takes
+    /** @throw std::bad_alloc if the variable cannot be instantiated; it has taken \a nval then as well, which is
+        released (thread_discard_unbound_value()): the caller never releases a value that it gave to the variable
+        (qore#8324)
+    */
     DLLLOCAL void instantiateIntern(QoreValue nval, bool assign, const QoreTypeInfo* runtimeTypeInfo = nullptr) {
         // a weakly designated container is bound as a copy of its own (qore#7342); a variable instantiated without a
         // value has none to test
         if (assign && qore_weak_shared(nval)) [[unlikely]] {
+            // takes the value, also when the copy fails
             nval = qore_weak_share_copy(nval, nullptr);
         }
         if (!closure_use) {
             const QoreTypeInfo* ti = runtimeTypeInfo ? runtimeTypeInfo : typeInfo;
-            LocalVarValue* val = thread_instantiate_lvar();
+            LocalVarValue* val = thread_instantiate_lvar(nval);
             val->set(name.c_str(), this, ti, nval, assign, false);
         } else {
             // Closure/thread-safe storage must retain the lvalue-only auto! marker. Without it,
@@ -1021,6 +1047,9 @@ public:
     }
 
     //! Creates storage whose constraint belongs to this invocation, before publishing it on the thread stack.
+    /** @throw std::bad_alloc if the storage cannot be created; \a nval is then unchanged, and the caller releases it
+        (thread_instantiate_closure_var())
+    */
     DLLLOCAL ClosureVarValue* createClosureValue(const QoreTypeInfo* runtimeTypeInfo, QoreValue& nval,
             bool assign) const {
         const QoreTypeInfo* ti = runtimeTypeInfo ? runtimeTypeInfo : getTypeInfoForLValue();

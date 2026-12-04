@@ -32,7 +32,7 @@ public class OneDriveDataProviderBase inherits DataProvider::AbstractDataProvide
         #! Constructor options
         const ConstructorOptions = {
             "oauth2_client_id": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client ID",
+                "display_name": "OAuth2 client ID",
                 "short_desc": "The OAuth2 client ID for Microsoft Graph API",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The OAuth2 client ID from your Azure app registration",
@@ -52,7 +52,7 @@ public class OneDriveDataProviderBase inherits DataProvider::AbstractDataProvide
                     "tenant ID",
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client object to use",
                 "type": AbstractDataProviderType::get(
                     new Type("RestClientIo::RestClientIo"), NOTHING, {
@@ -61,7 +61,7 @@ public class OneDriveDataProviderBase inherits DataProvider::AbstractDataProvide
                 "desc": "The REST client object to use",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "The options to use when creating a REST client",
                 "type": AbstractDataProviderType::get(AutoHashType, NOTHING, {
                     DTT_ClientOnly: True,

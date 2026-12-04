@@ -33,7 +33,7 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
         #! Constructor options for watch providers
         const WatchConstructorOptions = BaseConstructorOptions + {
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "How often to poll for events (seconds)",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Polling interval in seconds (minimum " + MinPollInterval + "s). "

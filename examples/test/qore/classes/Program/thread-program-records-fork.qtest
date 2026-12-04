@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - fork() and the fork handlers of the records of a thread's Programs
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

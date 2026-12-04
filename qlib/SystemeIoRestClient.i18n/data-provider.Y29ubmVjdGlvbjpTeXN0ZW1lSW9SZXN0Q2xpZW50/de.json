@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Systeme.io REST-API zum Verwalten von Kontakten, Tags, Kursen, Communities und Abonnements.\n\nSysteme.io ist eine All-in-One-Plattform für Online-Marketing zum Aufbau von Verkaufsfunneln, Durchführung von E-Mail-Kampagnen, Verwaltung von Kursen und Communities sowie Abwicklung von Affiliate-Programmen.\n\n**So erhalten Sie Ihren API-Schlüssel:**\n1. Melden Sie sich bei Ihrem Systeme.io-Konto an\n2. Gehen Sie zu **Profil-Einstellungen**\n3. Navigieren Sie zum Abschnitt **Öffentliche API-Schlüssel**\n4. Klicken Sie auf **Erstellen**, um einen neuen Schlüssel zu generieren\n5. Kopieren Sie den Schlüssel sofort (er kann später nicht abgerufen werden)\n\n**Hinweis:** Maximal 3 API-Schlüssel pro Konto. Schlüssel werden über alle API-Integrationen geteilt."
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Systeme.io REST Connection",
+          "source": "Systeme.io REST connection",
           "message": "Systeme.io REST-Verbindung"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

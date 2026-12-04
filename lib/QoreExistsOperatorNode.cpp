@@ -29,12 +29,15 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreStatementTemps.h"
 
-QoreString QoreExistsOperatorNode::Exists_str("exists operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreExistsOperatorNode_Exists_str_storage("exists operator expression");
+QoreString& QoreExistsOperatorNode::Exists_str = QoreExistsOperatorNode_Exists_str_storage.value;
 
 // if del is true, then the returned QoreString * should be deleted, if false, then it must not be
 QoreString *QoreExistsOperatorNode::getAsString(bool& del, int foff, ExceptionSink* xsink) const {

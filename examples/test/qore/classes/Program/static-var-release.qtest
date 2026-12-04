@@ -452,14 +452,6 @@ int sub get() {
     }
 
     #! returns a Program with the guard class; the Program created by the guard's destructor is kept if keep is set
-    #! returns the qcc executable to use
-    private static string getQcc(string qore_bin) {
-        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-        return is_file(qcc_bin) ? qcc_bin : "qcc";
-    }
-
     private Program getProgram(bool keep, string src = ChildSrc) {
         Program p(PO_NEW_STYLE);
         p.importFunction("svr_report");
@@ -728,7 +720,7 @@ int sub get() {
         TmpDir tmp("svr-aot-");
         string exe = tmp.path + DirSep + replace(basename(script), ".q", "");
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -o %s %s",
-            StaticVarReleaseTest::shellQuote(StaticVarReleaseTest::getQcc(qore_bin)),
+            StaticVarReleaseTest::shellQuote(TestInterpreter::require_qcc_compiler()),
             StaticVarReleaseTest::shellQuote(exe), StaticVarReleaseTest::shellQuote(dir + DirSep + script)));
         assertEq(0, r.rc, sprintf("qcc %s: %s", script, r.out));
         r = ExecModeHarness::run_command(sprintf("env QORE_MODULE_DIR=%s %s -b",
@@ -743,7 +735,7 @@ int sub get() {
         string dir = get_script_dir() + "static-var-release";
         TmpDir tmp("svr-aot-");
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -m -o %s %s",
-            StaticVarReleaseTest::shellQuote(StaticVarReleaseTest::getQcc(qore_bin)),
+            StaticVarReleaseTest::shellQuote(TestInterpreter::require_qcc_compiler()),
             StaticVarReleaseTest::shellQuote(tmp.path + DirSep + module + ".qmod"),
             StaticVarReleaseTest::shellQuote(dir + DirSep + module + ".qm")));
         assertEq(0, r.rc, sprintf("qcc -m %s: %s", module, r.out));

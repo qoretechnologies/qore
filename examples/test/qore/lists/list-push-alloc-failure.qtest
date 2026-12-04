@@ -1,0 +1,77 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes with --exec-mode=ast and --exec-mode=ir
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ListPushAllocFailureModesTest
+
+#! a value pushed to a list that cannot grow is released (qore#8468)
+/** The sweeps of list-push-alloc-failure/sweep.q make every allocation of a list's or a string's storage of an
+    operation fail in turn and check that every object that the operation made is destroyed.  They run in the AST and
+    IR execution modes only, in child processes that set the mode: a failure that remains armed when the operation made
+    fewer allocations than the one armed is taken by the next allocation of the code of the test, and in native code
+    (the JIT and tiered modes, also the default mode, which compiles code that runs often) an allocation that no
+    runtime helper handles ends the process (see the exception handling documentation), as the arguments of the call
+    that disarms the failure do
+*/
+class ListPushAllocFailureModesTest inherits QUnit::Test {
+    private {
+        #! the script of the sweeps
+        string sweep = get_script_dir() + "/list-push-alloc-failure/sweep.q";
+    }
+
+    constructor() : QUnit::Test("ListPushAllocFailureModes", "1.0") {
+        addTestCase("the sweeps in the AST execution mode", sub () { runSweeps("ast"); });
+        addTestCase("the sweeps in the IR execution mode", sub () { runSweeps("ir"); });
+        addTestCase("the sweeps refuse native execution", \nativeRefused());
+        set_return_value(main());
+    }
+
+    #! the sweeps refuse to run in an execution mode that runs native code, where they would end the process
+    nativeRefused() {
+        # the mode that the process runs in, whatever form the options that set it take: the last --exec-mode option
+        # counts, its value follows '=' or ':' or comes as the next argument, and an option that takes a value can
+        # take an --exec-mode option as its value
+        foreach string opt in ("--exec-mode=jit", "--exec-mode=tiered", "--exec-mode=ir --exec-mode=jit",
+                "--exec-mode=ir --exec-mode:jit", "--exec-mode=ir --exec-mode jit", "--exec-mode=ir --exec-mode= jit",
+                "--exec-mode=jit -d --exec-mode=ir", "") {
+            # not run_command(): ExecModeHarness takes a command with one --exec-mode option at most, and the
+            # refused runs compile nothing
+            int rc;
+            string out = backquote(sprintf("%s %s %s 2>&1", quote(TestInterpreter::qore_interpreter()), opt,
+                quote(sweep)), \rc);
+            string label = opt ?: "the default execution mode";
+            assertNeq(0, rc, label + ": the run fails");
+            assertRegex("LIST-PUSH-ALLOC-FAILURE-ERROR", out, label + ": the sweeps refuse to run");
+            assertFalse(out =~ /^Ran /m, label + ": no sweep runs");
+        }
+    }
+
+    #! runs the sweeps in a child process with the given execution mode and checks that each of its test cases passed
+    private runSweeps(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s --exec-mode=%s %s",
+            quote(TestInterpreter::qore_interpreter()), mode, quote(sweep)));
+        ExecModeHarness::check_loader_warnings(r);
+        # nothing is compiled to native code in the AST and IR modes
+        ExecModeHarness::check_native(r);
+        assertEq(0, r.rc, sprintf("%s: the sweeps pass: %s", mode, r.out));
+        *list<*string> counts = (r.stdout =~ x/Ran ([0-9]+) test cases?, ([0-9]+) succeeded/);
+        assertEq(2, counts.size(), sprintf("%s: the summary of the sweeps: %s", mode, r.out));
+        assertGt(0, counts[0].toInt(), sprintf("%s: the sweeps ran", mode));
+        assertEq(counts[0], counts[1], sprintf("%s: every sweep succeeded: %s", mode, r.out));
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+}

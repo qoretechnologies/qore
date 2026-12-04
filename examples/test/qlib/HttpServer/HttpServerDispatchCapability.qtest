@@ -659,12 +659,11 @@ public class Holder {
 
     testRestrictedFirstLoad() {
         # code that may not use uncontrolled APIs loads the HttpServerUtil module first, from its source, in a process
-        # of its own (see restricted-first-load.q): the module parses; found outside the module path (in a directory
-        # that the loader's Program prepends to its module path), the module is not library code and its Program has
-        # the loader's options (qore#6874): the dispatch capability of the HTTP server cannot be checked with the
-        # system policy then, so it fails closed: the server's stream requests are refused (permanently) while its
-        # other requests are served, and it is logged once; found in the module path, the module is library code,
-        # parsed with its own options, and the capability works, as it does with a trusted first loader
+        # of its own (see restricted-first-load.q): found in the module path, the module is library code, parsed with
+        # its own options (qore#6874), and the capability works, as it does with a trusted first loader; a copy of the
+        # module in a directory that the restricted loader's Program prepends to its module path is refused before it
+        # is parsed, as it would replace the module of that name in the module path for every later user (qore#7908),
+        # while a trusted loader loads the copy
         TmpDir tmp("qore-dispatch-capability-restricted-");
         string src = sourceModuleDir(tmp.path);
         # a copy of the module outside the module path
@@ -675,8 +674,6 @@ public class Holder {
         string works = "loaded: True\nplain: 200, stream: 200, plain again: 200, stream again: 200\nlogged: 0\n";
         # each case: the arguments of the script, the output expected
         list<list<string>> cases = (
-            ("restricted " + outside, "loaded: True\nplain: 200, stream: 500, plain again: 200, stream again: 500\n"
-                "logged: 1 (no system-policy call)\n"),
             ("trusted " + outside, works),
             ("restricted", works),
             ("trusted", works),
@@ -689,6 +686,20 @@ public class Holder {
             assertEq(0, rc, c[0] + ": " + out);
             assertEq(c[1], out, c[0]);
         }
+
+        # the restricted loader's copy outside the module path is refused before the module is parsed or any server
+        # is created (qore#7908)
+        string cmd = sprintf("QORE_MODULE_DIR=%s:%s %s -b %s/HttpServerDispatchCapability/restricted-first-load.q "
+            "restricted %s", src, ENV.QORE_MODULE_DIR ?? "", TestInterpreter::qore_interpreter(), get_script_dir(),
+            outside);
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(1, rc, out);
+        assertRegex("^loaded: LOAD-MODULE-ERROR: ", out);
+        assertRegex("cannot load module 'HttpServerUtil' from path", out);
+        assertRegex("from a module directory that it added to its module path itself under the name of module "
+            "'[^']*HttpServerUtil\\.qm' in the module path", out);
+        assertNRegex("plain: |logged: ", out);
     }
 
     testRestrictedByName() {

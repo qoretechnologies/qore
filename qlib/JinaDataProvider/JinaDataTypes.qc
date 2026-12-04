@@ -49,7 +49,7 @@ public class JinaEmbeddingItemDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Object type discriminator (typically `embedding`).",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -70,12 +70,12 @@ public class JinaUsageDataType inherits HashDataType {
     private {
         const Fields = {
             "total_tokens": {
-                "display_name": "Total Tokens",
+                "display_name": "Total tokens",
                 "desc": "Total tokens consumed.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "prompt_tokens": {
-                "display_name": "Prompt Tokens",
+                "display_name": "Prompt tokens",
                 "desc": "Prompt tokens consumed.",
                 "type": AbstractDataProviderTypeMap."*int",
             },

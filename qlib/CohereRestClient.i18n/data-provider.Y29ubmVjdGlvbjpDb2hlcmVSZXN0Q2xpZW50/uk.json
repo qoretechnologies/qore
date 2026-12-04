@@ -8,7 +8,7 @@
           "message": "Підключення до REST API [Cohere](https://cohere.com) для чату, векторизації, переранжування та класифікації.\n\nВимагає ключ API для автентифікації Bearer. Отримайте свій ключ API на [панелі керування Cohere](https://dashboard.cohere.com/api-keys).\n\nМоделі, які використовуються при виборі цього підключення для чату, векторизації та переранжування, налаштовуються окремо за допомогою параметрів `chat-model`, `embedding-model` та `rerank-model`.\n\nТестові пінги перевіряють ключ API без генерації вмісту. Успішний пінг не означає, що пробний ключ має залишковий квоту для інференції."
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Cohere REST Connection",
+          "source": "Cohere REST connection",
           "message": "Підключення до REST API Cohere"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

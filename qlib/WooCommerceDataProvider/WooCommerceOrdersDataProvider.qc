@@ -87,7 +87,7 @@ public class WooCommerceOrdersDataProvider inherits WooCommerceDataProviderBase 
                 "desc": "Limit results to those matching a search string",
             },
             "per_page": <DataProviderOptionInfo>{
-                "display_name": "Per Page",
+                "display_name": "Per page",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(IntOrNothingType),
                 "desc": "Maximum number of items to return per page (max 100)",
@@ -109,7 +109,7 @@ public class WooCommerceOrdersDataProvider inherits WooCommerceDataProviderBase 
                 ),
             },
             "orderby": <DataProviderOptionInfo>{
-                "display_name": "Order By",
+                "display_name": "Order by",
                 "short_desc": "Sort by field",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "Sort collection by the given attribute",
@@ -122,19 +122,19 @@ public class WooCommerceOrdersDataProvider inherits WooCommerceDataProviderBase 
                 ),
             },
             "modified_after": <DataProviderOptionInfo>{
-                "display_name": "Modified After",
+                "display_name": "Modified after",
                 "short_desc": "Filter by modification date (after)",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Limit response to orders modified after the given date",
             },
             "modified_before": <DataProviderOptionInfo>{
-                "display_name": "Modified Before",
+                "display_name": "Modified before",
                 "short_desc": "Filter by modification date (before)",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Limit response to orders modified before the given date",
             },
             "dates_are_gmt": <DataProviderOptionInfo>{
-                "display_name": "Dates Are GMT",
+                "display_name": "Dates are GMT",
                 "short_desc": "Interpret date filters as GMT",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "If `True`, the `after`/`before`/`modified_after`/`modified_before` filters are "
@@ -159,7 +159,7 @@ public class WooCommerceOrdersDataProvider inherits WooCommerceDataProviderBase 
                 "desc": "Limit results to orders whose `parent_id` is in this list",
             },
             "parent_exclude": <DataProviderOptionInfo>{
-                "display_name": "Parent Exclude",
+                "display_name": "Parent exclude",
                 "short_desc": "Exclude orders with these parent IDs",
                 "type": new ListDataType("OrderParentExcludeIds", SoftIntType, True),
                 "desc": "Exclude orders whose `parent_id` is in this list",

@@ -359,6 +359,7 @@ public class GenericApiCallAutoInjectionTest inherits QUnit::Test {
                 "connection-level options should not be exposed");
             assertFalse(opts.proxy ?? False, "connection-level options should not be exposed");
             assertTrue(a.options.method.required, "method must be required");
+            assertEq("HTTP method", a.options.method.display_name);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "APP-ERROR") {
                 # already registered from a previous test run — that's fine
@@ -736,6 +737,10 @@ public class GenericApiCallAutoInjectionTest inherits QUnit::Test {
 
         # default request type — body field is typed as auto
         *AbstractDataProviderType t = call_child.getRequestType();
+        *AbstractDataField body_type = t.getFields(){"body_type"};
+        assertEq("Body type", body_type.getDisplayName());
+        hash<string, string> body_labels = map {$1.value: $1.display_name}, body_type.getAllowedValues();
+        assertEq("Multipart form", body_labels.multipart);
         *AbstractDataField body_field = t.getFields(){"body"};
         assertEq("auto", body_field.getType().getName(),
             "default body type without body_type selection must be auto");
@@ -974,6 +979,8 @@ public class GenericApiCallAutoInjectionTest inherits QUnit::Test {
     }
 
     testActionOutputTypeMatchesProvider() {
+        assertEq("Response body",
+            GenericApiCallResponseDataType.getFields(){"body"}.getDisplayName());
         # the action's output_type must describe the same shape the provider actually returns
         # (otherwise UI type introspection lies about response fields)
         AbstractDataProvider call_child = getCallChild();

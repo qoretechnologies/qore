@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - the handler pool's HTTP/2 (TLS) and HTTP/3 (QUIC) connections and dedicated HTTP/1.x threads
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 /*  qore#7682: a handler can keep values in the user thread context of the listener
@@ -10,9 +9,9 @@
     handler's code raised an exception.  The thread-local data of a pool task does not outlive the task, so they
     never do; this test pins that.  For the pool, the server runs one handler thread, so every request runs on the
     same thread.
-    The thread of a dedicated persistent HTTP/1.x connection runs the requests of its connection one after the other
-    and keeps its handlers' values apart itself (qore#6847): a trusted handler's values never reach a sandboxed
-    handler's request on that thread, nor the reverse.
+    The thread of a dedicated persistent HTTP/1.x connection runs the requests of its session's handler; the
+    requests of the connection for other handlers run on threads of their own (qore#7011): a trusted handler's
+    values never reach a sandboxed handler's request, nor the reverse (qore#6847).
 */
 
 %modern
@@ -226,8 +225,8 @@ AbstractHttpRequestHandler sub get_setter() {
     }
 
     #! the first handler's session makes the connection's thread dedicated and sets a value, then ends its
-    #! persistence; the other Program's handlers run next on the same thread: they never see the first's values, and
-    #! the first's session never sees theirs
+    #! persistence; the other handlers' requests run on threads of their own (qore#7011): they never see the first's
+    #! values, the first's session never sees theirs, and no other handler gets the connection's session
     dedicatedTest(bool first_sandboxed) {
         string first = first_sandboxed ? "sandboxed" : "trusted";
         string second = first_sandboxed ? "trusted" : "sandboxed";
@@ -249,16 +248,18 @@ AbstractHttpRequestHandler sub get_setter() {
         list<string> r2 = dedicatedGet(hc, "/session1/stop");
         # the first Program's other handler leaves a value on the thread
         list<string> r3 = dedicatedGet(hc, "/setter1");
-        # the other Program's handlers run next on the same thread
+        # the other Program's handlers run next, on threads of their own
         list<string> r4 = dedicatedGet(hc, "/setter2");
+        # the other Program's session handler does not get the connection's session, which is the first's
         list<string> r5 = dedicatedGet(hc, "/session2/start");
-        # a handler that keeps its connection persistent gets every request of the connection: the other session ends
-        # its persistence before the first one is asked
         list<string> r6 = dedicatedGet(hc, "/session2/stop");
         # the first session gets back only its own value
         list<string> r7 = dedicatedGet(hc, "/session1/check");
-        foreach list<string> r in ((r2, r3, r4, r5, r6, r7)) {
-            assertEq(r1[0], r[0], label + ": every request runs on the connection's thread");
+        foreach list<string> r in ((r2, r7)) {
+            assertEq(r1[0], r[0], label + ": the session's requests run on the connection's thread");
+        }
+        foreach list<string> r in ((r3, r4, r5, r6)) {
+            assertNeq(r1[0], r[0], label + ": the other handlers' requests run on threads of their own");
         }
         # the sessions answer with the name of their Program, then the user thread context that they see
         assertEq(first + " null", r1[1], label + ": the first session starts with no user thread context");
@@ -267,8 +268,9 @@ AbstractHttpRequestHandler sub get_setter() {
         assertEq("null", r4[1], label + ": the other Program's handler sees none of the first Program's values");
         assertEq(second + " null", r5[1], label + ": the other Program's session sees none of the first Program's "
             "values");
-        assertEq(sprintf("%s {session: %y}", second, second), r6[1], label + ": the other Program's session sees its "
-            "own value");
+        # a request for another handler than the session's leaves no user thread context
+        assertEq(second + " null", r6[1], label + ": the other Program's handler keeps no value between its "
+            "requests");
         assertEq(sprintf("%s {session: %y}", first, first), r7[1], label + ": the first session sees only its own "
             "value");
     }

@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - the checks compile modules with qcc and run the interpreter in child processes
-# test-platform: macos - qcc compiles the module to native code and the interpreter loads it as a binary module
 
 %modern
 %no-child-restrictions
@@ -25,15 +24,12 @@
 class AOTModuleDelClosureTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTModuleDelClosureTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("a module with a del closure", \testDelClosure());
         addTestCase("a module with an empty del closure", \testEmptyDelClosure());
@@ -102,6 +98,7 @@ public int sub value() { return 42; }
             write(src, moduleSource(name, closures));
 
             string qmod = mod_dir + "/" + name + ".qmod";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = run(sprintf("%s %s --module %s --output %s %s", env(), qcc_bin, opt, qmod, src));
             assertTrue(is_file(qmod), name + " compiled with " + opt + ": " + out);
             assertTrue(out.find("module compilation") != -1, name + " " + opt + " reports the compilation: " + out);
@@ -180,6 +177,7 @@ public int sub value() { return 42; }
         foreach string opt in ("-O0", "-O3") {
             string qmod = dir + "/mods/" + name + ".qmod";
             unlink(qmod);
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string cout = run(sprintf("%s %s --module %s --output %s %s/%s.qm", env(), qcc_bin, opt, qmod, dir, name));
             assertTrue(is_file(qmod), name + " compiled with " + opt + ": " + cout);
             list<string> result = runWithMarker(dir, name, probe_body);
@@ -241,6 +239,7 @@ public class Holder {
             unlink(marker);
             string qmod = dir + "/mods/AotDelState.qmod";
             unlink(qmod);
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string cout = run(sprintf("%s %s --module %s --output %s %s/AotDelState.qm", env(), qcc_bin, opt, qmod,
                 dir));
             assertTrue(is_file(qmod), "compiled with " + opt + ": " + cout);
@@ -303,6 +302,7 @@ public int sub value() { return %d; }
                     string name = chain[i];
                     write(dir + "/" + name + ".qm", orderModuleSource(name, marker, i == 2 ? "" : chain[i + 1], i != 1));
                     string qmod = dir + "/mods/" + name + ".qmod";
+                    string qcc_bin = TestInterpreter::require_qcc_compiler();
                     string out = run(sprintf("%s %s --module %s --output %s %s/%s.qm", qm_env, qcc_bin, opt, qmod, dir,
                         name));
                     assertTrue(is_file(qmod), name + " compiled with " + opt + ": " + out);
@@ -462,6 +462,7 @@ print(\"loaded\\n\");
     private compileCycleModule(string dir, string qm_env, string opt, string name, string source) {
         write(dir + "/" + name + ".qm", source);
         string qmod = dir + "/mods/" + name + ".qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = run(sprintf("%s %s --module %s --output %s %s/%s.qm", qm_env, qcc_bin, opt, qmod, dir, name));
         assertTrue(is_file(qmod), name + " compiled with " + opt + ": " + out);
     }
@@ -513,6 +514,7 @@ printf(\"value=%%d\\n\", AotScriptDel::value());
             unlink(marker);
             string exe = dir + "/script" + opt;
             unlink(exe);
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = run(sprintf("%s %s %s -o %s %s", env(), qcc_bin, opt, exe, script));
             assertTrue(is_file(exe), "executable compiled with " + opt + ": " + out);
             unlink(marker);
@@ -545,6 +547,7 @@ printf(\"value=%%d\\n\", AotScrA::value());
         foreach string opt in ("-O0", "-O3") {
             string exe = dir + "/script" + opt;
             unlink(exe);
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = run(sprintf("%s %s %s -o %s %s", env(), qcc_bin, opt, exe, script));
             assertTrue(is_file(exe), "executable compiled with " + opt + ": " + out);
             unlink(marker);

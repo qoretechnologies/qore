@@ -50,13 +50,13 @@ public class GorgiasUserDataType inherits HashDataType {
             },
             "firstname": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "User first name",
                 "desc": "The first name of the user",
             },
             "lastname": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "User last name",
                 "desc": "The last name of the user",
             },
@@ -86,7 +86,7 @@ public class GorgiasUserDataType inherits HashDataType {
             },
             "created_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "The ISO 8601 timestamp when the user was created",
             },

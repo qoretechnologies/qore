@@ -8,7 +8,7 @@
           "message": "連接到 [Mistral AI](https://mistral.ai) 的 REST API，用於對話（Mistral Large/Small/Nemo）、嵌入（mistral-embed）及文件 OCR (`mistral-ocr`)。\n\n需要 API 金鑰進行 Bearer 驗證。請至 [Mistral Console](https://console.mistral.ai/api-keys/) 取得您的 API 金鑰。"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mistral AI REST Connection",
+          "source": "Mistral AI REST connection",
           "message": "Mistral AI REST 連接"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {
@@ -24,11 +24,11 @@
           "message": "Mistral 聊天模型名稱"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {
-          "source": "V1",
+          "source": "v1",
           "message": "V1"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYy.display_name": {
-          "source": "V2",
+          "source": "v2",
           "message": "V2"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.desc": {

@@ -8,7 +8,7 @@
           "message": "Spojenie s [AWS Textract](https://aws.amazon.com/textract/) na extrakciu textu a štruktúry dokumentov prostredníctvom podpísaných REST volaní SigV4. Deduje všetky režimy overenia AWS z AwsRestConnection (pevné kľúče, premenné prostredia, úloha ECS, IMDSv2, STS AssumeRole). Ping overuje pomocou `ListAdapters` a vyžaduje `textract:ListAdapters`; odmietnutie oprávnenia je hlásené ako chyba."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "AWS Textract Connection",
+          "source": "AWS Textract connection",
           "message": "Spojenie AWS Textract"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2V4dGVybmFsX2lk.desc": {

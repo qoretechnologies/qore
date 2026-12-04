@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
-# test-platform: macos - AOT code generation and linking of the fixture with qcc, and the fast entries of the JIT
 # Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
@@ -43,7 +42,6 @@ class AOTContainerParamFastEntryTest inherits QUnit::Test {
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
         string source = get_script_dir() + "/AOTContainerParamFastEntry.qr";
     }
 
@@ -76,6 +74,7 @@ class AOTContainerParamFastEntryTest inherits QUnit::Test {
     #! compiles the fixture with qcc and returns the path of the executable; \a prefix sets environment variables for qcc
     private string compile(TmpDir dir, string level, string prefix = "") {
         string executable = dir.path + "/fixture" + level;
+        string qcc = TestInterpreter::require_qcc_compiler();
         hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(prefix + loaderEnv()
             + sprintf("%s %s --strip-source -o %s %s", quote(qcc), level, quote(executable), quote(source)),
             NOTHING, "QORE_JIT_TIMING=1");
@@ -117,21 +116,22 @@ class AOTContainerParamFastEntryTest inherits QUnit::Test {
         }
     }
 
-    #! the cases whose callee never reaches the parameter are bound without the rule (QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY)
+    #! the cases whose callee never reaches the parameter are bound without the rule (QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY, and
+    #! for a plain hash or list parameter QORE_DISABLE_AOT_PLAIN_CONTAINER_PARAM_FAST_ENTRY, which takes any hash or list, and for hash<auto> and list<auto> QORE_DISABLE_AOT_INSENSITIVE_READ_PARAM_FAST_ENTRY, which takes any container that the callee only reads)
     private switchTest() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("only the debug library counts the calls that bind");
         }
         hash<string, hash<auto>> expected = parse(run((qore, "--exec-mode=ast", source)));
         hash<string, hash<auto>> actual = parse(run((qore, "--exec-mode=jit", source),
-            "QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY=1 "));
+            "QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY=1 QORE_DISABLE_AOT_PLAIN_CONTAINER_PARAM_FAST_ENTRY=1 QORE_DISABLE_AOT_INSENSITIVE_READ_PARAM_FAST_ENTRY=1 "));
         foreach string name in (FastCases) {
             assertEq(expected{name}.result, actual{name}.result, "jit: " + name);
             assertTrue(actual{name}.bound > 0, sprintf("jit: %s is bound without the rule", name));
         }
         # compiled: the switch is read when qcc compiles the calls
         TmpDir dir("qore-aot-container-param-off-");
-        string executable = compile(dir, "-O3", "QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY=1 ");
+        string executable = compile(dir, "-O3", "QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY=1 QORE_DISABLE_AOT_PLAIN_CONTAINER_PARAM_FAST_ENTRY=1 QORE_DISABLE_AOT_INSENSITIVE_READ_PARAM_FAST_ENTRY=1 ");
         actual = parse(run((executable,)));
         foreach string name in (FastCases) {
             assertEq(expected{name}.result, actual{name}.result, "qcc: " + name);

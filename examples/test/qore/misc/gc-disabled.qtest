@@ -1,0 +1,139 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class GcDisabledTest
+
+#! one object of a cycle that counts its destruction
+class GcCycle {
+    public {
+        *GcCycle other;
+        static int destroyed = 0;
+    }
+
+    destructor() {
+        ++destroyed;
+    }
+}
+
+#! Tests that HAVE_DETERMINISTIC_GC tells code whether objects in circular references are collected
+/** <tt>qore -g</tt> (<tt>--disable-gc</tt>) initializes the library with garbage collection disabled; the constant is
+    then @ref False in every execution mode, so that code (and a test that needs the collector) can tell; the option
+    lists (get_qore_option_hash(), get_qore_option_list()) report the same value, as they do for
+    HAVE_SIGNAL_HANDLING with <tt>qore -b</tt>
+*/
+class GcDisabledTest inherits QUnit::Test {
+    public {
+        #! prints the constant and the option lists' value, then whether a cycle that goes out of scope is collected
+        #! before the next statement
+        const Script = "%modern
+class C {
+    public {
+        *C other;
+    }
+    destructor() {
+        print(\"collected\\n\");
+    }
+}
+printf(\"gc=%y opt=%y list=%y\\n\", HAVE_DETERMINISTIC_GC, get_qore_option_hash().HAVE_DETERMINISTIC_GC.value,
+    (select get_qore_option_list(), $1.constant == \"HAVE_DETERMINISTIC_GC\")[0].value);
+{
+    C a();
+    C b();
+    a.other = b;
+    b.other = a;
+}
+print(\"end\\n\");
+";
+
+        #! prints the signal handling constant and the value that the option lists report for it
+        const SignalScript = "%modern
+printf(\"sig=%y opt=%y list=%y\\n\", HAVE_SIGNAL_HANDLING, get_qore_option_hash().HAVE_SIGNAL_HANDLING.value,
+    (select get_qore_option_list(), $1.constant == \"HAVE_SIGNAL_HANDLING\")[0].value);
+";
+
+        const ExecModes = ("ast", "ir", "jit", "tiered");
+    }
+
+    private {
+        string qore_bin;
+        TmpDir tmp("qore-gc-disabled-");
+        string script;
+        string signal_script;
+    }
+
+    constructor() : QUnit::Test("GcDisabledTest", "1.0") {
+        qore_bin = TestInterpreter::qore_interpreter();
+        script = writeScript("cycle.q", Script);
+        signal_script = writeScript("signal.q", SignalScript);
+
+        addTestCase("this process", \ownProcess());
+        addTestCase("enabled by default", \enabled());
+        addTestCase("disabled with -g", \disabled(), "-g");
+        addTestCase("disabled with --disable-gc", \disabled(), "--disable-gc");
+        addTestCase("signal handling in the option lists", \signalHandling());
+        set_return_value(main());
+    }
+
+    #! the constant and the option lists agree with whether this process collects a cycle
+    ownProcess() {
+        GcCycle::destroyed = 0;
+        {
+            GcCycle a();
+            GcCycle b();
+            a.other = b;
+            b.other = a;
+        }
+        # with the collector both objects of the cycle are destroyed when it goes out of scope
+        assertEq(HAVE_DETERMINISTIC_GC ? 2 : 0, GcCycle::destroyed);
+        assertEq(HAVE_DETERMINISTIC_GC, get_qore_option_hash().HAVE_DETERMINISTIC_GC.value);
+        assertEq(HAVE_SIGNAL_HANDLING, get_qore_option_hash().HAVE_SIGNAL_HANDLING.value);
+    }
+
+    enabled() {
+        foreach string mode in (ExecModes) {
+            assertEq("gc=True opt=True list=True\ncollected\ncollected\nend\n", run(mode, "", script), mode);
+        }
+    }
+
+    disabled(string opt) {
+        foreach string mode in (ExecModes) {
+            # the cycle is not collected when it goes out of scope (nor when the process ends)
+            assertEq("gc=False opt=False list=False\nend\n", run(mode, opt, script), mode);
+        }
+    }
+
+    signalHandling() {
+        foreach string mode in (ExecModes) {
+            # -b disables signal handling
+            assertEq("sig=False opt=False list=False\n", run(mode, "-b", signal_script), mode + " -b");
+            # without -b the three agree
+            assertRegex("^sig=(True|False) opt=\\1 list=\\1\n$", run(mode, "", signal_script), mode);
+        }
+    }
+
+    private string writeScript(string name, string src) {
+        string path = tmp.path + DirSep + name;
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(src);
+        f.close();
+        return path;
+    }
+
+    private string run(string mode, string opt, string file) {
+        string cmd = sprintf("'%s' %s --exec-mode=%s '%s' 2>&1", qore_bin, opt, mode, file);
+        int rc;
+        string out = backquote(cmd, \rc) ?? "";
+        assertEq(0, rc, sprintf("%s: %s", cmd, out));
+        return out;
+    }
+}

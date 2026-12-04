@@ -8,7 +8,7 @@
           "message": "Připojení k [AWS Bedrock](https://aws.amazon.com/bedrock/) pro chat, vektorové vložení a správu modelů prostřednictvím podepsaných REST požadavků SigV4.\n\nBěhová koncová adresa je odvozena z `aws_region`. Ověření používá explicitní přístupové klíče, pokud jsou zadány, jinak standardní prostředí AWS, úloha ECS nebo řetězec přihlašovacích údajů IMDSv2. Volitelná role ARN aplikuje STS AssumeRole po vyřešení základního přihlašovacího údaje. Ping připojení provede ověřený, bez výpočtu požadavek `ListFoundationModels`"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AWS Bedrock Connection",
+          "source": "AWS Bedrock connection",
           "message": "Připojení k AWS Bedrock"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.desc": {

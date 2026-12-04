@@ -35,6 +35,8 @@
 
 // Public API — SocketPollOperationBase class definition
 #include "qore/SocketPollOperationBase.h"
+#include "qore/QoreThreadLock.h"
+#include "qore/QoreCondition.h"
 
 // Internal-only: QPP class init function
 DLLLOCAL QoreClass* initSocketPollOperationBaseClass(QoreNamespace& qorens);
@@ -60,10 +62,140 @@ DLLLOCAL void qore_socket_poll_op_object_deleted(SocketPollOperationBase* op);
 */
 DLLLOCAL void qore_socket_poll_op_release_claim_if_ended(SocketPollOperationBase* op, bool error);
 
-//! Returns true if a socket poll operation ended with an error whose step released its claim on its socket (qore#8298)
-/** Such an operation is not continued again: its socket can belong to another operation by then
+//! Makes one step of a poll operation: SocketPollOperationBase::continuePoll() at the boundary that every caller of a
+//! step uses (the Qore-language continuePoll() and the asynchronous I/O controller; qore#8298)
+/** For an operation that claims a socket, the step begins and ends under the socket's lock: an operation that ended
+    with an error is not continued (SOCKET-POLL-OPERATION-ENDED), nor is one whose step runs in another thread
+    (SOCKET-POLL-OPERATION-ERROR); a step that raises an error ends the operation and releases its claim (also the
+    last attempt of an operation whose deadline has passed: an I/O error ends it as an error, while one that asks to
+    wait again times out and is aborted by the controller), and one that reaches its goal releases its claim
+
+    A step that is refused is not a step of the operation: it changes nothing of the operation, whose step the other
+    caller drives, and \a rejected tells the caller so that the refusal is reported without ending the operation or
+    releasing its claim
+
+    @param op the operation
+    @param xsink for the exceptions of the step
+    @param rejected if not null, set to true if the step was refused (the operation ended, or another thread runs a
+    step)
+    @param terminal if not null, set to true if the step was refused because the operation has ended or is being
+    aborted (it is never continued again), false if another caller runs its step (qore#8311)
 */
-DLLLOCAL bool qore_socket_poll_op_ended_with_error(SocketPollOperationBase* op);
+DLLLOCAL QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, ExceptionSink* xsink,
+        bool* rejected = nullptr, bool* terminal = nullptr);
+
+//! Aborts a poll operation at the boundary that every caller of abort() from outside the operation uses (the
+//! Qore-language abort(), the asynchronous I/O controller, a DelegatingPollOperation; qore#8311)
+/** For an operation that claims a socket, an abort and a step never overlap: an abort requested while a step runs is
+    made when the step ends (the step's result is then discarded with SOCKET-POLL-OPERATION-ENDED), and no step
+    begins while an abort runs.  The claim is thus handed over only once no step can use the socket any more.  An
+    aborted operation has ended and is not continued again.
+*/
+DLLLOCAL void qore_socket_poll_op_abort(SocketPollOperationBase* op, ExceptionSink* xsink);
+
+//! The aborts of the inner operations of a server poll operation (Http2PollOperation, Http3ServerPollOperation;
+//! qore#8496)
+/** The first abort of the operation takes its inner operations under the operation's lock and aborts them once it has
+    released the lock, as their aborts wait for the I/O thread of the socket, which takes the lock when it continues
+    the operation.  Another abort that comes meanwhile returns only once they are aborted (as when the first abort held
+    the lock while it aborted them), unless it runs on an I/O thread of the asynchronous I/O controller, which the
+    first abort can be waiting for: it then returns at once, and the first abort ends the abort of the inner
+    operations.
+*/
+class ServerInnerAbortGate {
+public:
+    //! Ends the aborts of the inner operations that the caller took, whatever happens
+    class End {
+    public:
+        //! @p lock is the server operation's lock, not held by the caller
+        DLLLOCAL End(ServerInnerAbortGate& gate, QoreThreadLock& lock) : gate(gate), lock(lock) {
+        }
+
+        DLLLOCAL ~End() {
+            AutoLocker al(lock);
+            gate.running = false;
+            gate.cond.broadcast();
+        }
+
+    private:
+        ServerInnerAbortGate& gate;
+        QoreThreadLock& lock;
+    };
+
+    //! Records that the caller took the inner operations to abort them; must be called with the operation's lock held
+    DLLLOCAL void startLocked() {
+        assert(!running);
+        running = true;
+    }
+
+    //! Returns true while another caller aborts the inner operations; must be called with the operation's lock held
+    DLLLOCAL bool runningLocked() const {
+        return running;
+    }
+
+    //! Waits until the inner operations that another caller took are aborted, unless the current thread is an I/O
+    //! thread of the asynchronous I/O controller; must be called without @p lock, the operation's lock
+    /** @param lock the server operation's lock
+        @param self the server operation (for the \c "server-abort-wait" debug hold point)
+    */
+    DLLLOCAL void wait(QoreThreadLock& lock, const void* self);
+
+private:
+    QoreCondition cond;
+    //! true while a caller aborts the inner operations that it took
+    bool running = false;
+};
+
+//! Reports the refusal of a nested step to the caller of the outer step (qore_socket_poll_op_continue()), for a wrapper
+//! that makes the nested step with a refusal report of its own; \a terminal tells whether the refusal is terminal (the
+//! operation ended) or another caller runs the step (qore#8311)
+DLLLOCAL void qore_socket_poll_step_report_rejected(bool terminal);
+
+//! the outcome of a request for an abort (requestAbort() of a socket poll operation; qore#8311)
+enum : int {
+    //! the caller makes the abort now
+    QORE_POLL_ABORT_NOW = 0,
+    //! a step runs: its end makes the abort
+    QORE_POLL_ABORT_DEFERRED = 1,
+    //! an abort is pending or runs already: the request is merged with it
+    QORE_POLL_ABORT_COALESCED = 2,
+};
+
+//! Returns the caller-supplied inner operation of a DelegatingPollOperation that is a native operation, or nullptr
+DLLLOCAL SocketPollOperationBase* qore_delegating_poll_op_inner_base(SocketPollOperationBase* op);
+
+//! Returns the caller-supplied operation of the delegate step (PollPipeline::addDelegate()) that a PollPipeline runs,
+//! or nullptr
+DLLLOCAL SocketPollOperationBase* qore_poll_pipeline_delegate_op(SocketPollOperationBase* op);
+
+#ifdef DEBUG
+//! the points where a test holds a step of a socket poll operation (qore#8298)
+enum class QoreDbgPollStepHoldPoint : int {
+    //! qore_socket_poll_op_continue() admitted the step (step_active is set) and is about to call the operation
+    Admitted = 0,
+    //! the asynchronous I/O controller's step of the operation returned (or was refused), before its result is used
+    ControllerStepped = 1,
+    //! an admitted step has passed the check of its terminal state and is about to call the operation
+    Checked = 2,
+    //! a step has ended and is about to make the abort that waited for it
+    AbortDeferred = 3,
+};
+
+//! holds the thread at @p point if a test armed it for @p op (DEBUG builds only)
+DLLLOCAL void qore_dbg_poll_step_hold(QoreDbgPollStepHoldPoint point, const SocketPollOperationBase* op);
+//! arms the hold at @p point (a QoreDbgPollStepHoldPoint) for @p op (DEBUG builds only)
+DLLLOCAL void qore_dbg_poll_step_arm(int point, const SocketPollOperationBase* op);
+//! waits until a step is held at @p point; returns false on a timeout (DEBUG builds only)
+DLLLOCAL bool qore_dbg_poll_step_wait_held(int point, int timeout_ms);
+//! releases the step held at @p point and disarms it (DEBUG builds only)
+DLLLOCAL void qore_dbg_poll_step_release(int point);
+#endif
+
+//! Ends a socket poll operation with an error without using its socket's descriptor (qore#8298)
+/** Releases its claim on its socket and marks it ended, so that it is not continued again: the asynchronous I/O
+    controller calls it for an operation whose wait's descriptor was closed or replaced
+*/
+DLLLOCAL void qore_socket_poll_op_end_with_error(SocketPollOperationBase* op);
 
 //! Sets the \c "sock" or \c "goal" of the object of a poll operation (qore#6839)
 /** An operation of qore/SocketPollOperation.h keeps them with the operation (SocketPollOperationMembers); the other

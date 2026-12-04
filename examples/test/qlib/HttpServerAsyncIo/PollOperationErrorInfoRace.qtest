@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - WebSocket, HTTP/3 (QUIC) and HTTP ping poll operation state recorded and read on other threads
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

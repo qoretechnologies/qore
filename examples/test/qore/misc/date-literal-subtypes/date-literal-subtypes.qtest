@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: parent - the parse errors are checked in Programs of its own process; the fixture runs in children
-# test-platform: macos - AOT compilation of date literals of both subtypes with qcc
 
 %modern
 %no-child-restrictions
@@ -119,7 +118,7 @@ class DateLiteralSubtypesTest inherits QUnit::Test {
     }
 
     private checkQcc(int opt) {
-        string qcc_bin = getQcc();
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         string program = dir + "/date-literal-subtypes";
@@ -143,16 +142,11 @@ class DateLiteralSubtypesTest inherits QUnit::Test {
         f.write("%modern\nsub t(date<absolute> d) {}\nt(1s);\n");
         f.close();
         string program = dir + "/mismatch";
-        string qcc_bin = getQcc();
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string output = backquote(sprintf("%s -o %s %s 2>&1", shellQuote(qcc_bin), shellQuote(program),
             shellQuote(source)));
         assertFalse(is_file(program), output);
         assertRegex("PARSE-TYPE-ERROR", output);
-    }
-
-    private string getQcc() {
-        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
-        return is_file(qcc_bin) ? qcc_bin : "qcc";
     }
 
     private static string shellQuote(string value) {

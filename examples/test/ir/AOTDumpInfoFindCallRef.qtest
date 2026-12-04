@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run qcc, which runs in a child process of its own
-# test-platform: macos - AOT code generation and linking, and the reader of the AOT image
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -24,7 +23,6 @@
 class AOTDumpInfoFindCallRefTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         string env;
     }
@@ -32,8 +30,6 @@ class AOTDumpInfoFindCallRefTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTDumpInfoFindCallRefTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         string module_dir = libqore_dir + "/modules/reflection";
         if (ENV.QORE_MODULE_DIR) {
             module_dir += ":" + ENV.QORE_MODULE_DIR;
@@ -65,6 +61,7 @@ class AOTDumpInfoFindCallRefTest inherits QUnit::Test {
             "class K { auto m(auto x) { return x; } }\n"
             "sub f(list<hash<auto>> l, code c, K k) {\n" + body + "\n}\n");
         # skip only when there is no qcc: a source that qcc cannot compile is a failure
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (system(sprintf("%s %s --version >/dev/null 2>&1", env, qcc_bin))) {
             testSkip("qcc is not available: " + qcc_bin);
         }
@@ -165,6 +162,7 @@ class AOTDumpInfoFindCallRefTest inherits QUnit::Test {
     }
 
     testMissingObject() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         if (system(sprintf("%s %s --version >/dev/null 2>&1", env, qcc_bin))) {
             testSkip("qcc is not available: " + qcc_bin);
         }

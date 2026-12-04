@@ -5,7 +5,6 @@
 # A Connect server's send on an HTTP/3 stream whose send buffer is full is bounded: a client that takes no data
 # makes the send fail with STREAM-SEND-TIMEOUT after the handler's send timeout without progress, and a send on a
 # stream whose connection is gone ends at once instead of retrying without end (qoretechnologies/qore#7282)
-# test-platform: macos - HTTP/3 (QUIC) server streams over TLS whose staged data is held, and their sends' waits
 
 %modern
 

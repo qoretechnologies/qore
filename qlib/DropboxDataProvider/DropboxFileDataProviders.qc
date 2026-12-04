@@ -59,7 +59,7 @@ public class DropboxListFolderDataProvider inherits DropboxDataProviderBase {
                 "preselected": True,
             },
             "page_size": <DataProviderOptionInfo>{
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "How many entries to fetch per request",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "How many entries to fetch per request; Dropbox treats this as a hint.\n\n"
@@ -184,7 +184,7 @@ public class DropboxSearchDataProvider inherits DropboxDataProviderBase {
                 "preselected": True,
             },
             "file_status": <DataProviderOptionInfo>{
-                "display_name": "File Status",
+                "display_name": "File status",
                 "short_desc": "Which files to search",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Which files to search",
@@ -199,7 +199,7 @@ public class DropboxSearchDataProvider inherits DropboxDataProviderBase {
                 "default_value": False,
             },
             "order_by": <DataProviderOptionInfo>{
-                "display_name": "Order By",
+                "display_name": "Order by",
                 "short_desc": "The sort order for results",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The sort order for results",
@@ -213,7 +213,7 @@ public class DropboxSearchDataProvider inherits DropboxDataProviderBase {
                 "example_value": "pdf,docx",
             },
             "page_size": <DataProviderOptionInfo>{
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "How many matches to fetch per request",
                 "type": AbstractDataProviderTypeMap."*int",
                 "desc": "How many matches to fetch per request.\n\n"

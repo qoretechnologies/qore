@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP client ping poll operation inner operation used by one thread while another destroys it
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

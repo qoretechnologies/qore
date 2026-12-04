@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - AOT module dylibs compiled with qcc, call stack frames of native code, child qore processes
 # test-exec-mode: children - every check runs in child processes that set their own --exec-mode
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
@@ -230,15 +229,7 @@ printf(\"tenant-static-restricted=%y\\n\", static_restricted == 20);
     constructor() : QUnit::Test("method call Program context", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE;
-        if (!qcc_bin) {
-            foreach string dir in ((libqore_dir, dirname(qore_bin))) {
-                if (is_file(dir + DirSep + "qcc")) {
-                    qcc_bin = dir + DirSep + "qcc";
-                    break;
-                }
-            }
-        }
+        qcc_bin = TestInterpreter::qcc_compiler();
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR_ONLY=1", libqore_dir,
             libqore_dir, libqore_dir);
         mkdir(tmp.path + DirSep + "source");

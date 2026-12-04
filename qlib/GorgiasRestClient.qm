@@ -268,7 +268,7 @@ public class GorgiasRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("GorgiasRestClient",
             "GorgiasRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Gorgias REST Connection",
+            "display_name": "Gorgias REST connection",
             "short_desc": "A connection to the Gorgias REST API",
             "desc": "A connection to the Gorgias REST API for customer support ticket management, "
                 "customer data, and helpdesk operations",

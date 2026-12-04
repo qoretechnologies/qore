@@ -31,7 +31,7 @@ public class SendCloudParcelCreateRequestDataType inherits HashDataType {
         const Fields = {
             "name": {
                 "type": SoftStringType,
-                "display_name": "Recipient Name",
+                "display_name": "Recipient name",
                 "short_desc": "Full name of the recipient",
                 "desc": "Name of the parcel's recipient",
                 "required": True,
@@ -39,7 +39,7 @@ public class SendCloudParcelCreateRequestDataType inherits HashDataType {
             },
             "company_name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "Recipient company name",
                 "desc": "Optional company name of the recipient",
             },
@@ -53,7 +53,7 @@ public class SendCloudParcelCreateRequestDataType inherits HashDataType {
             },
             "address_2": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Address Line 2",
+                "display_name": "Address line 2",
                 "short_desc": "Secondary address line",
                 "desc": "Apartment/suite or additional recipient address information",
             },
@@ -74,7 +74,7 @@ public class SendCloudParcelCreateRequestDataType inherits HashDataType {
             },
             "postal_code": {
                 "type": SoftStringType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "Recipient postal code",
                 "desc": "Postal or ZIP code of the recipient",
                 "required": True,
@@ -109,20 +109,20 @@ public class SendCloudParcelCreateRequestDataType inherits HashDataType {
             },
             "order_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Order Number",
+                "display_name": "Order number",
                 "short_desc": "Merchant order number",
                 "desc": "Order number to display on the label",
                 "preselected": True,
             },
             "external_order_id": {
                 "type": SoftStringOrNothingType,
-                "display_name": "External Order ID",
+                "display_name": "External order ID",
                 "short_desc": "External system order ID",
                 "desc": "Order ID in the originating e-commerce system",
             },
             "external_reference": {
                 "type": SoftStringOrNothingType,
-                "display_name": "External Reference",
+                "display_name": "External reference",
                 "short_desc": "Free-form reference",
                 "desc": "Additional reference attached to the parcel",
             },
@@ -156,7 +156,7 @@ public class SendCloudParcelCreateRequestDataType inherits HashDataType {
             },
             "length_unit": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Length Unit",
+                "display_name": "Length unit",
                 "short_desc": "Length/width/height unit",
                 "desc": "Unit used for `length`, `width`, and `height`",
                 "allowed_values": (
@@ -168,7 +168,7 @@ public class SendCloudParcelCreateRequestDataType inherits HashDataType {
             },
             "weight_unit": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Weight Unit",
+                "display_name": "Weight unit",
                 "short_desc": "Weight unit",
                 "desc": "Unit used for the `weight` field",
                 "allowed_values": (
@@ -180,7 +180,7 @@ public class SendCloudParcelCreateRequestDataType inherits HashDataType {
             },
             "total_order_value": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Total Order Value",
+                "display_name": "Total order value",
                 "short_desc": "Order value (string-encoded decimal)",
                 "desc": "Total order value as a string-encoded decimal; pair with `total_order_value_currency`",
             },
@@ -205,7 +205,7 @@ public class SendCloudParcelCreateRequestDataType inherits HashDataType {
             },
             "sender_address": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Sender Address",
+                "display_name": "Sender address",
                 "short_desc": "Sender address ID",
                 "desc": "ID of the sender address. Omit to use the default sender address",
                 "ref_data": "sender_addresses",
@@ -244,7 +244,7 @@ public class SendCloudParcelCreateRequestDataType inherits HashDataType {
             },
             "is_return": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Return",
+                "display_name": "Is return",
                 "short_desc": "Whether this parcel is a return",
                 "desc": "If `True`, mark this parcel as a return shipment",
             },

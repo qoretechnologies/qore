@@ -1,0 +1,58 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class HttpClientPoolHitReadinessTest
+
+#! A synchronous acquisition of a connection manager waits for a pooled connection that is still connecting
+/** HttpClientConnectionManagerBase handed a synchronous caller a connection from its pool that an asynchronous
+    acquisition had created and that was still connecting, so that the caller's request failed instead of waiting for
+    the connection, as it does for a new connection (qore#8278).  The C++ unit tests of a debug build of the library
+    check, with connections that a test makes ready, fail or close, and with debug hooks that order the acquisition:
+    both scans of the pool (the first one and the recheck after a miss), plain and streaming-send acquisitions, the
+    connection's error, the timeout and the shutdown of the manager during the wait, the cancellation of the waiting
+    thread, which ends the wait at once (qore#8301), the release of the caller's reservation and reference after each
+    failure, and asynchronous acquisitions, which do not wait.  They also check the wait of an acquisition for another
+    thread's creation of the connection to its origin (qore#8307): a cancellation ends it at once, with a connect
+    timeout and without one, for synchronous and asynchronous acquisitions, leaving the creation with its creator and
+    reserving nothing; the end of the creation wakes it; and the connect-wait bound (0 for immediate takeover, or
+    connect_timeout_ms + ConnectWaitGraceMs when positive, covering the creator's own ready wait; qore#8335) keeps
+    the waiter from taking over during the creator's grace period and lets it take over once the bound expires.
+    The takeover replaces the owner of the creation (qore#8364): with each creation held until the test ends it, a
+    creator that was taken over neither ends the creation nor wakes its waiters when it completes, whether it
+    succeeds, fails or is cancelled, before or after the new owner (also when another creation of the origin has
+    begun since then); each owner creates exactly one connection, a late connection of the old creator is pooled, and
+    the reservations and connections balance; a connection that finds the pool at max_connections_per_host when it is
+    complete is handed to its caller without being pooled and is closed when the caller releases it.
+*/
+class HttpClientPoolHitReadinessTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpClientPoolHitReadiness", "1.0", \ARGV) {
+%ifdef QoreDebug
+        addTestCase("unit tests", \testUnitTests());
+%else
+        addTestCase("requires a debug build", \testRequiresDebugBuild());
+%endif
+        set_return_value(main());
+    }
+
+%ifdef QoreDebug
+    testUnitTests() {
+        hash<auto> res = dbg_run_http_pool_hit_readiness_tests();
+        assertGt(0, res.test_count, "the C++ unit tests ran");
+        assertEq(0, res.fail_count, sprintf("all %d C++ unit test assertions passed", res.test_count));
+    }
+%endif
+
+%ifndef QoreDebug
+    testRequiresDebugBuild() {
+        testSkip("the C++ unit tests require a debug build of the Qore library: "
+            "dbg_run_http_pool_hit_readiness_tests() is registered by init_debug_functions(), which is only called "
+            "when the library is built with DEBUG");
+    }
+%endif
+}

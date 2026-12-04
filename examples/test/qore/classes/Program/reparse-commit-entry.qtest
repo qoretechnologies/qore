@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - threads entering a Program while another thread commits a parse in it
 
 %modern
 %no-child-restrictions

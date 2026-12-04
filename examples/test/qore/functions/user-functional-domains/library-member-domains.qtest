@@ -82,6 +82,11 @@ class LibraryMemberDomainsTest inherits QUnit::Test {
     }
 
     downloaderTest() {
-        checkMethods("UrlDownloader::UrlDownloader", ("cancel",), DOM_THREAD_CONTROL);
+        # cancel() requests only the cancellation scope of the object's own download, so code that may not control
+        # threads can call it (UrlDownloader.qtest checks the call from such code)
+        Reflection::Class cls = Reflection::Class::forName("UrlDownloader::UrlDownloader");
+        foreach Reflection::AbstractMethodVariant v in (cls.getMethod("cancel").getVariants()) {
+            assertEq(0, v.getDomain() & DOM_THREAD_CONTROL, "UrlDownloader::cancel");
+        }
     }
 }

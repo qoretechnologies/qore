@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Instantly per l'invio di email e l'automazione delle vendite.\n\nInstantly è una piattaforma per l'invio di email freddo che consente di gestire campagne, lead, account email e monitorare i metriche di coinvolgimento.\n\n**Versione API:** v2\n**Autenticazione:** Token Bearer (chiave API)"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Instantly REST Connection",
+          "source": "Instantly REST connection",
           "message": "Connessione REST di Instantly"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

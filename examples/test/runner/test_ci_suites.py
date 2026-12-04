@@ -24,6 +24,7 @@ fails the job.  In pipeline 70914 test-macos stopped at a failure of the runner 
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -38,8 +39,11 @@ CI = ROOT / ".gitlab-ci.yml"
 SUITE_SCRIPTS = {
     DOCKER / "test-ubuntu.sh": ["./run_tests.sh"],
     DOCKER / "test-alpine.sh": ["./run_tests.sh"],
-    DOCKER / "test-macos.sh": ["-s examples/test/cmake", "-s examples/test/runner", "./run_tests.sh"],
-    DOCKER / "test-cmake.sh": ["-s examples/test/cmake", "-s examples/test/runner"],
+    DOCKER / "test-macos.sh": [
+        "test_aot_link_config.AotLinkConfigTest.test_pkgconfig_interfaces_and_configuration_specific_imports_link",
+        "test_loaded_libqore.LoadedLibqoreTest", "./run_tests.sh",
+    ],
+    DOCKER / "test-cmake.sh": ["-s examples/test/cmake", "-s examples/test/runner", "test_call_allocations.py"],
     DOCKER / "test-perf.sh": ["./run_tests.sh -P"],
     DOCKER / "test-tsan.sh": ["./run_tests.sh ${TSAN_TESTS}", 'test -z "${REPORTS}"'],
     DOCKER / "check-docs.sh": ["test_module_release_notes.py", "check-module-release-notes.py",
@@ -70,6 +74,27 @@ def statements(text):
         out.append(current.strip())
         current = ""
     return out
+
+
+def macos_build_phases():
+    """Find the logged build and the qtest invocation by the commands their wrappers execute."""
+    commands = statements((DOCKER / "test-macos.sh").read_text())
+    builds = []
+    runners = []
+    for index, command in enumerate(commands):
+        if command.startswith("qore_ci_build_logged "):
+            # The first argument is the log path, and the rest is the build command.
+            argv = shlex.split(command, comments=True)[2:]
+            if argv[:2] == ["cmake", "--build"] or (argv and argv[0] in ("make", "gmake", "ninja")):
+                builds.append(index)
+        elif command.startswith("qore_ci_suite "):
+            # The first argument is the suite name, which can itself mention run_tests.sh.
+            if shlex.split(command, comments=True)[2:3] == ["./run_tests.sh"]:
+                runners.append(index)
+    if len(builds) != 1 or len(runners) != 1:
+        raise AssertionError(f"expected one logged build and one qtest invocation, "
+                             f"found {len(builds)} and {len(runners)}")
+    return commands, builds[0], runners[0]
 
 
 class SuiteHelperTest(unittest.TestCase):

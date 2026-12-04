@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
-# test-platform: macos - JIT and AOT code generation of the release of a function's locals and the thread call stack of their destructors
 
 %modern
 %no-child-restrictions
@@ -64,7 +63,7 @@ class LocalDtorReturnExprLocationTest inherits QUnit::Test {
 
     #! compiles the fixture with qcc and compares the output of the program
     private checkQcc(int opt) {
-        string qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         string program = dir + "/local-dtor-return-expr-location";

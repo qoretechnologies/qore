@@ -44,13 +44,13 @@ public class WooCommerceFeeLineDataType inherits HashDataType {
                 "example_value": "Handling Fee",
             },
             "tax_class": {
-                "display_name": "Tax Class",
+                "display_name": "Tax class",
                 "short_desc": "Tax class slug",
                 "type": StringOrNothingType,
                 "desc": "Tax class slug applied to the fee",
             },
             "tax_status": {
-                "display_name": "Tax Status",
+                "display_name": "Tax status",
                 "short_desc": "Tax status",
                 "type": StringOrNothingType,
                 "desc": "Tax status: `taxable` or `none`",
@@ -63,13 +63,13 @@ public class WooCommerceFeeLineDataType inherits HashDataType {
                 "example_value": "5.00",
             },
             "total_tax": {
-                "display_name": "Total Tax",
+                "display_name": "Total tax",
                 "short_desc": "Total tax on fee",
                 "type": StringOrNothingType,
                 "desc": "Total tax applied to the fee",
             },
             "meta_data": {
-                "display_name": "Meta Data",
+                "display_name": "Meta data",
                 "short_desc": "Fee line meta data",
                 "type": new ListDataType("FeeLineMetaData", new WooCommerceMetaDataType(), True),
                 "desc": "Per-line metadata key-value pairs",

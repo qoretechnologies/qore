@@ -179,7 +179,7 @@ public class FireworksRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("FireworksRestClient",
             "FireworksRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Fireworks AI REST Connection",
+            "display_name": "Fireworks AI REST connection",
             "short_desc": "A connection to the Fireworks AI REST API",
             "desc": "A connection to the [Fireworks AI](https://fireworks.ai) REST API.\n\n"
                 "Fireworks serves OSS chat models (Llama 3.1/3.3, Qwen, DeepSeek, Mixtral) "

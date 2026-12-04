@@ -36,6 +36,8 @@
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreCallTargetCheckCache.h"
 
+class SelfFunctionCallNode;
+
 //! Check if a hash member is a call reference or closure
 /** Used by both AST (evalWithBase) and JIT (qore_rt_dot_eval_method_direct)
     to dispatch hash-member call references.
@@ -50,6 +52,10 @@ static inline const AbstractQoreNode* check_call_ref(const AbstractQoreNode* op,
 /** The object has been deleted, or the method is looked up by name (the object's class is neither the parse-time
     class @a qc nor the class of @a method) and is private or missing (issues #5784, #5824).
 
+    The method is looked up from the current class context if it has private access to the object's class, else from
+    none, as MethodCallNode::exec() looks it up for a call on another object; an unqualified call through self is
+    checked by qore_check_self_method_call().
+
     @param cache the cache of the call site, if any: a lookup by name that found a method for the object's class from
     the current class context is not made again
 
@@ -59,10 +65,27 @@ DLLLOCAL int qore_check_object_method_call(QoreObject* obj, const char* name, co
         const QoreMethod* method, const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink,
         const QoreCallTargetCheckCache* cache = nullptr);
 
+//! Raises the error of an unqualified call through self (an unqualified or abstract self call) on @a obj before the
+//! arguments are evaluated, as qore_check_object_method_call() does for a call on another object
+/** The method is looked up from the call's class context as it is (or the current one if the call has none), as
+    SelfFunctionCallNode::evalImpl() looks it up: self is an object of that class or of a subclass, also of one that
+    inherits it through a private:internal parent class, to which the class context has no private access (qore#8359).
+    The parse-time class, method and variant, the name and the cache are those of @a self_call.  The check of a call
+    on an object that has been deleted (which raises its error) or that the parse-time class decides does not call
+    runtime_get_class(); a lookup by name calls it once, for the current class context that keys the cache, and reads
+    the call's class context (a field of @a self_call, which costs next to nothing) only when the cache does not
+    answer it.
+
+    @return -1 if the error was raised, 0 if the call can be made
+*/
+DLLLOCAL int qore_check_self_method_call(QoreObject* obj, const SelfFunctionCallNode* self_call,
+        ExceptionSink* xsink);
+
 //! Raises the exception that a method call raises for its receiver @a base before it evaluates its arguments, if any
 /** As QoreDotEvalOperatorNode::evalWithBase() dispatches the call: an object that has been deleted (also through a
     weak reference), or a value whose pseudo-class has no method @a name; for a hash whose member @a name is a method
-    call reference, the error of the reference (an object that has been deleted, issue #6225).  The call is given by its method name and by what parse initialization resolved (@a qc,
+    call reference, the error of the reference (an object that has been deleted, issue #6225, or the lookup of its
+    method, qore#8371).  The call is given by its method name and by what parse initialization resolved (@a qc,
     @a method, @a variant, @a pseudo), so that the AOT runtime can make the check from the call's target as well
     (issue #5784).
 
@@ -76,7 +99,7 @@ DLLLOCAL int qore_check_method_call_receiver(QoreValue base, const char* name, c
 
 class QoreDotEvalOperatorNode : public QoreOperatorNode {
 protected:
-    static QoreString name;
+    static QoreString& name;
 
     QoreValue left{};
     MethodCallNode *m;
@@ -118,6 +141,21 @@ protected:
     //! The actual object selects the method and binds any named arguments.
     DLLLOCAL int parseReceiverDispatch(QoreParseContext& parse_context, const QoreClass& receiver,
             const QoreMethod& lexical, const QoreTypeInfo* receiver_type, bool readonly_receiver, int err);
+
+    //! returns true if a call of the pseudo-method function \a func through a hash receiver of type \a receiver calls
+    //! the code that the hash can hold under the name instead (#2703)
+    /** It does when the pseudo-method does not accept the positional arguments of the call (\a call_args, whose
+        arguments are initialized) and the receiver can hold code under the name: a hash whose values can be code, or
+        a hashdecl with a member of the name that can hold code; for a variable of an auto type, the type that an
+        assignment narrowed it to decides, which its value has.  The call is then not bound to the pseudo-method:
+        at run time it calls the code under the name, as every method call of a hash does first, or the pseudo-method
+        of the name if there is none.  A call of a pseudo-method that accepts its arguments is bound to it.
+
+        @param member_rt the type of the result of the call: the return type of the code type of the member of a
+        hashdecl, or nullptr if it is not known
+    */
+    DLLLOCAL bool parseCallsHashMember(const QoreTypeInfo* receiver, const QoreFunction* func,
+            const QoreParseCallArgs& call_args, const QoreTypeInfo*& member_rt) const;
 
     //! binds a named call of the method \a meth of the class \a nqc through a receiver that can have no value (*X);
     //! \a call_args as for parseBindMethod()

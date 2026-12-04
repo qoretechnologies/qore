@@ -59,7 +59,7 @@ public:
 protected:
     const QoreTypeInfo* returnTypeInfo = nullptr;
 
-    DLLLOCAL static QoreString trim_str;
+    DLLLOCAL static QoreString& trim_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

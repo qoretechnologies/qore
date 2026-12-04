@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes and in an executable
-# test-platform: macos - JIT and AOT code generation of constant hash key accesses with hashes computed in advance
 
 %modern
 %no-child-restrictions
@@ -26,13 +25,11 @@ class HashKeyHardeningExecModesTest inherits QUnit::Test {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("hash key hardening exec modes", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         addTestCase("constant keys of a hardened hash in every execution mode", \modesTest());
         set_return_value(main());
     }
@@ -62,6 +59,7 @@ class HashKeyHardeningExecModesTest inherits QUnit::Test {
             ExecModeHarness::IRTierName);
 
         string exe = tmp.path + DirSep + "hardened";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, file));
         assertTrue(is_file(exe), "compiled the executable: " + out);
         assertEq(expected, ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s",

@@ -172,7 +172,7 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
                 "default_value": "qore-sdk-session",
             },
             "aws_external_id": <DataProviderOptionInfo>{
-                "display_name": "STS External ID",
+                "display_name": "STS external ID",
                 "short_desc": "Optional external ID required by the role",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "External ID sent to AWS STS when the target role requires one.",
@@ -216,7 +216,7 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
                 "desc": "Optional Bedrock control-plane endpoint override for private or AWS-compatible environments.",
             },
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "Pre-built AwsRestClientIo to use",
                 "type": AbstractDataProviderType::get(
                     new Type("AwsRestClient::AwsRestClientIo"), NOTHING, {

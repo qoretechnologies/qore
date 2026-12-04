@@ -28,6 +28,18 @@
 
     The result of the compiled modules, with the provider rebuilt, is the result of the same sources loaded from
     source, in each execution mode of the calling script.
+
+    The two providers publish the same fast entry: the fast-entry symbol of CpProvider::take() encodes its contract, which
+    includes the facts about the parameter's escape and the kind of the boxed return value, and the two bodies differ in
+    both unless the escape facts are switched off (QORE_DISABLE_AOT_NOESCAPE_PARAMS=1 for the compilation of both
+    providers, and of nothing else) and both return a no-narrow hash.  The test asserts that the symbols are the same and
+    not empty, so that the consumer is compiled against the entry that the rebuilt provider registers.
+
+    This test is not a regression test of the rule that it accompanies: in a plain build the image of a module has no
+    cached IR for its functions when another module is compiled against it, so the rule never applied across modules
+    (the compiler that has the IR of a provider's function is another matter: a provider Program with a debugger attached
+    and no statements materializes its debug IR, lib/Function.cpp).  It pins the guarantee that the consumer binds the
+    parameter whatever the provider's body.
 */
 class AOTContainerParamCrossModuleTest inherits QUnit::Test {
     private {
@@ -37,8 +49,8 @@ class AOTContainerParamCrossModuleTest inherits QUnit::Test {
 
         const Modes = ("ast", "ir", "tiered", "jit");
 
-        #! the body of the provider that takes the parameter, and the body that reads it
-        const Unreached = "        return 1;\n";
+        #! the body of the provider that never reaches the parameter, and the body that reads it
+        const Unreached = "        hash<auto!> local = {\"s\": 1};\n        return local;\n";
         const Reached = "        hash<auto!> local = value;\n        return local;\n";
     }
 
@@ -69,25 +81,58 @@ class AOTContainerParamCrossModuleTest inherits QUnit::Test {
         f.write(body);
     }
 
-    #! Compiles a module source in \a dir to a .qmod and returns the compiler output
-    /** With \a strip false the module keeps its source, from which the IR of its functions can be built when another
-        module is compiled against it (a provider's function then has cached IR, which a stripped image does not have)
-    */
-    private string compileModule(string dir, string name, bool strip = True) {
-        return backquote(sprintf("QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s -b --compile-module%s "
-            "--opt-level=2 --output %s/%s.qmod %s/%s.qm 2>&1", libqore_dir, dir, qore_bin,
-            strip ? " --strip-source" : "", dir, name, dir, name));
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! the environment that makes the loader find the library of the build, for qore, qcc and the executables (the variable
+    #! of the platform: DYLD_LIBRARY_PATH on macOS, LD_LIBRARY_PATH elsewhere)
+    private string loaderEnv() {
+        return (PlatformOS == "Darwin" ? "DYLD_LIBRARY_PATH=" : "LD_LIBRARY_PATH=") + quote(libqore_dir) + " ";
+    }
+
+    #! runs a command, which must succeed, and returns its output on stdout; a warning on stderr is not output
+    private string runChecked(string cmd, string what) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, sprintf("%s: exit status: %s", what, r.out));
+        return r.stdout;
+    }
+
+    #! Compiles a module source in \a dir to a .qmod; \a env sets environment variables for the compiler
+    private compileModule(string dir, string name, string env = "") {
+        runChecked(sprintf("%sQORE_MODULE_DIR=%s %s%s -b --compile-module --strip-source --opt-level=2 --output %s %s",
+            loaderEnv(), quote(dir), env, quote(qore_bin), quote(dir + "/" + name + ".qmod"),
+            quote(dir + "/" + name + ".qm")), "compiling " + name);
+        assertTrue(is_file(dir + "/" + name + ".qmod"), "compiled " + name);
+    }
+
+    #! Compiles the provider: with the facts about the parameters' escape switched off, so that the fast-entry contract of
+    #! the providers of this test is the same
+    private compileProvider(string dir) {
+        compileModule(dir, "CpProvider", "QORE_DISABLE_AOT_NOESCAPE_PARAMS=1 ");
+    }
+
+    #! Returns the fast-entry symbols that a compiled module publishes (qcc --dump-index-json)
+    private list<string> fastEntries(string dir, string name) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string index = runChecked(sprintf("%s%s --dump-index-json %s", loaderEnv(), quote(qcc_bin),
+            quote(dir + "/" + name + ".qmod")), "the index of " + name);
+        hash<string, bool> found;
+        foreach string symbol in (regex_extract(index, "(_fast_h[0-9a-f]{16})", RE_Global) ?? ()) {
+            found{symbol} = True;
+        }
+        return found.keys();
     }
 
     #! Returns the command that runs the script of the fixture with the modules in \a module_dir
     private string command(string module_dir, string mode) {
-        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s -b --exec-mode=%s %s/run.qr",
-            libqore_dir, libqore_dir, module_dir, qore_bin, mode, fixture_dir);
+        return sprintf("%sQORE_MODULE_DIR=%s %s -b --exec-mode=%s %s", loaderEnv(), quote(module_dir), quote(qore_bin),
+            mode, quote(fixture_dir + "/run.qr"));
     }
 
     #! Returns the output of the script in \a mode with the modules in \a module_dir
     private string result(string module_dir, string mode) {
-        return trim(ExecModeHarness::run(command(module_dir, mode)));
+        return trim(runChecked(command(module_dir, mode), "run.qr, exec-mode=" + mode));
     }
 
     testUnreachedProvider() {
@@ -95,10 +140,8 @@ class AOTContainerParamCrossModuleTest inherits QUnit::Test {
         copyModules(src.path);
         TmpDir aot("qore-aot-cpx-qmod-");
         copyModules(aot.path);
-        string out = compileModule(aot.path, "CpProvider", False);
-        assertTrue(is_file(aot.path + "/CpProvider.qmod"), "compiled the provider: " + out);
-        out = compileModule(aot.path, "CpConsumer");
-        assertTrue(is_file(aot.path + "/CpConsumer.qmod"), "compiled the consumer: " + out);
+        compileProvider(aot.path);
+        compileModule(aot.path, "CpConsumer");
         unlink(aot.path + "/CpProvider.qm");
         unlink(aot.path + "/CpConsumer.qm");
         foreach string mode in (Modes) {
@@ -108,25 +151,26 @@ class AOTContainerParamCrossModuleTest inherits QUnit::Test {
     }
 
     testRebuiltProvider() {
-        # what the sources give: the provider copies the parameter into a no-narrow local, so that the script can write
-        # another type to the result
+        # what the sources give: the provider copies the parameter into a no-narrow local, so that the script writes
+        # another key to the copy of {"n": 1}: 2 keys, where the provider that ignores the parameter gives 1
         TmpDir src("qore-aot-cpx-rebuilt-src-");
         copyModules(src.path, Reached);
         string expected = result(src.path, "ast");
-        assertEq("2", expected, "the sources: the result holds the value that the script wrote");
+        assertEq("2", expected, "the sources: the result holds the copy of the parameter");
 
         # the consumer is compiled against the provider that ignores the parameter, and not rebuilt; the provider is then
-        # rebuilt from the source that reads it, which has the same fast-entry contract
+        # rebuilt from the source that reads it, which has the same fast-entry contract (the same symbol)
         TmpDir aot("qore-aot-cpx-rebuilt-");
         copyModules(aot.path);
-        string out = compileModule(aot.path, "CpProvider", False);
-        assertTrue(is_file(aot.path + "/CpProvider.qmod"), "compiled the provider: " + out);
-        out = compileModule(aot.path, "CpConsumer");
-        assertTrue(is_file(aot.path + "/CpConsumer.qmod"), "compiled the consumer: " + out);
+        compileProvider(aot.path);
+        list<string> before = fastEntries(aot.path, "CpProvider");
+        assertEq(1, before.size(), "the provider publishes one fast entry: " + before.join(","));
+        compileModule(aot.path, "CpConsumer");
         unlink(aot.path + "/CpProvider.qmod");
         write(aot.path + "/CpProvider.qm", ReadOnlyFile::readTextFile(src.path + "/CpProvider.qm"));
-        out = compileModule(aot.path, "CpProvider");
-        assertTrue(is_file(aot.path + "/CpProvider.qmod"), "rebuilt the provider: " + out);
+        compileProvider(aot.path);
+        list<string> after = fastEntries(aot.path, "CpProvider");
+        assertEq(before, after, "the rebuilt provider publishes the same fast entry");
         unlink(aot.path + "/CpProvider.qm");
         unlink(aot.path + "/CpConsumer.qm");
         foreach string mode in (Modes) {

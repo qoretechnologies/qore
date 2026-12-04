@@ -1,0 +1,116 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# test-platform: macos - JIT and AOT code generation of the release of the temporaries of try statements
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%exec-class EmptySlotReleaseRemovalTest
+
+#! The releases of cleanup slots that cannot hold a value are removed from native code (qore#6392)
+/** The exits of a native function, an exception exit in particular, release the temporaries of every scope that they
+    leave; the exception exit of a try block released the same cleanup slots up to four times in a row, which LLVM
+    kept, as the addresses of the slots are given to runtime helpers.  QoreIRToLLVM::removeEmptySlotReleases() removes
+    the releases of slots that no path can have put a value in since they were emptied.  This test checks that it
+    removes releases of a function with try statements (with the empty-slot-release statistics of QORE_IR_OPT_STATS),
+    and that the worker, whose try statements hold temporaries when an exception leaves them, gives the output of the
+    AST interpreter, with the releases of the temporaries in their order, in every execution mode and in AOT
+    executables.
+*/
+class EmptySlotReleaseRemovalTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        #! the output of the AST interpreter
+        string expected;
+    }
+
+    constructor() : QUnit::Test("EmptySlotReleaseRemovalTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("releases removed", \testRemoved());
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("compiled program", \testCompiledProgram());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        expected = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=ast %s", libqore_dir, qore_bin,
+            getWorker()), ExecModeHarness::NativeCheck::None);
+        # the worker's temporaries are released, also on the exception paths, in loops and when a call that took them
+        # raises
+        assertRegex("release a1\n", expected);
+        assertRegex("caught TEMP/thrown/\"x1\"", expected);
+        assertRegex("release j2\n", expected);
+        assertRegex("release n1\n", expected);
+    }
+
+    testRemoved() {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+            sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=jit %s", libqore_dir, qore_bin, getWorker()), False,
+            ExecModeHarness::TraceEnv + " QORE_IR_OPT_STATS=1");
+        assertEq(0, r.rc, r.out);
+        checkRemoved(r.stderr, "jit");
+        # AOT code gives the slots to other helpers (its value conversions, the calls that take their arguments over)
+        TmpDir tmp("qore-empty-slot-release-stats-");
+        string exe = tmp.path + DirSep + "empty-slot-release-stats";
+        r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -O3 -o %s %s", libqore_dir, TestInterpreter::require_qcc_compiler(), exe,
+            getWorker()), False, "QORE_IR_OPT_STATS=1");
+        assertEq(0, r.rc, r.out);
+        checkRemoved(r.stderr, "qcc -O3");
+    }
+
+    #! checks that the empty-slot-release statistics in \a err show releases removed from try_temps()
+    private checkRemoved(string err, string what) {
+        int removed = 0;
+        bool found = False;
+        foreach string line in (err.split("\n")) {
+            *list<*string> m = line.regexExtract("^IR-OPT-LLVM: empty-slot-release function=([^ ]+) releases=([0-9]+) "
+                "removed=([0-9]+) ");
+            if (m && m[0].regex("(^|[^A-Za-z0-9])try_temps([^A-Za-z0-9]|$)")) {
+                found = True;
+                removed += m[2].toInt();
+            }
+        }
+        assertTrue(found, what + ": empty-slot-release statistics of try_temps()");
+        # the exception exit of the try block releases slots that the exits of the scopes inside it emptied
+        assertGt(0, removed, what + ": releases removed from try_temps()");
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected, ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s", libqore_dir,
+                qore_bin, mode, getWorker()), mode == "ast" ? ExecModeHarness::NativeCheck::None
+                    : ExecModeHarness::NativeCheck::Jit), mode);
+        }
+    }
+
+    testCompiledProgram() {
+        TmpDir tmp("qore-empty-slot-release-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = tmp.path + DirSep + "empty-slot-release" + opt;
+            string out = backquote(sprintf("LD_LIBRARY_PATH=%s %s %s -o %s %s 2>&1", libqore_dir, TestInterpreter::require_qcc_compiler(), opt, exe,
+                getWorker()));
+            assertTrue(is_file(exe), sprintf("compiled program (%s): %s", opt, out));
+            hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(
+                sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe));
+            assertEq(0, res.rc, sprintf("%s: exit status (output: %y)", "qcc " + opt, res.out));
+            assertEq(expected, res.stdout, "qcc " + opt);
+            # the native compilation trace and the module loader's warnings are not output of the program
+            assertEq("", res.stderr, "qcc " + opt + ": stderr");
+        }
+    }
+
+    private string getWorker() {
+        return get_script_dir() + DirSep + "empty-slot-release-worker.q";
+    }
+}

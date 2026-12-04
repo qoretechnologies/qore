@@ -8,7 +8,7 @@
           "message": "Připojení k REST API Lemlist pro prodejní outreach a správu kampaní e-mailů.\n\nLemlist je platforma pro prodejní engagement umožňující personalizované kampaně, správu potenciálních zákazníků a automatizaci e-mailů.\n\n**Omezení rychlosti:**\n- 20 požadavků za 2 sekundy na klíč API\n- Omezení rychlosti je uvedeno v hlavičkách všech odpovědí"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Lemlist REST Connection",
+          "source": "Lemlist REST connection",
           "message": "Připojení k REST API Lemlist"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

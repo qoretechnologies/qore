@@ -8,7 +8,7 @@
           "message": "[Google Gemini](https://ai.google.dev) REST API への接続。テキスト生成、埋め込み、マルチモーダルコンテンツなどの生成AIサービスを提供します。\n\n認証にはAPIキーが必要です。取得するには、[Google AI Studio](https://aistudio.google.com/apikey) にアクセスして新しいAPIキーを作成してください"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Google Gemini REST Connection",
+          "source": "Google Gemini REST connection",
           "message": "Google Gemini REST 接続"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

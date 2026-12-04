@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - native AOT code generation and linking of qcc executables, closure variable stacks
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -30,7 +29,6 @@
 class AOTHandlerClosureCapturesTest inherits QUnit::Test {
     private {
         string qore_bin;
-        string qcc_bin;
         string libqore_dir;
         TmpDir tmp("qore-aot-handler-closure-captures-");
 
@@ -106,8 +104,6 @@ try { c(True); } catch (hash<ExceptionInfo> ex) { printf(\"%s %y\\n\", ex.err, e
     constructor() : QUnit::Test("AOTHandlerClosureCapturesTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("closures in handlers capture the handler's variables and the function's locals",
             \testHandlerCaptures());
@@ -138,7 +134,7 @@ try { c(True); } catch (hash<ExceptionInfo> ex) { printf(\"%s %y\\n\", ex.err, e
         string src = write(tmp.path + "/probe.qr", "%modern\nprintf(\"ok\\n\");\n");
         string exe = tmp.path + "/probe";
         backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O0 -o %s %s 2>&1", libqore_dir,
-            libqore_dir, libqore_dir, qcc_bin, exe, src));
+            libqore_dir, libqore_dir, TestInterpreter::require_qcc_compiler(), exe, src));
         return is_file(exe);
     }
 
@@ -161,7 +157,7 @@ try { c(True); } catch (hash<ExceptionInfo> ex) { printf(\"%s %y\\n\", ex.err, e
             foreach string opt in (("0", "3")) {
                 string exe = tmp.path + "/" + c.name + ".O" + opt;
                 string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O%s -o %s %s 2>&1",
-                    libqore_dir, libqore_dir, libqore_dir, qcc_bin, opt, exe, src));
+                    libqore_dir, libqore_dir, libqore_dir, TestInterpreter::require_qcc_compiler(), opt, exe, src));
                 assertTrue(is_file(exe), sprintf("%s: qcc -O%s compiled an executable: %s", c.name, opt, out));
                 hash<ExecModeHarness::ModeRunResult> r = runExe(exe);
                 assertEq(0, r.rc, sprintf("%s: qcc -O%s exit status: %s", c.name, opt, r.out));

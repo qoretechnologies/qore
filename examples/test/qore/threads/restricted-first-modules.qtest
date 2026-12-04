@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes of its own binary started without an execution mode
-# test-platform: macos - module threads of a restricted Program under its sandbox's thread limit and network policy
 
 # Copyright 2026 Qore Technologies, s.r.o.
 

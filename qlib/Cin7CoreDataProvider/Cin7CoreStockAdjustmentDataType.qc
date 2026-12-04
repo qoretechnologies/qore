@@ -38,7 +38,7 @@ public class Cin7CoreStockAdjustmentDataType inherits HashDataType {
             },
             "AdjustmentNumber": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Adjustment Number",
+                "display_name": "Adjustment number",
                 "short_desc": "Adjustment number",
                 "desc": "The stock adjustment number",
             },
@@ -55,7 +55,7 @@ public class Cin7CoreStockAdjustmentDataType inherits HashDataType {
             },
             "AdjustmentDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Adjustment Date",
+                "display_name": "Adjustment date",
                 "short_desc": "Date of adjustment",
                 "desc": "The date the adjustment was made",
             },
@@ -105,7 +105,7 @@ public class Cin7CoreCreateStockAdjustmentRequestDataType inherits HashDataType 
         const Fields = {
             "AdjustmentDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Adjustment Date",
+                "display_name": "Adjustment date",
                 "short_desc": "Date of adjustment",
                 "desc": "The date of the adjustment (defaults to today)",
             },
@@ -193,7 +193,7 @@ public class Cin7CoreStockAdjustmentLineDataType inherits HashDataType {
             },
             "ExpiryDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Expiry Date",
+                "display_name": "Expiry date",
                 "short_desc": "Expiration date",
                 "desc": "The product's expiry date",
             },

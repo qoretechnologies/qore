@@ -8,7 +8,7 @@
           "message": "Połączenie z [AWS Textract](https://aws.amazon.com/textract/) do wyodrębniania tekstu i struktury dokumentów za pomocą wywołań REST z podpisem SigV4. Dziedziczy wszystkie tryby uwierzytelniania AWS z AwsRestConnection (klucze statyczne, zmienne środowiskowe, rola zadania ECS, IMDSv2, STS AssumeRole). Ping uwierzytelnia się za pomocą `ListAdapters` i wymaga `textract:ListAdapters`; odrzucenie autoryzacji jest zgłaszane jako błąd."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "AWS Textract Connection",
+          "source": "AWS Textract connection",
           "message": "Połączenie AWS Textract"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2V4dGVybmFsX2lk.desc": {

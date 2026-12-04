@@ -259,6 +259,8 @@ public class VscDebugAdapterTest inherits QUnit::Test {
 
         #! a program with a thread that runs and one that waits when the main thread stops at line 33; the comments
         #! are the line numbers
+        #! the busy thread signals that it runs (line 10) in the last statement before its loop, so that when it is
+        #! stopped, it stops in the loop (line 11 or 12), however late it gets to its next statement (qore#8430)
         const StopAllProgram = "%modern\n"                                 # 1
             "our Counter stop(1);\n"                                         # 2
             "our Counter busy_running(1);\n"                                 # 3
@@ -267,8 +269,8 @@ public class VscDebugAdapterTest inherits QUnit::Test {
             "our bool waiting = False;\n"                                    # 6
             "our bool release = False;\n"                                    # 7
             "sub busy() {\n"                                                 # 8
-            "    set_thread_name(\"busy\"); busy_running.dec();\n"           # 9
-            "    int i = 0;\n"                                               # 10
+            "    set_thread_name(\"busy\"); int i = 0;\n"                    # 9
+            "    busy_running.dec();\n"                                      # 10
             "    while (stop.getCount()) {\n"                                # 11
             "        ++i;\n"                                                 # 12
             "    }\n"                                                        # 13
@@ -378,6 +380,24 @@ public class VscDebugAdapterTest inherits QUnit::Test {
             "string s = \"é😀\"; int x = add(1, 2); printf(\"%d\\n\", x);\n"   # 3
             "x = add(x, 4); x = add(x, 5);\n";                               # 4
 
+        #! a program for data breakpoints; the comments are the line numbers
+        const DataBreakpointProgram = "%modern\n"                          # 1
+            "our int g = 0;\n"                                              # 2
+            "our hash<auto> gh = {\"a\": 1, \"b\": 2};\n"                   # 3
+            "class Foo { public { int m = 1; } }\n"                         # 4
+            "our Foo go = new Foo();\n"                                     # 5
+            "int sub work() {\n"                                            # 6
+            "    int x = 1;\n"                                              # 7
+            "    x = 2;\n"                                                  # 8
+            "    g = 5;\n"                                                  # 9
+            "    gh.a = 7;\n"                                               # 10
+            "    gh.b = 8;\n"                                               # 11
+            "    return x;\n"                                               # 12
+            "}\n"                                                           # 13
+            "int r = work();\n"                                             # 14
+            "g = 9;\n"                                                      # 15
+            "printf(\"r: %d\\n\", r);\n";                                   # 16
+
         #! the capabilities that the adapter gave in its response to the last initialize request
         hash<auto> capabilities;
 
@@ -438,6 +458,7 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         addTestCase("the restart request launches the program again", \restartTest());
         addTestCase("integers in hexadecimal", \hexFormatTest());
         addTestCase("hints for exceptions that match a common pitfall", \trapHintTest());
+        addTestCase("data breakpoints", \dataBreakpointTest());
 %else
         # every other case runs the adapter in a process
         addTestCase("the cases that run the adapter in a process", sub () {
@@ -848,7 +869,7 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         r = dap.request("continue", {"threadId": tid});
         assertTrue(r.success, r.message);
         dap.waitForEvent("terminated");
-        assertEq(("caught TEST-ERROR\n",), dap.getOutput("stdout"));
+        assertEq("caught TEST-ERROR\n", dap.getOutput("stdout").join(""));
         assertEq((), dap.getEvents("stopped"));
         r = dap.request("disconnect");
         assertTrue(r.success, r.message);
@@ -944,7 +965,7 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         assertTrue(r.success, r.message);
 
         dap.waitForEvent("terminated");
-        assertEq(("caught TEST-ERROR\n",), dap.getOutput("stdout"));
+        assertEq("caught TEST-ERROR\n", dap.getOutput("stdout").join(""));
         assertEq((), dap.getEvents("stopped"));
         r = dap.request("disconnect");
         assertTrue(r.success, r.message);
@@ -1386,6 +1407,164 @@ public class VscDebugAdapterTest inherits QUnit::Test {
     private hash<auto> evaluate(DapClient dap, int tid, string expr, string eval_context = "watch") {
         return dap.request("evaluate", {"expression": expr, "frameId": topFrame(dap, tid).id,
             "context": eval_context});
+    }
+
+    #! Data breakpoints: the dataBreakpointInfo and setDataBreakpoints requests, and their stops (qore#5565)
+    dataBreakpointTest() {
+        TmpDir tmp("qore-vda-test-");
+        string path = writeProgram(tmp, DataBreakpointProgram);
+        Process proc = startAdapter();
+        on_exit if (proc.running()) {
+            proc.terminate();
+        }
+        DapClient dap(proc);
+        hash<auto> stopped = launchToStop(dap, path, ({"line": 8},));
+        int tid = stopped.body.threadId;
+        assertTrue(capabilities.supportsDataBreakpoints);
+        assertFalse(capabilities.supportsDataBreakpointBytes ?? False);
+
+        # a local variable
+        int locals_ref = getScope(dap, tid, "Locals");
+        hash<auto> r = dap.request("dataBreakpointInfo", {"variablesReference": locals_ref, "name": "x"});
+        assertTrue(r.success, r.message);
+        assertEq("x", r.body.description);
+        assertEq(("write",), r.body.accessTypes);
+        assertFalse(r.body.canPersist);
+        string x_id = r.body.dataId;
+
+        # a global variable
+        int globals_ref = getScope(dap, tid, "Globals");
+        r = dap.request("dataBreakpointInfo", {"variablesReference": globals_ref, "name": "g"});
+        assertTrue(r.success, r.message);
+        assertEq("g", r.body.description);
+        string g_id = r.body.dataId;
+
+        # a hash, with its number of elements
+        r = dap.request("dataBreakpointInfo", {"variablesReference": globals_ref, "name": "gh"});
+        assertTrue(r.success, r.message);
+        assertEq("gh (2 elements)", r.body.description);
+
+        # a key of a hash
+        hash<auto> globals = getVariables(dap, globals_ref);
+        getVariables(dap, globals.gh.variablesReference);
+        r = dap.request("dataBreakpointInfo", {"variablesReference": globals.gh.variablesReference, "name": "a"});
+        assertTrue(r.success, r.message);
+        assertEq("gh.a", r.body.description);
+        string gha_id = r.body.dataId;
+        # a key of a hash whose children were not listed
+        r = dap.request("dataBreakpointInfo", {"variablesReference": globals.gh.variablesReference, "name": "b"});
+        assertEq("gh.b", r.body.description);
+        assertEq(Type::String, r.body.dataId.type());
+
+        # the path of a variable with a frame, as for an expression
+        hash<auto> frame = topFrame(dap, tid);
+        r = dap.request("dataBreakpointInfo", {"name": "gh.b", "frameId": frame.id});
+        assertTrue(r.success, r.message);
+        assertEq("gh.b", r.body.description);
+        assertEq(Type::String, r.body.dataId.type());
+        # a variablesReference of 0 is no container
+        r = dap.request("dataBreakpointInfo", {"variablesReference": 0, "name": "gh.b", "frameId": frame.id});
+        assertTrue(r.success, r.message);
+        assertEq("gh.b", r.body.description);
+        assertEq(Type::String, r.body.dataId.type());
+
+        # the member of an object
+        getVariables(dap, globals.go.variablesReference);
+        r = dap.request("dataBreakpointInfo", {"variablesReference": globals.go.variablesReference, "name": "m"});
+        assertTrue(r.success, r.message);
+        assertEq("go.m", r.body.description);
+        assertEq(Type::String, r.body.dataId.type());
+        string gom_id = r.body.dataId;
+
+        # what cannot be watched: a variable that does not exist, an invalid reference, a path without a frame
+        r = dap.request("dataBreakpointInfo", {"variablesReference": globals_ref, "name": "nonexistent"});
+        assertEq(("write",), r.body.accessTypes);
+        # null in the protocol
+        assertTrue(r.body.hasKey("dataId"));
+        assertEq(NOTHING, r.body.dataId);
+        assertRegex("cannot be watched", r.body.description);
+        r = dap.request("dataBreakpointInfo", {"variablesReference": 0x7fffffff, "name": "q"});
+        # null in the protocol
+        assertTrue(r.body.hasKey("dataId"));
+        assertEq(NOTHING, r.body.dataId);
+        assertRegex("invalid variable reference", r.body.description);
+        r = dap.request("dataBreakpointInfo", {"name": "g"});
+        # null in the protocol
+        assertTrue(r.body.hasKey("dataId"));
+        assertEq(NOTHING, r.body.dataId);
+        assertRegex("select a frame", r.body.description);
+
+        # write is verified, also with a condition; read, readWrite and IDs that are not valid are not
+        hash<auto> stale = parse_json(x_id) + {"stop": -1};
+        hash<auto> other = parse_json(g_id) + {"pgmid": 999999};
+        r = dap.request("setDataBreakpoints", {"breakpoints": (
+            {"dataId": x_id},
+            {"dataId": g_id, "accessType": "write"},
+            {"dataId": gha_id, "accessType": "read"},
+            {"dataId": gha_id, "accessType": "readWrite"},
+            {"dataId": gha_id, "condition": "gh.a > 1"},
+            {"dataId": "not an ID"},
+            {"dataId": make_json(stale)},
+            {"dataId": make_json(other)},
+        )});
+        assertTrue(r.success, r.message);
+        list<hash<auto>> bps = r.body.breakpoints;
+        assertEq((True, True, False, False, True, False, False, False), (map $1.verified, bps));
+        int x_bp = bps[0].id;
+        int g_bp = bps[1].id;
+        assertNeq(x_bp, g_bp);
+        assertRegex("Access type \"read\" is not supported", bps[2].message);
+        assertRegex("Access type \"readWrite\" is not supported", bps[3].message);
+        int gha_bp = bps[4].id;
+        assertRegex("invalid data breakpoint ID", bps[5].message);
+        assertRegex("paused where it was chosen", bps[6].message);
+        assertRegex("program 999999", bps[7].message);
+
+        # x = 2 stops before g = 5
+        r = dap.request("continue", {"threadId": tid});
+        assertTrue(r.success, r.message);
+        stopped = dap.waitForEvent("stopped");
+        assertEq("data breakpoint", stopped.body.reason);
+        assertEq((x_bp,), stopped.body.hitBreakpointIds);
+        assertEq("x changed from 1 to 2", stopped.body.text);
+        assertEq(tid, stopped.body.threadId);
+        assertEq(9, topFrame(dap, tid).line);
+
+        # the new set replaces the old one: x is kept, g is deleted, gh.a is kept with a hit condition instead of its
+        # condition, and a member with an invalid hit condition is not verified
+        r = dap.request("setDataBreakpoints", {"breakpoints": ({"dataId": x_id},
+            {"dataId": gha_id, "hitCondition": "1"}, {"dataId": gom_id, "hitCondition": "x"})});
+        assertTrue(r.success, r.message);
+        assertEq((True, True, False), (map $1.verified, r.body.breakpoints));
+        assertEq(x_bp, r.body.breakpoints[0].id);
+        assertEq(gha_bp, r.body.breakpoints[1].id);
+        assertRegex("hit condition", r.body.breakpoints[2].message);
+
+        # g = 5 does not stop; gh.a = 7 does, at its first change
+        r = dap.request("continue", {"threadId": tid});
+        assertTrue(r.success, r.message);
+        stopped = dap.waitForEvent("stopped");
+        assertEq("data breakpoint", stopped.body.reason);
+        assertEq((gha_bp,), stopped.body.hitBreakpointIds);
+        assertEq("gh.a changed from 1 to 7", stopped.body.text);
+        assertEq(11, topFrame(dap, tid).line);
+
+        # the frame of x ends: the IDE is told that its data breakpoint ended
+        r = dap.request("continue", {"threadId": tid});
+        assertTrue(r.success, r.message);
+        hash<auto> bp = dap.waitForEvent("breakpoint");
+        assertEq("changed", bp.body.reason);
+        assertEq(x_bp, bp.body.breakpoint.id);
+        assertFalse(bp.body.breakpoint.verified);
+        assertRegex("ended", bp.body.breakpoint.message);
+        # g = 9 does not stop, as its data breakpoint was deleted
+        dap.waitForEvent("terminated");
+        assertEq((), dap.getEvents("stopped"));
+        r = dap.request("disconnect");
+        assertTrue(r.success, r.message);
+        proc.closeStdin();
+        assertTrue(proc.wait(30s), "the adapter ends");
+        assertEq(("r: 2\n",), dap.getOutput("stdout"));
     }
 
     variablesTest() {

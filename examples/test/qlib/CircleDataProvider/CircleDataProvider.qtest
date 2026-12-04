@@ -143,6 +143,9 @@ public class CircleDataProviderTest inherits QUnit::Test {
     }
 
     metadataTests() {
+        assertEq("Sort order",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Circle", "list-spaces")
+                .options{"sort"}.display_name);
         # Test data type metadata
         CircleDataProvider::CirclePostDataType postType();
         hash<string, AbstractDataField> fields = postType.getFields();
@@ -236,6 +239,8 @@ public class CircleDataProviderTest inherits QUnit::Test {
     }
 
     connectionTests() {
+        assertEq("Circle REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("circlerest").display_name);
         # Verify connection scheme exists
         *hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("circlerest");
         assertTrue(exists scheme, "circlerest scheme registered");

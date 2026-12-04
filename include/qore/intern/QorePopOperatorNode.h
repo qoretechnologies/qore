@@ -36,7 +36,7 @@
 #include "qore/intern/qore_string_private.h"
 class QorePopOperatorNode : public QoreShiftOperatorNode {
 protected:
-    DLLLOCAL static QoreString pop_str;
+    DLLLOCAL static QoreString& pop_str;
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 

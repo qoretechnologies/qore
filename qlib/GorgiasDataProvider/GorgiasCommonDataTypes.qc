@@ -256,7 +256,7 @@ public class GorgiasAttachmentDataType inherits HashDataType {
             },
             "content_type": {
                 "type": StringOrNothingType,
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "short_desc": "MIME type",
                 "desc": "The MIME type of the attachment (e.g., `application/pdf`, `image/png`)",
                 "example_value": "application/pdf",
@@ -333,7 +333,7 @@ public class GorgiasSatisfactionSurveyDataType inherits HashDataType {
             },
             "created_datetime": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "The ISO 8601 timestamp when the survey was created",
             },

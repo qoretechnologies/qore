@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/1.1 WebSocket and SSE connections and the cancellation of their async I/O operations
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -260,7 +259,9 @@ class FailureSignal inherits LoggerAppenderWithLayout {
     }
 
     processEventImpl(int type, auto params) {
-        if (type == EVENT_LOG && params =~ /Failed to submit connection op|OBJECT-ALREADY-DELETED/) {
+        # "Error starting ..." is logged by handleRequestResult() when the submission of the operation of a response
+        # fails (qore#8510)
+        if (type == EVENT_LOG && params =~ /Failed to submit connection op|Error starting |OBJECT-ALREADY-DELETED/) {
             failed.push(params);
         }
     }
@@ -479,7 +480,7 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         # the handler registers B's stream; the stopped controller refuses it: the connection is closed, and the
         # stream ends
         ServerSentEventConnection conn = sse.registered.get(HangTimeout);
-        assertEq(0, bl.dispatch_counter.waitForZero(HangTimeout), "the count of request B ends");
+        assertEq(0, bl.getDispatchCounter().waitForZero(HangTimeout), "the count of request B ends");
         string err;
         try {
             b.readHTTPHeader(HangTimeout);
@@ -530,13 +531,35 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         # receives "handled" when A's result has been handled without an error (a submission that ran into the deleted
         # controller fails, and the dispatch ends on its error path, which does not call the hook)
         Queue a_result();
+        Counter a_handled(1);
         call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDispatchResultHook",
             sub (HttpAsyncSocketIoController c, string uh) {
                 if (gettid() == a_tid) {
                     a_result.push("handled");
+                    a_handled.dec();
                 }
             });
         on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDispatchResultHook");
+        # a dispatch of A that ends on its error path calls no result hook: the hold below ends then too, and the case
+        # fails at once on the missing result
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetRunningDispatchEndHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                if (gettid() == a_tid && a_handled.getCount()) {
+                    a_handled.dec();
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetRunningDispatchEndHook");
+        # the hook is not called when the controller was deleted: once the stop of the destructor has seen A's
+        # submission made, it waits until A's result has been handled, so that the destructor cannot end before A's
+        # thread reaches the hook (qore#8510); only a stop that waited for a submission reaches this phase
+        int del_tid;
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopPhaseHook",
+            sub (HttpAsyncSocketIoController c, string phase) {
+                if (phase == "submissions-made" && gettid() == del_tid) {
+                    a_handled.waitForZero(HangTimeout);
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopPhaseHook");
 
         Socket a();
         on_exit a.close();
@@ -552,6 +575,7 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         Counter stop_done(1);
         background sub () {
             on_exit stop_done.dec();
+            del_tid = gettid();
             delete ctl;
             stop_events.push("returned");
         }();
@@ -562,7 +586,7 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         if (first == "waiting") {
             assertEq("returned", stop_events.get(HangTimeout), "the stop returns when the submission was made");
         }
-        assertEq(0, al.dispatch_counter.waitForZero(HangTimeout), "the count of request A ends");
+        assertEq(0, al.getDispatchCounter().waitForZero(HangTimeout), "the count of request A ends");
         # the completions of the operations have run
         AsyncIoController::flushCallbacks();
 
@@ -1071,7 +1095,7 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         assertEq("done", done.get(HangTimeout), what);
         # B's submission resumes after the action, and is refused: its connection is closed, and no operation is left
         closedCheck(b, "the connection of request B is closed");
-        assertEq(0, bl.dispatch_counter.waitForZero(HangTimeout), "the count of request B ends");
+        assertEq(0, bl.getDispatchCounter().waitForZero(HangTimeout), "the count of request B ends");
         AsyncIoController::flushCallbacks();
         assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
         noFailureCheck(s);
@@ -1270,7 +1294,7 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         }();
         assertEq("stopped", stop_done.get(HangTimeout), "the stop returns");
         # B's submission resumes after the stop, and is refused: its connection is closed, and no operation is left
-        assertEq(0, bl.dispatch_counter.waitForZero(HangTimeout), "the count of request B ends");
+        assertEq(0, bl.getDispatchCounter().waitForZero(HangTimeout), "the count of request B ends");
         AsyncIoController::flushCallbacks();
         assertEq((False,), refused.size() ? (refused.get(),) : (), "B's submission was refused");
         closedCheck(b, "the connection of request B is closed");

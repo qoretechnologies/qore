@@ -53,6 +53,7 @@
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/QoreAllocFailure.h"
 
 #include <sys/stat.h>
 
@@ -71,7 +72,6 @@ static int qore_program_check_trusted_serialization(QoreProgram* p, const char* 
     }
     return 0;
 }
-extern QoreModuleManager QMM;
 
 // records the Program whose code creates an independent Program: it inherits no code or namespaces from that code,
 // but that code holds it and controls it like any Program it creates (see design/reflection-caller-privilege.md);
@@ -2085,6 +2085,13 @@ pgm.parseCommit();
 
     @note This method could throw many parse exceptions which are not enumerated here; any parse errors will result in an appropriate exception.
 
+    @note The sandbox of sandboxed code that adds pending code to a Program is attached to the Program when the code
+    is committed; until then it governs, in the thread that performs it, every operation that takes the Program's
+    parse lock, also when other code performs it: Program::parse(), Program::parseCommit(),
+    Program::issueModuleCmd(), the imports into the Program and the lookups of its variables (not
+    Program::parseRollback(), which drops the pending sandbox first), and the module code that such an operation runs (a class handler of a namespace, for example); the
+    restrictions only grow then (fail-closed)
+
     @see
     - Qore::Program::parse()
     - Qore::Program::parseCommit()
@@ -2140,6 +2147,9 @@ pgm.parseCommit();
 
     @note This method could throw many parse exceptions related to resolving references which are not enumerated here;
     any parse errors will result in an appropriate exception.
+
+    @note The sandbox of sandboxed code that added the pending code governs the commit, also when other code commits
+    the code (see Program::parsePending())
 
     @see
     - Qore::Program::parse()
@@ -3053,6 +3063,11 @@ list<string> Program::getParseOptionStringList() [flags=CONSTANT] {
     set also then, as a parse directive may restate them
     (<a href="https://github.com/qoretechnologies/qore/issues/8070">issue 8070</a>)
 
+    The options changed are the Program's own; also when the call is made while code of the Program is parsed with
+    scoped options (a file with \c %push-parse-options, or a module header; ex: by the initialization of a module
+    that the code requires), the rest of that code has the change, except for the options that it sets or disables
+    itself, and the change outlives it (<a href="https://github.com/qoretechnologies/qore/issues/8080">issue 8080</a>)
+
     @param parse_options A single @ref parse_options "parse option" or binary-or'ed combination of @ref parse_options "parse options" to set in the parse option mask for the object; the given argument will be combined with binary or with the existing parse option mask
 
     @par Example:
@@ -3145,6 +3160,11 @@ bool Program::applySourceDefaults(string path) [flags=NAMED_ARGS] {
 /** An \c OPTIONS-LOCKED exception is thrown if parse options have been locked (for example with Program::lockOptions())
     and the options would be changed; options that are not in effect, which the call does not change, may be disabled
     also then (<a href="https://github.com/qoretechnologies/qore/issues/8070">issue 8070</a>)
+
+    The options changed are the Program's own; also when the call is made while code of the Program is parsed with
+    scoped options (a file with \c %push-parse-options, or a module header; ex: by the initialization of a module
+    that the code requires), the rest of that code has the change, except for the options that it sets or disables
+    itself, and the change outlives it (<a href="https://github.com/qoretechnologies/qore/issues/8080">issue 8080</a>)
 
     @param parse_options A single @ref parse_options "parse option" or binary-or'ed combination of @ref parse_options "parse options" to unset in the parse option mask for the object; any bit set in this argument will be unset (ie zeroed out or combined with inverse binary and) in the Program's parse option mask
 
@@ -3831,6 +3851,14 @@ pgm.setSandboxManager(sm);
     @throw SANDBOX-ACCESS-ERROR the code of a sandboxed %Program, or of a %Program that restricts a functional domain,
     cannot replace the sandbox manager of a %Program that has one; it can only give one to a %Program that has none,
     which only adds restrictions (since %Qore 3.0)
+    @throw MEMORY-ALLOCATION-ERROR the memory that the first sandboxed %Program of the process needs could not be
+    allocated; nothing is changed
+    @throw SANDBOX-STANDARD-DESCRIPTOR-ERROR a standard descriptor (0, 1 or 2) that the process has closed cannot be
+    reopened on the null device; the %Program gets no manager (see @ref sandbox_standard_descriptors)
+
+    @note Each of the standard descriptors 0, 1 and 2 that the process has closed is reopened on the null device
+    before the manager is set, so that no descriptor that sandboxed code creates takes the number of a standard
+    stream (see @ref sandbox_standard_descriptors)
 
     @since Qore 3.0
  */
@@ -3851,9 +3879,26 @@ nothing Program::setSandboxManager(SandboxManager[QoreSandboxManager] sandbox_ma
    // the Program's callers instead of governing the Program's code alone: a Program's own manager otherwise ends the
    // lookup of the sandbox, so a laxer manager given to a Program that sandboxed code holds would govern that code's
    // own calls into it (see qore_program_private::own_manager_additive)
+   // a standard descriptor that the process has closed is reopened on the null device before the Program's code can
+   // be sandboxed, so that no descriptor that sandboxed code creates takes its number; if it cannot be, the Program
+   // gets no manager (qore#8347); it is reopened by setOwnSandboxManager() only once the replacement is known to be
+   // allowed, so that a refused call changes nothing; see also QoreProgram::setSandboxManager() for the C++ API
    // the Program takes its own strong reference; ReferenceHolder from QPP macro handles the arg ref
-   if (qore_program_private::get(*p)->setOwnSandboxManager(*sandbox_manager, qore_caller_is_sandboxed(),
-           qore_calling_code_is_untrusted())) {
+   int rc;
+   try {
+       rc = qore_program_private::get(*p)->setOwnSandboxManager(*sandbox_manager, qore_caller_is_sandboxed(),
+           qore_calling_code_is_untrusted(), xsink);
+   } catch (const std::bad_alloc&) {
+       // the manager that denies every policy access could not be created for the first sandboxed Program of the
+       // process: nothing was changed (qore#8286)
+       qore_raise_allocation_failure(xsink, "Program::setSandboxManager()");
+       return QoreValue();
+   }
+   if (rc == -2) {
+       // SANDBOX-STANDARD-DESCRIPTOR-ERROR was raised
+       return QoreValue();
+   }
+   if (rc) {
        return xsink->raiseException("SANDBOX-ACCESS-ERROR", "sandboxed code, or code whose functional domains "
            "are restricted, cannot replace the sandbox manager of a Program");
    }
@@ -4636,13 +4681,23 @@ pgm.importSystemClasses();
 
     This method will throw an exception if the Program was not created with @ref Qore::PO_NO_INHERIT_SYSTEM_CLASSES
 
-    @throw IMPORT-SYSTEM-API-ERROR objects already imported; parse options are locked on the Program object;
-    conflicting object found; system API incorrectly imported; in case this exception is raised, the Program object
-    will not contain the full system API and is most likely unusable
+    @throw IMPORT-SYSTEM-CLASSES-ERROR system classes already imported
+    @throw IMPORT-SYSTEM-API-ERROR parse options are locked on the Program object (nothing is changed); conflicting
+    object found; system API incorrectly imported; in case this exception is raised for a conflict, the Program
+    object will not contain the full system API and is most likely unusable
 
-    @note removes @ref Qore::PO_NO_INHERIT_SYSTEM_CLASSES from the parse option mask after a successful completion
+    @note
+    - removes @ref Qore::PO_NO_INHERIT_SYSTEM_CLASSES from the parse option mask after a successful completion
+    - a Program whose @ref locked_parse_options "parse options are locked" refuses the import if
+      @ref Qore::PO_NO_INHERIT_SYSTEM_CLASSES is a restriction that the lock keeps
+      (one inherited from the parent or given to a child when it is created, one taken from restricted code that
+      creates an independent or evaluation Program, or one held when
+      @ref Qore::Program::lockOptions() "lockOptions()" is called), as
+      @ref Qore::Program::disableParseOptions() "disableParseOptions()" refuses to lift it; nothing is changed then
 
-    @since %Qore 0.8.12
+    @since
+    - %Qore 0.8.12
+    - %Qore 3.0 honours the lock of the parse options
 */
 Program::importSystemClasses() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -4658,11 +4713,23 @@ Program::importSystemClasses() {
 pgm.importSystemHashDecls();
     @endcode
 
-    @throw IMPORT-SYSTEM-API-ERROR objects already imported; parse options are locked on the Program object; conflicting object found; system API incorrectly imported; in case this exception is raised, the Program object will not contain the full system API and is most likely unusable
+    @throw IMPORT-SYSTEM-CLASSES-ERROR system hashdecls already imported
+    @throw IMPORT-SYSTEM-API-ERROR parse options are locked on the Program object (nothing is changed); conflicting
+    object found; system API incorrectly imported; in case this exception is raised for a conflict, the Program
+    object will not contain the full system API and is most likely unusable
 
-    @note removes @ref Qore::PO_NO_INHERIT_SYSTEM_HASHDECLS from the parse option mask after a successful completion
+    @note
+    - removes @ref Qore::PO_NO_INHERIT_SYSTEM_HASHDECLS from the parse option mask after a successful completion
+    - a Program whose @ref locked_parse_options "parse options are locked" refuses the import if
+      @ref Qore::PO_NO_INHERIT_SYSTEM_HASHDECLS is a restriction that the lock keeps
+      (one inherited from the parent or given to a child when it is created, one taken from restricted code that
+      creates an independent or evaluation Program, or one held when
+      @ref Qore::Program::lockOptions() "lockOptions()" is called), as
+      @ref Qore::Program::disableParseOptions() "disableParseOptions()" refuses to lift it; nothing is changed then
 
-    @since %Qore 0.8.13
+    @since
+    - %Qore 0.8.13
+    - %Qore 3.0 honours the lock of the parse options
 */
 Program::importSystemHashDecls() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -4678,11 +4745,23 @@ Program::importSystemHashDecls() {
 pgm.importSystemConstants();
     @endcode
 
-    @throw IMPORT-SYSTEM-API-ERROR objects already imported; parse options are locked on the Program object; conflicting object found; system API incorrectly imported; in case this exception is raised, the Program object will not contain the full system API and is most likely unusable
+    @throw IMPORT-SYSTEM-CONSTANTS-ERROR system constants already imported
+    @throw IMPORT-SYSTEM-API-ERROR parse options are locked on the Program object (nothing is changed); conflicting
+    object found; system API incorrectly imported; in case this exception is raised for a conflict, the Program
+    object will not contain the full system API and is most likely unusable
 
-    @note removes @ref Qore::PO_NO_INHERIT_SYSTEM_CONSTANTS from the parse option mask after a successful completion
+    @note
+    - removes @ref Qore::PO_NO_INHERIT_SYSTEM_CONSTANTS from the parse option mask after a successful completion
+    - a Program whose @ref locked_parse_options "parse options are locked" refuses the import if
+      @ref Qore::PO_NO_INHERIT_SYSTEM_CONSTANTS is a restriction that the lock keeps
+      (one inherited from the parent or given to a child when it is created, one taken from restricted code that
+      creates an independent or evaluation Program, or one held when
+      @ref Qore::Program::lockOptions() "lockOptions()" is called), as
+      @ref Qore::Program::disableParseOptions() "disableParseOptions()" refuses to lift it; nothing is changed then
 
-    @since %Qore 0.8.12
+    @since
+    - %Qore 0.8.12
+    - %Qore 3.0 honours the lock of the parse options
 */
 Program::importSystemConstants() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -4698,11 +4777,24 @@ Program::importSystemConstants() {
 pgm.importSystemFunctions();
     @endcode
 
-    @throw IMPORT-SYSTEM-API-ERROR objects already imported; parse options are locked on the Program object; conflicting object found; system API incorrectly imported; in case this exception is raised, the Program object will not contain the full system API and is most likely unusable
+    @throw IMPORT-SYSTEM-API-ERROR system functions already imported; parse options are locked on the Program object
+    (nothing is changed); conflicting object found; system API incorrectly imported; in case this exception is raised
+    for a conflict, the Program object will not contain the full system API and is most likely unusable
 
-    @note removes @ref Qore::PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS from the parse option mask after a successful completion
+    @note
+    - removes @ref Qore::PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS from the parse option mask after a successful completion
+    - a Program whose @ref locked_parse_options "parse options are locked" refuses the import if
+      @ref Qore::PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS is a restriction that the lock keeps
+      (one inherited from the parent or given to a child when it is created, one taken from restricted code that
+      creates an independent or evaluation Program, or one held when
+      @ref Qore::Program::lockOptions() "lockOptions()" is called), as
+      @ref Qore::Program::disableParseOptions() "disableParseOptions()" refuses to lift it; nothing is changed then
 
-    @since %Qore 0.8.12
+    @since
+    - %Qore 0.8.12
+    - %Qore 3.0 refuses the import as @ref Qore::Program::disableParseOptions() "disableParseOptions()" refuses to
+      lift the option: only a restriction that the lock keeps refuses it, not every lock, so an option that the
+      Program has but that the lock does not keep may be lifted
 */
 Program::importSystemFunctions() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -4724,15 +4816,23 @@ pgm.importSystemApi();
 
     This method also merges the builtin feature / module list from the source calling context as well
 
-    @throw IMPORT-SYSTEM-API-ERROR objects already imported; parse options are locked on the Program object;
-    conflicting object found; system API incorrectly imported; in case this exception is raised, the Program object
-    will not contain the full system API and is most likely unusable
+    @throw IMPORT-SYSTEM-CLASSES-ERROR system classes or hashdecls already imported (nothing is changed)
+    @throw IMPORT-SYSTEM-CONSTANTS-ERROR system constants already imported (nothing is changed)
+    @throw IMPORT-SYSTEM-API-ERROR system functions already imported or parse options are locked on the Program
+    object (nothing is changed); conflicting object found; system API incorrectly imported; in case this exception is
+    raised for a conflict, the Program object will not contain the full system API and is most likely unusable
 
-    @note removes @ref Qore::PO_NO_INHERIT_SYSTEM_CLASSES, @ref Qore::PO_NO_INHERIT_SYSTEM_HASHDECLS,
-    @ref Qore::PO_NO_INHERIT_SYSTEM_CONSTANTS, and @ref Qore::PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS from the parse option
-    mask after a successful completion
+    @note
+    - removes @ref Qore::PO_NO_INHERIT_SYSTEM_CLASSES, @ref Qore::PO_NO_INHERIT_SYSTEM_HASHDECLS,
+      @ref Qore::PO_NO_INHERIT_SYSTEM_CONSTANTS, and @ref Qore::PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS from the parse
+      option mask after a successful completion
+    - every option is checked before anything is imported: if the definitions of one of them were imported already,
+      or if one of them is locked in (see @ref Qore::Program::importSystemClasses() "importSystemClasses()"), nothing
+      is changed
 
-    @since %Qore 0.8.12
+    @since
+    - %Qore 0.8.12
+    - %Qore 3.0 honours the lock of the parse options and checks every option before it imports anything
 */
 Program::importSystemApi() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -5180,7 +5280,7 @@ list<hash<auto>> Program::findFunctionVariants(string function_name) [flags=NAME
 list<int> l = pgm.getThreadList();
     @endcode
 
-    @return a list of thread IDs active in this Program
+    @return a list of thread IDs active in this Program, in no specified order
 
     @note the %Program of a user module does not list the threads that run its code for calls from other Programs;
     those threads are listed by the Programs that called it (see @ref user_module_runtime_context)

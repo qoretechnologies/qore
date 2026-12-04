@@ -35,6 +35,20 @@
 
 #define _QORE_QOREOBJECT_H
 
+#include <qore/ReferenceHolder.h>
+
+class QoreStringNode;
+class QoreHashNode;
+class QoreListNode;
+class QoreClass;
+class QoreMethod;
+class QoreValue;
+class RuntimeConfig;
+class AbstractPrivateData;
+class ExceptionSink;
+
+#include <qore/AbstractQoreNode.h>
+
 class AutoVLock;
 class VRMutex;
 class BuiltinCopy;

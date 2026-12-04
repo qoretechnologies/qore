@@ -289,7 +289,9 @@ int FtpControlPollOperationPriv::startRecvLine(ExceptionSink* xsink) {
 int FtpControlPollOperationPriv::startSslUpgrade(ExceptionSink* xsink) {
     assert(!current_op);
     ctrl_sock->ref();  // ref for inner op (takes ownership)
+    ReferenceHolder<QoreSocketObject> sock_ref(ctrl_sock, xsink);
     current_op = new SocketUpgradeClientSslPollOperation(xsink, ctrl_sock);
+    sock_ref.release();
     if (*xsink) {
         releaseCurrentOp(xsink);
         setClosed();
@@ -1091,7 +1093,9 @@ QoreHashNode* FtpPortAcceptPollOperationPriv::handleAcceptComplete(ExceptionSink
     if (secure_data) {
         // Start SSL upgrade on the accepted socket
         client_sock->ref();  // ref for the SSL op
+        ReferenceHolder<QoreSocketObject> sock_ref(client_sock, xsink);
         current_op = new SocketUpgradeClientSslPollOperation(xsink, client_sock);
+        sock_ref.release();
         if (*xsink) {
             releaseCurrentOp(xsink);
             state = AcceptState::COMPLETE;

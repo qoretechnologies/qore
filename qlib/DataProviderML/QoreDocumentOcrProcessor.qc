@@ -56,7 +56,7 @@ public class QoreDocumentOcrProcessor inherits AbstractDataProviderMLProcessor {
         #! Constructor options
         const ConstructorOptions = {
             "document_field": <DataProviderOptionInfo>{
-                "display_name": "Document Field",
+                "display_name": "Document field",
                 "short_desc": "Which field contains the document binary data",
                 "desc": "The name of the field in each record containing the document "
                     "as binary data. Supported formats: PDF, PNG, JPEG, TIFF, BMP, GIF, "
@@ -66,7 +66,7 @@ public class QoreDocumentOcrProcessor inherits AbstractDataProviderMLProcessor {
                 "input_field_names": True,
             },
             "mime_type_field": <DataProviderOptionInfo>{
-                "display_name": "MIME Type Field",
+                "display_name": "MIME type field",
                 "short_desc": "Optional field with the document MIME type",
                 "desc": "The name of an optional field containing the document's MIME type "
                     "(e.g., `application/pdf`, `image/tiff`). If provided, helps with "
@@ -77,7 +77,7 @@ public class QoreDocumentOcrProcessor inherits AbstractDataProviderMLProcessor {
                 "input_field_names": True,
             },
             "language": <DataProviderOptionInfo>{
-                "display_name": "OCR Language",
+                "display_name": "OCR language",
                 "short_desc": "Language for OCR text recognition",
                 "desc": "Tesseract language code(s) for OCR. Use `+` to combine "
                     "languages (e.g., `eng+deu` for English and German). Default: `eng`.",
@@ -86,7 +86,7 @@ public class QoreDocumentOcrProcessor inherits AbstractDataProviderMLProcessor {
                 "default_value": "eng",
             },
             "dpi": <DataProviderOptionInfo>{
-                "display_name": "Scan Resolution (DPI)",
+                "display_name": "Scan resolution (DPI)",
                 "short_desc": "Resolution for rasterizing scanned PDF pages",
                 "desc": "Resolution in dots per inch for rasterizing scanned PDF pages "
                     "before OCR. Higher values improve accuracy but use more memory.\n\n"
@@ -109,14 +109,14 @@ public class QoreDocumentOcrProcessor inherits AbstractDataProviderMLProcessor {
                     },
                     <AllowedValueInfo>{
                         "value": 600,
-                        "display_name": "High Quality (600 DPI)",
+                        "display_name": "High quality (600 DPI)",
                         "desc": "Best for small text or poor scans — slower",
                     },
                 ),
                 "allowed_values_creatable": True,
             },
             "scanned_threshold": <DataProviderOptionInfo>{
-                "display_name": "Scanned Page Threshold",
+                "display_name": "Scanned page threshold",
                 "short_desc": "Minimum characters for a PDF page to be considered digital",
                 "desc": "If a PDF page has fewer than this many characters of extractable "
                     "text, it is treated as scanned and OCR is applied. Default: `50`.",

@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem REST ShipStation do zarządzania wysyłkami i fulfillment.\n\nShipStation to przeglądarkowa aplikacja do zarządzania wysyłkami, która ułatwia realizację zamówień dla firm e-commerce. Integracja umożliwia zarządzanie zamówieniami, przesyłkami, kurierami, produktami, sklepami i magazynami.\n\n**Uwaga:** Ta integracja używa **interfejsu API V1** ShipStation i wymaga poświadczeń V1 (para klucz API + sekret API). Klucze API V2 nie są kompatybilne."
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "ShipStation REST Connection",
+          "source": "ShipStation REST connection",
           "message": "Połączenie REST ShipStation"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

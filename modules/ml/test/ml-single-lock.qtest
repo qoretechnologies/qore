@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - threads that wait for the mutexes of the models of the ml module
 #
 # ml-single-lock.qtest
 #

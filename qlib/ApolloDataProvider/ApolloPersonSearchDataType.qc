@@ -38,13 +38,13 @@ public class ApolloPersonSearchDataType inherits HashDataType {
             },
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "First name",
                 "desc": "The first name of the person",
             },
             "last_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Last name",
                 "desc": "The last name of the person",
             },
@@ -68,7 +68,7 @@ public class ApolloPersonSearchDataType inherits HashDataType {
             },
             "organization_name": {
                 "type": StringOrNothingType,
-                "display_name": "Organization Name",
+                "display_name": "Organization name",
                 "short_desc": "Company name",
                 "desc": "The name of the company the person belongs to",
             },

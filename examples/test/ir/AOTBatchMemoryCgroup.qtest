@@ -37,15 +37,12 @@ class AOTBatchMemoryCgroupTest inherits QUnit::Test {
     }
 
     private {
-        string qcc_bin;
         string libqore_dir;
     }
 
     constructor() : QUnit::Test("AOTBatchMemoryCgroupTest", "1.0", \ARGV) {
         string qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
 
         addTestCase("concurrent batch compiles in a memory-limited cgroup", \testConcurrentBatches());
 
@@ -91,7 +88,7 @@ class AOTBatchMemoryCgroupTest inherits QUnit::Test {
     }
 
     private string compileCommand(string out_dir, list<string> files) {
-        return sprintf("%s -O3 -c --output-dir=%s %s", q(qcc_bin), q(out_dir),
+        return sprintf("%s -O3 -c --output-dir=%s %s", q(TestInterpreter::require_qcc_compiler()), q(out_dir),
             (foldl $1 + " " + $2, (map q($1), files)));
     }
 

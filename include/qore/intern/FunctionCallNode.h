@@ -879,6 +879,15 @@ protected:
             RuntimeConfig& rc, QoreObject* o, const qore_class_private* ctx,
             const AbstractQoreFunctionVariant* call_variant, ExceptionSink* xsink) const;
 
+    //! the dynamic dispatch of execByNameImpl() with pre-evaluated arguments for a lookup that may hand a Program
+    //! entry over to the call (qore_class_private::mayNeedCrossProgramDispatchEntry(), qore#8207)
+    /** Out of line, so that the dispatch entry, which lives until the call returns, does not enlarge the frame of
+        exec(), which is on the per-call path of interpreted code (tools/stack-usage-budgets.txt)
+    */
+    template <bool Lexical>
+    DLLLOCAL QoreValue execByNameTmpArgsDispatchEntry(LexicalSemanticPolicy policy, QoreObject* o, const char* c_str,
+            const qore_class_private* ctx, RuntimeConfig& rc, ExceptionSink* xsink) const;
+
 public:
     DLLLOCAL AbstractMethodCallNode(const QoreProgramLocation* loc, qore_type_t t, QoreParseListNode* n_args,
             const QoreClass* n_qc = nullptr, const QoreMethod* m = nullptr)

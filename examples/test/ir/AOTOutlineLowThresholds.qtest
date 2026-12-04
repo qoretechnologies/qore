@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in qcc executables and in children that run the AST
-# test-platform: macos - the AOT code generation and linking of qcc executables with outlined function-body helpers
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -92,7 +91,6 @@ t();
 
     private {
         string qore_bin;
-        string qcc_bin;
         #! the library path of the qcc compiles and of the executables
         string lib_env;
     }
@@ -100,11 +98,6 @@ t();
     constructor() : QUnit::Test("AOTOutlineLowThresholdsTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
         lib_env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
         addTestCase("loops with the outliner's thresholds forced low", \testLowThresholds());
         set_return_value(main());
@@ -120,6 +113,7 @@ t();
 
     testLowThresholds() {
         TmpDir dir("qore-aot-outline-low-");
+        *string qcc_bin = TestInterpreter::qcc_compiler();
         foreach hash<auto> i in (Scripts.pairIterator()) {
             string src = join_paths(dir.path, i.key + ".q");
             writeFile(src, i.value);
@@ -128,6 +122,9 @@ t();
             assertEq(0, r.rc, sprintf("%s: AST exit status (output: %y)", i.key, r.out));
             string expected = r.stdout;
             assertTrue(expected.size() > 0, sprintf("%s: the AST prints something", i.key));
+            if (!qcc_bin) {
+                continue;
+            }
             foreach string opt in (OptLevels) {
                 foreach int target in (Targets) {
                     string what = sprintf("%s %s target %d", i.key, opt, target);

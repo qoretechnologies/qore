@@ -8,7 +8,7 @@
           "message": "Підключення до REST API ShipStation для управління доставкою та виконанням замовлень.\n\nShipStation — це веб-програмне забезпечення для доставки, яке спрощує виконання замовлень для електронних магазинів. Ця інтеграція дозволяє керувати замовленнями, відправками, перевізниками, товарами, магазинами та складами.\n\n**Важливо:** ця інтеграція використовує **V1 API** ShipStation і потребує облікових даних V1 API (пара API-ключа та API-секрету). API-ключі V2 ShipStation несумісні."
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "ShipStation REST Connection",
+          "source": "ShipStation REST connection",
           "message": "Підключення REST ShipStation"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

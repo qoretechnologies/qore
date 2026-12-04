@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: parent - most of its checks run in Programs of its own process; it runs one qcc executable
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -9,6 +10,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 %requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
 %requires FsUtil
 
 %exec-class ProgramTeardownEntryTest
@@ -38,11 +40,37 @@ module ClosureModule {
     author = \"Qore Technologies, s.r.o.\";
     url = \"https://qore.org\";
     license = \"MIT\";
+    init = sub () {
+        ClosureModule::call_count = 0;
+        ClosureModule::held_var = 42;
+    };
 }
 
 public namespace ClosureModule {
+    public our int call_count;
+    public our int held_var;
     public code sub get_scalar() {
         return int sub (int a) { return a + 1; };
+    }
+    public code sub get_counted_scalar() {
+        return int sub (int a) {
+            ++call_count;
+            return a + 1;
+        };
+    }
+    public int sub get_call_count() {
+        return call_count;
+    }
+    public auto sub call_callback(code cb) {
+        return cb();
+    }
+    public reference<int> sub get_held_ref() {
+        return \\held_var;
+    }
+
+    #! a function of the module that a reference from another Program calls (qore#8241)
+    public int sub inc(int a) {
+        return a + 1;
     }
 }
 ";
@@ -50,6 +78,9 @@ public namespace ClosureModule {
         const ClosureKinds = {
             "computing from its arguments only": ("get_scalar", 6),
             "reading a global variable of its Program": ("get_global", 33),
+            # a call through a reference that the Program made to its own function holds the Program as well
+            # (qore#8342)
+            "a reference to a function of its Program": ("get_ref", 6),
         };
     }
 
@@ -72,10 +103,23 @@ public namespace ClosureModule {
                 "deleted", mode), \callWhileFunctionProgramDeleted(), ("--exec-mode=" + mode,));
             addTestCase(sprintf("%s: a call of a closure of a module from another Program while the module "
                 "cleanup runs", mode), \callModuleClosureDuringCleanup(), ("--exec-mode=" + mode,));
+            addTestCase(sprintf("%s: module cleanup closing between uncounted stop and counted entry refuses "
+                "the entry atomically (qore#8252)", mode), \callModuleClosureClosesBeforeCount(),
+                ("--exec-mode=" + mode,));
+            addTestCase(sprintf("%s: existing tidmap hold allows reference access after close while fresh call "
+                "is refused (qore#8252)", mode), \callModuleClosureExistingHoldVsFreshEntry(),
+                ("--exec-mode=" + mode,));
+            addTestCase(sprintf("%s: a call of a function of a module through a reference from another Program "
+                "while the module cleanup runs", mode), \callModuleClosureDuringCleanup(),
+                ("--exec-mode=" + mode, "\\ClosureModule::inc()"));
             foreach string kind in (keys ClosureKinds) {
                 addTestCase(sprintf("%s: a call of a closure of another Program (%s) while the closure's Program "
                     "is deleted", mode, kind), \callWhileClosureProgramDeleted(), ("--exec-mode=" + mode, kind));
             }
+        }
+        foreach string opt in (("-O0", "-O3")) {
+            addTestCase(sprintf("qcc %s: a call of a function of a compiled module through a reference from a compiled "
+                "program while the module cleanup runs", opt), \callModuleFunctionDuringCleanupCompiled(), (opt,));
         }
         set_return_value(main());
     }
@@ -380,7 +424,9 @@ Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
 p.parse(\"%modern
 our int base = 10;
 code sub get_scalar() { return int sub (int a) { return a + 1; }; }
-code sub get_global() { return int sub (int a) { return a + base; }; }\", \"p\");
+code sub get_global() { return int sub (int a) { return a + base; }; }
+int sub fn(int a) { return a + 1; }
+code sub get_ref() { return \\\\fn(); }\", \"p\");
 # initializes the global variable
 p.run();
 code c = p.callFunction(\"" + getter + "\");
@@ -442,14 +488,20 @@ try {
 } catch (hash<ExceptionInfo> ex) {
     after = ex.err;
 }
-printf(\"before=%y held=%y counted=%y early=%y waiting=%y pending=%d continued=%y rv=%y err=%y after=%s\\n\", before,
-    held, counted, early, waiting, pending, continued, rv, err, after);
+printf(\"before=%y held=%y counted=%y early=%y waiting=%y pending=%d continued=%y rv=%y err=%y after=%s fast=%y\\n\",
+    before, held, counted, early, waiting, pending, continued, rv, err, after,
+    call_function(\"dbg_function_reference_fast_calls\") > 0);
 ", opts, "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1");
         assertEq("0", r.rc, sprintf("the child exits normally: %s", r.output));
         assertRegex(sprintf("before=%d held=True counted=True early=False waiting=True pending=1 continued=True rv=%d "
             "err=null after=PROGRAM-ERROR", expected, expected), r.output, sprintf("the call held the closure's "
             "Program before it read anything of the closure's code, the deletion waited for it, and a call after the "
             "deletion failed: %s", r.output));
+        # a reference to a function of the Program takes the direct call path in the IR and JIT modes (qore#8342)
+        if (getter == "get_ref" && (opts == "--exec-mode=ir" || opts == "--exec-mode=jit")) {
+            assertRegex("fast=True", r.output, sprintf("the calls through the reference took the direct call path: "
+                "%s", r.output));
+        }
     }
 
     #! a call of a closure of a module from another Program holds the module's Program while the module cleanup runs
@@ -461,18 +513,35 @@ printf(\"before=%y held=%y counted=%y early=%y waiting=%y pending=%d continued=%
         that step of the cleanup (dbg_stop_module_uncounted_entries_async()), which must wait for the call; the call
         then gives the same value as before, and nothing of the closure's code was read before the call held the
         module's Program.  The module's code runs on the IR tier after its first call (QORE_IR_THRESHOLD=1), so that
-        the calls of its closure from native code and from the IR interpreter take their fast paths.
+        the calls of its closure from native code and from the IR interpreter take their fast paths.  The same holds
+        for a call of a function of the module through a reference (\a callee), whose fast path of native code held
+        nothing for a module's Program while module lifetime was active (qore#8241).
+
+        @param opts the options of the child (its execution mode)
+        @param callee the expression of the code that the child calls: a closure of the module, or a reference to a
+        function of the module
     */
-    callModuleClosureDuringCleanup(string opts) {
+    callModuleClosureDuringCleanup(string opts, string callee = "ClosureModule::get_scalar()") {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the Program entry hold requires a debug build");
         }
-        hash<auto> r = runChild("%modern
+        hash<auto> r = runChild(moduleCleanupScript(callee), opts, "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1",
+            {"ClosureModule.qm": ClosureModuleCode});
+        assertEq("0", r.rc, sprintf("the child exits normally: %s", r.output));
+        assertRegex("before=6 held=True early=False waiting=True continued=True rv=6 err=null stopped=True",
+            r.output, sprintf("the call held the module's Program before it read anything of the closure's code, "
+            "and the module cleanup waited for it: %s", r.output));
+    }
+
+    #! the script of a child that calls @p callee while the module cleanup runs (see callModuleClosureDuringCleanup())
+    private static string moduleCleanupScript(string callee) {
+        return "%modern
 %no-child-restrictions
 %prepend-module-path \"${SCRIPT_DIR}\"
 %requires ClosureModule
 
-code c = ClosureModule::get_scalar();
+code c = " + callee + ";
+int native_calls = call_function(\"dbg_function_reference_native_calls\");
 int sub run(code c, int n) {
     int t = 0;
     for (int i = 0; i < n; ++i) {
@@ -484,6 +553,8 @@ int before;
 for (int i = 0; i < 5; ++i) {
     before = run(c, 3);
 }
+# the calls took a call-reference entry of AOT code (a compiled program calling a function of a compiled module)
+bool native = call_function(\"dbg_function_reference_native_calls\") > native_calls;
 call_function(\"dbg_hold_program_entry\", c);
 *int rv;
 *string err;
@@ -510,13 +581,187 @@ done.waitForZero();
 if (held) {
     stopped = call_function(\"dbg_wait_module_uncounted_stopped\", " + StepTimeout + ");
 }
-printf(\"before=%y held=%y early=%y waiting=%y continued=%y rv=%y err=%y stopped=%y\\n\", before, held, early,
+printf(\"native=%y before=%y held=%y early=%y waiting=%y continued=%y rv=%y err=%y stopped=%y\\n\", native,
+    before, held, early,
     waiting, continued, rv, err, stopped);
+";
+    }
+
+    #! callModuleClosureDuringCleanup() with a reference to a function of the module, in a program and a module
+    #! compiled with qcc (\a opt): the calls take the call-reference entry of the module function's AOT code
+    #! (native=True), whose code is read only after the call held the module's Program (qore#8241)
+    callModuleFunctionDuringCleanupCompiled(string opt) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the Program entry hold requires a debug build");
+        }
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-program-teardown-entry-aot-");
+        File mf();
+        mf.open2(tmp.path + "/ClosureModule.qm", O_CREAT | O_TRUNC | O_WRONLY);
+        mf.write(ClosureModuleCode);
+        mf.close();
+        string output = backquote(sprintf("cd %s && %s %s -m -o ClosureModule.qmod ClosureModule.qm 2>&1",
+            tmp.path, qcc, opt));
+        assertTrue(is_file(tmp.path + "/ClosureModule.qmod"), "the module compiled: " + output);
+        unlink(tmp.path + "/ClosureModule.qm");
+        File f();
+        f.open2(tmp.path + "/child.q", O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(moduleCleanupScript("\\ClosureModule::inc()"));
+        f.close();
+        output = backquote(sprintf("cd %s && QORE_MODULE_DIR=%s %s %s -o child child.q 2>&1", tmp.path, tmp.path, qcc,
+            opt));
+        assertTrue(is_file(tmp.path + "/child"), "the program compiled: " + output);
+        # the executable runs through the harness, which keeps the loader's warnings out of its output (qore#7805)
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+            "QORE_MODULE_DIR=%s %s/child --enable-debug", tmp.path, tmp.path), NOTHING, "QORE_JIT_TIMING=1");
+        output = r.out;
+        assertEq(0, r.rc, sprintf("the child exits normally: %s", output));
+        assertEq("", r.stderr, "the child writes nothing to stderr");
+        assertRegex("native=True before=6 held=True early=False waiting=True continued=True rv=6 err=null "
+            "stopped=True", r.stdout, sprintf("the AOT call-reference entry was read only after the call held the "
+            "module's Program, and the module cleanup waited for it: %s", r.out));
+    }
+
+    #! module cleanup closing after uncounted entries stop but before counted entry is refused atomically (qore#8252)
+    /** Holds the entering thread right before the counted entry (ProgramThreadCountContextHelper::setOtherProgram()
+        in ast/ir and QoreNativeCallProgramPin::pinOther() in jit/tiered), closes module Programs and completes
+        waitForTermination() on the module's Program while it is held, and then lets it continue.  Because the closed
+        check and counted entry are atomic under the Program's lock, the call is refused with PROGRAM-ERROR instead of
+        entering the closed Program after waitForTermination() has already proceeded.
+    */
+    callModuleClosureClosesBeforeCount(string opts) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the Program entry hold requires a debug build");
+        }
+        hash<auto> r = runChild("%modern
+%no-child-restrictions
+%prepend-module-path \"${SCRIPT_DIR}\"
+%requires ClosureModule
+
+code c = ClosureModule::get_counted_scalar();
+int sub run(code c, int n) {
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += c(i);
+    }
+    return t;
+}
+int before;
+for (int i = 0; i < 5; ++i) {
+    before = run(c, 3);
+}
+int calls_before = ClosureModule::get_call_count();
+# stop uncounted entries first so the next call takes the counted entry path
+call_function(\"dbg_stop_module_uncounted_entries_async\");
+bool stopped = call_function(\"dbg_wait_module_uncounted_stopped\", " + StepTimeout + ");
+call_function(\"dbg_hold_program_entry_before_count\", c);
+*int rv;
+*string err;
+*string desc;
+Counter done(1);
+background sub () {
+    try {
+        # single call: if the held attempt wrongly succeeds, rv is 1 and call_count increments
+        rv = run(c, 1);
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+        desc = ex.desc;
+    }
+    done.dec();
+}();
+bool held = call_function(\"dbg_wait_program_entry_held\", " + StepTimeout + ");
+*bool closed;
+if (held) {
+    closed = call_function(\"dbg_close_module_programs_and_wait\", c);
+}
+bool continued = call_function(\"dbg_continue_program_entry\", " + StepTimeout + ");
+done.waitForZero();
+int calls_after = ClosureModule::get_call_count();
+printf(\"before=%y stopped=%y held=%y closed=%y continued=%y rv=%y err=%y closed_desc=%y calls_same=%y\\n\", before,
+    stopped, held, closed, continued, rv, err,
+    desc =~ /cannot be entered by another thread while the modules are deleted/, calls_after == calls_before);
 ", opts, "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1", {"ClosureModule.qm": ClosureModuleCode});
         assertEq("0", r.rc, sprintf("the child exits normally: %s", r.output));
-        assertRegex("before=6 held=True early=False waiting=True continued=True rv=6 err=null stopped=True",
-            r.output, sprintf("the call held the module's Program before it read anything of the closure's code, "
-            "and the module cleanup waited for it: %s", r.output));
+        assertRegex("before=6 stopped=True held=True closed=True continued=True rv=null err=\"PROGRAM-ERROR\" "
+            "closed_desc=True calls_same=True", r.output, sprintf("the counted entry saw module Programs closed "
+            "atomically under plock and refused with PROGRAM-ERROR without invoking the callee: %s", r.output));
+    }
+
+    #! a thread already counted in a module Program's tidmap can still access module references after close, while a
+    #! fresh call into the closed module Program from that same thread is refused (qore#8252)
+    callModuleClosureExistingHoldVsFreshEntry(string opts) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the Program entry hold requires a debug build");
+        }
+        hash<auto> r = runChild("%modern
+%no-child-restrictions
+%prepend-module-path \"${SCRIPT_DIR}\"
+%requires ClosureModule
+
+code c = ClosureModule::get_counted_scalar();
+int sub run_one(code c) {
+    return c(0);
+}
+for (int i = 0; i < 5; ++i) {
+    run_one(c);
+}
+int calls_before = ClosureModule::get_call_count();
+# stop uncounted entries so the worker enters ClosureModule with a counted tidmap entry
+call_function(\"dbg_stop_module_uncounted_entries_async\");
+bool stopped = call_function(\"dbg_wait_module_uncounted_stopped\", " + StepTimeout + ");
+
+Queue entered();
+Queue closed_sig();
+*int before_close;
+*int ref_val;
+*string ref_err;
+*string fresh_err;
+*string fresh_desc;
+Counter done(1);
+# module-owned reference (lvalue_ref::pgm == ClosureModule)
+reference<int> mref = ClosureModule::get_held_ref();
+background sub () {
+    on_exit done.dec();
+    ClosureModule::call_callback(sub () {
+        # this thread is now counted in ClosureModule's tidmap
+        before_close = mref;
+        entered.push(True);
+        closed_sig.get(" + StepTimeout + ");
+        # existing tidmap hold: resolving a module-owned reference still succeeds after close
+        try {
+            ref_val = mref;
+        } catch (hash<ExceptionInfo> ex) {
+            ref_err = ex.err;
+        }
+        # fresh call into the closed module Program must be refused even though tid is in tidmap
+        try {
+            run_one(c);
+        } catch (hash<ExceptionInfo> ex) {
+            fresh_err = ex.err;
+            fresh_desc = ex.desc;
+        }
+    });
+}();
+bool worker_in = entered.get(" + StepTimeout + ");
+# close module Programs on the main thread without blocking in waitForTermination() yet (100% deterministic)
+bool closed_now = call_function(\"dbg_close_module_programs_and_wait\", c, False);
+closed_sig.push(True);
+# wait for the worker to finish its reference read, attempt the fresh call, and leave ClosureModule
+bool waited = call_function(\"dbg_close_module_programs_and_wait\", c, True);
+done.waitForZero();
+int calls_after = ClosureModule::get_call_count();
+printf(\"stopped=%y worker_in=%y closed_now=%y waited=%y before_close=%y ref_val=%y ref_err=%y fresh_err=%y closed_desc=%y calls_same=%y\\n\",
+    stopped, worker_in, closed_now, waited, before_close, ref_val, ref_err, fresh_err,
+    fresh_desc =~ /cannot be entered by another thread while the modules are deleted/, calls_after == calls_before);
+", opts, "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1", {"ClosureModule.qm": ClosureModuleCode});
+        assertEq("0", r.rc, sprintf("the child exits normally: %s", r.output));
+        assertRegex("stopped=True worker_in=True closed_now=True waited=True before_close=42 ref_val=42 ref_err=null "
+            "fresh_err=\"PROGRAM-ERROR\" closed_desc=True calls_same=True", r.output,
+            sprintf("existing tidmap hold allowed module-owned reference access while fresh call was refused: %s",
+                r.output));
     }
 
     #! a Program is found by the background compiler only with its own ID

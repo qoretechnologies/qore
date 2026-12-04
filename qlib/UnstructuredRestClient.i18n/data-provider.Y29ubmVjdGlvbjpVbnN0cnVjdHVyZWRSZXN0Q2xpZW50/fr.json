@@ -8,7 +8,7 @@
           "message": "Une connexion à [Unstructured.io](https://unstructured.io), qui transforme les documents en données utilisables par une application IA.\n\nUne seule connexion sert les deux API d'Unstructured avec la même clé :\n- l'**API Partition**, qui découpe les PDF, fichiers Office, HTML, images et courriels en un arbre d'éléments typés\n- l'**API Plateforme**, qui gère les connecteurs source et destination, les flux qui les relient et les tâches qui les exécutent\n\nFonctionne avec les déploiements hébergés et auto-hébergés d'Unstructured — même module, URL différente. Une clé API est émise pour un déploiement et rejetée par les autres ; lorsque le déploiement configuré rejette la clé, la connexion tente les autres déploiements connus lors de la prochaine ping et se déplace vers celui qui l'accepte.\n\nAuth : l'en-tête `unstructured-api-key`, que la ping vérifie."
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Unstructured.io Connection",
+          "source": "Unstructured.io connection",
           "message": "Connexion Unstructured.io"
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {

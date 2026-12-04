@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/1.1 connections whose socket is deleted while the async I/O controller dispatches them
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -112,7 +111,7 @@ class DeletingTarget inherits HttpAsyncTarget {
                 return r;
             }
             case "/delcounter-raise": {
-                Counter c = info.listener.dispatch_counter;
+                Counter c = info.listener.getDispatchCounter();
                 delete c;
                 deleted.push(path);
                 throw "TEST-ERROR", "the request fails after its Counter was deleted";
@@ -137,7 +136,7 @@ class DeletingTarget inherits HttpAsyncTarget {
                 throw "TEST-ERROR", "the preparation fails after the socket was deleted";
             }
             case "/prep-delcounter-raise": {
-                Counter c = info.listener.dispatch_counter;
+                Counter c = info.listener.getDispatchCounter();
                 delete c;
                 deleted.push(path);
                 throw "TEST-ERROR", "the preparation fails after the Counter was deleted";
@@ -306,7 +305,7 @@ class HttpServerDeletedDispatchObjectsTest inherits QUnit::Test {
         sock.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", path));
         HttpServer::HttpListenerInterface l = listeners.get(HangTimeout);
         # the Counter that counts the request (a deleted Counter is no value)
-        *Counter dc = l.dispatch_counter;
+        *Counter dc = l.getDispatchCounter();
         on_exit releaseCount(dc);
         assertEq(path, deleted.get(HangTimeout), "the target has deleted the object of the case");
 

@@ -1,0 +1,146 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%exec-class DateIso8601DurationCancellationTest
+
+#! The ISO 8601 duration parser checks for cancellation while it reads a long string
+/** A duration string can be of any length: a number can have any number of leading zeroes or fraction digits, and
+    white space can follow it.  The parser read such a string to its end with no cancellation check, so a cancelled
+    thread could not be stopped while it parsed one; it now checks at a fixed interval of the characters it reads
+    (PR #5578).
+
+    The strings are parsed by a thread whose cancellation is pending: the thread is cancelled while it waits on a
+    counter, catches the exception and goes on with the request still pending (as cleanup code does), so the next
+    check of the thread raises it again, with no timing involved.
+*/
+class DateIso8601DurationCancellationTest inherits QUnit::Test {
+    public {
+        #! the length of the long part of each string; far more characters than the interval of the checks
+        const Len = 100000;
+    }
+
+    constructor() : QUnit::Test("DateIso8601DurationCancellation", "1.0", \ARGV) {
+        addTestCase("cancelled parse", \cancelledParse());
+        addTestCase("check interval", \checkInterval());
+        set_return_value(main());
+    }
+
+    #! returns the long strings, each one with its expected result once the thread is no longer cancelled
+    private static list<hash<auto>> longStrings() {
+        string zeroes = strmul("0", Len);
+        string ws = strmul(" ", Len);
+        return (
+            # leading zeroes of a number
+            {"name": "leading zeroes", "str": "P" + zeroes + "1D", "val": 1D},
+            # leading zeroes of a time component
+            {"name": "time leading zeroes", "str": "PT" + zeroes + "2H", "val": 2h},
+            # the digits of a decimal fraction, which are read and then computed from
+            {"name": "fraction digits", "str": "PT0." + zeroes + "1S", "val": 0s},
+            {"name": "fraction digits with a value", "str": "PT1." + "5" + zeroes + "S", "val": 1s + 500ms},
+            {"name": "negative fraction digits", "str": "PT-1." + "5" + zeroes + "M", "val": -1m - 30s},
+            # trailing white space
+            {"name": "trailing white space", "str": "P1D" + ws, "val": 1D},
+            # the fraction digits of the alternative format
+            {"name": "alternative fraction", "str": "P0000-00-00T00:00:01." + zeroes + "1", "val": 1s},
+            # the trailing white space of the alternative format
+            {"name": "alternative white space", "str": "P0000-00-01" + ws, "val": 1D},
+            # the digits before a ':', which give an error once read
+            {"name": "digits before a colon", "str": "P" + zeroes + ":", "err": "INVALID-DATE"},
+        );
+    }
+
+    #! Parses the long strings in a thread whose cancellation is pending, then once it is no longer cancelled
+    cancelledParse() {
+        list<hash<auto>> strs = longStrings();
+        assertEq(9, strs.size());
+        list<auto> cancelled;
+        list<auto> results;
+        Counter blocked(1);
+        Counter done(1);
+        int tid = background sub () {
+            on_exit done.dec();
+            # a check point that only the cancellation ends
+            try {
+                blocked.waitForZero();
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "THREAD-CANCELLED") {
+                    rethrow;
+                }
+            }
+            # the cancellation is still pending, so a loop here would raise it at its own check point: each string is
+            # parsed by a statement of its own, and each parse of a long string checks and raises it
+            cancelled = (
+                tryParse(strs[0].str), tryParse(strs[1].str), tryParse(strs[2].str), tryParse(strs[3].str),
+                tryParse(strs[4].str), tryParse(strs[5].str), tryParse(strs[6].str), tryParse(strs[7].str),
+                tryParse(strs[8].str),
+            );
+            clear_thread_cancel();
+            results = map tryParse($1.str), strs;
+        }();
+        # the request is kept until the thread waits, so the thread is cancelled wherever it is
+        assertTrue(cancel_thread(tid, "duration cancellation test"));
+        # the timeout is only a hang guard: "blocked" is never decremented, so if waiting were no longer a
+        # cancellation point, the test would fail here after the timeout
+        if (done.waitForZero(5m)) {
+            printf("the parsing thread did not end\n");
+            exit(1);
+        }
+
+        assertEq(9, cancelled.size());
+        foreach hash<auto> h in (strs) {
+            int i = $#;
+            auto ex = cancelled[i];
+            assertEq("THREAD-CANCELLED", ex.typeCode() == NT_HASH ? ex.err : ex, h.name + ": cancelled");
+            assertRegex("^ISO 8601 duration parsing", ex.typeCode() == NT_HASH ? ex.desc : "", h.name
+                + ": raised by the parser");
+            if (h.err) {
+                assertEq(h.err, results[i].typeCode() == NT_HASH ? results[i].err : results[i], h.name
+                    + ": error after the cancellation was cleared");
+            } else {
+                assertEq(h.val, results[i], h.name + ": value after the cancellation was cleared");
+            }
+        }
+    }
+
+    #! returns the date parsed from a string, or the exception that the parse raises
+    private static auto tryParse(string str) {
+        try {
+            return date(str);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! The parser checks at a fixed interval of the characters it reads, and not at all for a short string
+    checkInterval() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+        # a short string makes no check
+        auto val;
+        assertEq(0, checks("P1Y2M3DT4H5M6S", \val), "a short string");
+        assertEq(1Y + 2M + 3D + 4h + 5m + 6s, val, "a short string: value");
+        assertEq(0, checks("P0001-02-03T04:05:06", \val), "a short string in the alternative format");
+        assertEq(1Y + 2M + 3D + 4h + 5m + 6s, val, "a short string in the alternative format: value");
+        # a long string makes a check for each interval of the characters read
+        foreach hash<auto> h in (longStrings()) {
+            int n = checks(h.str, \val);
+            assertEq(h.err ?? h.val, h.err ? val.err : val, h.name + ": value");
+            # at least one check for each interval of the characters read (expected first, then actual)
+            assertGe(Len / 100, n, h.name + ": checks for each interval");
+            # each long part is read at most four times (scanned, then computed for a fraction)
+            assertLe(4 * (Len / 100 + 10), n, h.name + ": checks bounded by the length");
+        }
+    }
+
+    #! returns the number of cancellation checks that the parse of a string makes, with its result in \a val
+    private static int checks(string str, reference<auto> val) {
+        int start = call_function("dbg_get_cancel_check_count");
+        val = tryParse(str);
+        return call_function("dbg_get_cancel_check_count") - start;
+    }
+}

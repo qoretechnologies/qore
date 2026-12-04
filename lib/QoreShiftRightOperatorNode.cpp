@@ -29,10 +29,13 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreStatementTemps.h"
 
-QoreString QoreShiftRightOperatorNode::op_str(">> (shift right) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreShiftRightOperatorNode_op_str_storage(">> (shift right) operator expression");
+QoreString& QoreShiftRightOperatorNode::op_str = QoreShiftRightOperatorNode_op_str_storage.value;
 
 QoreValue QoreShiftRightOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
     QoreOperandEvalHolder lh(left, xsink, this->snapshotLeft());
@@ -40,7 +43,7 @@ QoreValue QoreShiftRightOperatorNode::evalImpl(bool& needs_deref, ExceptionSink*
     QoreOperandEvalHolder rh(right, xsink);
     if (*xsink) return QoreValue();
 
-    return lh->getAsBigInt() >> rh->getAsBigInt();
+    return qore_int_shr(lh->getAsBigInt(), rh->getAsBigInt());
 }
 
 int QoreShiftRightOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {

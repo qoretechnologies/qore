@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in qcc executables and in child processes that set their own execution mode
 # Copyright (C) 2026 Qore Technologies, s.r.o.  SPDX-License-Identifier: MIT
-# test-platform: macos - AOT code generation and linking of the debug IR of a program that a debugger runs
 
 # A debugger's return, break or continue request at a step event of AOT code is taken as by the AST interpreter
 # (#6200, #6201).
@@ -54,6 +53,9 @@ class AOTDebugIRFlowTest inherits QUnit::Test {
             ("facts_typed", "return", "facts_typed_first", 3),
             # an immediately called closure, whose return facts the native code of a caller can rely on
             ("facts_closure", "return", "facts_closure_first", 3),
+            # a local declared without a value whose assignment a break skips (qore#8348)
+            ("declared", "break", "declared_store", 1),
+            ("declared", "continue", "declared_store", 1),
         );
 
         #! the environment that has the AOT compiler outline the loop body of outlined() (see

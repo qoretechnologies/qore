@@ -102,7 +102,7 @@ public class TallyBlockDataType inherits HashDataType {
                 "example_value": "550e8400-e29b-41d4-a716-446655440000",
             },
             "groupType": {
-                "display_name": "Group Type",
+                "display_name": "Group type",
                 "short_desc": "The group type for this block",
                 "desc": "The group type identifier; for standalone blocks, this should match the block "
                     "`type`; for child blocks (e.g., dropdown options), use the parent block's type",

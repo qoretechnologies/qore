@@ -29,12 +29,16 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreStatementTemps.h"
 
-QoreString QoreUnaryMinusOperatorNode::unaryminus_str("unary minus (-) operator expression");
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreString> QoreUnaryMinusOperatorNode_unaryminus_str_storage(
+    "unary minus (-) operator expression");
+QoreString& QoreUnaryMinusOperatorNode::unaryminus_str = QoreUnaryMinusOperatorNode_unaryminus_str_storage.value;
 
 // if del is true, then the returned QoreString * should be deleted, if false, then it must not be
 QoreString *QoreUnaryMinusOperatorNode::getAsString(bool& del, int foff, ExceptionSink* xsink) const {
@@ -75,7 +79,7 @@ QoreValue QoreUnaryMinusOperatorNode::evalImpl(bool& needs_deref, ExceptionSink*
         case NT_CHAR:
         case NT_INT: {
             // QoreValue(int64) may allocate a QoreBigIntNode for large integers
-            QoreValue result(-(v->getAsBigInt()));
+            QoreValue result(qore_int_neg(v->getAsBigInt()));
             // If a node was created (stored as pointer), set needs_deref = true
             needs_deref = result.isPointer();
             return result;

@@ -98,7 +98,7 @@ public class CohereChatRequestDataType inherits HashDataType {
                 "example_value": 0.3,
             },
             "max_tokens": {
-                "display_name": "Max Tokens",
+                "display_name": "Max tokens",
                 "short_desc": "Maximum tokens to emit",
                 "desc": "Maximum number of tokens to generate.",
                 "type": AbstractDataProviderTypeMap."*softint",
@@ -144,7 +144,7 @@ public class CohereChatRequestDataType inherits HashDataType {
                 ),
             },
             "response_format": {
-                "display_name": "Response Format",
+                "display_name": "Response format",
                 "short_desc": "Force structured output (e.g. JSON schema)",
                 "desc": "Hash that forces a structured response shape, e.g. "
                     "`{type: \"json_object\"}` or "
@@ -175,7 +175,7 @@ public class CohereChatResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "finish_reason": {
-                "display_name": "Finish Reason",
+                "display_name": "Finish reason",
                 "desc": "Why generation stopped: `COMPLETE`, `MAX_TOKENS`, `TOOL_CALL`, "
                     "`STOP_SEQUENCE`, etc.",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -224,7 +224,7 @@ public class CohereEmbedRequestDataType inherits HashDataType {
                 "example_value": ("Hello, world!",),
             },
             "input_type": {
-                "display_name": "Input Type",
+                "display_name": "Input type",
                 "short_desc": "Task hint (required for v3 models)",
                 "desc": "Task hint required by Cohere v3 embedding models.  Choosing the "
                     "right input type improves retrieval relevance — query and document "
@@ -335,7 +335,7 @@ public class CohereRerankRequestDataType inherits HashDataType {
                 "example_value": 5,
             },
             "return_documents": {
-                "display_name": "Return Documents",
+                "display_name": "Return documents",
                 "short_desc": "Whether to echo the document text in the response",
                 "desc": "When `True` (default), each result includes the document.",
                 "type": AbstractDataProviderTypeMap."*softbool",

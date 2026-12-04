@@ -62,7 +62,7 @@ public class GoHighLevelOpportunityDataType inherits HashDataType {
             },
             "assignedTo": {
                 "type": StringOrNothingType,
-                "display_name": "Assigned To",
+                "display_name": "Assigned to",
                 "short_desc": "User ID the opportunity is assigned to",
                 "desc": "User ID the opportunity is assigned to",
             },
@@ -92,13 +92,13 @@ public class GoHighLevelOpportunityDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Timestamp when the opportunity was created",
                 "desc": "Timestamp when the opportunity was created",
             },
             "updatedAt": {
                 "type": DateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Timestamp when the opportunity was last updated",
                 "desc": "Timestamp when the opportunity was last updated",
             },
@@ -116,7 +116,7 @@ public class GoHighLevelOpportunityDataType inherits HashDataType {
             },
             "customFields": {
                 "type": new SoftListDataType(new GoHighLevelCustomFieldDataType(), True),
-                "display_name": "Custom Fields",
+                "display_name": "Custom fields",
                 "short_desc": "Custom field values for the opportunity",
                 "desc": "Custom field values for the opportunity; each entry has an `id` "
                     "(custom field ID) and `field_value`",

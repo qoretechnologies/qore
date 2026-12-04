@@ -35,6 +35,8 @@
 #ifndef QORE_REFERENCE_HOLDER_H_
 #define QORE_REFERENCE_HOLDER_H_
 
+#include <qore/common.h>
+
 #include <cstdlib>
 #include <utility>
 

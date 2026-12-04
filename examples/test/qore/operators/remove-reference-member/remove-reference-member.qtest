@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in children with explicit modes and qcc
-# test-platform: macos - JIT and AOT (qcc) code generation and linking of remove through references
 
 # remove and delete through a reference to a member of self, from a function that has no object of its own
 # (qore#8094): the reference is resolved in its own context (its object and class), as its other uses resolve it; the
@@ -22,7 +21,6 @@ class RemoveReferenceMemberTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? libdir + DirSep + "qcc";
         string prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
             + " QORE_LIBDIR=" + quote(libdir) + " ";
         string worker = get_script_dir() + "/worker.q";
@@ -63,6 +61,7 @@ class RemoveReferenceMemberTest inherits QUnit::Test {
     private checkAot(int opt) {
         TmpDir tmp("remove-reference-member-");
         string exe = tmp.path + "/worker";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         checked(prefix + quote(qcc_bin) + sprintf(" -O%d -o ", opt) + quote(exe) + " " + quote(worker));
         assertTrue(is_file(exe), "qcc produced the executable");
         foreach bool debug in (False, True) {

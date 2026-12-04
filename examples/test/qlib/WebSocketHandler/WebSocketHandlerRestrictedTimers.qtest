@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT execution and qcc AOT executable linking of the module-owned timer checks
 
 %modern
 
@@ -63,7 +62,6 @@ undeclared own timer: True
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
         string mod_dir;
 
         #! the code of the service
@@ -73,7 +71,6 @@ undeclared own timer: True
     constructor() : QUnit::Test("WebSocketHandlerRestrictedTimers", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = TestInterpreter::qcc_compiler() ?? "qcc";
         # the module path, where a module's domain declaration applies: the qlib modules and the fixtures
         string script_dir = realpath(get_script_dir());
         service = script_dir + DirSep + "WebSocketHandlerRestrictedTimersService.q";
@@ -104,6 +101,7 @@ undeclared own timer: True
 
         # a qcc-compiled executable
         string exe = tmp.path + DirSep + "child";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s %s -O0 -o %s %s 2>&1", env, qcc_bin, exe, child));
         assertTrue(is_file(exe), sprintf("qcc compiled the executable: %s", out));
         assertEq(Expected, backquote(sprintf("%s %s %s 2>/dev/null", env, exe, service)), "qcc");

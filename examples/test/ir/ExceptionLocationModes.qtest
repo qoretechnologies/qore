@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - the runtime locations that JIT and AOT native code store for exceptions
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -766,17 +765,11 @@ sub runBodyClosure() {
     private {
         string qore_bin;
         string libqore_dir;
-        string qcc_bin;
     }
 
     constructor() : QUnit::Test("ExceptionLocationModes", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-        if (!is_file(qcc_bin)) {
-            qcc_bin = "qcc";
-        }
         addTestCase("exceptions are located alike in every execution mode", \testLocations());
         addTestCase("exceptions are located alike in the IR of AOT images", \testAotIrLocations());
         addTestCase("exceptions raised by summaries of directly called probes are located alike",
@@ -819,7 +812,11 @@ sub runBodyClosure() {
                 wrong{mode} = diff;
             }
         }
+        *string qcc_bin = TestInterpreter::qcc_compiler();
         foreach string opt in ("-O0", "-O3") {
+            if (!qcc_bin) {
+                break;
+            }
             string exe = tmp.path + DirSep + "exception-location" + opt.lwr();
             string out = backquote(sprintf("%s %s %s -g -o %s %s 2>&1", env, qcc_bin, opt, exe, path));
             if (!is_file(exe)) {
@@ -849,7 +846,11 @@ sub runBodyClosure() {
                 wrong{mode} = differences(expected, output);
             }
         }
+        *string qcc_bin = TestInterpreter::qcc_compiler();
         foreach string opt in ("-O0", "-O3") {
+            if (!qcc_bin) {
+                break;
+            }
             foreach string source in ("--strip-source", "--include-source") {
                 string exe = tmp.path + DirSep + "closure" + opt + source;
                 # Exercise both forms of the native exception epilogue. The table releases contiguous groups
@@ -923,6 +924,7 @@ for (int fail = -1; fail < 24; ++fail) {
             "AST ran both destructors");
         foreach string opt in ("-O0", "-O3") {
             string exe = tmp.path + DirSep + "body" + opt;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string compile = backquote(sprintf("%s QORE_AOT_DEBUG=1 QORE_AOT_OUTLINE_FN_MIN_INSTS=20 "
                 "QORE_AOT_OUTLINE_FN_MIN_BLOCKS=1 QORE_AOT_OUTLINE_FN_TARGET_INSTS=20 %s %s -g -o %s %s 2>&1",
                 env, qcc_bin, opt, exe, path));
@@ -946,6 +948,7 @@ for (int fail = -1; fail < 24; ++fail) {
         hash<string, list<string>> wrong();
         foreach string opt in ("-O0", "-O3") {
             string exe = tmp.path + DirSep + "exception-location" + opt.lwr();
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
             string out = backquote(sprintf("%s %s %s -g -o %s %s 2>&1", env, qcc_bin, opt, exe, path));
             if (!is_file(exe)) {
                 wrong{"qcc " + opt} = ("compilation failed: " + out,);
@@ -995,7 +998,11 @@ for (int fail = -1; fail < 24; ++fail) {
         string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
         hash<string, list<string>> wrong();
         list<string> exes = ();
+        *string qcc_bin = TestInterpreter::qcc_compiler();
         foreach string opt in ("-O0", "-O3") {
+            if (!qcc_bin) {
+                break;
+            }
             string exe = tmp.path + DirSep + "aot-ir-location" + opt.lwr();
             string out = backquote(sprintf("%s %s %s -g -o %s %s 2>&1", env, qcc_bin, opt, exe, path));
             if (!is_file(exe)) {
