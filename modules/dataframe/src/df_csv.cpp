@@ -20,18 +20,24 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <limits>
 #include <locale>
+#include <memory>
+#include <mutex>
 #include <ostream>
 #include <random>
 #include <streambuf>
 #include <string>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 #if defined(QORE_DF_HAVE_USELOCALE) && defined(__APPLE__)
