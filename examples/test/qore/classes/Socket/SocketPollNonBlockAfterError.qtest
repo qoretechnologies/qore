@@ -371,7 +371,7 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
 
         # Release the admitted step: it sees ended_with_error, refuses to run, and endStep() releases the claim
         call_function("dbg_poll_step_release", 0);
-        assertEq("SOCKET-POLL-OPERATION-ENDED", direct.get(), "the admitted step refuses to run after endWithError");
+        assertAdmittedStepEnded(direct, "receive");
 
         # Now the claim is released: reconnecting and starting a new receive works cleanly
         client.connect("127.0.0.1:" + listener.getSocketInfo().port);
@@ -418,13 +418,26 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         }), "accept claim release is deferred while the admitted step is active");
 
         call_function("dbg_poll_step_release", 0);
-        assertEq("SOCKET-POLL-OPERATION-ENDED", direct.get(), "the admitted accept step refuses to run");
+        assertAdmittedStepEnded(direct, "accept");
 
         # Now the claim is released: the socket can be reused
         AbstractPollOperation next = listener.startPollConnect("127.0.0.1:" + target.getSocketInfo().port);
         assertEq(NOTHING, drive(next), "a new connect on the socket completes after accept step ended");
         assertEq("SOCKET-POLL-OPERATION-ENDED", continueResult(op), "subsequent accept continuePoll is refused");
         remove op;
+    }
+
+    private assertAdmittedStepEnded(Queue direct, string step) {
+        auto result;
+        try {
+            result = direct.get(30s);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+            fail("the admitted " + step + " step did not report a result within 30 seconds after release");
+        }
+        assertEq("SOCKET-POLL-OPERATION-ENDED", result, "the admitted " + step + " step refuses to run after release");
     }
 
     controllerRejectedRecvTest() {
