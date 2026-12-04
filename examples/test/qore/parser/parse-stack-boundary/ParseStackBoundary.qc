@@ -454,7 +454,7 @@ public class ParseStackBoundaryBase inherits QUnit::Test {
         }
         string root = realpath(get_script_dir() + "/../../../../..");
         string libdir = getLibDir();
-        string qcc = getQcc(libdir);
+        string qcc = TestInterpreter::require_qcc_compiler();
         TmpDir dir("qore-parse-stack-aot-");
         string exe = build(dir.path, root, libdir);
         string src = dir.path + "/src";
@@ -516,22 +516,6 @@ public class ParseStackBoundaryBase inherits QUnit::Test {
     #! the number of AOT modules in the chain of AOT modules that require each other
     const AotRequiresChainLength = 100;
 
-    #! Returns the qcc that compiles the AOT modules: QCC, QORE_QCC, that of the build tree or that of the PATH
-    private string getQcc(string libdir) {
-        *string qcc = ENV.QCC ?: ENV.QORE_QCC;
-        if (!qcc && is_file(libdir + "/qcc")) {
-            qcc = libdir + "/qcc";
-        }
-        if (!qcc) {
-            # the qcc of the shell's search path, if any
-            qcc = TestBuildTools::find_command("qcc");
-        }
-        if (!qcc) {
-            testSkip("qcc is not available");
-        }
-        return qcc;
-    }
-
     #! compiles an AOT module with qcc, with only the modules of the given directory available
     private compileAotModule(string qcc, string libdir, string mdir, string path, string qmod) {
         int status;
@@ -558,7 +542,7 @@ public class ParseStackBoundaryBase inherits QUnit::Test {
         }
         string root = realpath(get_script_dir() + "/../../../../..");
         string libdir = getLibDir();
-        string qcc = getQcc(libdir);
+        string qcc = TestInterpreter::require_qcc_compiler();
         TmpDir dir("qore-parse-stack-aot-opt-");
         string exe = build(dir.path, root, libdir);
         string mdir = dir.path + "/modules";
