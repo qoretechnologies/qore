@@ -3385,6 +3385,11 @@ socket) and connects to the checked addresses only
     restrictions may use uncontrolled APIs, and their runtimes do not apply them (a known gap: they can exit the
     process, change its current directory or signal other processes, and start threads).
 
+    @ref Qore::Option::HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES "HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES" is
+    @ref True in versions of %Qore that apply the restriction classes; code that must also run with earlier versions,
+    such as code that grants a restricted %Program a class that it needs for an uncontrolled API, tests it with
+    <tt>%%ifdef HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES</tt>.
+
     A module declares the classes that its runtime enforces with \c qore_module_declare_enforced_domains() in its
     initialization, or for each class with \c QoreClass::setEnforcedDomains(); a runtime that enforces a class
     records the restrictions of the code that creates its programs or objects with

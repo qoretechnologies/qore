@@ -87,6 +87,7 @@ public class UncontrolledApiRestrictionClassesTest inherits QUnit::Test {
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
 
         addTestCase("constant and module hash", \constantTest());
+        addTestCase("feature option", \featureOptionTest());
         addTestCase("module declarations", \declarationTest());
         addTestCase("dynamic classes and scopes", \dynamicClassTest());
         addTestCase("module API helpers", \helperTest());
@@ -115,6 +116,40 @@ public class UncontrolledApiRestrictionClassesTest inherits QUnit::Test {
         assertEq(DOM_FILESYSTEM | DOM_NETWORK, UncontrolledProbe::moduleEnforced("uncontrolledenforce"));
         assertEq(0, UncontrolledProbe::moduleEnforced("uncontrolledprobe"));
         assertEq(0, UncontrolledProbe::moduleEnforced("no-such-module"));
+    }
+
+    #! the option that code tests for the restriction classes: a constant, an option entry and a parse define, also
+    #! in a Program restricted from every class
+    featureOptionTest() {
+        assertEq(True, Option::HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES);
+        hash<auto> opt = get_qore_option_hash().HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES;
+        assertEq("uncontrolled API restriction classes", opt.option);
+        assertEq("HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES", opt.constant);
+        assertEq("OPTION", opt.type);
+        assertEq(True, opt.value);
+        list<hash<auto>> l = select get_qore_option_list(), $1.constant == "HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES";
+        assertEq(1, l.size());
+        assertEq(opt, l[0]);
+
+        string defined = "none";
+%ifdef HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES
+        defined = "ifdef";
+%endif
+%ifndef HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES
+        defined = "ifndef";
+%endif
+        assertEq("ifdef", defined);
+
+        # a Program restricted from every class sees the define and the constant as unrestricted code does
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_PROCESS);
+        p.parse("string sub f() {
+%ifdef HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES
+    return sprintf(\"defined %y\", Option::HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES);
+%else
+    return \"undefined\";
+%endif
+}", "feature-option");
+        assertEq("defined True", p.callFunction("f"));
     }
 
     #! the declarations of the modules' init functions
