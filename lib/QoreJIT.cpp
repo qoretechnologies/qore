@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreJIT.h"
+#include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/QoreIRAnalysis.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/qore_program_private.h"
@@ -2180,6 +2181,21 @@ std::vector<std::string> QoreJIT::getLinkedSymbols(const llvm::Module& module) {
     return linked;
 }
 
+QoreJIT::CodeUnit::CodeUnit() = default;
+
+QoreJIT::CodeUnit::~CodeUnit() = default;
+
+#ifdef DEBUG
+namespace {
+//! the owner of the next code unit whose record fails (QoreJIT::dbgFailNextCodeUnitRecord())
+std::atomic<const void*> dbg_fail_code_unit_owner{nullptr};
+}
+
+bool QoreJIT::dbgFailNextCodeUnitRecord(const void* owner) {
+    return dbg_fail_code_unit_owner.exchange(owner, std::memory_order_acq_rel) != nullptr;
+}
+#endif
+
 void QoreJIT::addCodeUnitLocked(llvm::orc::ResourceTrackerSP rt, const std::vector<std::string>& linked,
         std::vector<std::string> symbols, const std::vector<const void*>& owners) noexcept {
     std::unique_ptr<CodeUnit> unit;
@@ -2191,6 +2207,16 @@ void QoreJIT::addCodeUnitLocked(llvm::orc::ResourceTrackerSP rt, const std::vect
         if (qore_jit_unit_type_refs) {
             unit->type_refs = std::move(*qore_jit_unit_type_refs);
         }
+#ifdef DEBUG
+        {
+            const void* fail_owner = dbg_fail_code_unit_owner.load(std::memory_order_acquire);
+            if (fail_owner && std::find(owners.begin(), owners.end(), fail_owner) != owners.end()
+                    && dbg_fail_code_unit_owner.compare_exchange_strong(fail_owner, nullptr,
+                        std::memory_order_acq_rel)) {
+                throw std::bad_alloc();
+            }
+        }
+#endif
         std::sort(symbols.begin(), symbols.end());
         symbols.erase(std::unique(symbols.begin(), symbols.end()), symbols.end());
         unit->symbols = std::move(symbols);
@@ -2227,8 +2253,8 @@ void QoreJIT::addCodeUnitLocked(llvm::orc::ResourceTrackerSP rt, const std::vect
             symbol_units[name] = unit.get();
         }
     } catch (...) {
-        // no memory: nothing refers to the unit, and its code stays in the JIT for the life of the process, as the
-        // code of a unit without an owner does
+        // no memory: nothing refers to the unit, and its code stays in the JIT until the JIT is released, as the code
+        // of a unit without an owner does; so do the mortal derived types that the code embeds (issue #6419)
         if (unit) {
             for (CodeUnit* dep : unit->deps) {
                 --dep->refs;
@@ -2241,10 +2267,19 @@ void QoreJIT::addCodeUnitLocked(llvm::orc::ResourceTrackerSP rt, const std::vect
                 i = i->second == unit.get() ? symbol_units.erase(i) : std::next(i);
             }
             code_units.erase(unit.get());
-        }
-        if (rt) {
-            // the extra reference keeps the tracker, and so its code, as unit->rt is released with the unit
-            rt->Retain();
+            // the unit is kept with its tracker and its types, with no allocation
+            unit->kept_next = kept_units;
+            kept_units = unit.release();
+        } else {
+            if (rt) {
+                // the extra reference keeps the tracker, and so its code, for the life of the process
+                rt->Retain();
+            }
+            // the types that the code embeds, which the compile collected, stay with it for the life of the process
+            if (qore_jit_unit_type_refs) {
+                QoreTypeRefSet* kept = qore_jit_unit_type_refs->release();
+                static_cast<void>(kept);
+            }
         }
         printd(0, "QoreJIT: a compiled module was not recorded as a code unit (out of memory); it stays\n");
         return;
@@ -4880,6 +4915,14 @@ void QoreJIT::releaseEngine() {
         // is destroyed, and are kept as the JIT is when its LLVM objects can be inconsistent
         std::lock_guard<std::mutex> lock(cache_mutex);
         for (CodeUnit* unit : code_units) {
+            if (unusable_after_fork && unit->rt) {
+                unit->rt->Retain();
+            }
+            delete unit;
+        }
+        while (kept_units) {
+            CodeUnit* unit = kept_units;
+            kept_units = unit->kept_next;
             if (unusable_after_fork && unit->rt) {
                 unit->rt->Retain();
             }

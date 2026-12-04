@@ -115,7 +115,7 @@ still be reading the pointer once the holder has dropped it.
 
 | Holder | File | Kind | Key | X-Pgm | Release / quiescence |
 |---|---|---|---|---|---|
-| type pointers compiled into JIT machine code as immediates (`getTypeInfoPointerArg()` plus direct casts; also `QoreTypeParamInstantiation*`) | `lib/QoreIRToLLVM.cpp:1529-1536` (about 13 callers), 9517, 19891, 19932, 20353, 20402, 23336, 23363, 23837, 24013, 24221, 27466, 33142, 33168, 33978, 34104, 36593, 37371; instantiations 22680, 22710, 26596, 26621, 27470, 27885, 28800 | C, D (including derived types created at codegen by `specializeType()`) | - | yes (specializations, importers, `deps`) | a `CodeUnit` is freed by `QoreJIT::releaseCodeOwner()` (Program teardown, `lib/QoreProgram.cpp:3752`; last specialization reference, `Function.cpp:7662`); units with no owner (AOT IR without a Program), OOM-recorded units, and units another unit links to (`deps`) can live for the process; old code survives drop/recompile until the owner is released.  **Cannot be evicted: an immediate cannot be patched.** |
+| type pointers compiled into JIT machine code as immediates (`getTypeInfoPointerArg()` plus direct casts; also `QoreTypeParamInstantiation*`) | `lib/QoreIRToLLVM.cpp:1529-1536` (about 13 callers), 9517, 19891, 19932, 20353, 20402, 23336, 23363, 23837, 24013, 24221, 27466, 33142, 33168, 33978, 34104, 36593, 37371; instantiations 22680, 22710, 26596, 26621, 27470, 27885, 28800 | C, D (including derived types created at codegen by `specializeType()`) | - | yes (specializations, importers, `deps`) | a `CodeUnit` is freed by `QoreJIT::releaseCodeOwner()` (Program teardown, `lib/QoreProgram.cpp:3752`; last specialization reference, `Function.cpp:7662`); units with no owner (AOT IR without a Program), units whose record failed for lack of memory (kept with their types in `QoreJIT::kept_units` until the JIT is released), and units another unit links to (`deps`) can live for the process; old code survives drop/recompile until the owner is released.  **Cannot be evicted: an immediate cannot be patched.** |
 | `QoreAOTContext::type_path_cache` (receiver to resolved type), `hashdecl_path_cache` | `include/qore/intern/QoreAOT.h:199-208,443,455-459`; `lib/JITRuntime.cpp:5948-6050` | C, D | addr + base-class serial for a parameterized class receiver (`JITRuntime.cpp:5320-5364`) | yes | the variant's `cached_aot_ctx`; **relies on parameterized class types never being freed** (comment at 5326) |
 | per-thread front caches for type and hashdecl paths | `JITRuntime.cpp:5444-5453,5978-5995` | C, D | addr, guarded by generation and `qore_get_method_dispatch_epoch()` | yes | invalid after an epoch bump; nothing bumps it when a derived type is freed |
 | per-thread instanceof cache (path address, Program id) to type | `JITRuntime.cpp:7457-7488` | C, D | path + Program id | no | **relies on "the global registries of complex types, which are not freed"** (comment at 7425) |
@@ -137,7 +137,7 @@ still be reading the pointer once the holder has dropped it.
 | parse-time AST nodes (`FunctionCallNode` type args and instantiations, `QoreParseListNode`/`QoreParseHashNode` types, operator nodes, `TryStatement`, `NewComplexTypeNode`, ...) | `FunctionCallNode.h:52-57,378,916-917` etc. | C, D | - | the Program's parse tree; some are read at run time by any thread running the Program |
 | thread state: `ThreadData::current_receiver_type_info`, `returnTypeInfo`, `implicit_arg*_type_info`, `thread_local runtime_type_param_instantiation`, `RuntimeConfig::return_type_info`, saved copies in context helpers; `CodeEvaluationHelper` per frame; `LValueHelper` / `lvinfo` | `lib/thread.cpp:740,901-909,2239-2240`; `lib/Function.cpp:127`; `Function.h:1185-1213`; `Variable.h:1114,1750` | C, D | - | the current frame or call: quiescent when the thread leaves the call (or Qore code) |
 | background thread start parameters `BGThreadParams::type_param_inst`, `receiver_type_info` | `lib/thread.cpp:2281-2283` | C, D | - | copied from the starting thread; read by the new thread at its start |
-| generic caches: `specialized_ir_cache` (above), `typed_hash_decl_private::parameterized_hashdecl_cache` | `typed_hash_decl_private.h:889-945`; evicted `lib/TypedHashDecl.cpp:440` | C, D | addr+serial (0 for D) | registered and evicted; the evicted entry is released after the locks (`qore_generic_cache_release_list_t`) |
+| generic caches: `specialized_ir_cache` (above), `typed_hash_decl_private::parameterized_hashdecl_cache` | `typed_hash_decl_private.h:889-945`; evicted `lib/TypedHashDecl.cpp:440` | C, D | addr+serial (0 for D) | registered and evicted: by the purge of a destroyed or retired declaration for the types that it destroys or retires, and for the mortal derived types built on it when it is retired (`qore_type_owner_released()`), not when they are freed, as a thread that stays in Qore code holds the free back; an entry made later for a retired mortal type is evicted when the type is freed with its group or handed to stage 1 (`qore_free_derived_type_groups()`); the evicted entry is released after the locks (`qore_generic_cache_release_list_t`) |
 | bookkeeping: `derived_type_keys`, `type_param_owner_keys`, `QoreGenericCacheRegistry::by_type` / `by_cache` | `lib/QoreTypeInfo.cpp:611,618,813-815` | C, D | addr | cleaned by the purge; registry entries for a freed derived type must be removed before its address can be reused |
 | the derived-type caches themselves | `lib/QoreTypeInfo.cpp:500-605` | D | addr of the types they are built on | the purge removes the entries; with freeing, a new type with an old address must not find a stale entry (it cannot: the entries are removed when retired) |
 
@@ -760,10 +760,21 @@ thread):
 |before stage 2|651|1643|
 |8 shards per type (`QORE_TYPE_REF_SHARDS`)|638|1620|
 
-Callgrind instructions per iteration of the sharded counts against the head before stage 2 (`rows.sh`, the minimum of
-5 allocation layouts): the standard rows are at most +167 (`mmse` in ast; `mi` and `ms`
-+132 in ir), most of them within 20; the rows of `bench-mortal.q`, which make and release values of mortal derived types, are at most +397 (`ml`:
-ast +397, ir +147, jit +209); the rows of `bench-gen.q` are at most +55 (`gh` in ir).
+Callgrind instructions per iteration of the sharded counts (`rows.sh`, the minimum of 5 allocation layouts), against
+the head before stage 2, which has no counting at all (not against the shared count word of the first stage 2 head):
+the standard rows are at most +167 (`mmse` in ast; `mi` and `ms` +132 in ir), most of them within 20; the rows of
+`bench-mortal.q`, which make and release values of mortal derived types, are at most +397 (`ml`: ast +397, ir +147,
+jit +209); the rows of `bench-gen.q` are at most +55 (`gh` in ir).
+
+Releases of a retired type (its Program deleted) cost no more than those of a live one.  In a bench where every thread
+copies one shared list of a retired `list<Foo>`, 8 threads were about 10% slower than the head before stage 2, but
+`perf c2c` attributes 98% of the cross-core cache line transfers to the reference count of the shared list itself,
+which every copy takes and releases, and none to a type, its counters or `qore_type_retirement_pending`; the scan
+(`qore_type_retirement_free()`) does not run in the loop, which neither waits nor leaves Qore code, and
+`qore_deref_derived_type()` takes 0.3% of the cycles.  The contention on the shared list depends on the timing of the
+loop, which is shorter with the sharded counts (762 against 815 ns per iteration with 1 thread).  With a list of the
+retired type per thread, so that only the type is shared, 8 threads take 1863 ns per iteration against 1950 ns before
+stage 2 (5 interleaved rounds on a loaded host), and `perf c2c` finds no shared line of the type.
 
 ## Costs (estimates, to be measured)
 

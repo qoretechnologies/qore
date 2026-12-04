@@ -2081,6 +2081,8 @@ bool qore_type_owner_released(QoreTypeOwner* owner) {
         return false;
     }
     std::vector<QoreTypeOwner*> release_list;
+    // the mortal derived types retired with it, whose entries the generic caches drop (below)
+    std::set<const QoreTypeInfo*> retired_mortal;
     bool rv;
     {
         AutoLocker al(ctl);
@@ -2131,6 +2133,11 @@ bool qore_type_owner_released(QoreTypeOwner* owner) {
         // is filled with one from now on (issue #6419)
         for (QoreDerivedTypeLink* l = owner->type_owner_derived_head; l; l = l->next) {
             l->type->setRetiredDerived();
+            try {
+                retired_mortal.insert(l->type);
+            } catch (std::bad_alloc&) {
+                // its entries are dropped when it is freed (qore_free_derived_type_groups())
+            }
         }
         // no other thread frees it while it is retired without the lock
         owner->type_owner_retiring = true;
@@ -2147,6 +2154,14 @@ bool qore_type_owner_released(QoreTypeOwner* owner) {
     // orphaned: they name the declaration's tombstone from now on (issue #6419)
     qore_purge_and_orphan_derived_types(owner->getTypeOwnerKey(), owner->getTypeOwnerType(),
         owner->getTypeOwnerOrNothingType(), owner, nullptr);
+    // the generic caches drop the entries made for its mortal derived types now, as for the derived types that the
+    // purge retires (issue #5765): a specialization made for a type built on a deleted Program's declarations is freed
+    // with the Program, while the types themselves are freed by a later scan; an entry made for one afterwards is
+    // dropped when it is freed
+    if (!retired_mortal.empty()) {
+        qore_generic_cache_release_list_t release;
+        qore_generic_cache_registry().evict(retired_mortal, release);
+    }
     owner->retireTypeOwner();
     {
         AutoLocker al(ctl);
@@ -2396,14 +2411,20 @@ static void qore_for_each_derived_type_component(const QoreTypeInfo* ti,
 #ifdef DEBUG
 //! the countdown of qore_dbg_fail_immortal_cascade(): 0 = off
 static std::atomic<int> dbg_immortal_cascade_fail{0};
+//! the thread whose allocations the countdown counts (another thread, such as a background JIT compile, does not
+//! consume it)
+static std::atomic<int> dbg_immortal_cascade_fail_tid{0};
 
 int qore_dbg_fail_immortal_cascade(int n) {
+    dbg_immortal_cascade_fail_tid.store(q_gettid(), std::memory_order_relaxed);
     return dbg_immortal_cascade_fail.exchange(n, std::memory_order_relaxed);
 }
 
-//! an allocation of the collection of qore_make_derived_type_immortal(): fails when the countdown reaches it
+//! an allocation of the collection of qore_make_derived_type_immortal(): fails when the countdown of the thread that
+//! armed it reaches it
 static void qore_dbg_immortal_cascade_alloc() {
     if (dbg_immortal_cascade_fail.load(std::memory_order_relaxed) > 0
+            && dbg_immortal_cascade_fail_tid.load(std::memory_order_relaxed) == q_gettid()
             && dbg_immortal_cascade_fail.fetch_sub(1, std::memory_order_relaxed) == 1) {
         throw std::bad_alloc();
     }
@@ -2553,6 +2574,9 @@ void qore_dbg_release_derived_deref() {
 //! the hold point of qore_dbg_hold_derived_deref(), right after the release of a reference to the derived type \a ti
 //! by the thread that the hold is armed for; returns true if the thread was held: the caller then ends the check of
 //! reads of freed types when it is done with the type
+/** It runs at every release of a reference to a mortal derived type, retired or not: an armed hold holds the armed
+    thread at its first release of a reference to any mortal derived type
+*/
 static bool qore_dbg_derived_deref_hold_point(const QoreTypeInfo* ti) {
     if (!dbg_derived_deref_hold_armed.load(std::memory_order_acquire)) {
         return false;
@@ -3479,6 +3503,9 @@ static void qore_retire_immortal_derived_types(const std::vector<const QoreTypeI
     std::vector<std::pair<QoreTypeOwner*, const QoreTypeInfo*>> named;
     {
         QoreTypeEpochEntryHelper epoch_entry;
+#ifdef DEBUG
+        qore_dbg_retirement_alloc(QRAP_HANDOFF_START);
+#endif
         for (size_t i = 0; i < immortal.size(); ++i) {
             if (retired_bases[i].empty()) {
                 QoreDerivedTypeOrphaner orphaner(nullptr);
@@ -3650,7 +3677,40 @@ static size_t qore_free_derived_type_groups() {
         // nothing was changed but immortal flags, which only keep types: a later scan takes the snapshots
         return 0;
     }
-    qore_retire_immortal_derived_types(immortal);
+    if (!immortal.empty()) {
+        try {
+            qore_retire_immortal_derived_types(immortal);
+        } catch (std::bad_alloc&) {
+            // no memory: the retired declarations that the types are built on are kept until library cleanup, as
+            // the types may have been orphaned from some of them only; the types stay linked and immortal, and a
+            // later scan hands them off again; nothing is allocated here.  Only the bases that a type is still linked
+            // to are marked, under ctl: a link keeps its base; a type that another retirement unlinked meanwhile was
+            // recorded by it, and its bases, which are kept only until that retirement's epoch, can have been freed
+            AutoLocker al(ctl);
+            for (const QoreTypeInfo* d : immortal) {
+                QoreDerivedTypeLink* links = d->getBaseLinks();
+                if (!links) {
+                    continue;
+                }
+                for (size_t j = 0, n = d->getBaseOwners()->size(); j < n; ++j) {
+                    QoreTypeOwner* o = links[j].base;
+                    if (o && o->type_owner_retired) {
+                        o->type_owner_unfreeable = true;
+                    }
+                }
+            }
+            return 0;
+        }
+        // the generic caches drop the entries made for the types handed off, as the purge of a declaration does for
+        // the derived types that it retires (issue #5765)
+        try {
+            std::set<const QoreTypeInfo*> ds(immortal.begin(), immortal.end());
+            qore_generic_cache_release_list_t release;
+            qore_generic_cache_registry().evict(ds, release);
+        } catch (std::bad_alloc&) {
+            // the entries stay; their keys are retired types, kept until library cleanup, which no other type takes
+        }
+    }
     if (!have_snaps) {
         return 0;
     }
@@ -3744,6 +3804,13 @@ static size_t qore_free_derived_type_groups() {
             qore_type_retirement_pending.store(false, std::memory_order_relaxed);
         }
     }
+    // the generic caches drop the entries made for the freed derived types (issue #5765: a specialization keyed by a
+    // derived type argument, such as Box<list<Foo>>), before their addresses can be reused; what they removed is
+    // released after the registrys lock is released, as the purge of a destroyed declarations types does
+    {
+        qore_generic_cache_release_list_t release;
+        qore_generic_cache_registry().evict(dead, release);
+    }
     // the last references: every declaration is freed first, then the derived types, which their destructors could
     // read; a type built on more than one of the declarations is in each of their groups and deleted once
     for (auto& f : to_free) {
@@ -3764,68 +3831,88 @@ size_t qore_type_retirement_free() {
         return 0;
     }
     qore_type_retirement_freeing = true;
+    // reset on every exit, also an exception: the frees of this thread are never disabled
+    struct FreeingReset {
+        ~FreeingReset() {
+            qore_type_retirement_freeing = false;
+        }
+    } freeing_reset;
     size_t freed = 0;
-    // a free releases what the declaration keeps, which can make another one freeable: repeated while it does
-    while (true) {
-        // the declarations that only their mortal derived types keep, freed with them (issue #6419)
-        freed += qore_free_derived_type_groups();
-        // the candidates are read before the threads are scanned (see qore_type_retirement_info())
-        std::vector<std::pair<QoreTypeOwner*, uint64_t>> candidates;
-        {
-            AutoLocker al(ctl);
-            for (QoreTypeOwner* o : retired_type_owners) {
-                // a member of a group of survivors is named by the other members without references: it is freed
-                // once the group is collected
-                if (o->type_owner_retire_epoch && !o->type_owner_retiring && !o->type_owner_unfreeable
-                        && !o->type_owner_kept_by && !o->type_owner_group && !o->type_owner_derived_head) {
+    try {
+        // a free releases what the declaration keeps, which can make another one freeable: repeated while it does
+        while (true) {
+            // the declarations that only their mortal derived types keep, freed with them (issue #6419)
+            freed += qore_free_derived_type_groups();
+            // the candidates are read before the threads are scanned (see qore_type_retirement_info())
+            std::vector<std::pair<QoreTypeOwner*, uint64_t>> candidates;
+            {
+                AutoLocker al(ctl);
+                for (QoreTypeOwner* o : retired_type_owners) {
+                    // a member of a group of survivors is named by the other members without references: it is freed
+                    // once the group is collected
+                    if (o->type_owner_retire_epoch && !o->type_owner_retiring && !o->type_owner_unfreeable
+                            && !o->type_owner_kept_by && !o->type_owner_group && !o->type_owner_derived_head) {
+#ifdef DEBUG
+                    qore_dbg_retirement_alloc(QRAP_FREE_CANDIDATE);
+#endif
                     candidates.emplace_back(o, o->type_owner_retire_epoch);
+                    }
+                }
+                if (retired_type_owners.empty()) {
+                    qore_type_retirement_pending.store(false, std::memory_order_relaxed);
                 }
             }
-            if (retired_type_owners.empty()) {
-                qore_type_retirement_pending.store(false, std::memory_order_relaxed);
+            if (candidates.empty()) {
+                break;
             }
-        }
-        if (candidates.empty()) {
-            break;
-        }
-        uint64_t min_epoch = qore_type_retirement_scan(0, nullptr);
-        std::vector<QoreTypeOwner*> to_free;
-        {
-            AutoLocker al(ctl);
-            for (auto& c : candidates) {
-                QoreTypeOwner* o = c.first;
-                if (min_epoch && min_epoch < c.second) {
-                    continue;
+#ifdef DEBUG
+            qore_dbg_retirement_alloc(QRAP_FREE_SCAN);
+#endif
+            uint64_t min_epoch = qore_type_retirement_scan(0, nullptr);
+            std::vector<QoreTypeOwner*> to_free;
+            // reserved before anything is changed: a declaration taken off retired_type_owners is always freed
+#ifdef DEBUG
+            qore_dbg_retirement_alloc(QRAP_FREE_TO_FREE);
+#endif
+            to_free.reserve(candidates.size());
+            {
+                AutoLocker al(ctl);
+                for (auto& c : candidates) {
+                    QoreTypeOwner* o = c.first;
+                    if (min_epoch && min_epoch < c.second) {
+                        continue;
+                    }
+                    auto i = std::find(retired_type_owners.begin(), retired_type_owners.end(), o);
+                    // only the retirement holds a reference: no thread can reach it anymore, so none can take one
+                    if (i == retired_type_owners.end() || o->type_owner_kept_by || o->type_owner_derived_head
+                            || o->type_owner_unfreeable
+                            || o->type_owner_group || !o->type_owner_retirement_ref
+                            || o->getTypeOwnerReferenceCount() != 1) {
+                        continue;
+                    }
+                    retired_type_owners.erase(i);
+                    o->type_owner_freeing = true;
+                    o->type_owner_retirement_ref = false;
+                    type_owner_release_keeps(o);
+                    to_free.push_back(o);
                 }
-                auto i = std::find(retired_type_owners.begin(), retired_type_owners.end(), o);
-                // only the retirement holds a reference: no thread can reach it anymore, so none can take one
-                if (i == retired_type_owners.end() || o->type_owner_kept_by || o->type_owner_derived_head
-                        || o->type_owner_unfreeable
-                        || o->type_owner_group || !o->type_owner_retirement_ref
-                        || o->getTypeOwnerReferenceCount() != 1) {
-                    continue;
+                if (retired_type_owners.empty()) {
+                    qore_type_retirement_pending.store(false, std::memory_order_relaxed);
                 }
-                retired_type_owners.erase(i);
-                o->type_owner_freeing = true;
-                o->type_owner_retirement_ref = false;
-                type_owner_release_keeps(o);
-                to_free.push_back(o);
             }
-            if (retired_type_owners.empty()) {
-                qore_type_retirement_pending.store(false, std::memory_order_relaxed);
+            if (to_free.empty()) {
+                break;
             }
+            for (QoreTypeOwner* o : to_free) {
+                // the last reference: qore_type_owner_released() returns false for it, and it is freed
+                o->derefTypeOwner();
+            }
+            freed += to_free.size();
+            qore_freed_retired_type_owners.fetch_add(to_free.size(), std::memory_order_relaxed);
         }
-        if (to_free.empty()) {
-            break;
-        }
-        for (QoreTypeOwner* o : to_free) {
-            // the last reference: qore_type_owner_released() returns false for it, and it is freed
-            o->derefTypeOwner();
-        }
-        freed += to_free.size();
-        qore_freed_retired_type_owners.fetch_add(to_free.size(), std::memory_order_relaxed);
+    } catch (std::bad_alloc&) {
+        // nothing was changed by the step that failed: a later scan frees what is left
     }
-    qore_type_retirement_freeing = false;
     return freed;
 }
 

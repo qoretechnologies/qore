@@ -1254,6 +1254,23 @@ static QoreValue f_dbg_type_immortal_fail_alloc(const QoreListNode* params, Runt
         static_cast<int>(get_param_value(params, 0).getAsBigInt())));
 }
 
+//! makes the record of the next JIT code unit of the given Program fail as for no memory, after the unit took the
+//! types that its code embeds (no Program: off); returns True if a failure armed before had not happened (#6419)
+static QoreValue f_dbg_jit_fail_next_code_unit_record(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    if (!obj) {
+        return QoreJIT::dbgFailNextCodeUnitRecord(nullptr);
+    }
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM,
+        xsink)), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    // the pointer is only compared with the owners of the code units
+    return QoreJIT::dbgFailNextCodeUnitRecord(*pgm);
+}
+
 //! makes the n-th next pass of this thread through a point of the free of retired declarations fail as for no memory
 //! (n 0: off; points: qore_retirement_alloc_point_e); returns the previous countdown (issue #6419)
 static QoreValue f_dbg_type_retirement_fail_alloc_at(const QoreListNode* params, RuntimeConfig& rc,
@@ -45229,6 +45246,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_type_retirement_fail_alloc_at", f_dbg_type_retirement_fail_alloc_at,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    qns.addBuiltinVariant("dbg_jit_fail_next_code_unit_record", f_dbg_jit_fail_next_code_unit_record,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolOrNothingTypeInfo, 1, objectOrNothingTypeInfo, QORE_PARAM_NO_ARG, "p");
     qns.addBuiltinVariant("dbg_type_scan_held_min_epoch", f_dbg_type_scan_held_min_epoch, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_release_type_scan", f_dbg_release_type_scan, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

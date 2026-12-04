@@ -698,11 +698,12 @@ DLLLOCAL bool qore_make_derived_type_immortal_now(const QoreTypeInfo* ti);
 //! countdown that was left: 0 if the failure armed before happened (issue #6419; tests)
 DLLLOCAL int qore_dbg_fail_derived_group_snapshot(int n);
 
-//! Holds the thread \a tid when it next releases the last reference to a retired mortal derived type, after the
-//! release and without a published epoch, until qore_dbg_release_derived_deref() (issue #6419; tests)
+//! Holds the thread \a tid when it next releases a reference to a mortal derived type (any, retired or not: the
+//! thread is held at its first such release), after the release and without a published epoch, until
+//! qore_dbg_release_derived_deref() (issue #6419; tests)
 DLLLOCAL void qore_dbg_hold_derived_deref(int tid);
 //! As qore_dbg_hold_derived_deref(), but the thread is held in Qore code with its published epoch, as a thread that
-//! releases the last reference to a type that it still uses
+//! releases a reference to a type that it still uses
 DLLLOCAL void qore_dbg_hold_derived_deref_in_code(int tid);
 //! Waits until a thread is held by qore_dbg_hold_derived_deref(); returns false on timeout
 DLLLOCAL bool qore_dbg_wait_derived_deref_held(int timeout_ms);
@@ -723,7 +724,8 @@ DLLLOCAL void qore_dbg_release_type_scan();
 //! (0: no thread was in Qore code)
 DLLLOCAL uint64_t qore_dbg_type_scan_held_min_epoch();
 //! Makes the \a n th allocation of the collection of the types that a type made immortal keeps fail with
-//! std::bad_alloc (0: off); returns the previous countdown
+//! std::bad_alloc in the calling thread (0: off; the allocations of other threads are not counted); returns the
+//! previous countdown
 DLLLOCAL int qore_dbg_fail_immortal_cascade(int n);
 //! The points of the free of retired declarations where a debug build can make an allocation fail (issue #6419)
 enum qore_retirement_alloc_point_e : int {

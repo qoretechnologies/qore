@@ -39,11 +39,23 @@ list<list<Foo>> sub mknested() { list<Foo> e = (); list<list<Foo>> l = (e,); ret
 list<Foo> sub mkref() { list<Foo> l = (); reference<list<Foo>> r = \\l; r = (); return l; }
 list<*Foo> sub mkstar() { list<*Foo> l = (new Foo(),); return l; }";
 
+        #! the function ret() checks its value against its return type at run time: its JIT code embeds list<Foo>
+        const JitSrc = "class Foo {}
+list<Foo> sub conv(auto v) { list<Foo> l = v; return l; }
+list<Foo> sub ret(auto v) { return v; }";
+
         #! generic declarations, whose type parameter types are made with them
         const GenericSrc = "class Box<T> { public { T v; } constructor(T v) { self.v = v; } T get() { return v; } }
 hashdecl Pair<T> { T a; }
 class Foo {}
 list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"a\": 1})); }";
+
+        #! the points of the free of retired declarations where an allocation can be made to fail (debug builds;
+        #! qore_retirement_alloc_point_e in the library)
+        const QRAP_HANDOFF_START = 1;
+        const QRAP_FREE_CANDIDATE = 3;
+        const QRAP_FREE_SCAN = 4;
+        const QRAP_FREE_TO_FREE = 5;
 
         #! the number of Program generations of the growth checks
         const Generations = 50;
@@ -74,7 +86,20 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
         addTestCase("a type that caches itself is made immortal once", \selfCachedImmortal());
         addTestCase("a type cached in an immortal type is immortal", \immortalKeyKeepsCached());
         addTestCase("a failed allocation while a type is made immortal changes nothing", \immortalFailAlloc());
+        addTestCase("the failure countdown of the immortal cascade counts the allocations of its thread only",
+            \immortalFailAllocThread());
+        addTestCase("a failed hand-off of an immortal type keeps its declarations, and the thread's frees go on",
+            \immortalHandOffFailAlloc());
+        foreach hash<auto> point in ({"point": QRAP_FREE_CANDIDATE, "name": "the record of a candidate"},
+                {"point": QRAP_FREE_SCAN, "name": "the scan of the threads"},
+                {"point": QRAP_FREE_TO_FREE, "name": "the list of the declarations to free"}) {
+            addTestCase(sprintf("a free that fails for lack of memory in %s loses no declaration, and the thread's "
+                "frees go on", point.name), \freeFailAlloc(), point.point);
+        }
         addTestCase("the second scan compares every counter of a type, not their sums", \refCountsCompare());
+        # last: the code that it keeps keeps its types until the end of the process
+        addTestCase("JIT code whose code unit cannot be recorded keeps the types that it embeds",
+            \jitUnitRecordFailure());
         set_return_value(main());
     }
 
@@ -590,8 +615,6 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
         assertEq("list<*object<Foo>>", widenRange(star));
     }
 
-    #! a mortal type cached in an immortal one after it became immortal is made immortal when it is stored; the
-    #! reference type cached in a list type is made immortal with it (issue #6419)
     #! the types that a type made immortal keeps are collected before any is made immortal, and a type is made immortal
     #! before it is cached: a failed allocation in the collection leaves every type mortal and the cache unset, and a
     #! retry makes them immortal (issue #6419)
@@ -647,6 +670,130 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
         assertTrue(call_function("dbg_type_mortality", star).immortal);
     }
 
+    #! the countdown of dbg_type_immortal_fail_alloc() counts the allocations of the thread that armed it: a type
+    #! made immortal in another thread (as a background JIT compile can) does not consume it (issue #6419)
+    immortalFailAllocThread() {
+        checkDebug();
+        free();
+        list<auto> other;
+        list<auto> mine;
+        # list<list<Foo>> of two Programs: distinct types whose collections allocate the same way
+        foreach string name in (("immortal-fail-other", "immortal-fail-mine")) {
+            Program p(Opts);
+            p.parse(Src, name);
+            if (other) {
+                mine = p.callFunction("mknested");
+            } else {
+                other = p.callFunction("mknested");
+            }
+            delete p;
+        }
+        on_exit call_function("dbg_type_immortal_fail_alloc", 0);
+        # the collection of this thread fails at its second allocation, as in immortalFailAlloc()
+        call_function("dbg_type_immortal_fail_alloc", 2);
+        Queue q();
+        background sub () {
+            try {
+                q.push(call_function("dbg_make_type_immortal", other));
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        auto other_result = q.get();
+        # right after the other thread: nothing in this thread makes a type immortal before
+        *string err;
+        try {
+            call_function("dbg_make_type_immortal", mine);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq(True, other_result, "the type is made immortal in another thread");
+        assertTrue(call_function("dbg_type_mortality", other).immortal);
+        assertEq("MEMORY-ALLOCATION-ERROR", err, "the countdown is left to the thread that armed it");
+        assertFalse(call_function("dbg_type_mortality", mine).immortal);
+    }
+
+    #! a scan that hands a type made immortal after its declaration was retired to stage 1 fails for lack of memory:
+    #! no exception leaves the scan, the declaration is kept (the type may be orphaned from it in part), and later
+    #! scans of the thread free what they can (issue #6419)
+    immortalHandOffFailAlloc() {
+        checkDebug();
+        free();
+        hash<auto> base = info();
+        list<auto> nested;
+        {
+            Program p(Opts);
+            p.parse(Src, "immortal-handoff-fail");
+            nested = p.callFunction("mknested");
+            delete p;
+        }
+        assertTrue(call_function("dbg_make_type_immortal", nested));
+        on_exit call_function("dbg_type_retirement_fail_alloc_at", QRAP_HANDOFF_START, 0);
+        call_function("dbg_type_retirement_fail_alloc_at", QRAP_HANDOFF_START, 1);
+        # the scan hands list<list<Foo>> off; the hand-off fails
+        free();
+        assertEq(0, call_function("dbg_type_retirement_fail_alloc_at", QRAP_HANDOFF_START, 0), "the hand-off failed");
+        hash<auto> after = info();
+        # the other declarations of the Program are freed; Foo's is kept
+        assertEq(base."pending declarations" + 1, after."pending declarations",
+            "the declaration of Foo is kept: " + sprintf("%y", after));
+        free();
+        assertEq(base."pending declarations" + 1, info()."pending declarations",
+            "the declaration of Foo is kept by later scans");
+        assertTrue(call_function("dbg_type_mortality", nested).immortal, "the type is still immortal");
+        # the frees of this thread go on
+        {
+            list<auto> kept = make();
+            remove kept;
+        }
+        free();
+        hash<auto> later = info();
+        assertGt(after."freed declarations", later."freed declarations", "a later scan frees declarations");
+    }
+
+    #! a free of retired declarations fails for lack of memory at \a point: no exception leaves it, no declaration is
+    #! lost (each is pending or freed), and the later frees of the thread free what is retired (issue #6419)
+    freeFailAlloc(int point) {
+        checkDebug();
+        free();
+        # a declaration that an earlier case keeps can stay pending
+        hash<auto> base = info();
+        list<auto> kept = retireFoo("free-fail-alloc-1");
+        hash<auto> retired = info();
+        on_exit call_function("dbg_type_retirement_fail_alloc_at", point, 0);
+        call_function("dbg_type_retirement_fail_alloc_at", point, 1);
+        # no exception leaves the free
+        free();
+        assertEq(0, call_function("dbg_type_retirement_fail_alloc_at", point, 0), "the allocation failed");
+        hash<auto> after = info();
+        assertEq(retired."pending declarations", after."pending declarations" + after."freed declarations"
+            - retired."freed declarations", "no declaration is lost");
+
+        # the frees of this thread go on: what is retired now is freed by the next free
+        kept += retireFoo("free-fail-alloc-2");
+        hash<auto> retired2 = info();
+        assertGt(after."pending declarations", retired2."pending declarations", "more declarations are retired");
+        free();
+        hash<auto> later = info();
+        assertGt(retired2."freed declarations", later."freed declarations", "the next free frees declarations");
+        assertGe(later."pending declarations", base."pending declarations", "the next free frees what this case "
+            "retired");
+        assertEq(retired2."pending declarations", later."pending declarations" + later."freed declarations"
+            - retired2."freed declarations", "no declaration is lost by the next free");
+    }
+
+    #! returns a value of a derived type, made immortal, of a new Program that is deleted: the declaration of its
+    #! class Foo is retired, and the value names its tombstone
+    static list<auto> retireFoo(string label) {
+        Program p(Opts);
+        p.parse("class Foo {} list<Foo> sub mk() { list<Foo> l = (); return l; }", label);
+        # the value itself is made immortal (not an element read back from a list<auto>)
+        auto v = p.callFunction("mk");
+        call_function("dbg_make_type_immortal", v);
+        delete p;
+        return (v,);
+    }
+
     #! the second phase of a scan frees a group only if every counter of each type is as in its snapshot: counters
     #! with a reference moved to another shard have the same sums, but are not the same (issue #6419)
     refCountsCompare() {
@@ -662,6 +809,44 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
         assertEq({"same": True, "moved": False}, h);
         remove l;
         free();
+    }
+
+    #! a mortal type cached in an immortal one after it became immortal is made immortal when it is stored; the
+    #! reference type cached in a list type is made immortal with it (issue #6419)
+    #! the record of the JIT code unit of a Program's function fails as for no memory after the unit took the types
+    #! that its code embeds: the code stays in the JIT, and so do the types, which are not freed when the Program is
+    #! deleted (issue #6419)
+    jitUnitRecordFailure() {
+        checkDebug();
+        free();
+        hash<auto> before = info();
+        list<auto> l;
+        {
+            Program p(Opts);
+            p.setExecMode(EM_JIT);
+            p.parse(JitSrc, "jit-unit-record");
+            list<auto> foos = p.callFunction("conv", ());
+            free();
+            # the record of the code unit of ret() fails
+            assertFalse(call_function("dbg_jit_fail_next_code_unit_record", p), "no failure was armed");
+            l = p.callFunction("ret", foos);
+            free();
+            if (call_function("dbg_jit_fail_next_code_unit_record")) {
+                testSkip("the function was not compiled by the JIT");
+            }
+            remove foos;
+            delete p;
+        }
+        assertEq("list<object<Foo>>", l.fullType());
+        remove l;
+        free();
+        free();
+        hash<auto> after = info();
+        # list<Foo>, which the kept code embeds, is not freed, and keeps the declaration of Foo
+        assertEq(before."pending declarations" + 1, after."pending declarations",
+            "the declaration of Foo is kept by the type that the kept code embeds: " + sprintf("%y", after));
+        assertEq(before."freed declarations", after."freed declarations",
+            "the declaration of Foo is not freed: " + sprintf("%y", after));
     }
 
     immortalKeyKeepsCached() {
