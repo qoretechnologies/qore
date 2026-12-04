@@ -1482,7 +1482,7 @@ static void optimizeModule(llvm::Module& module, int opt_level, const std::atomi
 #ifdef DEBUG
 // builds and runs the optimization pipeline of a module of one function with the calls of optimizeModule(), with an
 // optimization level whose bytes were never written, so that valgrind reports an uninitialised value that Qore's code
-// passes to LLVM (see examples/test/qore/misc/valgrind-suppressions.qtest: the suppressions of
+// passes to LLVM (see examples/test/qore/misc/ValgrindSuppressions.qc: the suppressions of
 // examples/test/valgrind.supp must not hide it)
 int qore_jit_dbg_pipeline_uninitialized_level() {
     // the native target, once for the process, as the JIT sets it up (the process may not have compiled code yet)
@@ -1526,8 +1526,14 @@ int qore_jit_dbg_pipeline_uninitialized_level() {
     PB.crossRegisterProxies(LAM, FAM, CGAM, MAM);
     // the level is copied from memory that was never written, as a bug of Qore's code could pass one
     std::unique_ptr<unsigned char[]> raw(new unsigned char[sizeof(llvm::OptimizationLevel)]);
+    // the compiler must not know that the buffer was never written: reading it is undefined behavior, and clang
+    // replaced the copy below with a constant level, so that no uninitialised value reached LLVM; the empty asm
+    // statement, which writes nothing, may write any memory that it can reach for all the compiler knows, so the copy
+    // reads the buffer at run time, and memcheck still sees its bytes as never written
+    unsigned char* raw_ptr = raw.get();
+    __asm__ __volatile__("" : : "r"(raw_ptr) : "memory");
     llvm::OptimizationLevel level = llvm::OptimizationLevel::O2;
-    memcpy(static_cast<void*>(&level), raw.get(), sizeof(level));
+    memcpy(static_cast<void*>(&level), raw_ptr, sizeof(level));
     auto MPM = PB.buildPerModuleDefaultPipeline(level);
     MPM.run(module, MAM);
     return 0;
