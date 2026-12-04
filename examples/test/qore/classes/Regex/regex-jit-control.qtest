@@ -4,6 +4,9 @@
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
 %exec-class RegexJitControlTest
 
 class RegexJitControlTest inherits QUnit::Test {
@@ -12,6 +15,7 @@ class RegexJitControlTest inherits QUnit::Test {
         addTestCase("substitution and iteration", \iteration());
         addTestCase("interpreter selection", \selection());
         addTestCase("immutable process setting", \immutableSetting());
+        addTestCase("valgrind disables PCRE2 JIT automatically", \valgrindDisablesJit());
         set_return_value(main());
     }
 
@@ -73,5 +77,58 @@ class RegexJitControlTest inherits QUnit::Test {
         }
         assertEq(0, setenv("QORE_PCRE2_NO_JIT", before == "jit" ? "1" : "0"));
         assertEq(before, engine(), "new patterns retain the process setting after environment changes");
+    }
+
+    #! qore#8475: under Valgrind, PCRE2 JIT is disabled automatically without QORE_PCRE2_NO_JIT=1
+    valgrindDisablesJit() {
+        string valgrind = trim(backquote("command -v valgrind 2>/dev/null || true"));
+        if (!valgrind) {
+            testSkip("valgrind is not available");
+        }
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string supp = normalize_dir(get_script_dir() + "/../../../valgrind.supp");
+        string supp_opt = is_file(supp) ? ("--suppressions=" + quote(supp) + " ") : "";
+
+        TmpDir tmp("qore-pcre2-valgrind-");
+        string script = tmp.path + DirSep + "repro.q";
+        {
+            File f();
+            f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\n"
+                "class C {\n"
+                "    constructor() {\n"
+                "        int matched = 0;\n"
+                "        foreach hash<CallStackInfo> h in (get_thread_call_stack()) {\n"
+                "            if (h.function =~ /::constructor$/) {\n"
+                "                ++matched;\n"
+                "            }\n"
+                "        }\n"
+                "        printf(\"matched=%d\\n\", matched);\n"
+                "    }\n"
+                "}\n"
+                "new C();\n"
+                "try {\n"
+                "    printf(\"engine=%s\\n\", (new Regex(\"(*LIMIT_DEPTH=1)a\")).match(\"a\") ? \"jit\" : \"no-match\");\n"
+                "} catch (hash<ExceptionInfo> ex) {\n"
+                "    printf(\"engine=%s\\n\", ex.err == \"REGEX-ERROR\" ? \"interpreter\" : ex.err);\n"
+                "}\n");
+            f.close();
+        }
+
+        string cmd = sprintf("env -u QORE_PCRE2_NO_JIT LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -q "
+            "--error-exitcode=99 %s%s -b --enable-debug %s 2>&1",
+            quote(libqore_dir), quote(libqore_dir), quote(valgrind), supp_opt, quote(qore_bin), quote(script));
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(0, rc, "valgrind exited cleanly without QORE_PCRE2_NO_JIT: " + out);
+        assertRegex("matched=1", out, "regex matched call stack constructor frame");
+        assertRegex("engine=interpreter", out, "PCRE2 JIT was disabled automatically under Valgrind");
+        assertFalse(out =~ /Conditional jump or move depends on uninitialised value|Invalid read/,
+            "no memcheck errors reported: " + out);
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
     }
 }

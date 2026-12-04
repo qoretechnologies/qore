@@ -87,11 +87,13 @@
 # is 'obj:*' matches every error: the entries that were here suppressed every
 # uninitialised-value report of a run, also a deliberate read of uninitialised
 # heap memory in a plain C++ program (qore#7296).  So there is no entry for
-# them: run valgrind with QORE_PCRE2_NO_JIT=1 (see README.md and AGENTS.md),
-# which makes Qore use PCRE2's interpreter.  The JIT is what keeps matching
-# linear on subjects over 5,000,000 bytes (PCRE2's interpreter disables its
-# required-code-unit start-of-match optimization past that size), so a test
-# that matches such subjects runs much longer under valgrind without it.
+# them: libqore disables PCRE2 JIT automatically when running under Valgrind
+# (qore_pcre2_jit_enabled(), qore#8475), and QORE_PCRE2_NO_JIT=1 also forces
+# PCRE2's interpreter explicitly (see README.md and AGENTS.md).  The JIT is
+# what keeps matching linear on subjects over 5,000,000 bytes (PCRE2's
+# interpreter disables its required-code-unit start-of-match optimization past
+# that size), so a test that matches such subjects runs much longer under
+# valgrind without it.
 #
 # ============================================================================
 # libLLVM: speculative reads of values that do not decide the outcome (qore#7296)

@@ -37,12 +37,36 @@
 #include <cstdlib>
 #include <cstring>
 
+#if __has_include(<valgrind/valgrind.h>)
+#include <valgrind/valgrind.h>
+#endif
+
 // read once, at the first call; set QORE_PCRE2_NO_JIT before starting Qore, including embedded runtimes
 bool qore_pcre2_jit_enabled() {
     static constinit QoreLazyValue<bool> enabled_setting([]() -> bool {
         QoreEnvironmentValue value_holder("QORE_PCRE2_NO_JIT");
         const char* value = value_holder.c_str();
-        return !value || std::strcmp(value, "1");
+        if (value && !std::strcmp(value, "1")) {
+            return false;
+        }
+        // PCRE2's JIT SIMD fast-forward engine (upstream src/pcre2_jit_simd_inc.h, disabled only when
+        // PCRE2 itself is built with --enable-valgrind / SUPPORT_VALGRIND) performs aligned vector loads
+        // past the subject end within the aligned block and masks off the trailing bytes.  Distribution
+        // libpcre2 packages are built without SUPPORT_VALGRIND, so Valgrind memcheck reports false-positive
+        // uninitialised-value errors on spare buffer capacity with unsymbolized JIT frames (qore#8475).
+        // Fall back to PCRE2's interpreter automatically when running under Valgrind.
+#if __has_include(<valgrind/valgrind.h>)
+        if (RUNNING_ON_VALGRIND) {
+            return false;
+        }
+#else
+        QoreEnvironmentValue preload_holder("LD_PRELOAD");
+        const char* preload = preload_holder.c_str();
+        if (preload && std::strstr(preload, "vgpreload_core-")) {
+            return false;
+        }
+#endif
+        return true;
     });
     const bool enabled = enabled_setting.get();
     return enabled;

@@ -61,8 +61,9 @@ class ExceptionSink;
 
 //! Returns true if PCRE2 regular expressions may be JIT-compiled, false if the interpreter must be used
 /** PCRE2 JIT compilation is disabled when the \c QORE_PCRE2_NO_JIT environment variable is set to exactly \c 1
-    when the process starts, for example to run under a memory checker such as valgrind, which cannot follow
-    JIT-generated code.  The setting is read once, at the first call, and does not change afterwards.
+    when the process starts, or automatically when the process runs under Valgrind (whose memcheck tool reports
+    false-positive uninitialised-value errors in PCRE2 JIT's SIMD fast-forward loops on distribution PCRE2 builds
+    without \c SUPPORT_VALGRIND).  The setting is read once, at the first call, and does not change afterwards.
 
     %Qore's own regular expressions follow this setting; a module that compiles PCRE2 patterns itself must not call
     \c pcre2_jit_compile() when this function returns false, so that one switch controls all PCRE2 JIT code in the
