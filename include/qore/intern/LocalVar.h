@@ -164,6 +164,13 @@ public:
     }
 
     DLLLOCAL void del(ExceptionSink* xsink) {
+        delInline(xsink);
+    }
+
+    //! del(), inlined explicitly into LocalVarValue::uninstantiate(), the release of a local variable at the end of
+    //! its scope, reached from LocalVar::uninstantiate() through thread_uninstantiate_lvar(): GCC's decision to inline
+    //! del() there depended on the size of the libqore unit (qore#5565, qore#6494; tools/hot-inlining.txt)
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void delInline(ExceptionSink* xsink) {
         // Discarding the value can re-enter deref() and delete this CVV for
         // self-capturing closures, so do not touch members after discard().
         block_cleared = true;
@@ -268,7 +275,7 @@ public:
     }
 
     DLLLOCAL void uninstantiate(ExceptionSink* xsink) {
-        del(xsink);
+        delInline(xsink);
     }
 
     DLLLOCAL void uninstantiateSelf() {

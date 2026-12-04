@@ -91,3 +91,10 @@ Var::getLValueIntern Var::hasWriteFlags
 # the lvalue type of a global declared with auto!, called by getLValueIntern() and getLValueFlagged(): out of line, the
 # call keeps the LValueHelper live in getLValueIntern(), which then saves a register in its prologue on every path
 Var::getLValueIntern get_no_narrow_lvalue_type
+# the end of a call frame (qore#5565): the release of the locals that a frame left on the stack is out of line
+# (ThreadLocalVariableData::popFrameBoundaryUnwind()); inlined, it made the fast path set up a register on every call
+thread_pop_frame_boundary ThreadLocalVariableData::popFrameBoundary
+# the release of a local variable at the end of its scope (qore#5565): VarValueBase::del() through delInline(), which
+# LocalVarValue::uninstantiate() calls; thread_uninstantiate_lvar() is inlined into LocalVar::uninstantiate() or not
+LocalVar::uninstantiate VarValueBase::del
+thread_uninstantiate_lvar VarValueBase::del

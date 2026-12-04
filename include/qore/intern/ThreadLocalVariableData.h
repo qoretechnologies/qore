@@ -46,6 +46,43 @@ private:
         int pos;        // position of the marker within the block
     };
     std::vector<FrameMarkerRecord> frame_marker_stack;
+
+    //! releases the locals that the frame left above its boundary marker and clears the marker; out of line, as
+    //! popFrameBoundary() reaches it only when the frame left locals on the stack or the marker is in another block
+    DLLLOCAL QORE_INTERN_NOINLINE void popFrameBoundaryUnwind(FrameMarkerRecord rec) {
+        // Navigate back to the marker position, cleaning up any variables that
+        // weren't properly uninstantiated by the function.
+        //
+        // Note: del() handles static_assignment variables (e.g. "self") safely
+        // by calling unassignIgnore() instead of removeValue().
+        //
+        // curr->pos should be at or near the marker position since the function
+        // should have uninstantiated most of its variables already.
+
+        // Navigate to the marker position - same block case
+        if (curr == rec.block) {
+            // Same block - uninstantiate back to the marker
+            while (curr->pos > rec.pos) {
+                uninstantiate(nullptr);
+            }
+        } else {
+            // Different block - navigate back and clean up
+            while (curr != rec.block || curr->pos > rec.pos) {
+                uninstantiate(nullptr);
+            }
+        }
+
+        // Verify the marker is where we recorded it
+        assert(curr == rec.block);
+        assert(curr->pos == rec.pos);
+        assert(curr->var[curr->pos].frame_boundary);
+        assert(curr->var[curr->pos].frame_marker_id == frame_count);
+
+        // Clear the marker in place
+        curr->var[curr->pos].frame_boundary = false;
+        --frame_count;
+    }
+
 public:
     //! A stable location on this thread's local stack, sampled after the caller instantiated its body locals.
     struct Position {
@@ -240,7 +277,13 @@ public:
         frame_marker_stack.back() = {curr, (int)curr->pos - 1};
     }
 
-    DLLLOCAL void popFrameBoundary() {
+    //! pops a frame boundary marker
+    /** Inlined explicitly, with the release of the locals that the frame left on the stack out of line
+        (popFrameBoundaryUnwind()): with that release inlined, which GCC chose by the size of the libqore unit, the
+        fast path of thread_pop_frame_boundary() set up a register for it on every call (qore#5565, qore#6494;
+        tools/hot-inlining.txt)
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void popFrameBoundary() {
         assert(frame_count >= 0);
         assert(!frame_marker_stack.empty());
 
@@ -262,37 +305,7 @@ public:
             return;
         }
 
-        // Navigate back to the marker position, cleaning up any variables that
-        // weren't properly uninstantiated by the function.
-        //
-        // Note: del() handles static_assignment variables (e.g. "self") safely
-        // by calling unassignIgnore() instead of removeValue().
-        //
-        // curr->pos should be at or near the marker position since the function
-        // should have uninstantiated most of its variables already.
-
-        // Navigate to the marker position - same block case
-        if (curr == rec.block) {
-            // Same block - uninstantiate back to the marker
-            while (curr->pos > rec.pos) {
-                uninstantiate(nullptr);
-            }
-        } else {
-            // Different block - navigate back and clean up
-            while (curr != rec.block || curr->pos > rec.pos) {
-                uninstantiate(nullptr);
-            }
-        }
-
-        // Verify the marker is where we recorded it
-        assert(curr == rec.block);
-        assert(curr->pos == rec.pos);
-        assert(curr->var[curr->pos].frame_boundary);
-        assert(curr->var[curr->pos].frame_marker_id == frame_count);
-
-        // Clear the marker in place
-        curr->var[curr->pos].frame_boundary = false;
-        --frame_count;
+        popFrameBoundaryUnwind(rec);
     }
 
     DLLLOCAL int getFrame(int frame, Block*& w, int& p);
