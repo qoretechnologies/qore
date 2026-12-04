@@ -1694,6 +1694,12 @@
     two's-complement bit length excluding the sign bit and the count of bits differing from the sign bit
     (<a href="https://github.com/qoretechnologies/qore/issues/874">issue 874</a>).
 
+    @par RPM Dependencies on the AOT Runtime Identity
+    RPM packages of AOT modules built with the %Qore RPM macros require the
+    @ref aot_module_runtime_identity "AOT runtime identity" that their modules were compiled for, which the package of
+    the %Qore library provides, so they cannot be installed with an incompatible %Qore library
+    (<a href="https://github.com/qoretechnologies/qore/issues/8479">issue 8479</a>).
+
     @par Optional-Module Variants of AOT Modules
     An AOT module compiled with a module that it requests with \c %try-module is loaded without that module from its
     variant compiled with <tt>qcc --without-module</tt>, instead of from its source (see

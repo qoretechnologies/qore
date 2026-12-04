@@ -36,7 +36,16 @@
 #include "qore/intern/qore_aot_runtime_identity.h"
 #include "qore/intern/qore_builtin_api_identity.h"
 
+// The loader and RPM generator read this same value. An allocated, read-only
+// ELF section survives normal stripping and can be inspected without dlopen().
+#ifdef __ELF__
+static const char qore_aot_runtime_identity_data[]
+    __attribute__((section(".qore.aot.runtime.v1"), aligned(1))) = QORE_AOT_RUNTIME_IDENTITY;
+#else
+static const char qore_aot_runtime_identity_data[] = QORE_AOT_RUNTIME_IDENTITY;
+#endif
+
 extern "C" {
-    const char* qore_aot_runtime_identity = QORE_AOT_RUNTIME_IDENTITY;
+    const char* qore_aot_runtime_identity = qore_aot_runtime_identity_data;
     const char* qore_builtin_api_identity = QORE_BUILTIN_API_IDENTITY;
 }
