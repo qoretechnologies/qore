@@ -10076,6 +10076,26 @@ static bool isStaticMethodFastEntryBodyEligible(const UserVariantBase* uvb, Qore
         == qore_program_private::getParseOptions(*root_pgm);
 }
 
+//! Returns true if the body of an instance method can run through a JIT fast entry that does not instantiate its self
+//! local (qore#8154)
+/** The fast entry runs the body in the object context that the call installed (QoreNativeMethodContext): a member
+    access, an implicit-self call or an access of the object's class reads that context, but the local `self` has no
+    value in it.  A body that reads `self` as a local (return self, a self argument), or whose locals the AST
+    interpreter can see (a closure, an eval), keeps the normal method frame, as for the AOT fast entry of an instance
+    method (isAOTImplicitSelfFastEntryEligible()).
+*/
+static bool isInstanceMethodFastEntryIrEligible(const UserVariantBase* uvb, const QoreIRFunction* ir_func) {
+    if (ir_func->has_opaque_ast_local_access || ir_func->has_explicit_self_local_access) {
+        return false;
+    }
+    const UserSignature* sig = uvb->getUserSignature();
+    if (!sig || !sig->selfid) {
+        return true;
+    }
+    const void* self_key = reinterpret_cast<const void*>(sig->selfid);
+    return !ir_func->ir_only_locals.count(self_key) && !ir_func->isAstVisibleLocal(self_key);
+}
+
 // Collect direct and transitive callees from an IR function's direct calls and
 // eligible nonmethod closure definitions.
 // Returns a vector of BatchCallee entries for callees that have cached IR.
@@ -10147,6 +10167,8 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                 bool batch_only = false;
                 // the callee is a static method: a batch callee only if it has a fast entry (qore#5697)
                 bool static_method = false;
+                // the callee is an instance method called on a receiver of its class (qore#8154)
+                bool instance_method = false;
                 const LVarSet* closure_captures = nullptr;
 
                 if (inst->opcode == QoreIROpcode::CallDirect) {
@@ -10176,6 +10198,74 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                         variant = sdirect->variant;
                         callee_name = sdirect->method->getName();
                         static_method = true;
+                    }
+                } else if (inst->opcode == QoreIROpcode::DotEvalMethodDirect) {
+                    // a method of an object, called through its fast entry on a receiver of the class of the call
+                    // (qore#8154)
+                    const auto* dot = static_cast<const QoreIRDotEvalMethodDirectInstruction*>(inst.get());
+                    // a call whose variant is not resolved when it is parsed calls the single variant of the method,
+                    // if it has one, through its fast entry when its arguments fit (qore#8255)
+                    const QoreMethod* dot_method = dot->method ? dot->method : dot->parse_method;
+                    const QoreClass* dot_qc = dot->method ? dot->qc : dot->parse_qc;
+                    const AbstractQoreFunctionVariant* dot_variant = dot->variant ? dot->variant
+                        : (dot_method ? qore_method_single_call_variant(*dot_method) : nullptr);
+                    if (!dot->pseudo && dot_method && dot_qc && dot_variant && !dot_method->isStatic()
+                            && dot_method->getClass() == dot_qc && !dot->explicit_type_param_inst
+                            && dot_method->getNameStr() != "copy") {
+                        if (!callee_pgms.holdVariant(dot_variant)) {
+                            continue;
+                        }
+                        variant = dot_variant;
+                        callee_name = dot_method->getName();
+                        static_method = true;
+                        instance_method = true;
+                    }
+                } else if (inst->opcode == QoreIROpcode::CallMethodDirect
+                        || inst->opcode == QoreIROpcode::InvokeMethodDirect) {
+                    // a method of the current object whose target cannot be overridden (qore#8168)
+                    const QoreMethod* self_method = nullptr;
+                    const QoreClass* self_qc = nullptr;
+                    const AbstractQoreFunctionVariant* self_variant = nullptr;
+                    if (inst->opcode == QoreIROpcode::CallMethodDirect) {
+                        const auto* call = static_cast<const QoreIRCallMethodDirectInstruction*>(inst.get());
+                        self_method = call->method;
+                        self_qc = call->qc;
+                        self_variant = call->variant;
+                    } else {
+                        const auto* call = static_cast<const QoreIRInvokeMethodDirectInstruction*>(inst.get());
+                        self_method = call->method;
+                        self_qc = call->qc;
+                        self_variant = call->variant;
+                    }
+                    // the method can be one of a base class of the class of the call
+                    if (self_method && self_qc && self_variant && !self_method->isStatic()
+                            && self_method->getNameStr() != "copy") {
+                        if (!callee_pgms.holdVariant(self_variant)) {
+                            continue;
+                        }
+                        variant = self_variant;
+                        callee_name = self_method->getName();
+                        static_method = true;
+                        instance_method = true;
+                    }
+                } else if (inst->opcode == QoreIROpcode::InvokeDotEvalMethodDirect) {
+                    // the form of the call inside a try block (qore#8154)
+                    const auto* dot = static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction*>(inst.get());
+                    // as for a DotEvalMethodDirect (qore#8255)
+                    const QoreMethod* dot_method = dot->method ? dot->method : dot->parse_method;
+                    const QoreClass* dot_qc = dot->method ? dot->qc : dot->parse_qc;
+                    const AbstractQoreFunctionVariant* dot_variant = dot->variant ? dot->variant
+                        : (dot_method ? qore_method_single_call_variant(*dot_method) : nullptr);
+                    if (!dot->pseudo && dot_method && dot_qc && dot_variant && !dot_method->isStatic()
+                            && dot_method->getClass() == dot_qc && !dot->explicit_type_param_inst
+                            && dot_method->getNameStr() != "copy") {
+                        if (!callee_pgms.holdVariant(dot_variant)) {
+                            continue;
+                        }
+                        variant = dot_variant;
+                        callee_name = dot_method->getName();
+                        static_method = true;
+                        instance_method = true;
                     }
                 } else if (inst->opcode == QoreIROpcode::Invoke) {
                     const auto* inv = static_cast<const QoreIRInvokeInstruction*>(inst.get());
@@ -10320,7 +10410,8 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                 // binding; its body must also run in its class's context with its own parse options (qore#5697).
                 // approach_b implies the callee's Program is the caller's (qore#8246), and a static method is taken
                 // only in the root's Program, so its fast entry is never called across Programs
-                if (static_method && !(approach_b && isStaticMethodFastEntryBodyEligible(uvb, root_pgm))) {
+                if (static_method && !(approach_b && isStaticMethodFastEntryBodyEligible(uvb, root_pgm)
+                        && (!instance_method || isInstanceMethodFastEntryIrEligible(uvb, callee_ir)))) {
                     continue;
                 }
                 unsigned num_params = uvb->getUserSignature()->numParams();

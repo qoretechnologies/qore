@@ -1,0 +1,196 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes or are qcc executables
+# test-platform: macos - qcc links and runs native executables whose method calls enter another Program
+# Copyright (C) 2026 Qore Technologies, s.r.o.  SPDX-License-Identifier: MIT
+
+# Regression test: a dynamic method call made by AOT code (qcc) on an object of another Program enters that Program
+# once, as in the other modes (qore#8383).
+#
+# The call site's dispatch cache of the AOT runtime (qore_rt_dispatch_aot_object_method_by_name()) called the method
+# that it had cached for the key after the checks of the context of the lookup (enterMethodEvalContext()), which enter
+# the object's Program for a call from another one, and the call then entered it again: two entries per call once the
+# site had cached the method.  The uncached call hands the entry of its lookup over to the call (qore#8207), and a call
+# from another Program now always makes it, as the site caches of the IR and JIT modes do (qore#8163).
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class AOTDynamicMethodSingleEntryTest
+
+class AOTDynamicMethodSingleEntryTest inherits QUnit::Test {
+    public {
+        #! the probe's output in every mode: one entry, exit and context switch of the target Program per call, the
+        #! first call of a site and the calls after it alike, and the calls' results
+        const Expected = "first get=40 entries=1 exits=1 switches=1\n"
+            "get sum=400 entries=10 exits=10 switches=10\n"
+            "add sum=475 entries=10 exits=10 switches=10\n"
+            "static sum=180 entries=10 exits=10 switches=10\n"
+            "poly sum=1400 entries=10 exits=10 switches=10; second Program: entries=10 exits=10 switches=10\n"
+            "same sum=30 entries=0 exits=0 switches=0\n";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir;
+        TmpDir tmp("qore-aot-dynamic-method-single-entry-");
+        string tmp_dir;
+
+        # dynamic method calls (untyped receivers) on objects of other Programs, each site warmed up first so that the
+        # AOT site has cached the method, then counted; the last site calls an object of the probe's own Program
+        const ProbeSource = "%modern
+%allow-debugger
+
+const TargetSrc = \"
+public class Target {
+    private { int v; }
+    constructor(int x) { v = x; }
+    int get() { return v; }
+    int add(int d) { return v + d; }
+    static int sm(int x) { return x * 2; }
+}
+public Target sub make_target(int x) { return new Target(x); }
+public class Target2 {
+    int get() { return 100; }
+}
+public Target2 sub make_target2() { return new Target2(); }
+\";
+
+class Local {
+    int get() { return 3; }
+}
+
+hash<auto> sub stats(ProgramControl pc) {
+    return dbg_get_program_entry_stats(pc);
+}
+
+string sub delta(ProgramControl pc, hash<auto> before) {
+    hash<auto> after = stats(pc);
+    return sprintf(\"entries=%d exits=%d switches=%d\", after.entries - before.entries, after.exits - before.exits,
+        after.context_switches - before.context_switches);
+}
+
+int sub call_warm(auto o) { return o.get(); }
+int sub call_first(auto o) { return o.get(); }
+int sub call_get(auto o) { return o.get(); }
+int sub call_add(auto o, int d) { return o.add(d); }
+int sub call_sm(auto o) { return o.sm(9); }
+int sub call_poly(auto o) { return o.get(); }
+int sub call_same(auto o) { return o.get(); }
+
+Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+p.parse(TargetSrc, \"target\");
+ProgramControl pc = ProgramControl::resolveProgramId(p.getProgramId());
+Program p2(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+p2.parse(TargetSrc, \"target2\");
+ProgramControl pc2 = ProgramControl::resolveProgramId(p2.getProgramId());
+auto obj = p.callFunction(\"make_target\", 40);
+auto obj2 = p2.callFunction(\"make_target2\");
+
+# the first call of a site: the uncached call; get() has run before (its first run can prepare its code in its
+# Program, which is not the call's entry)
+call_warm(obj);
+hash<auto> b = stats(pc);
+int r = call_first(obj);
+printf(\"first get=%d %s\\n\", r, delta(pc, b));
+
+# warm-up: each site caches the method (the first two calls of a site, the second with the cache)
+for (int i = 0; i < 2; ++i) {
+    call_get(obj);
+    call_add(obj, i);
+    call_sm(obj);
+    call_poly(obj);
+    call_poly(obj2);
+}
+
+b = stats(pc);
+int sum = 0;
+for (int i = 0; i < 10; ++i) {
+    sum += call_get(obj);
+}
+printf(\"get sum=%d %s\\n\", sum, delta(pc, b));
+
+b = stats(pc);
+sum = 0;
+for (int i = 0; i < 10; ++i) {
+    sum += call_add(obj, i + 3);
+}
+printf(\"add sum=%d %s\\n\", sum, delta(pc, b));
+
+b = stats(pc);
+sum = 0;
+for (int i = 0; i < 10; ++i) {
+    sum += call_sm(obj);
+}
+printf(\"static sum=%d %s\\n\", sum, delta(pc, b));
+
+# a site that calls objects of two Programs in turn
+b = stats(pc);
+hash<auto> b2 = stats(pc2);
+sum = 0;
+list<auto> objs = (obj, obj2);
+for (int i = 0; i < 20; ++i) {
+    sum += call_poly(objs[i % 2]);
+}
+printf(\"poly sum=%d %s; second Program: %s\\n\", sum, delta(pc, b), delta(pc2, b2));
+
+# an object of the caller's own Program: no entry of the other Program
+Local l();
+call_same(l);
+call_same(l);
+b = stats(pc);
+sum = 0;
+for (int i = 0; i < 10; ++i) {
+    sum += call_same(l);
+}
+printf(\"same sum=%d %s\\n\", sum, delta(pc, b));
+";
+    }
+
+    constructor() : QUnit::Test("AOTDynamicMethodSingleEntry", "1.0") {
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        tmp_dir = tmp.path;
+        addTestCase("a dynamic method call on an object of another Program enters it once", \testSingleEntry());
+        set_return_value(main());
+    }
+
+    testSingleEntry() {
+%ifndef QoreDebug
+        testSkip("the Program entry counts need a debug build");
+%endif
+        string src = tmp_dir + "/probe.q";
+        string exe = tmp_dir + "/probe.aot";
+        {
+            File f();
+            f.open2(src, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write(ProbeSource);
+        }
+
+        # the AST interpreter is the benchmark; the other modes' call sites are tested by
+        # qore/classes/Program/dynamic-method-single-entry.qtest
+        assertEq(Expected, run(sprintf("%s --exec-mode=ast %s", qore_bin, src)), "ast");
+
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("qcc is not available");
+        }
+        foreach string opt in (("-O0", "-O3")) {
+            string compile_out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc, opt, exe,
+                src));
+            assertTrue(is_file(exe), "qcc " + opt + " compiles: " + compile_out);
+            assertEq(Expected, run(sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe)), "qcc " + opt);
+            unlink(exe);
+        }
+    }
+
+    #! runs a command and returns its output, apart from the module loader's warnings and the native compilation
+    #! trace (see ExecModeHarness::run_command())
+    private string run(string cmd) {
+        return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1").out;
+    }
+}
