@@ -882,12 +882,15 @@ class PipelineQueue {
     private callSubmitWaitTestHook(bool woke) {
         if (*code hook = PipelineQueue::submit_wait_test_hook) {
             try {
-                # the hook can release the lock while it runs code
-                hook(id, woke, sub (code c) {
-                    lck.unlock();
-                    on_exit lck.lock();
-                    c();
-                });
+                # the hook can release the lock while it runs code only once the thread has been woken: before it
+                # waits, a wake-up while the lock was released would be lost, as the thread is not waiting yet
+                hook(id, woke, woke
+                    ? sub (code c) {
+                        lck.unlock();
+                        on_exit lck.lock();
+                        c();
+                    }
+                    : NOTHING);
             } catch (hash<ExceptionInfo> ex) {
             }
         }
@@ -2917,8 +2920,9 @@ public class DataProviderPipeline {
         released after the hook if it has not released it
         @param submit_wait called by a thread that submits data to a full queue, with the pipeline lock held, before it
         waits for the queue (\a woke is @ref False) and each time after it has been woken (\a woke is @ref True), with
-        the queue ID and a closure that runs the code that it is given with the lock released
-        (<tt>sub (int id, bool woke, code unlocked)</tt>)
+        the queue ID and, after it has been woken, a closure that runs the code that it is given with the lock released
+        (<tt>sub (int id, bool woke, *code unlocked)</tt>); before it waits, \a unlocked is @ref nothing, as a wake-up
+        while the lock was released would be lost
 
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is governed by a
         sandbox

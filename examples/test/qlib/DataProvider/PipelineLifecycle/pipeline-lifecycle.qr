@@ -608,7 +608,7 @@ switch (c) {
                 q0_idle.dec();
                 q0_gate.get();
             };
-            code submit_wait = sub (int id, bool woke, code unlocked) {
+            code submit_wait = sub (int id, bool woke, *code unlocked) {
                 if (id || !sub_armed) {
                     return;
                 }
