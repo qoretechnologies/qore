@@ -84,7 +84,7 @@ sub set_tlo_member() {
 }
 
 sub set_tll(int n) {
-    tll = range(1, n);
+    tll = range(1, n + 1);
     int x = 1;    # L:tll_after
     x++;
 }
@@ -410,7 +410,7 @@ class ThreadLocalDataBreakpointTest inherits QUnit::Test {
         assertEq(10, ev.size(), sprintf("%y", ev));
         hash<string, bool> seen = {};
         foreach hash<auto> e in (ev) {
-            assertFalse(seen{e.tid}, "one stop per thread");
+            assertFalse(exists seen{e.tid}, "one stop per thread");
             seen{e.tid} = True;
             assertNothing(e.hits[0].old_value);
             assertEq(written{e.tid}, e.hits[0].new_value, "the thread's own value");
@@ -672,9 +672,15 @@ class ThreadLocalDataBreakpointTest inherits QUnit::Test {
         assertEq(lines.closure_after, ev[0].line);
         assertNothing(ev[0].hits[0].old_value);
         assertEq(9, ev[0].hits[0].new_value);
-        # the main thread's value is not watched by the main thread, which does not run the program
+        # the main thread runs the program's code in the closure: it stops for the change of its own value, from no
+        # value (the other thread's value is not its value)
         c(10);
-        assertEq(1, d.dataEvents().size());
+        ev = d.dataEvents();
+        assertEq(2, ev.size(), sprintf("%y", ev));
+        assertEq(gettid(), ev[1].tid);
+        assertEq(lines.closure_after, ev[1].line);
+        assertNothing(ev[1].hits[0].old_value);
+        assertEq(10, ev[1].hits[0].new_value);
     }
 
     importedTest() {
