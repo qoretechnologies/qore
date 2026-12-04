@@ -30,6 +30,7 @@
 */
 
 #include "qore/intern/QoreJITIncludes.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreJITException.h"
 
 #include <time.h>
@@ -10791,7 +10792,8 @@ struct AotModuleState {
     Thread safety: Access is serialized by get_aot_module_state_lock().  The binary module loader releases the
     module-manager mutex while running module init code, so this state cannot rely on QoreModuleManager locking.
 */
-static std::unordered_map<std::string, AotModuleState> aot_module_map;
+static QoreNeverDestroyed<std::unordered_map<std::string, AotModuleState>> aot_module_map_storage;
+static std::unordered_map<std::string, AotModuleState>& aot_module_map = aot_module_map_storage.value;
 
 //! Returns the names of the modules that an AOT module requires: its providers and its imports
 static std::vector<std::string> aotModuleDependencyNames(const std::vector<std::string>& providers,
@@ -11122,7 +11124,10 @@ static constexpr int64 AOT_SHADOW_INIT_WAIT_TIMEOUT_MS = 120000;
     module itself - waits for another thread's claim to be released; a claim held by the calling thread is its own
     nested re-entry, which must not wait for itself.
 */
-static std::map<std::pair<const qore_program_private*, std::string>, int> aot_module_init_owners;
+static QoreNeverDestroyed<std::map<std::pair<const qore_program_private*, std::string>, int>>
+    aot_module_init_owners_storage;
+static std::map<std::pair<const qore_program_private*, std::string>, int>& aot_module_init_owners
+    = aot_module_init_owners_storage.value;
 
 //! Signaled whenever a module initialization claim is released; used with get_aot_module_state_lock()
 static QoreCondition& get_aot_module_init_claim_cond() {
@@ -11171,7 +11176,9 @@ static const char* aotTestInitClaimBarrierModule() {
 //! Test hook state: how often imports passed the pending-initialization point of each module Program
 /** Guarded by get_aot_module_state_lock(); maintained only while the hook is enabled.
 */
-static std::map<const qore_program_private*, uint64_t> aot_test_foreign_init_passes;
+static QoreNeverDestroyed<std::map<const qore_program_private*, uint64_t>> aot_test_foreign_init_passes_storage;
+static std::map<const qore_program_private*, uint64_t>& aot_test_foreign_init_passes
+    = aot_test_foreign_init_passes_storage.value;
 
 //! Test hook: signaled when an import passes the pending-initialization point of a module Program
 static QoreCondition& get_aot_test_foreign_init_pass_cond() {
@@ -11221,7 +11228,7 @@ public:
     }
 };
 
-AotModuleStateForkHandler aot_module_state_fork_handler;
+QoreNeverDestroyed<AotModuleStateForkHandler> aot_module_state_fork_handler;
 
 #ifdef DEBUG
 //! returns the exit status of a child process, or -1 if it did not exit normally
@@ -14119,8 +14126,8 @@ static QoreThreadLock& aotPendingConstantInitLock() {
 
 //! the recovery records can be used in a child process created with fork() (see QoreForkHandlers.h); the lock is a
 //! leaf lock
-static QoreForkThreadLock aot_pending_constant_init_fork_handler(aotPendingConstantInitLock(), QFLR_LEAF,
-    "aot_pending_constants");
+static QoreNeverDestroyed<QoreForkThreadLock> aot_pending_constant_init_fork_handler(aotPendingConstantInitLock(),
+    QFLR_LEAF, "aot_pending_constants");
 
 //! Owns every constant recovery record for the life of the process
 /** A record is reachable from any number of ConstantEntry objects — a module imported into several Programs gets a
@@ -14250,7 +14257,7 @@ public:
     }
 };
 
-AotLazyConstantInitForkHandler aot_lazy_constant_init_fork_handler;
+QoreNeverDestroyed<AotLazyConstantInitForkHandler> aot_lazy_constant_init_fork_handler;
 }
 
 void qore_aot_runtime_init_once() {

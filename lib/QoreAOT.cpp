@@ -30,6 +30,7 @@
 */
 
 #include "qore/intern/QoreJITIncludes.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include "qore/intern/QoreAOT.h"
 #include "qore/intern/QoreAOTBinary.h"
@@ -783,7 +784,8 @@ void qore_aot_set_optional_module_candidate_sink(std::vector<std::string>* sink)
 
 // the modules made unavailable in this process (qcc --without-module, qore#7005): set before any module is loaded and
 // only read afterwards, so they are read without a lock
-static std::set<std::string> aot_unavailable_modules;
+static QoreNeverDestroyed<std::set<std::string>> aot_unavailable_modules_storage;
+static std::set<std::string>& aot_unavailable_modules = aot_unavailable_modules_storage.value;
 
 void qore_aot_set_unavailable_modules(const std::vector<std::string>& names) {
     aot_unavailable_modules = std::set<std::string>(names.begin(), names.end());
@@ -1087,8 +1089,10 @@ static QoreAotDiagFormat qoreAotDiagFormat() {
 }
 
 //! the diagnostics reported in JSON form, printed at the end of the run (qore_aot_flush_parse_diagnostics())
-static std::mutex aot_json_diag_lock;
-static std::vector<QoreDiagnostic> aot_json_diags;
+static QoreNeverDestroyed<std::mutex> aot_json_diag_lock_storage;
+static std::mutex& aot_json_diag_lock = aot_json_diag_lock_storage.value;
+static QoreNeverDestroyed<std::vector<QoreDiagnostic>> aot_json_diags_storage;
+static std::vector<QoreDiagnostic>& aot_json_diags = aot_json_diags_storage.value;
 static bool aot_json_diags_flushed = false;
 
 //! Returns true if the definition context of the module being compiled could not be opened

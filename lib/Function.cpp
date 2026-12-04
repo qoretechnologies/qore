@@ -89,6 +89,7 @@
 #include "qore/intern/FastRouteGuard.h"
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 static bool qore_is_non_optional_soft_type(const QoreTypeInfo* ti) {
     return ti == softBigIntTypeInfo
@@ -8401,11 +8402,15 @@ struct BuiltinLocKeyHash {
 };
 } // anonymous namespace
 
-static std::mutex g_builtin_loc_mutex;
-static std::unordered_map<BuiltinLocKey, std::unique_ptr<QoreProgramLocation>, BuiltinLocKeyHash>
-    g_builtin_loc_pool;
+static QoreNeverDestroyed<std::mutex> g_builtin_loc_mutex_storage;
+static std::mutex& g_builtin_loc_mutex = g_builtin_loc_mutex_storage.value;
+static QoreNeverDestroyed<std::unordered_map<BuiltinLocKey, std::unique_ptr<QoreProgramLocation>, BuiltinLocKeyHash>>
+    g_builtin_loc_pool_storage;
+static std::unordered_map<BuiltinLocKey, std::unique_ptr<QoreProgramLocation>, BuiltinLocKeyHash>& g_builtin_loc_pool
+    = g_builtin_loc_pool_storage.value;
 // the location pool can be used in a child process created with fork() (see QoreForkHandlers.h)
-static QoreForkStdMutex builtin_loc_fork_handler(g_builtin_loc_mutex, QFLR_LEAF, "builtin_locations");
+static QoreNeverDestroyed<QoreForkStdMutex> builtin_loc_fork_handler(g_builtin_loc_mutex, QFLR_LEAF,
+    "builtin_locations");
 
 static const QoreProgramLocation* intern_builtin_src_loc(const char* file, int line) {
     if (!file) {
@@ -9293,9 +9298,10 @@ std::mutex& UserVariantBase::specializedIRMutex() const {
 }
 
 //! serializes the building of the call names of user variants; a leaf lock that a child of fork() gets free (qore#7554)
-static std::mutex user_variant_call_name_lock;
-static QoreForkStdMutex user_variant_call_name_fork_handler(user_variant_call_name_lock, QFLR_LEAF,
-    "function_call_names");
+static QoreNeverDestroyed<std::mutex> user_variant_call_name_lock_storage;
+static std::mutex& user_variant_call_name_lock = user_variant_call_name_lock_storage.value;
+static QoreNeverDestroyed<QoreForkStdMutex> user_variant_call_name_fork_handler(user_variant_call_name_lock,
+    QFLR_LEAF, "function_call_names");
 
 void UserVariantBase::buildCallName() const {
     std::lock_guard<std::mutex> lock(user_variant_call_name_lock);
@@ -9925,15 +9931,19 @@ static bool isApproachBEligible(const UserVariantBase* uvb, const QoreIRFunction
 
 #ifdef DEBUG
 //! test hooks that hold a batch collection after it has taken the hold of another Program (qore#5874)
-static std::mutex qore_dbg_collect_mutex;
-static std::condition_variable qore_dbg_collect_cv;
+static QoreNeverDestroyed<std::mutex> qore_dbg_collect_mutex_storage;
+static std::mutex& qore_dbg_collect_mutex = qore_dbg_collect_mutex_storage.value;
+static QoreNeverDestroyed<std::condition_variable> qore_dbg_collect_cv_storage;
+static std::condition_variable& qore_dbg_collect_cv = qore_dbg_collect_cv_storage.value;
 //! the name of the root function whose collection is held next; empty if none
-static std::string qore_dbg_collect_func;
+static QoreNeverDestroyed<std::string> qore_dbg_collect_func_storage;
+static std::string& qore_dbg_collect_func = qore_dbg_collect_func_storage.value;
 static bool qore_dbg_collect_held = false;
 static bool qore_dbg_collect_release = false;
 static int64 qore_dbg_teardown_compile_hold_waits = 0;
 //! the holds refused to the collections of the armed root function (see qore_dbg_hold_batch_collection())
-static std::string qore_dbg_refused_func;
+static QoreNeverDestroyed<std::string> qore_dbg_refused_func_storage;
+static std::string& qore_dbg_refused_func = qore_dbg_refused_func_storage.value;
 static int64 qore_dbg_refused_count = 0;
 
 void qore_program_dbg_teardown_waits_for_compile_hold() {

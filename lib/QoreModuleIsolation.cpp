@@ -36,6 +36,7 @@
 // declarations of the LLVM headers
 #include <qore/Qore.h>
 #include "qore/intern/QoreModuleIsolation.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <dlfcn.h>
 
@@ -61,8 +62,10 @@ struct qore_isolated_module {
 };
 
 //! the binary modules loaded with their dependencies isolated, in the order loaded
-std::mutex qore_isolated_modules_lock;
-std::vector<qore_isolated_module> qore_isolated_modules;
+static QoreNeverDestroyed<std::mutex> qore_isolated_modules_lock_storage;
+std::mutex& qore_isolated_modules_lock = qore_isolated_modules_lock_storage.value;
+static QoreNeverDestroyed<std::vector<qore_isolated_module>> qore_isolated_modules_storage;
+std::vector<qore_isolated_module>& qore_isolated_modules = qore_isolated_modules_storage.value;
 
 //! Returns true if the address is the canonical PLT entry of the function with the given name
 /** A position-dependent executable that takes the address of a function of a shared library (ex: passes \c free as

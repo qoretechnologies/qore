@@ -108,6 +108,7 @@ DLLLOCAL extern std::atomic<int64> qore_class_hierarchy_walk_steps;
 #ifdef HAVE_QORE_HASH_MAP
 #include <qore/hash_map_include.h>
 #include "qore/intern/xxhash.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 typedef HASH_MAP<std::string, QoreMethod*> hm_method_t;
 #else
@@ -3806,7 +3807,9 @@ public:
 #ifdef DEBUG
     // for debugging only; uses a static buffer
     DLLLOCAL const char* debugToString() const {
-        static QoreString str;
+        // never destroyed: code run at exit can still call it (qore#8450)
+        static QoreNeverDestroyed<QoreString> str_storage;
+        QoreString& str = str_storage.value;
         str.clear();
         for (unsigned i = 0; i < SH_SIZE; ++i) {
             str.sprintf("%02x", buf[i]);

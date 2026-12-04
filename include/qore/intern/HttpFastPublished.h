@@ -38,6 +38,7 @@
 #include <mutex>
 #include <utility>
 #include <vector>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #ifndef DLLLOCAL
 #define DLLLOCAL
@@ -221,8 +222,9 @@ private:
 
     //! The holder of the null value, shared by all the objects of the type
     DLLLOCAL static Holder* nullHolder() noexcept {
-        static Holder null_holder;
-        return &null_holder;
+        // never destroyed: code run at exit can still read a published value (qore#8450)
+        static QoreNeverDestroyed<Holder> null_holder;
+        return &null_holder.value;
     }
 
     DLLLOCAL void publishLocked(std::unique_ptr<Holder> holder) {
