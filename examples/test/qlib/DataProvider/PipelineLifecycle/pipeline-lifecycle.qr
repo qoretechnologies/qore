@@ -576,6 +576,99 @@ switch (c) {
         break;
     }
 
+    # a submission that waits for the full queue 0 while another thread ends the run, and gets the lock again only once
+    # the run has ended (the debug-only test hooks of the pipeline hold it there): it found the queue open again, and
+    # its record was counted, but left in a queue that no thread processed, and waitDone() returned at once, as the
+    # pipeline was not running (qore#8488); the submission now starts the next run, which processes the record
+    case "late-submit-window": {
+        int iters = (shift ARGV ?? 1).toInt();
+        try {
+            call_static_method("DataProvider::DataProviderPipeline", "setTestHooks");
+        } catch (hash<ExceptionInfo> ex) {
+            # a module that was not built with QoreDebug has no test hooks
+            printf("skipped: %s\n", ex.err);
+            break;
+        }
+        for (int it = 0; it < iters; ++it) {
+            # queue 0's thread is idle and does not hold the lock (it waits in the release hook until "q0_gate")
+            Counter q0_idle(1);
+            Queue q0_gate();
+            # the late submission waits for the full queue
+            Counter sub_waiting(1);
+            # the late submission has been woken and has released the lock (it waits until "sub_gate")
+            Counter sub_woke(1);
+            Queue sub_gate();
+            bool q0_armed = True;
+            bool sub_armed = True;
+            code release = sub (int id, code rel) {
+                if (id || !q0_armed) {
+                    return;
+                }
+                q0_armed = False;
+                q0_idle.dec();
+                q0_gate.get();
+            };
+            code submit_wait = sub (int id, bool woke, code unlocked) {
+                if (id || !sub_armed) {
+                    return;
+                }
+                if (!woke) {
+                    sub_waiting.dec();
+                    return;
+                }
+                sub_armed = False;
+                sub_woke.dec();
+                # the lock is released until the end of the run has ended it
+                unlocked(sub () { sub_gate.get(); });
+            };
+            call_static_method("DataProvider::DataProviderPipeline", "setTestHooks", NOTHING, NOTHING, release,
+                submit_wait);
+            on_exit call_static_method("DataProvider::DataProviderPipeline", "setTestHooks");
+
+            FanOutPipeline fp(False, False);
+            DataProviderPipeline p = fp.p;
+            p.submit(1);
+            q0_idle.waitForZero();
+            # queue 0 (size 1) is full: its thread waits in the release hook
+            p.submit(2);
+            Counter submitted(1);
+            background sub () {
+                on_exit submitted.dec();
+                p.submit(3);
+            }();
+            # the submission has released the lock only as it waits on the queue's condition, which the end of the run
+            # wakes
+            sub_waiting.waitForZero();
+            Counter ended(1);
+            background sub () {
+                on_exit ended.dec();
+                p.waitDone();
+            }();
+            sub_woke.waitForZero();
+            # queue 0's thread processes record 2, and the run ends
+            q0_gate.push(True);
+            # a deadline: the run ends at once, or never
+            if (ended.waitForZero(30s)) {
+                printf("iteration %d: the run did not end\n", it);
+                exit(1);
+            }
+            sub_gate.push(True);
+            if (submitted.waitForZero(30s)) {
+                printf("iteration %d: the late submission did not return\n", it);
+                exit(1);
+            }
+            # the run that the submission started
+            p.waitDone();
+            fp.check(it, "after the late submission");
+            if (fp.c1.seen.getCount() != 3) {
+                throw "RACE-ERROR", sprintf("iteration %d: processed %d records, expected 3", it,
+                    fp.c1.seen.getCount());
+            }
+        }
+        printf("%s: the late submission was processed in %d iteration%s\n", c, iters, iters == 1 ? "" : "s");
+        break;
+    }
+
     # the queue threads hold the pipeline while they call it (its debug log here, qore#7509), and release it before
     # they end with the run: once waitDone() has returned, the caller's reference is the last one, and its release
     # destroys the pipeline at once, in the caller's thread
