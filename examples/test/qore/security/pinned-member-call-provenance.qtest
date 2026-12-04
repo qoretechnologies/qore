@@ -11,12 +11,19 @@
 %exec-class PinnedMemberCallProvenanceTest
 
 #! A call that pins the code of a member before its arguments run keeps the sandbox of the calling code (qore#8409)
-/** The compiled execution modes choose the code of a member before they evaluate the arguments of the call when the
+/** This is a check of consistency and defence in depth, not of a gap: a pinned member is called by the code that
+    pins it, in the same frame, so no call reaches a pinned node from another sandbox context, and the invocation
+    methods of the pinned nodes apply the recorded provenance as every call reference does
+    (examples/test/runner/test_call_reference_provenance.py checks that they do).  The calls below check that the
+    sandbox of the calling %Program governs the pinned code in every execution mode.
+
+    The compiled execution modes choose the code of a member before they evaluate the arguments of the call when the
     arguments can have side effects, and the pinned code is invoked through a call reference of its own; the call of
     code that a member of an object holds, directly (\c o.c(f())) and through a call reference
     (\c \\o.c()), is checked against the policy of the calling %Program as an unpinned call is, whatever the
-    execution mode.  The controls run the same calls in a %Program without a sandbox.  A member name of a few bytes
-    is held inline by the interpreters and must be found as a longer one (qore#7038).
+    execution mode.  The controls run the same calls in a %Program without a sandbox.  The name of a pinned member is
+    a constant of the call (a call through a name that an expression gives, \c o.(name)(), is not pinned), so the
+    short and the long names are called alike.
 */
 class PinnedMemberCallProvenanceTest inherits QUnit::Test {
     private { string path; }
