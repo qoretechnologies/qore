@@ -1198,7 +1198,8 @@ public:
         published yet (registered in a namespace) is resolved as it resolved its own abstract methods (with
         runtimeResolveAbstractMethods() if it was called for the subclass), which can add methods to it and rebuild
         the inheritance lists of its methods.  A published subclass, whose methods other threads can look up and call
-        meanwhile, changes only its abstract methods, which are replaced as a whole under a lock of the library that
+        meanwhile (also one that is not registered itself, but whose own subclass is published), changes only its
+        abstract methods, which are replaced as a whole under a lock of the library that
         their readers (such as the check made when an object is created, and isAbstract()) take until the subclass is
         complete: method lookups and calls are not affected.  An abstract method of this class that another parent
         class of the subclass implements is resolved if a call of the method on an object of the subclass reaches the
