@@ -296,20 +296,7 @@ fixed: 3
         assertNeq(-1, index(out, Missing), "qore --compile-module: the error names the missing module");
         assertFalse(is_file(dir + "/qore-out.qmod"), "qore --compile-module: no module is written");
 
-        *string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE;
-        if (!qcc_bin) {
-            # qcc is built next to qore; qore may have been found in the PATH
-            list<string> bin_dirs = (libqore_dir, dirname(qore_bin));
-            if (index(qore_bin, DirSep) == -1 && ENV.PATH) {
-                bin_dirs += ENV.PATH.split(":");
-            }
-            foreach string bin_dir in (bin_dirs) {
-                if (is_file(bin_dir + DirSep + "qcc")) {
-                    qcc_bin = bin_dir + DirSep + "qcc";
-                    break;
-                }
-            }
-        }
+        *string qcc_bin = TestInterpreter::qcc_compiler();
         if (!qcc_bin) {
             testSkip(sprintf("the in-tree qcc executable is not available in %y; set QCC to test it", libqore_dir));
         }
