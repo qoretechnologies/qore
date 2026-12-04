@@ -1703,7 +1703,9 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
 #endif
 
     std::string sid = std::to_string(stream_id);
+#ifdef DEBUG
     bool dispatched_end = false;
+#endif
 
     while (true) {
         ReferenceHolder<QoreHashNode> resp(xsink);
@@ -1832,7 +1834,9 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
                     xsink->assimilate(complete_xsink);
                 }
                 releaseStream(stream_id);
+#ifdef DEBUG
                 dispatched_end = true;
+#endif
             } else {
                 cleanupDispatchOnException(stream_id, sid);
             }
@@ -1853,7 +1857,9 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
                 // the request is complete, so nothing sends on the stream any more; see handleReading()
                 releaseStream(stream_id);
             }
+#ifdef DEBUG
             dispatched_end = true;
+#endif
             break;
         }
     }
