@@ -23895,9 +23895,10 @@ load_local_done:
                     ++ip;
                     break;
                 }
-                // Fall through to slow path when variant is not resolved
+                // a call whose variant is not resolved takes the generic path, as a Call; it is not a static method
+                // call, whose instruction class the next case reads (qore#8365)
+                goto generic_call;
             }
-            // fallthrough
             case QoreIROpcode::CallStaticDirect: {
                 // Fast path: bypass AST for resolved static method calls with IR/JIT
                 // the call stack frame of the called code is located at the call
@@ -24008,6 +24009,7 @@ load_local_done:
             // fallthrough
             case QoreIROpcode::Call:
             case QoreIROpcode::CallStatic: {
+            generic_call:
                 // the check of the call's target that the call makes itself (QoreIRInstruction::fused_call_check):
                 // an exception is routed as the check's own, which then is the instruction for the bookkeeping of the
                 // operands after the switch
