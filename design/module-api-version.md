@@ -97,6 +97,10 @@ existing declaration or layout changes.
 `QCF_CONDITIONAL_ACCESS` (feature macro `_QORE_HAS_QCF_CONDITIONAL_ACCESS`) are added under API 2.4 (#8285); the
 class layout is unchanged, and a module built with the previous headers does not use them.
 
+`QoreClassOwnerModuleHelper` (with the feature macro `_QORE_HAS_CLASS_OWNER_MODULE_HELPER`) adds an exported class under
+API 2.4 (#7858): a binary module that creates classes on demand for any Program (the jni module) records itself as
+their owner; its deleted `operator new` (it is stack-only) adds no symbol.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

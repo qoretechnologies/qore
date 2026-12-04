@@ -2150,4 +2150,71 @@ private:
 
 DLLEXPORT const char* get_access_string(ClassAccess access);
 
+//! Records a module as the owner of the classes that the current thread creates while the helper is in scope
+/** A class records the module in whose context it is created as its owner (QoreClass::getModuleName()), which
+    compiled (AOT) code uses to refer to it, and which decides whose class it is when a module refers to it.  A binary
+    module that creates classes on demand for any %Program that uses them (ex: the jni module, which creates a class
+    for each Java class that is used, shared by every %Program) would otherwise give each class the module of the code
+    that happened to use it first in the process, which depends on the order in which modules are loaded; with this
+    helper, the classes that it creates have the owner that it gives (ex: its own name).
+
+    The helper is a C++ API for binary modules only (Qore code cannot set the owner of a class).  It nests: the owner
+    of the innermost helper applies, and the previous one is restored when it goes out of scope, also when an
+    exception unwinds it.  It changes only the owner recorded for what is created in its scope: classes, their methods
+    and constants, and also the functions and the constants of namespaces that code of the same %Program and module
+    context creates then (ex: code that a Java static initializer calls back in the same %Program, which parses code);
+    a copy of a class keeps the owner of the class that it copies.
+
+    The owner applies only in the context in which the helper is created: the module context (the module being loaded,
+    if any) and the current %Program.  Code that runs in another context while the helper is in scope, such as a module
+    loaded or a %Program parsed by code that the module calls (ex: the static initializer of a Java class), creates its
+    classes, functions and constants with the module of its own context, as without the helper.
+
+    The name must be the module's own name: it is recorded as the module of the definitions, which compiled modules
+    refer to them by (\c @qore-module:<name>); a name that is empty or that contains a character that delimits those
+    references (a newline, \c <, \c > or \c ,) is ignored (the owner that applied before the helper stays).
+
+    The helper must be a local variable (it is made on the stack and destroyed in the reverse order of its creation, as
+    it restores the owner that applied before it); it cannot be allocated with \c new.  It can be made on a thread that
+    %Qore does not know (a thread of a library), where it changes the owner of nothing that such a thread creates.
+
+    @par Example:
+    @code{.cpp}
+// the classes created on demand for the Java classes are owned by this module, whatever code uses them first
+QoreClassOwnerModuleHelper owner("jni");
+QoreClass* qc = createQoreClassForJavaClass(...);
+    @endcode
+
+    @see _QORE_HAS_CLASS_OWNER_MODULE_HELPER
+
+    @since %Qore 3.0
+*/
+class QoreClassOwnerModuleHelper {
+public:
+    //! Sets the owner of the classes that the current thread creates while the helper is in scope
+    /** @param module_name the name of the module that owns the classes (the module's own name); must remain valid
+        while the helper is in scope; nullptr for the module in whose context a class is created (the default); a
+        name that is empty or that contains a newline, \c <, \c > or \c , is ignored
+    */
+    DLLEXPORT QoreClassOwnerModuleHelper(const char* module_name) noexcept;
+
+    //! The helper is made on the stack only
+    void* operator new(size_t) = delete;
+    void* operator new[](size_t) = delete;
+
+    //! Restores the owner that applied before the helper
+    DLLEXPORT ~QoreClassOwnerModuleHelper() noexcept;
+
+    QoreClassOwnerModuleHelper(const QoreClassOwnerModuleHelper&) = delete;
+    QoreClassOwnerModuleHelper& operator=(const QoreClassOwnerModuleHelper&) = delete;
+
+private:
+    //! the owner that applied before the helper
+    const char* prev;
+    //! the module context of the owner that applied before the helper
+    const char* prev_context;
+    //! the %Program of the owner that applied before the helper
+    const QoreProgram* prev_pgm;
+};
+
 #endif // _QORE_QORECLASS_H

@@ -1655,6 +1655,11 @@
     host-chosen datasource (see @ref sandbox_raw_datasource_host_duties and <a href="https://github.com/qoretechnologies/qore/issues/8320">issue 8320</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Binary Modules Can Own the Classes That They Create on Demand
+    \c QoreClassOwnerModuleHelper (C++ API, \c _QORE_HAS_CLASS_OWNER_MODULE_HELPER) lets a binary module give the classes
+    that it creates for any %Program an owner of its own, so that compiled modules refer to them independently of the
+    order in which modules are loaded (<a href="https://github.com/qoretechnologies/qore/issues/7858">issue 7858</a>).
+
     @par Debuggers Can Move a Thread to Another Statement
     At a step event in an AST frame, @ref Qore::DebugProgram::jumpThread() "DebugProgram::jumpThread()" can move
     execution to another statement in the current block or an enclosing block of the same function (\c thread/jump

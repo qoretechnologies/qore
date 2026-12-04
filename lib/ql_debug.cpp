@@ -1360,6 +1360,129 @@ static QoreValue f_dbg_aot_select_module_class(const QoreListNode* params, Runti
 #endif
 }
 
+#ifdef DEBUG
+//! the method of the classes of dbg_class_owner_module_test(), never called
+static QoreValue dbg_owner_probe_method(QoreObject* self, AbstractPrivateData* private_data, const QoreListNode* args,
+        RuntimeConfig& rc, ExceptionSink* xsink) {
+    return QoreValue();
+}
+#endif
+
+//! Returns the owners recorded by classes created under QoreClassOwnerModuleHelper (qore#7858)
+/** Creates classes, not added to any namespace, before, in and after nested helpers, after an exception that unwinds
+    a helper, and a copy of a class made under another helper, and returns the module of each (the string "(none)" for
+    none)
+*/
+static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    auto owner = [](const QoreClass& qc) -> QoreStringNode* {
+        const char* m = qc.getModuleName();
+        return new QoreStringNode(m ? m : "(none)");
+    };
+    auto created = [&owner]() -> QoreStringNode* {
+        std::unique_ptr<QoreBuiltinClass> qc(new QoreBuiltinClass("DbgOwnerProbe", "::DbgOwnerProbe"));
+        return owner(*qc);
+    };
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(stringTypeInfo), xsink);
+    rv->setKeyValue("before", created(), xsink);
+    {
+        QoreClassOwnerModuleHelper outer("dbg-outer");
+        rv->setKeyValue("outer", created(), xsink);
+        {
+            QoreClassOwnerModuleHelper inner("dbg-inner");
+            rv->setKeyValue("inner", created(), xsink);
+        }
+        rv->setKeyValue("after_inner", created(), xsink);
+        {
+            // nullptr: the module in whose context the class is created
+            QoreClassOwnerModuleHelper none(nullptr);
+            rv->setKeyValue("default", created(), xsink);
+        }
+        try {
+            QoreClassOwnerModuleHelper thrown("dbg-thrown");
+            throw std::runtime_error("unwinds the helper");
+        } catch (std::runtime_error&) {
+        }
+        rv->setKeyValue("after_exception", created(), xsink);
+        // a method created with its class has the owner of the class
+        {
+            std::unique_ptr<QoreBuiltinClass> mc(new QoreBuiltinClass("DbgOwnerMethods", "::DbgOwnerMethods"));
+            // the name is not given as a literal: the class is never published, so the method is not a builtin that
+            // Qore code can call (qore/misc/debug-builtin-guards.qtest takes the methods added by name in this file
+            // for the debug builtins)
+            static const char* probe_name = "dbgOwnerProbe";
+            mc->addMethod(probe_name, dbg_owner_probe_method);
+            // the class is never initialized, so the method is found by iterating its methods (findMethod() finds
+            // only the methods of an initialized class)
+            const QoreMethod* m = nullptr;
+            QoreMethodIterator mi(*mc);
+            while (mi.next()) {
+                if (!strcmp(mi.getMethod()->getName(), probe_name)) {
+                    m = mi.getMethod();
+                    break;
+                }
+            }
+            const char* mm = m ? qore_method_private::get(*m)->getFunction()->getModuleName() : nullptr;
+            rv->setKeyValue("method", new QoreStringNode(m ? (mm ? mm : "(none)") : "(no method)"), xsink);
+        }
+        // a module loaded in the scope of the helper (another module context) creates its classes with its own name
+        {
+            const char* old_ctx = set_module_context_name("dbg-module");
+            rv->setKeyValue("module_load", created(), xsink);
+            set_module_context_name(old_ctx);
+        }
+        rv->setKeyValue("after_module_load", created(), xsink);
+        // code of another Program (ex: a Program that the module's code parses) creates its classes with the module of
+        // its own context (none here)
+        {
+            ReferenceHolder<QoreProgram> pgm(new QoreProgram(QoreParseOptions(PO_DEFAULT)), xsink);
+            {
+                QoreProgramContextHelper pch(*pgm);
+                rv->setKeyValue("other_program", created(), xsink);
+            }
+        }
+        rv->setKeyValue("after_other_program", created(), xsink);
+        // a name that is empty or that contains a newline (which separates the owner from the path of a class
+        // reference in a compiled module) is ignored: the owner of the context (dbg-outer here) applies
+        {
+            QoreClassOwnerModuleHelper bad("dbg\nbad");
+            rv->setKeyValue("invalid_newline", created(), xsink);
+        }
+        {
+            QoreClassOwnerModuleHelper empty("");
+            rv->setKeyValue("invalid_empty", created(), xsink);
+        }
+        // a name with a character that delimits the reference in the signature of a type (object<...>)
+        {
+            QoreClassOwnerModuleHelper bad("dbg>bad");
+            rv->setKeyValue("invalid_delimiter", created(), xsink);
+        }
+        // a helper made on a thread that Qore does not know (a thread of a library, without the data of a Qore
+        // thread) neither needs nor changes anything of Qore
+        {
+            bool done = false;
+            std::thread t([&done]() {
+                QoreClassOwnerModuleHelper unregistered("dbg-unregistered");
+                done = true;
+            });
+            t.join();
+            rv->setKeyValue("unregistered_thread", new QoreStringNode(done ? "ok" : "not run"), xsink);
+        }
+        // a copy of a class keeps the owner of the class that it copies
+        std::unique_ptr<QoreBuiltinClass> src(new QoreBuiltinClass("DbgOwnerSource", "::DbgOwnerSource"));
+        {
+            QoreClassOwnerModuleHelper other("dbg-other");
+            DbgClassWrapper copy(*src);
+            rv->setKeyValue("copy", owner(copy), xsink);
+        }
+    }
+    rv->setKeyValue("after", created(), xsink);
+    return rv.release();
+#else
+    return QoreValue();
+#endif
+}
+
 //! Returns qore_trusted_build_hides_nothing() for the calling code (qore#7684)
 static QoreValue f_dbg_trusted_build_hides_nothing(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -48633,6 +48756,8 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_trusted_build_hides_nothing", f_dbg_trusted_build_hides_nothing, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_class_owner_module_test", f_dbg_class_owner_module_test, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_aot_select_module_class", f_dbg_aot_select_module_class, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "module", stringTypeInfo,
         QORE_PARAM_NO_ARG, "path", stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "other_path");

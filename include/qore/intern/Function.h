@@ -3157,7 +3157,8 @@ public:
         all_priv(true) {
         ilist.push_back(INode(this, Public));
         //printd(5, "QoreFunction::QoreFunction() this: %p %s\n", this, name.c_str());
-        const char* mod_name = get_module_context_name();
+        // the methods of a class that a binary module creates have the owner of their class (qore#7858)
+        const char* mod_name = qore_get_new_member_owner_module();
         if (mod_name) {
             from_module = mod_name;
         }

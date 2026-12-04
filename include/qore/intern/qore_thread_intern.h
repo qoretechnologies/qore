@@ -4546,6 +4546,10 @@ DLLLOCAL QoreModuleDefContext* get_module_def_context();
 DLLLOCAL void parse_set_module_def_context_name(const QoreProgramLocation* loc, const char* name);
 DLLLOCAL const char* set_module_context_name(const char* n);
 DLLLOCAL const char* get_module_context_name();
+//! Returns the module recorded as the owner of a class, method or class constant created now: the owner that a binary
+//! module sets with QoreClassOwnerModuleHelper (qore#7858), in the module context and Program in which it set it, or
+//! the module of the context (get_module_context_name())
+DLLLOCAL const char* qore_get_new_member_owner_module();
 DLLLOCAL const char* set_module_context_path(const char* p);
 DLLLOCAL const char* get_module_context_path();
 

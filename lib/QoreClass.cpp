@@ -2333,6 +2333,44 @@ public:
     DLLLOCAL operator bool() const { return m != nullptr; }
 };
 
+//! the owner of the classes that the current thread creates, set by QoreClassOwnerModuleHelper (qore#7858)
+static thread_local const char* qore_class_owner_module = nullptr;
+//! the module context in which the owner was set: the owner applies only in it
+static thread_local const char* qore_class_owner_context = nullptr;
+//! the Program in which the owner was set: the owner applies only in it
+static thread_local const QoreProgram* qore_class_owner_pgm = nullptr;
+
+QoreClassOwnerModuleHelper::QoreClassOwnerModuleHelper(const char* module_name) noexcept
+        : prev(qore_class_owner_module), prev_context(qore_class_owner_context), prev_pgm(qore_class_owner_pgm) {
+    // a name that is empty or that contains a character that delimits the references of compiled modules to classes
+    // (a newline separates the module from the path, as in @qore-module:<name>\n<path>, and <, > and , delimit them in
+    // the signatures of types, as in object<...>) is ignored: the owner that applied before the helper stays
+    if (module_name && (!*module_name || strpbrk(module_name, "\n<>,"))) {
+        return;
+    }
+    qore_class_owner_module = module_name;
+    qore_class_owner_context = get_module_context_name();
+    // a thread that Qore does not know has no Program
+    qore_class_owner_pgm = qore_thread_current_program_if_any();
+}
+
+QoreClassOwnerModuleHelper::~QoreClassOwnerModuleHelper() noexcept {
+    qore_class_owner_module = prev;
+    qore_class_owner_context = prev_context;
+    qore_class_owner_pgm = prev_pgm;
+}
+
+const char* qore_get_new_member_owner_module() {
+    const char* ctx = get_module_context_name();
+    // the owner applies only in the context in which it was set: a module loaded or a Program parsed in its scope
+    // (by code that the module calls) creates its definitions with the module of its own context
+    if (qore_class_owner_module && ctx == qore_class_owner_context
+            && qore_thread_current_program_if_any() == qore_class_owner_pgm) {
+        return qore_class_owner_module;
+    }
+    return ctx;
+}
+
 qore_class_private::qore_class_private(QoreClass* n_cls, std::string&& nme, std::string&& path, int64 dom,
         QoreClassTypeInfo* n_typeInfo)
         : loc(nullptr),
@@ -2399,7 +2437,9 @@ qore_class_private::qore_class_private(QoreClass* n_cls, std::string&& nme, std:
         }
     }
 
-    const char* mod_name = get_module_context_name();
+    // the owner that a binary module gives the classes that it creates (QoreClassOwnerModuleHelper, qore#7858), else
+    // the module in whose context the class is created
+    const char* mod_name = qore_get_new_member_owner_module();
     if (mod_name) {
         from_module = mod_name;
     }
