@@ -6762,6 +6762,12 @@ public:
         if (explicit_pgm_ctx && explicit_pgm_ctx != cur) {
             return true;
         }
+        return mayNeedCrossProgramDispatchEntryFrom(cur, obj_pgm);
+    }
+
+    //! as mayNeedCrossProgramDispatchEntry() without an explicit Program context, for a caller that has read the
+    //! thread's current Program \a cur (getProgram()) already (qore#8163)
+    DLLLOCAL bool mayNeedCrossProgramDispatchEntryFrom(const QoreProgram* cur, const QoreProgram* obj_pgm) const {
         // Acquire-load spgm so observing nullptr synchronizes with deleteClassData()'s release-store of
         // released_spgm_id before clearing spgm: a released class (released_spgm_id != 0) must not dereference
         // ns, whose owning Program may be tearing down concurrently.
