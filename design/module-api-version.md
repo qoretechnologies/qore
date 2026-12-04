@@ -95,6 +95,9 @@ existing declaration or layout changes.
 `QCF_CONDITIONAL_ACCESS` (feature macro `_QORE_HAS_QCF_CONDITIONAL_ACCESS`) are added under API 2.4 (#8285); the
 class layout is unchanged, and a module built with the previous headers does not use them.
 
+`DateTime::formatErrorInput()` adds an exported function under API 2.4 (#8427); no existing declaration or layout
+changes, and a module built with the previous headers does not use it.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

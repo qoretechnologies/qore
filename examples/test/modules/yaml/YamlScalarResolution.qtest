@@ -449,5 +449,46 @@ class YamlScalarResolutionTest inherits QUnit::Test {
         ex = expectYamlParseError("v: !!timestamp \"2026-01-01\\t'\\\\\\x01\\x7f\"", "escaped timestamp");
         assertEq("cannot parse timestamp value '2026-01-01\\x09\\'\\\\\\x01\\x7f': invalid date/time separator character",
             ex.desc, "escaped timestamp");
+
+        # embedded NUL in !!timestamp is escaped as \x00
+        ex = expectYamlParseError("v: !!timestamp \"2026-01-01X\\0bad\"", "embedded NUL timestamp");
+        assertEq("cannot parse timestamp value '2026-01-01X\\x00bad': invalid date/time separator character",
+            ex.desc, "embedded NUL timestamp");
+
+        # >64-byte invalid !!float, !!bool, and out-of-range octal/hex integers are also bounded
+        string long_flt = "1.2.3" + strmul("f", 195);
+        ex = expectYamlParseError("v: !!float " + long_flt, "long float");
+        assertEq("cannot parse floating-point value '" + long_flt.substr(0, 64) + "'... (200 bytes)",
+            ex.desc, "long float desc");
+        assertEq(-1, ex.desc.find(strmul("f", 64)), "long float does not leak past 64 bytes");
+
+        string long_bool = "maybe" + strmul("b", 195);
+        ex = expectYamlParseError("v: !!bool " + long_bool, "long bool");
+        assertEq("cannot parse boolean value '" + long_bool.substr(0, 64) + "'... (200 bytes)",
+            ex.desc, "long bool desc");
+        assertEq(-1, ex.desc.find(strmul("b", 64)), "long bool does not leak past 64 bytes");
+
+        int core = YAML::ParseCoreSchema;
+        string long_hex = "0x" + strmul("f", 200);
+        try {
+            auto v = parse_yaml("v: " + long_hex, core);
+            fail(sprintf("long hex: expected YAML-PARSER-ERROR, got %Y", v));
+        } catch (hash<ExceptionInfo> hex_ex) {
+            assertEq("YAML-PARSER-ERROR", hex_ex.err, "long hex err");
+            assertEq("integer value '" + long_hex.substr(0, 64) + "'... (202 bytes) is out of range",
+                hex_ex.desc, "long hex desc");
+            assertEq(-1, hex_ex.desc.find(strmul("f", 64)), "long hex does not leak past 64 bytes");
+        }
+
+        string long_oct = "0o" + strmul("7", 200);
+        try {
+            auto v = parse_yaml("v: " + long_oct, core);
+            fail(sprintf("long oct: expected YAML-PARSER-ERROR, got %Y", v));
+        } catch (hash<ExceptionInfo> oct_ex) {
+            assertEq("YAML-PARSER-ERROR", oct_ex.err, "long oct err");
+            assertEq("integer value '" + long_oct.substr(0, 64) + "'... (202 bytes) is out of range",
+                oct_ex.desc, "long oct desc");
+            assertEq(-1, oct_ex.desc.find(strmul("7", 64)), "long oct does not leak past 64 bytes");
+        }
     }
 }

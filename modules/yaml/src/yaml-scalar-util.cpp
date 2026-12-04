@@ -159,7 +159,9 @@ double yaml_parse_float(const char* val, size_t len, ExceptionSink* xsink) {
     bool integer;
     if (yaml_scan_numeric(val, len, integer, xsink) != val + len) {
         if (*xsink) return 0.0;
-        xsink->raiseException(QY_PARSE_ERR, "cannot parse floating-point value '%s'", val);
+        QoreString quoted(QCS_UTF8);
+        DateTime::formatErrorInput(quoted, val, len);
+        xsink->raiseException(QY_PARSE_ERR, "cannot parse floating-point value %s", quoted.c_str());
         return 0.0;
     }
     // Use locale-independent parsing
@@ -547,7 +549,9 @@ QoreValue yaml_parse_tagged_scalar(const char* val, size_t len, const char* tag,
             return true;
         if (!strcmp(val, "false"))
             return false;
-        xsink->raiseException(QY_PARSE_ERR, "cannot parse boolean value '%s'", val);
+        QoreString quoted(QCS_UTF8);
+        DateTime::formatErrorInput(quoted, val, len);
+        xsink->raiseException(QY_PARSE_ERR, "cannot parse boolean value %s", quoted.c_str());
         return QoreValue();
     }
     if (!strcmp(tag, YAML_INT_TAG))
@@ -832,7 +836,9 @@ QoreValue yaml_parse_core_schema_scalar(const char* val, size_t len, yaml_scalar
             if (!errno && end == val + len && v <= static_cast<unsigned long long>(LLONG_MAX)) {
                 return static_cast<int64>(v);
             }
-            xsink->raiseException(QY_PARSE_ERR, "integer value '%s' is out of range", val);
+            QoreString quoted(QCS_UTF8);
+            DateTime::formatErrorInput(quoted, val, len);
+            xsink->raiseException(QY_PARSE_ERR, "integer value %s is out of range", quoted.c_str());
             return QoreValue();
         }
         case CoreScalarType::Infinity:
