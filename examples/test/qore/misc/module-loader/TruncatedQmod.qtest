@@ -50,8 +50,6 @@ class TruncatedQmodTest inherits QUnit::Test {
     constructor() : QUnit::Test("TruncatedQmodTest", "1.0", \ARGV) {
         qore_bin = TruncatedQmodTest::absolutePath(TestInterpreter::qore_interpreter());
         libqore_dir = normalize_dir(ENV.QORE_LIBDIR ?? dirname(qore_bin));
-        qcc_bin = TruncatedQmodTest::absolutePath(ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc"));
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
             libqore_dir);
 
@@ -64,6 +62,7 @@ class TruncatedQmodTest inherits QUnit::Test {
     }
 
     globalSetUp() {
+        qcc_bin = TestInterpreter::require_qcc_compiler();
         work = make_tmp_dir("truncated-qmod-");
         src_dir = work + "/src";
         mkdir(src_dir);
