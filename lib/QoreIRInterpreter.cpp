@@ -3493,6 +3493,17 @@ static bool qore_ir_type_may_hold_reference(const QoreTypeInfo* ti) {
     return !QoreTypeInfo::hasType(ti) || QoreTypeInfo::isReference(ti);
 }
 
+//! Forgets the local that ensureLocalInstantiated() recorded as instantiated by the frame when its instantiation failed
+/** The variable is not on the stack then (LocalVar::instantiate()): the frame must not uninstantiate it when it ends
+    (cleanupInstantiatedLocals()), which would remove an entry of another variable or the frame's boundary (qore#8447)
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_forget_failed_local(const LocalVar* var,
+        IRLocalVarSet& locals, std::vector<const LocalVar*>& locals_ordered) {
+    assert(!locals_ordered.empty() && locals_ordered.back() == var);
+    locals_ordered.pop_back();
+    locals.erase(var);
+}
+
 static void ensureLocalInstantiated(LocalVar* var, IRLocalVarSet& locals,
         std::vector<const LocalVar*>& locals_ordered,
         const IRPreInstantiated* pre_instantiated = nullptr,
@@ -3510,7 +3521,13 @@ static void ensureLocalInstantiated(LocalVar* var, IRLocalVarSet& locals,
         return;
     }
     if (locals.insert(var)) {
-        locals_ordered.push_back(var);
+        try {
+            locals_ordered.push_back(var);
+        } catch (...) {
+            // the variable is neither recorded nor instantiated (qore#8447)
+            locals.erase(var);
+            throw;
+        }
         // Pre-instantiated variables (params, argvid, selfid, ast_visible_body_locals)
         // are already on the thread-local stack from evalTiered.  We skip re-instantiation
         // UNLESS the variable was explicitly uninstantiated mid-execution (e.g., a
@@ -3526,7 +3543,14 @@ static void ensureLocalInstantiated(LocalVar* var, IRLocalVarSet& locals,
         bool skip_instantiation = is_pre && !(locally_uninst && var->closureUse());
 
         if (!skip_instantiation) {
-            var->instantiate(QoreParseOptions());
+            // recorded first, so that a record that cannot grow leaves the variable uninstantiated; an instantiation
+            // that fails leaves no variable on the stack, and its record is removed
+            try {
+                var->instantiate(QoreParseOptions());
+            } catch (...) {
+                qore_ir_forget_failed_local(var, locals, locals_ordered);
+                throw;
+            }
         } else if (locally_uninst) {
             // a pre-instantiated local that UninstantiateLocal cleared at the end of its block stays on the stack,
             // marked as cleared (LocalVarValue::del()); the block runs again, so the entry is active again, as an
