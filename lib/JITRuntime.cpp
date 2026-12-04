@@ -28708,12 +28708,26 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
             }
             if (hit.method) {
                 // the checks of the context of evalMethod()'s lookup (getMethodForEval()), which depend on the state
-                // of the class's Program and on the calling code, not on the entry's key; as in the call without the
-                // cache, the arguments are released when the call cannot be made
-                if (!qore_class_private::get(*object->getClass())->enterMethodEvalContext(method_name,
-                        object->getProgram(), class_ctx, true, xsink)) {
-                    clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
-                    return toBits(QoreValue());
+                // of the class's Program and on the calling code, not on the entry's key: none in the common case, a
+                // lookup in the current Program (as enterMethodEvalContext())
+                const qore_class_private* object_priv = qore_class_private::get(*object->getClass());
+                if (!object_priv->methodEvalContextIsCurrent(thread_ctx.pgm)) {
+                    // the checks enter the Program of the lookup, and the entry is handed over to the call, as the
+                    // call without the cache does, which enters it once (qore#8383); the arguments are evaluated and
+                    // released first, as in the call without the cache (they are released also when the call cannot
+                    // be made), so that the code that releases them cannot adopt the entry; it is declared after
+                    // them, so that an entry that the call did not adopt is released before them
+                    ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
+                    if (*xsink || clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+                        return toBits(QoreValue());
+                    }
+                    QoreMethodDispatchEntry dispatch_entry(xsink);
+                    if (!object_priv->enterMethodEvalContext(method_name, object->getProgram(), class_ctx,
+                            *hit.method, dispatch_entry, xsink)) {
+                        return toBits(QoreValue());
+                    }
+                    return toBits(qore_method_private::evalTmpArgs(*hit.method, xsink, rc_get_current_ref(), object,
+                        *arg_list, class_ctx, hit.variant, receiver_type_info, explicit_type_param_instantiation));
                 }
                 const QoreMethod* cached_method = hit.method;
                 const AbstractQoreFunctionVariant* cached_variant = hit.variant;
