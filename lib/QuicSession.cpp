@@ -5534,6 +5534,7 @@ uint64_t QuicSession::getBytesInFlight() const {
     return cinfo.bytes_in_flight;
 }
 
+#ifdef DEBUG
 bool QuicSession::isSendIdle() const {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     if (!conn_) {
@@ -5552,7 +5553,6 @@ bool QuicSession::isSendIdle() const {
     return cinfo.bytes_in_flight == 0;
 }
 
-#ifdef DEBUG
 bool QuicSession::getPacketCounts(uint64_t& sent, uint64_t& lost) const {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     if (!conn_) {

@@ -729,7 +729,7 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
 
             // the request of a stream that ended without a streaming consumer (a request with its whole body, or one
             // whose caller is gone) is complete, so nothing sends on the stream any more: its records are released;
-            // a buffered response is released when it is dispatched to the request (dispatchBufferedResponses())
+            // a buffered response is released when it is dispatched to the request (registerStream())
             if (is_end && !streaming_consumer && !buffered) {
                 std::shared_ptr<QuicSession> session = inner_op->getSession();
                 if (session) {
@@ -1187,7 +1187,7 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
         std::string desc_str;
         if (!getStoredError(err_str, desc_str)) {
             err_str = "HTTP3-CONNECTION-CLOSED";
-            desc_str = "connection closed before request could be submitted";
+            desc_str = "connection closed before stream registration completed";
         }
         ExceptionSink fire_xs;
         action->executeError(err_str.c_str(), desc_str.c_str(), &fire_xs);
@@ -1236,7 +1236,27 @@ void Http3ClientPollOperationPriv::registerStream(int64_t stream_id,
     }
 
     bool dispatched_end = false;
+#ifdef DEBUG
     bool dispatched_any = false;
+#endif
+
+    // RAII owner for a batch of QoreHashNode* taken from pending_responses[sid],
+    // ensuring exception-safe cleanup of any entry not transferred to action->execute()
+    struct OwningHashBatch {
+        std::vector<QoreHashNode*> items;
+        ExceptionSink* xsink;
+
+        explicit OwningHashBatch(ExceptionSink* xs) : xsink(xs) {}
+        ~OwningHashBatch() {
+            for (auto* h : items) {
+                if (h) {
+                    h->deref(xsink);
+                }
+            }
+        }
+        OwningHashBatch(const OwningHashBatch&) = delete;
+        OwningHashBatch& operator=(const OwningHashBatch&) = delete;
+    };
 
     // Drain any buffered responses while keeping sid in pending_stream_ids (NOT in stream_actions), so that
     // concurrent outputs arriving on the I/O thread (including a stream reset) are queued into pending_responses[sid]
@@ -1244,7 +1264,7 @@ void Http3ClientPollOperationPriv::registerStream(int64_t stream_id,
     // (qore#8513).  Only once pending_responses[sid] is empty under stream_lock do we publish action to
     // stream_actions (or finalize it if end_stream was already dispatched).
     while (true) {
-        std::vector<QoreHashNode*> batch;
+        OwningHashBatch batch(xsink);
         AbstractAsyncAction* old_completed_action = nullptr;
         bool release_action_after_lock = false;
         bool done = false;
@@ -1258,7 +1278,7 @@ void Http3ClientPollOperationPriv::registerStream(int64_t stream_id,
             if (dispatched_end) {
                 auto pr_it = pending_responses.find(sid);
                 if (pr_it != pending_responses.end()) {
-                    batch = std::move(pr_it->second);
+                    batch.items = std::move(pr_it->second);
                     pending_responses.erase(pr_it);
                 }
                 pending_stream_ids.erase(sid);
@@ -1282,7 +1302,7 @@ void Http3ClientPollOperationPriv::registerStream(int64_t stream_id,
                     pending_stream_ids.erase(sid);
                     auto pr_it = pending_responses.find(sid);
                     if (pr_it != pending_responses.end()) {
-                        batch = std::move(pr_it->second);
+                        batch.items = std::move(pr_it->second);
                         pending_responses.erase(pr_it);
                     }
                     pending_header_events.erase(sid);
@@ -1291,7 +1311,7 @@ void Http3ClientPollOperationPriv::registerStream(int64_t stream_id,
                 } else {
                     auto pr_it = pending_responses.find(sid);
                     if (pr_it != pending_responses.end() && !pr_it->second.empty()) {
-                        batch = std::move(pr_it->second);
+                        batch.items = std::move(pr_it->second);
                         pending_responses.erase(pr_it);
                     } else {
                         if (pr_it != pending_responses.end()) {
@@ -1314,11 +1334,6 @@ void Http3ClientPollOperationPriv::registerStream(int64_t stream_id,
         }
 
         if (done) {
-            for (auto* h : batch) {
-                if (h) {
-                    h->deref(xsink);
-                }
-            }
             if (release_action_after_lock) {
                 action->deref(xsink);
             }
@@ -1339,15 +1354,16 @@ void Http3ClientPollOperationPriv::registerStream(int64_t stream_id,
         if (!dispatched_any) {
             qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3BufferedDispatch);
         }
-#endif
         dispatched_any = true;
+#endif
 
-        for (size_t i = 0; i < batch.size(); ++i) {
-            QoreHashNode* resp = batch[i];
+        for (size_t i = 0; i < batch.items.size(); ++i) {
+            QoreHashNode* resp = batch.items[i];
             if (!resp) {
                 continue;
             }
             if (dispatched_end) {
+                batch.items[i] = nullptr;
                 resp->deref(xsink);
                 continue;
             }
@@ -1361,9 +1377,11 @@ void Http3ClientPollOperationPriv::registerStream(int64_t stream_id,
                 std::string err_copy = err_str.c_str();
                 std::string desc_copy = desc_str ? desc_str.c_str() : "";
                 h3_dispatch_error(action, resp, err_copy.c_str(), desc_copy.c_str(), xsink);
+                batch.items[i] = nullptr;
                 resp->deref(xsink);
             } else {
-                // Transfer batch[i]'s owning reference to action->execute()
+                // Transfer batch.items[i]'s owning reference to action->execute()
+                batch.items[i] = nullptr;
                 action->execute(resp, xsink);
             }
             if (is_end) {

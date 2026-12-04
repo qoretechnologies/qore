@@ -12739,8 +12739,8 @@ QoreHashNode* parseSseEvent(ExceptionSink* xsink, const QoreString& buf) {
 void SseAction::execute(QoreValue output, ExceptionSink* xsink) {
     AsyncActionLocker lg(mtx);
 
-    // the stream is discarded after an event exceeded the maximum size or the stream has already ended
-    if (too_large || ended) {
+    // the stream is discarded after an event exceeded the maximum size; its data counts as consumed
+    if (too_large) {
         creditNow(qore_http_stream_value_body_size(output));
         output.discard(xsink);
         return;

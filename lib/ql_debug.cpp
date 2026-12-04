@@ -44855,10 +44855,13 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     request was registered, on the thread that registered it (with a release Counter of 0, the point only reports it);
     \c "continue-poll": an I/O thread of the asynchronous I/O controller is about to continue a C++ poll operation on
     the thread (to call its continuePoll()), armed for the operation's object; \c "h3-register": an HTTP/3 client poll
-    operation submitted a request and is about to register it, after waking its I/O thread, so that the request is
-    sent and its response can arrive before the registration; \c "h3-response-buffered": an HTTP/3 client poll
-    operation received the response of a request that is not registered yet and kept it for the registration (with a
-    release Counter of 0, it only reports it); \c "h3-race-winner": the address family race of an HTTP/3 client
+    operation is entering registerStream() (fires for every registerStream() caller: submitRequest() and the
+    registerStreamWith*() methods), after waking its I/O thread, so that the request is sent and its response can
+    arrive before registration completes; \c "h3-response-buffered": an HTTP/3 client poll operation received the
+    response of a request that is not registered yet and kept it for the registration (with a release Counter of 0, it
+    only reports it); \c "h3-buffered-dispatch": an HTTP/3 client poll operation's registerStream() took the first
+    buffered response batch and released stream_lock, right before dispatching it to the action, so a concurrent I/O
+    thread output or stream reset can arrive during registration (qore#8513); \c "h3-race-winner": the address family race of an HTTP/3 client
     connection found the connection attempt that wins, before the operation's socket takes it over (the I/O thread);
     \c "send-drain-wait": an HTTP/2 or HTTP/3 client connection's streamed send found the stream's send buffer full
     and is about to wait for it to drain (qore#7465); \c "acquire-start": a request is about to acquire a connection
