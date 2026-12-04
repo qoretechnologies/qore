@@ -3534,13 +3534,31 @@ public:
             const arg_value_vec_t* args_with_value = nullptr,
             const std::vector<bool>* named_positions = nullptr, const QoreTypeInfo** union_rt = nullptr) const;
 
+    //! Returns true if a variant other than the given one could take all the arguments of a call at run time
+    /** The given variant has fewer parameters than the call has arguments and would leave an argument that can have
+        a value unused; it ranks below every variant that takes all the arguments when the argument has one at run
+        time, so it is not committed at parse time if such a variant could match the call (qore#8433)
+
+        @param union_rt if given, it gives the return type of the given variant, and is set to the return type that
+        covers it and every variant that could take all the arguments (qore_union_return_type()), or nullptr if there
+        is no such type
+    */
+    DLLLOCAL bool parseTakesAllVariantMayMatch(const AbstractQoreFunctionVariant* chosen,
+            const type_vec_t& argTypeInfo, const qore_class_private* class_ctx, QoreParseOptions po,
+            const QoreTypeInfo** union_rt) const;
+
+    //! Finds the variant of a call at parse time
+    /** @param drop_pass true for the search made again when no variant matches a call that gives more arguments than
+        some variants have parameters: only a variant that leaves an argument that always has a value unused is a
+        candidate then; such a variant ranks below every variant that takes all the arguments (qore#8433)
+    */
     DLLLOCAL const AbstractQoreFunctionVariant* parseFindVariant(const QoreProgramLocation* loc,
             const type_vec_t& argTypeInfo, const qore_class_private* class_ctx, int& err,
             const QoreTypeInfo* receiver_type_info = nullptr,
             QoreTypeParamInstantiation* type_param_inst = nullptr,
             const type_vec_t* explicit_type_args = nullptr,
             const arg_value_vec_t* args_with_value = nullptr,
-            const QoreTypeInfo** deferred_rt = nullptr) const;
+            const QoreTypeInfo** deferred_rt = nullptr, bool drop_pass = false) const;
 
     //! Finds a variant using parse-time type-vector semantics without emitting parse diagnostics.
     /** @param runtime_possible if not nullptr, set to true if no variant is returned because the variant is selected
@@ -3697,8 +3715,9 @@ public:
 
     //! the variant search; LexicalInvocation: a legacy AST call; NAMED: a named call resolved by parameter name
     //! (see runtimeFindVariantNamed()); AnyAccess: a variant with QCF_CONDITIONAL_ACCESS is a candidate whether it
-    //! can be called now or not (see runtimeFindInaccessibleVariant())
-    template <bool LexicalInvocation, bool NAMED, bool AnyAccess = false>
+    //! can be called now or not (see runtimeFindInaccessibleVariant()); DropPass: only a variant that would leave an
+    //! argument with a value unused is a candidate, which is searched for when no other variant matches (qore#8433)
+    template <bool LexicalInvocation, bool NAMED, bool AnyAccess = false, bool DropPass = false>
     DLLLOCAL const AbstractQoreFunctionVariant* runtimeFindVariantImpl(ExceptionSink* xsink, const QoreListNode* args,
             unsigned variant_filter, const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
             QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
@@ -3735,6 +3754,20 @@ public:
             bool* content_dependent, LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
             const QoreProgram* user_dom_code_pgm, const name_vec_t* arg_names, QoreListNode** named_bound_args)
             const;
+
+    //! the variant search of a call with positional arguments that no variant taking all its arguments matched,
+    //! once the variants that would leave an argument with a value unused were skipped: the search again, with only
+    //! them as candidates (qore#8433)
+    /** The best of them is selected, as before qore#8433 when no other variant matched; if none matches the call, the
+        rest of the search is made as for any call that no variant matches (see runtimeFindVariantImpl())
+    */
+    template <bool LexicalInvocation, bool AnyAccess>
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD const AbstractQoreFunctionVariant* runtimeFindDropVariant(
+            ExceptionSink* xsink, const QoreListNode* args, unsigned variant_filter,
+            const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
+            QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
+            bool* content_dependent, LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
+            const QoreProgram* user_dom_code_pgm) const;
 
     // finds the best match with the given arg types
     DLLLOCAL const AbstractQoreFunctionVariant* runtimeFindVariant(ExceptionSink* xsink, const type_vec_t& args,

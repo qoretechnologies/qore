@@ -180,6 +180,11 @@
     that compiled it, as the method does, so the names that its code looks up at run time resolve there (see
     @ref closure_program; <a href="https://github.com/qoretechnologies/qore/issues/7202">issue 7202</a>).
 
+    @par A Variant That Would Ignore an Argument Is Selected Only When No Other Variant Takes All the Arguments
+    Without \c %%strict-args, a variant with fewer parameters than a call has arguments ranks below every variant that
+    takes them all, also one of a parent class: <tt>s.m(1, "x")</tt> calls a parent's <tt>m(int, string)</tt>, not the
+    child's <tt>m(auto)</tt> (see @ref overloading_extra_args; <a href="https://github.com/qoretechnologies/qore/issues/8433">issue 8433</a>).
+
     @par Restricted Code Gets No Private State of Library Objects That Trusted Code Created
     Code restricted from the file system, the network or external information gets no non-public members of an object
     of a library module's class that unrestricted code created in \c %%y and \c %%N output, and its serialization of

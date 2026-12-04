@@ -484,7 +484,8 @@ struct CsvColumnType {
 //! Infer column type from a sample of string values
 /** A column of integers is an int column, of integers and floats a float column, of the ISO-8601 dates that
     writeCSV() writes a date column, of the ISO-8601 durations in seconds that it writes a date column of durations
-    (qore#8502), and any other column is a string column; null values are left out.
+    (qore#8502), of the texts "true" and "false" that writeCSV() writes for a boolean a boolean column (qore#8506),
+    and any other column is a string column; null values are left out.
 */
 static CsvColumnType inferCsvColumnType(const std::vector<std::string>& values,
         const std::string& null_string) {
@@ -492,6 +493,7 @@ static CsvColumnType inferCsvColumnType(const std::vector<std::string>& values,
     bool all_float = true;
     bool all_date = true;
     bool all_duration = true;
+    bool all_bool = true;
     bool has_non_null = false;
 
     for (const auto& v : values) {
@@ -514,8 +516,11 @@ static CsvColumnType inferCsvColumnType(const std::vector<std::string>& values,
         if (all_duration && !tryParseCsvDuration(v, ival)) {
             all_duration = false;
         }
+        if (all_bool && v != "true" && v != "false") {
+            all_bool = false;
+        }
 
-        if (!all_int && !all_float && !all_date && !all_duration) {
+        if (!all_int && !all_float && !all_date && !all_duration && !all_bool) {
             return {ColumnType::STRING};
         }
     }
@@ -534,6 +539,9 @@ static CsvColumnType inferCsvColumnType(const std::vector<std::string>& values,
     }
     if (all_duration) {
         return {ColumnType::DATE, true};
+    }
+    if (all_bool) {
+        return {ColumnType::BOOL};
     }
     return {ColumnType::STRING};
 }
@@ -611,11 +619,17 @@ static void appendFieldToColumn(ColumnData& cd, const std::string& field,
         case ColumnType::STRING:
             cd.str_data.push_back(field);
             break;
-        // readCSV() infers no boolean column (see inferCsvColumnType())
-        case ColumnType::BOOL:
-            cd.bool_data.push_back(
-                (field == "true" || field == "True" || field == "1") ? 1 : 0);
+        case ColumnType::BOOL: {
+            // only the texts that writeCSV() writes are boolean values: any other field is null (qore#8506)
+            uint8_t val = 0;
+            if (field == "true") {
+                val = 1;
+            } else if (field != "false") {
+                cd.null_mask[idx] = 1;
+            }
+            cd.bool_data.push_back(val);
             break;
+        }
         case ColumnType::DATE: {
             int64_t val = 0;
             if (!(cd.isDuration() ? tryParseCsvDuration(field, val) : tryParseCsvDate(field, val))) {

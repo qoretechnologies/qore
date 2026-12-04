@@ -61,6 +61,20 @@ string sub example(string str) {
     with <tt>v(*string)</tt> and <tt>v(...)</tt>, <tt>v(NOTHING)</tt> and <tt>v()</tt> call <tt>v(...)</tt> with no
     arguments, and <tt>v(x)</tt> calls <tt>v(*string)</tt>.
 
+    @section overloading_extra_args Extra Arguments And Overloading
+    Without @ref strict-args "%strict-args" (which is part of @ref modern "%modern"), a variant with fewer parameters
+    than a call has arguments matches the call and ignores the arguments after its parameters, unless it takes
+    variable arguments (<tt>...</tt>).  Such a variant ranks below every variant that takes all the arguments, also
+    one declared in a parent class, whatever its score: it is selected only when no other variant matches.  An extra
+    argument with no value is not left unused, so a variant whose parameters take the other arguments takes all of
+    them.  With <tt>m(int i, string s)</tt> in a class \c B and <tt>m(auto s)</tt> in its child class \c S, a call
+    <tt>s.m(1, "x")</tt> on an object of class \c S calls <tt>B::m(int i, string s)</tt>, while <tt>s.m(1)</tt> and
+    <tt>s.m("x", "y")</tt>, which <tt>B::m()</tt> does not take, call <tt>S::m(auto s)</tt>.  When an extra argument
+    can have a value or not, as a variable of type <tt>*string</tt>, and another variant could take all the arguments,
+    the variant is selected at run time with the value of the argument, and the call has a type at parse time only if
+    one type covers the values that the variants return (the same type, or a type and no value).  With @ref strict-args "%strict-args", a variant is not a match for a call that would leave
+    an argument with a value unused.
+
     @section overloading_deleted_objects Deleted Objects And Overloading
     A deleted object, and a list or hash freed under a @ref weak_assignment_operator "weak reference", are no value for
     a parameter type (see @ref type_deleted_values): a variant is selected for them as for @ref nothing, at parse time
@@ -179,7 +193,7 @@ total(strs);    # calls total(list<string>), which gets a list<string>
 
     Class methods may also be overloaded, but note that \c destructor(), \c copy(), @ref methodGate_methods "methodGate()", @ref memberGate_methods "memberGate()", and @ref memberNotification_methods "memberNotification()" methods may not be overloaded, but all other methods may be overloaded.
 
-    When resolving an overloaded method in a class hierarchy, the first method that matches the arguments is selected, so even if a better match might be declared in a parent class, if any method variant matches in a class, then that class's method is used.  The same rules are used with parse-time resolution as at runtime.
+    When resolving an overloaded method in a class hierarchy, the first method that matches the arguments is selected, so even if a better match might be declared in a parent class, if any method variant matches in a class, then that class's method is used.  The same rules are used with parse-time resolution as at runtime.  A variant that would leave an argument with a value unused does not count as a match here: a parent class variant that takes all the arguments is selected before it (see @ref overloading_extra_args).
 
     When a class hierarchy has static and normal methods with the same name, the method is found by its name before
     the arguments are matched:
