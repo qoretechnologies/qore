@@ -9,21 +9,42 @@
 
 %exec-class DebugUtilTest
 
-#! A ResponseSync that tells when a wait blocks: blocked reaches zero when the wait blocks, so that a thread that waits
-#! for it and then calls close() or deliver() runs while the wait is blocked
-/** waiting() is called with the lock of the object held, which the wait releases only when it blocks; close() and
-    deliver() need the lock, so they run only when the wait is blocked
-*/
+#! A Condition that tells when a thread starts to wait on it: its counter is decremented while the thread still holds
+#! the lock that the wait releases
+class SignalingCondition inherits Condition {
+    private {
+        Counter blocked;
+    }
+
+    constructor(Counter blocked) {
+        self.blocked = blocked;
+    }
+
+    int wait(AbstractSmartLock lock, timeout timeout_ms = 0) {
+        if (blocked.getCount()) {
+            blocked.dec();
+        }
+        return Condition::wait(lock, timeout_ms);
+    }
+}
+
+#! A ResponseSync that tells when a wait blocks: blocked reaches zero when a wait calls the wait of its Condition, with
+#! the lock of the object held, which the wait releases only when it blocks; so a thread that waits for the counter and
+#! then takes the lock, as waitCount(), close() and deliver() do, runs while the wait is blocked
 class BlockedResponseSync inherits ResponseSync {
     public {
         #! reaches zero when a wait blocks
         Counter blocked(1);
     }
 
-    private waiting() {
-        if (blocked.getCount()) {
-            blocked.dec();
-        }
+    constructor() {
+        cond = new SignalingCondition(blocked);
+    }
+
+    #! Returns the number of threads that are blocked in a wait
+    int waitCount() {
+        AutoLock al(m);
+        return cond.wait_count(m);
     }
 }
 
@@ -466,35 +487,41 @@ public class DebugUtilTest inherits QUnit::Test {
             on_exit if (sync.blocked.getCount()) {
                 sync.blocked.dec();
             }
+            # the number of threads that were blocked in a wait when the closing thread took the lock
+            Queue waiters();
             background sub () {
                 sync.blocked.waitForZero();
+                waiters.push(sync.waitCount());
                 sync.close();
             }();
-            date start = now_us();
+            # the time of the wait, by the monotonic clock
+            int start = clock_getmicros_monotonic();
             *auto result = sync.waitForResponse(to);
-            date elapsed = now_us() - start;
+            int elapsed = clock_getmicros_monotonic() - start;
             assertNothing(result);
             assertTrue(sync.isClosed());
             assertFalse(sync.isPending());
             assertEq(0, sync.blocked.getCount(), "the wait blocked before the close");
+            assertEq(1, waiters.get(), "the wait was blocked when the closing thread took the lock");
             # a wait with a timeout that ended because the time passed took about the time
-            assertLt(ResponseWaitBound, elapsed, "the close, not the time, ended the wait");
+            assertLt(ResponseWaitBound.durationMicroseconds(), elapsed, "the close, not the time, ended the wait");
         }
 
-        # after close(), a later wait returns NOTHING at once, without blocking, also without a timeout
+        # after close(), a later wait returns NOTHING at once, without blocking, with a timeout and without one: the
+        # wait with a timeout is first, so that a wait that blocks fails the case when the time passes
         {
             BlockedResponseSync sync();
             assertFalse(sync.isClosed());
             sync.close();
-            sync.prepare();
-            assertNothing(sync.waitForResponse());
-            assertFalse(sync.isPending());
             # a response that arrives after the close is not waited for
             sync.prepare();
-            date start = now_us();
             assertNothing(sync.waitForResponse(ResponseWaitLimit));
-            assertLt(ResponseWaitBound, now_us() - start, "the wait returned before the time passed");
+            assertEq(1, sync.blocked.getCount(), "no wait with a timeout blocked");
+            assertFalse(sync.isPending());
+            sync.prepare();
+            assertNothing(sync.waitForResponse());
             assertEq(1, sync.blocked.getCount(), "no wait blocked");
+            assertFalse(sync.isPending());
         }
 
         # a response delivered before close() is still returned
