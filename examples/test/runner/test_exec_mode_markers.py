@@ -244,6 +244,7 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   execution mode
         # - aot-dependency-domains (#6351): its checks load modules from source and compiled with qcc in child
         #   processes, as a module is loaded once in a process
+        # - library-module-trust (qore#8287): likewise, each load order of each module in a child process of its own
         # - WebSocketAsyncTextEncoding (#6619): each case runs in a child process with a default encoding of its own
         # - WebSocketHandlerRestrictedTimers (#6836, batch AO): a sandboxed restricted Program loads the modules first
         #   in child processes that set their own execution modes and in a qcc executable, as a module is loaded once
@@ -439,7 +440,8 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "modules/i18n/test/short-string-access.qtest",
                                  "modules/logger_bin/test/short-string-access.qtest",
                                  "modules/tokenizer/test/short-string-access.qtest",
-                                 "examples/test/qore/misc/module-init-frames.qtest"]),
+                                 "examples/test/qore/misc/module-init-frames.qtest",
+                                 "examples/test/qore/misc/library-module-trust/library-module-trust.qtest"]),
                          sorted(non_harness_children))
 
     def test_children_tests_check_nothing_in_their_own_process(self):

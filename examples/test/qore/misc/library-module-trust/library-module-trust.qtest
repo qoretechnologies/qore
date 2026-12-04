@@ -1,0 +1,142 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes of its own binary started without an execution mode
+# test-platform: macos - module loading of source modules and of AOT modules compiled with qcc
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class LibraryModuleTrustTest
+
+#! Regression test for issue #8287: library modules do not inherit the restrictions of the Program loading them
+/** A module found in the module path (library code) is parsed with its own options, not with the restrictions of
+    the Program that loads it first (qore#6874), so its code is the same for every Program that imports it, in either
+    load order, from source and from modules compiled with qcc.  The restrictions of the importing Program apply to its
+    own code; parse options alone are not a run-time boundary for the module's code, a SandboxManager is.
+
+    load.q imports a module into a Program with a parse option, after loading it in the unrestricted script or not:
+    - LmtFs uses the filesystem: a Program that disallows it imports and runs it
+    - LmtCls defines a class: a Program that disallows class definitions imports and runs it
+    - LmtNet uses the network (it creates a socket) and LmtDb databases (it creates a datasource and opens it, which
+      fails only to load a driver that does not exist): a Program that disallows them imports and runs them, also
+      when it loads them at run time
+    - LmtCall requires (does not reexport) LmtNet, LmtDb and LmtFs and calls them: imported and run likewise
+    - LmtNetPath, a module that a Program restricted from the network loads by its path (which it may give, as the
+      filesystem is not restricted), is not library code: it is parsed with the importing Program's restrictions and
+      refused, while an unrestricted Program loads and runs it (qore#7860); from its source and compiled with qcc
+      (stripped of its source)
+    - a sandboxed Program that disallows the filesystem imports LmtFs and LmtCall, but the sandbox refuses the
+      filesystem access of their code when it runs for the Program
+*/
+class LibraryModuleTrustTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+
+        #! in the order compiled: the modules that a module requires first
+        const Modules = ("LmtFs", "LmtCls", "LmtNet", "LmtDb", "LmtCall");
+
+        #! the result of LmtDb::run(): the datasource was created and its open loaded the driver, which does not exist
+        const DbRan = "^result: db ran: LOAD-MODULE-ERROR: .*qore8287nodriver.*\nloaded: True\n$";
+    }
+
+    constructor() : QUnit::Test("library modules do not inherit restrictions", "1.0", \ARGV) {
+        addTestCase("source modules", \testSource());
+        addTestCase("modules compiled with qcc", \testCompiled());
+        set_return_value(main());
+    }
+
+    #! runs load.q with the given module directory
+    private string load(string module_dir, string mod, string ns, string po, string order, string func = "run",
+            *string sandbox) {
+        return backquote(sprintf("QORE_MODULE_DIR=%s %s %s %s %s %s %s %s %s 2>&1", shellQuote(module_dir
+            + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "")), shellQuote(qore_bin),
+            shellQuote(get_script_dir() + "/load.q"), shellQuote(mod), ns, po, order, func, sandbox ?? ""));
+    }
+
+    private checkCases(string module_dir, string path_mod, string what) {
+        foreach string order in ("first", "trusted-first") {
+            string w = sprintf("%s (%s)", what, order);
+            assertEq("result: fs ran\nloaded: True\n", load(module_dir, "LmtFs", "LmtFs", "PO_NO_FILESYSTEM", order),
+                w + ": a library module does not inherit the importing Program's restrictions");
+            assertEq("result: class ran\nloaded: True\n", load(module_dir, "LmtCls", "LmtCls", "PO_NO_CLASS_DEFS",
+                order), w + ": a library module does not inherit restrictions outside the functional domains");
+            assertEq("result: net ran\nloaded: True\n", load(module_dir, "LmtNet", "LmtNet", "PO_NO_NETWORK",
+                order), w + ": a library module that uses the network is imported by a Program that disallows it");
+            assertRegex(DbRan, load(module_dir, "LmtDb", "LmtDb", "PO_NO_DATABASE", order),
+                w + ": a library module that uses databases is imported by a Program that disallows them");
+            # a module that requires modules using the domains
+            assertEq("result: net ran\nloaded: True\n", load(module_dir, "LmtCall", "LmtCall", "PO_NO_NETWORK",
+                order, "net"), w + ": a module requiring a network module is imported");
+            assertRegex(DbRan, load(module_dir, "LmtCall", "LmtCall", "PO_NO_DATABASE", order, "db"),
+                w + ": a module requiring a database module is imported");
+
+            # a sandboxed Program imports a library module that uses what it restricts, and the sandbox refuses it
+            # when the module's code runs for it, directly and through a module that requires it
+            assertRegex("^FILESYSTEM-ACCESS-DENIED: .*\nloaded: True\n$", load(module_dir, "LmtFs", "LmtFs",
+                "PO_NO_FILESYSTEM", order, "run", "sandbox"), w + ": the sandbox governs a library module");
+            assertRegex("^FILESYSTEM-ACCESS-DENIED: .*\nloaded: True\n$", load(module_dir, "LmtCall", "LmtCall",
+                "PO_NO_FILESYSTEM", order, "fs", "sandbox"), w + ": the sandbox governs a required module");
+        }
+        # a module loaded at run time is parsed with its own options too
+        assertEq("result: net ran\nloaded: True\n", load(module_dir, "LmtNet", "LmtNet", "PO_NO_NETWORK",
+            "runtime"), what + ": a library module loaded at run time runs");
+        assertEq("result: net ran\nloaded: True\n", load(module_dir, "LmtCall", "LmtCall", "PO_NO_NETWORK",
+            "runtime", "net"), what + ": a module requiring a network module loaded at run time runs");
+        assertRegex(DbRan, load(module_dir, "LmtDb", "LmtDb", "PO_NO_DATABASE", "runtime"),
+            what + ": a library module that uses databases loaded at run time runs");
+        # a module chosen by its path is parsed with the restrictions of the Program loading it (qore#7860): the
+        # Program may give the path, as only the network is restricted, so the load reaches the module, which is
+        # refused for its use of the network; the same module is loaded and run by an unrestricted Program
+        string out = load(module_dir, path_mod, "LmtNetPath", "PO_NO_NETWORK", "first");
+        # the refusal names the file that the loader read: the source module refused when it is parsed with the
+        # importing Program's restriction, the compiled module refused for the restrictions that it records
+        assertRegex(path_mod =~ /\.qmod$/
+                ? "^AOT-MODULE-RESTRICTED: AOT module 'LmtNetPath' \\("
+                : "^ILLEGAL-CLASS-INSTANTIATION: .*'Socket' class; functional domain: NETWORK .*while loading user "
+                    "module \"LmtNetPath\" from path",
+            out, what + ": a module loaded by its path is parsed with the importing Program's restrictions");
+        assertTrue(index(out, path_mod) >= 0, what + ": the refusal is the load of the module's file: " + out);
+        assertRegex("\nloaded: False\n$", out, what + ": a module loaded by its path is not loaded");
+        assertNRegex("net ran", out, what + ": a module loaded by its path does not run");
+        assertEq("result: net ran\nloaded: True\n", load(module_dir, path_mod, "LmtNetPath", "NONE", "first"),
+            what + ": an unrestricted Program loads the module by its path");
+    }
+
+    testSource() {
+        # the path that the loader reports
+        checkCases(get_script_dir() + "/modules", realpath(get_script_dir() + "/untrusted/LmtNetPath.qm"),
+            "source");
+    }
+
+    testCompiled() {
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin) {
+            testSkip("qcc not found");
+        }
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string mod_dir = dir + "/modules";
+        mkdir(mod_dir);
+        foreach string mod in (Modules + ("LmtNetPath",)) {
+            string src = get_script_dir() + (mod == "LmtNetPath" ? "/untrusted/" : "/modules/") + mod + ".qm";
+            string target = mod == "LmtNetPath" ? dir + "/LmtNetPath.qmod" : mod_dir + "/" + mod + ".qmod";
+            int rc;
+            # the modules that a module requires are the ones compiled before it
+            string output = backquote(sprintf("QORE_MODULE_DIR=%s %s --module --strip-source -o %s %s 2>&1",
+                shellQuote(mod_dir + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "")), shellQuote(qcc_bin),
+                shellQuote(target), shellQuote(src)), \rc);
+            assertEq(0, rc, mod + ": " + output);
+        }
+        checkCases(mod_dir, dir + "/LmtNetPath.qmod", "compiled");
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}
