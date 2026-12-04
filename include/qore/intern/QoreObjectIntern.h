@@ -640,6 +640,11 @@ public:
     DLLLOCAL QORE_INTERN_NOINLINE int checkSharedChangeIntern(const char* mem, ExceptionSink* xsink, bool del,
             AutoVLock* vl, DataWatchPendingNote* pending) const;
 
+    //! The shared-object rule for an object marked as shared, without the note of the write for data breakpoints
+    //! (qore#5565): used by checkSharedChangeIntern() after its note, and by checkSandboxedMemberWrite(), which refuses
+    //! the write either way
+    DLLLOCAL int checkSharedRuleIntern(const char* mem, ExceptionSink* xsink, bool del) const;
+
     //! Runs \a update with the object writable for the code of the Program that calls it; see
     //! SandboxManager::updateSharedObject()
     /** @return the value that \a update returns, or no value with an exception raised
@@ -1066,7 +1071,7 @@ public:
     DLLLOCAL void setValueStoreIntern(const qore_class_private* class_ctx, const char* key, QoreValue val,
             ExceptionSink* xsink);
 
-    //! the removal of takeMember(ExceptionSink*, ...) once the member is checked, inline in both of its paths
+    //! the removal of takeMemberImpl() once the member is checked, inline in each of its paths
     DLLLOCAL QoreValue takeMemberStoreIntern(ExceptionSink* xsink, const char* key, bool keep_system_object,
             bool for_delete, bool* exists, const qore_class_private* cls, const qore_class_private* member_class_ctx,
             bool declared);
@@ -1379,6 +1384,18 @@ public:
     */
     DLLLOCAL QoreValue takeMember(ExceptionSink* xsink, const char* mem, bool check_access = true,
         bool for_delete = false, bool* exists = nullptr, bool keep_system_object = false);
+
+    //! takeMember() for an lvalue that released the object's lock (finishForCallback()): the removal of a member of an
+    //! object that a data breakpoint watches is recorded for the other Programs with the records of the lvalue's
+    //! AutoVLock \a vl, when it is destroyed after the operation, once for all the members that it removes (qore#5565)
+    DLLLOCAL QoreValue takeMemberForLValue(ExceptionSink* xsink, const char* mem, bool for_delete, bool* exists,
+        AutoVLock& vl);
+
+    //! the implementation of takeMember() and takeMemberForLValue(): with \a dw_vl, the record of the removal of a
+    //! member of a watched object for the other Programs is made by \a dw_vl, otherwise when the function returns (a
+    //! member held in the external storage of a member gate, which cannot be watched, makes it at once)
+    DLLLOCAL QoreValue takeMemberImpl(ExceptionSink* xsink, const char* mem, bool check_access, bool for_delete,
+        bool* exists, bool keep_system_object, AutoVLock* dw_vl);
 
     //! Takes the value of a member out of the object's member hash \a odata, which must be locked for writing
     /** A declared member keeps its slot, with no value; the key of a member that the class does not declare is removed,

@@ -659,6 +659,10 @@ void qore_dbg_release_data_watch_note_gate() {
     dw_note_gate.release = true;
     dw_note_gate.cv.notify_all();
 }
+
+int64 qore_dbg_data_watch_foreign_records() {
+    return static_cast<int64>(dw_foreign_seq.load(std::memory_order_acquire));
+}
 #endif
 
 void qore_data_watch_note_write(const Var* var) {
