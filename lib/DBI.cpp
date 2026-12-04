@@ -43,11 +43,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 typedef std::map<std::string, std::string> strstrmap_t;
-strstrmap_t driver_mod_map = {
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<strstrmap_t> driver_mod_map_storage(strstrmap_t{
     {"jdbc", "jni"},
-};
+});
+strstrmap_t& driver_mod_map = driver_mod_map_storage.value;
 
 typedef safe_dslist<DBIDriver* > dbi_list_t;
 

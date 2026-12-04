@@ -89,6 +89,7 @@ bool qore_poll_needs_select(const struct pollfd* fds, nfds_t nfds) {
 
 #ifdef DARWIN
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 //! a named pipe whose end a read of its File has returned (see qore_fifo_end_read_set())
@@ -99,12 +100,15 @@ struct QoreFifoEndRead {
 
 //! the named pipes whose end a read has returned, by descriptor, under the lock
 std::mutex fifo_end_read_lock;
-std::unordered_map<int, QoreFifoEndRead> fifo_end_read_fds;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::unordered_map<int, QoreFifoEndRead>> fifo_end_read_fds_storage;
+std::unordered_map<int, QoreFifoEndRead>& fifo_end_read_fds = fifo_end_read_fds_storage.value;
 //! the number of entries, read without the lock: a process that has none never takes the lock
 std::atomic<size_t> fifo_end_read_count{0};
 // a leaf lock: its holders only update the map and call fstat(); a child created with fork() can use it (see
 // QoreForkHandlers.h)
-QoreForkStdMutex fifo_end_read_fork_handler(fifo_end_read_lock, QFLR_LEAF, "fifo_end_read");
+// never destroyed, like the lock that it handles (qore#8458)
+QoreNeverDestroyed<QoreForkStdMutex> fifo_end_read_fork_handler(fifo_end_read_lock, QFLR_LEAF, "fifo_end_read");
 }
 
 void qore_fifo_end_read_set(int fd) {

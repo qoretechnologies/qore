@@ -7517,7 +7517,9 @@ QoreSharedDescriptor::~QoreSharedDescriptor() {
 namespace {
 //! The owned descriptors that holds can be taken of, by number; see qore_owned_descriptor_create()
 std::mutex qore_owned_fd_lock;
-std::unordered_map<int, std::weak_ptr<QoreSharedDescriptor>> qore_owned_fds;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::unordered_map<int, std::weak_ptr<QoreSharedDescriptor>>> qore_owned_fds_storage;
+std::unordered_map<int, std::weak_ptr<QoreSharedDescriptor>>& qore_owned_fds = qore_owned_fds_storage.value;
 }
 
 std::shared_ptr<QoreSharedDescriptor> qore_owned_descriptor_create(int fd) {

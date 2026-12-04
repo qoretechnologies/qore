@@ -34,12 +34,15 @@
 #include "qore/intern/qore_encoding_private.h"
 
 #include <cctype>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 //! the number of elements in a statically-sized array
 #define QORE_ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 
 typedef std::map<unsigned, const char*> unicodecharmap_t;
-static unicodecharmap_t accent_map;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<unicodecharmap_t> accent_map_storage;
+static unicodecharmap_t& accent_map = accent_map_storage.value;
 
 void init_charmaps() {
    // originally taken from http://d3s.mff.cuni.cz/~holub/sw/phpaccents/

@@ -2099,7 +2099,9 @@ struct NodeWatch {
 constexpr size_t NodeWatchBuckets = 4096;
 std::atomic<unsigned> node_watch_buckets[NodeWatchBuckets];
 std::mutex node_watch_lock;
-std::unordered_map<const AbstractQoreNode*, NodeWatch> node_watches;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::unordered_map<const AbstractQoreNode*, NodeWatch>> node_watches_storage;
+std::unordered_map<const AbstractQoreNode*, NodeWatch>& node_watches = node_watches_storage.value;
 QoreNeverDestroyed<QoreForkStdMutex> node_watch_fork_handler(node_watch_lock, QFLR_LEAF, "node_watches");
 
 size_t node_watch_bucket(const AbstractQoreNode* n) {

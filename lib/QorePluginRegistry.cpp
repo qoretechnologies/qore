@@ -93,14 +93,22 @@ struct RegisteredPluginModule {
 };
 
 std::mutex plugin_registry_mutex;
-std::map<std::string, RegisteredPluginModule> plugin_modules;
-std::map<const QorePluginModuleHandle*, RegisteredPluginModule> pending_plugin_modules;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::map<std::string, RegisteredPluginModule>> plugin_modules_storage;
+std::map<std::string, RegisteredPluginModule>& plugin_modules = plugin_modules_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::map<const QorePluginModuleHandle*, RegisteredPluginModule>>
+    pending_plugin_modules_storage;
+std::map<const QorePluginModuleHandle*, RegisteredPluginModule>& pending_plugin_modules
+    = pending_plugin_modules_storage.value;
 struct GlobalPluginOperationRef {
     std::string module_name;
     uint16_t local_operation_id = 0;
     size_t operation_index = 0;
 };
-std::map<uint32_t, GlobalPluginOperationRef> global_plugin_operations;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::map<uint32_t, GlobalPluginOperationRef>> global_plugin_operations_storage;
+std::map<uint32_t, GlobalPluginOperationRef>& global_plugin_operations = global_plugin_operations_storage.value;
 uint32_t next_global_plugin_operation_id = 1;
 std::atomic<bool> plugin_operations_published{false};
 

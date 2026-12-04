@@ -32,11 +32,14 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 #include <qore/ParseOptionMap.h>
 #include <qore/Restrictions.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 opt_map_t ParseOptionMap::map;
 rev_opt_map_t ParseOptionMap::rmap;
 
-static ParseOptionMap parse_option_map;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<ParseOptionMap> parse_option_map_storage;
+static ParseOptionMap& parse_option_map = parse_option_map_storage.value;
 
 #define DO_MAP(a, b) ParseOptionMap::map[(a)] = (b); ParseOptionMap::rmap[(b)] = (a);
 

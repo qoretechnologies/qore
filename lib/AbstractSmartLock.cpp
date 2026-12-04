@@ -44,6 +44,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 namespace {
 //! debug builds only: where the Qore code that holds a smart lock exclusively took it
@@ -121,7 +122,8 @@ public:
     }
 };
 
-QoreSmartLockSitesForkHandler qore_smart_lock_sites_fork_handler;
+// never destroyed, like the lock that it handles (qore#8458)
+QoreNeverDestroyed<QoreSmartLockSitesForkHandler> qore_smart_lock_sites_fork_handler;
 
 //! records the site of a lock taken exclusively; no site is recorded if memory cannot be allocated
 void qore_smart_lock_site_set(const AbstractSmartLock* l, const QoreProgramLocation* loc) {

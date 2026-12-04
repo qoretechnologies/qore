@@ -326,7 +326,9 @@ constinit thread_local std::atomic<size_t> q_thread_stack_limit_tls{0};
 constinit thread_local std::atomic<size_t> q_thread_parse_stack_reserve_tls{QORE_PARSE_STACK_RESERVE};
 
 // default thread creation attribute
-QorePThreadAttr ta_default;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QorePThreadAttr> ta_default_storage;
+QorePThreadAttr& ta_default = ta_default_storage.value;
 
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreThreadList> thread_list_storage;
@@ -3200,7 +3202,9 @@ bool qore_thread_has_no_type_epoch() {
 
 //! signals the entries of threads into the builtin waits (see dbg_type_wait_entered())
 static std::mutex qore_type_wait_entry_lock;
-static std::condition_variable qore_type_wait_entry_cond;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::condition_variable> qore_type_wait_entry_cond_storage;
+static std::condition_variable& qore_type_wait_entry_cond = qore_type_wait_entry_cond_storage.value;
 //! a process-wide lock: a thread that enters a quiescent wait at the moment of fork() holds it, and the child's first
 //! quiescent wait waited forever for it (qore#7549; see design/fork-handlers.md)
 static QoreNeverDestroyed<QoreForkStdMutex> qore_type_wait_entry_fork_handler(qore_type_wait_entry_lock,
@@ -3534,7 +3538,9 @@ void ThreadEntry::cleanup() {
 static constexpr uintptr_t QORE_CANCEL_WAKEUP_IDENT = 1;
 #elif !defined(__linux__)
 //! the write end of each pipe in use as a wakeup channel, indexed by its read end; changed under thread_list.lck
-static std::map<int, int> qore_cancel_wakeup_pipe_map;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::map<int, int>> qore_cancel_wakeup_pipe_map_storage;
+static std::map<int, int>& qore_cancel_wakeup_pipe_map = qore_cancel_wakeup_pipe_map_storage.value;
 #endif
 
 #ifndef __linux__

@@ -74,6 +74,7 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 //------------------------------------------------------------------------------
 // Filesystem Security Manager - Private Implementation
@@ -1590,7 +1591,9 @@ namespace {
 /** Kept apart from QoreSandboxManager, so that its layout, which is part of the C++ API, does not change
 */
 std::mutex untrusted_creators_lock;
-std::unordered_map<const QoreSandboxManager*, qore_program_id_t> untrusted_creators;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::unordered_map<const QoreSandboxManager*, qore_program_id_t>> untrusted_creators_storage;
+std::unordered_map<const QoreSandboxManager*, qore_program_id_t>& untrusted_creators = untrusted_creators_storage.value;
 
 //! returns the ID of the Program of the calling code, or QORE_NO_PROGRAM_ID
 /** The current Program, or the Program that compiled the code when it runs in another Program (qore#7202)
@@ -2120,7 +2123,9 @@ int qore_sandbox_manager_ops::acquireThreadSlotQuietImpl(QoreSandboxManager* b, 
     never taken in the opposite order.
 */
 static std::mutex slot_waiters_lock;
-static std::multimap<QoreSandboxManager*, ThreadPool*> slot_waiters;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::multimap<QoreSandboxManager*, ThreadPool*>> slot_waiters_storage;
+static std::multimap<QoreSandboxManager*, ThreadPool*>& slot_waiters = slot_waiters_storage.value;
 //! The number of registered pools, so that a release can skip the registry when no pool waits
 /** Sequentially consistent with the slot counts: a pool registers before it tries to take a slot, and a release
     reads this count after releasing the slot, so either the pool takes the slot or the release sees the pool.
@@ -3824,7 +3829,9 @@ namespace {
 //! how the value-aware registration checks judge the private data of a builtin class (qore#7745): value-free
 //! (nullptr visitor) or visited; a class that has no entry is refused
 std::shared_mutex private_data_rule_lock;
-std::unordered_map<qore_classid_t, q_private_data_values_t> private_data_rules;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::unordered_map<qore_classid_t, q_private_data_values_t>> private_data_rules_storage;
+std::unordered_map<qore_classid_t, q_private_data_values_t>& private_data_rules = private_data_rules_storage.value;
 
 //! returns 1 if the private data of the class is value-free, 2 if it has a visitor (set in \a visitor), 0 if it has
 //! no rule (it is refused)

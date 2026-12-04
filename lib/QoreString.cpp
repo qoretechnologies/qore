@@ -76,11 +76,14 @@
 static QORE_INTERN_NOINLINE QoreString* qore_own_source_copy(const QoreString* str);
 #include <set>
 #include <string>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 // to be used for trim
-static intvec_t default_whitespace = {
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<intvec_t> default_whitespace_storage(intvec_t{
     ' ', '\t', '\n', '\r', '\v',
-};
+});
+static intvec_t& default_whitespace = default_whitespace_storage.value;
 
 struct code_table {
     char symbol;
@@ -89,17 +92,23 @@ struct code_table {
 };
 
 // complete set of characters to percent-encode (RFC 3986 http://tools.ietf.org/html/rfc3986)
-static int_set_t url_reserved;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<int_set_t> url_reserved_storage;
+static int_set_t& url_reserved = url_reserved_storage.value;
 
 // maps from entity strings to unicode code points
 typedef std::map<std::string, uint32_t> emap_t;
 // entity map from strings to unicode code points
-static emap_t emap;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<emap_t> emap_storage;
+static emap_t& emap = emap_storage.value;
 
 // maps from unicode code points to known entity references
 typedef std::map<uint32_t, std::string> smap_t;
 // entity map from unicode code points to strings
-static smap_t smap;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<smap_t> smap_storage;
+static smap_t& smap = smap_storage.value;
 
 struct unicode_entity {
     // unicode code point for symbol
@@ -383,7 +392,8 @@ static const struct code_table html_codes[] = {
 typedef std::map<int, int> intmap_t;
 
 // non-spacing ranges - {end, start} so std::map::lower_bound() can be used
-static intmap_t non_spacing_map = {
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<intmap_t> non_spacing_map_storage(intmap_t{
     {0x0036f, 0x00300}, {0x00486, 0x00483}, {0x00489, 0x00488}, {0x005bd, 0x00591},
     {0x005bf, 0x005bf}, {0x005c2, 0x005c1}, {0x005c5, 0x005c4}, {0x005c7, 0x005c7},
     {0x00603, 0x00600}, {0x00615, 0x00610}, {0x0065e, 0x0064b}, {0x00670, 0x00670},
@@ -420,7 +430,8 @@ static intmap_t non_spacing_map = {
     {0x10a3a, 0x10a38}, {0x10a3f, 0x10a3f}, {0x1d169, 0x1d167}, {0x1d182, 0x1d173},
     {0x1d18b, 0x1d185}, {0x1d1ad, 0x1d1aa}, {0x1d244, 0x1d242}, {0xe0001, 0xe0001},
     {0xe007f, 0xe0020}, {0xe01ef, 0xe0100},
-};
+});
+static intmap_t& non_spacing_map = non_spacing_map_storage.value;
 
 void qore_string_init() {
     static int url_reserved_list[] = {

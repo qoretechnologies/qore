@@ -476,7 +476,9 @@ ParseOptionMaps::ParseOptionMaps() {
 }
 
 // program serialization magic
-DLLLOCAL std::string ps_magic = "QOREPROG";
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::string> ps_magic_storage("QOREPROG");
+DLLLOCAL std::string& ps_magic = ps_magic_storage.value;
 
 // program serialization constants
 typedef unsigned char ps_code_t;
@@ -8701,7 +8703,9 @@ struct QoreExitHook {
 //! guards the hooks; never held while a hook runs or a reference is released
 std::mutex exit_hook_lock;
 //! the hooks registered, in registration order
-std::vector<QoreExitHook> exit_hooks;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::vector<QoreExitHook>> exit_hooks_storage;
+std::vector<QoreExitHook>& exit_hooks = exit_hooks_storage.value;
 //! the last hook ID assigned
 int64 exit_hook_seq = 0;
 //! set when the hooks of the process have started to run: no hook can be registered afterwards
