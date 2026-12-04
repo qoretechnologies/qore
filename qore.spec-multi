@@ -25,7 +25,8 @@
 %global libname libqore%{soname}
 %global llvm_major 19
 %else
-%if 0%{?rhel}
+# EL 10 AppStream ships the unversioned LLVM 22 SDK.
+%if 0%{?rhel} && 0%{?rhel} != 10
 %global llvm_major 21
 %else
 %global llvm_major 22
