@@ -7359,24 +7359,28 @@ static bool qore_ir_pure_fold_get_literal(const QoreIRInstruction* def, bool sam
     if (!def) {
         return false;
     }
-    const auto* cinst = static_cast<const QoreIRConstInstruction*>(def);
+    // the instruction is a QoreIRConstInstruction only for the constant opcodes, so it is cast only for them
+    // (qore#8365)
+    auto constant = [def]() -> const auto& {
+        return static_cast<const QoreIRConstInstruction*>(def)->constant;
+    };
     switch (def->opcode) {
         case QoreIROpcode::ConstInt:
-            arg = QoreValue(cinst->constant.int_value);
+            arg = QoreValue(constant().int_value);
             return true;
         case QoreIROpcode::ConstFloat:
-            arg = QoreValue(cinst->constant.float_value);
+            arg = QoreValue(constant().float_value);
             return true;
         case QoreIROpcode::ConstBool:
         case QoreIROpcode::ConstBoolBoxed:
-            arg = QoreValue(cinst->constant.bool_value);
+            arg = QoreValue(constant().bool_value);
             return true;
         case QoreIROpcode::ConstString:
             // Keep the existing same-host restriction for folds involving string arguments.
             if (!same_host) {
                 return false;
             }
-            arg = QoreValue(new QoreStringNode(cinst->constant.string_value, QCS_UTF8));
+            arg = QoreValue(new QoreStringNode(constant().string_value, QCS_UTF8));
             return true;
         // a date literal carries a timezone and there is no IR constant for a number, so neither is
         // folded here
