@@ -50,7 +50,8 @@ bool qore_running_under_valgrind() {
     }
 #endif
 #ifdef __linux__
-    // Linux-only fallback when built without <valgrind/valgrind.h>: Valgrind's launcher prepends
+    // Compiled into every Linux build (consulted after RUNNING_ON_VALGRIND, and provides automatic
+    // detection on Linux builds without <valgrind/valgrind.h>): Valgrind's launcher prepends
     // vgpreload_core-<arch>-linux.so to LD_PRELOAD (macOS Valgrind uses DYLD_INSERT_LIBRARIES).
     QoreEnvironmentValue preload_holder("LD_PRELOAD");
     const char* preload = preload_holder.c_str();

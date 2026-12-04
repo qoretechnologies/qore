@@ -58,8 +58,9 @@ was replaced while it was running; blocked callbacks must not be joined by exit.
 
 Run the existing `ThreadPool.qtest`, AsyncIoController unit/logger suites, and
 HTTP shutdown/consumer regressions with the new `libqore`, debugging enabled,
-and local module paths. For regex-heavy runs under Valgrind, set
-`QORE_PCRE2_NO_JIT=1` before starting Qore.
+and local module paths. Under Valgrind, Qore disables PCRE2 JIT automatically
+(set `QORE_PCRE2_NO_JIT=0` to force it on or `QORE_PCRE2_NO_JIT=1` to disable it
+explicitly).
 
 ## Independent libc failure-path finding
 

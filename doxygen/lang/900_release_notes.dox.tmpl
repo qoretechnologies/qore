@@ -1641,9 +1641,9 @@
 
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Automatic PCRE2 JIT Disabling Under Valgrind
-    %Qore now disables PCRE2 regular-expression JIT automatically under any Valgrind tool to avoid false-positive
-    uninitialised-value reports from PCRE2's SIMD fast-forward loops; set \c QORE_PCRE2_NO_JIT=0 to force PCRE2 JIT on
-    under Valgrind or \c QORE_PCRE2_NO_JIT=1 to disable it explicitly (see @ref environment_variables;
+    %Qore disables PCRE2 regex JIT automatically under any Valgrind tool (always on Linux; elsewhere when built with
+    \c <valgrind/valgrind.h>); set \c QORE_PCRE2_NO_JIT=0 to force JIT on under Valgrind or \c QORE_PCRE2_NO_JIT=1 to
+    disable it explicitly (see @ref environment_variables;
     <a href="https://github.com/qoretechnologies/qore/issues/8475">issue 8475</a>).
 
     @par Checked Method Overrides (\@override)

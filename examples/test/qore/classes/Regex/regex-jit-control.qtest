@@ -133,10 +133,6 @@ class RegexJitControlTest inherits QUnit::Test {
         if (!valgrind) {
             testSkip("valgrind is not available");
         }
-        # Skip if the platform's PCRE2 library was built without JIT support at all
-        if (ENV.QORE_PCRE2_NO_JIT != "1" && engine() != "jit") {
-            testSkip("PCRE2 JIT is not available on this platform");
-        }
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         string supp = normalize_dir(get_script_dir() + "/../../../valgrind.supp");
@@ -156,6 +152,18 @@ class RegexJitControlTest inherits QUnit::Test {
             f.close();
         }
 
+        # Probe whether this platform's PCRE2 library actually supports JIT, independent of whether
+        # the parent process is running under Valgrind or with QORE_PCRE2_NO_JIT=1.
+        string probe_cmd = sprintf("QORE_PCRE2_NO_JIT=0 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -b --enable-debug "
+            "%s 2>&1", quote(libqore_dir), quote(libqore_dir), quote(qore_bin), quote(script));
+        int probe_rc;
+        string probe_out = backquote(probe_cmd, \probe_rc);
+        if (probe_rc != 0 || !(probe_out =~ /engine=jit/)) {
+            testSkip("PCRE2 JIT is not available on this platform");
+        }
+
+        # Intentionally omit --error-exitcode here: JIT is forced on, so distribution PCRE2 builds
+        # without --enable-valgrind may report their SIMD fast-forward over-reads under memcheck.
         string cmd = sprintf("QORE_PCRE2_NO_JIT=0 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -q "
             "%s%s -b --enable-debug %s 2>&1",
             quote(libqore_dir), quote(libqore_dir), quote(valgrind), supp_opt, quote(qore_bin), quote(script));
