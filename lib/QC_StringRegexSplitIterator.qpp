@@ -107,7 +107,7 @@ bool StringRegexSplitIterator::next(ExceptionSink* xsink) {
         reinterpret_cast<PCRE2_SPTR8>(subject->c_str()),
         src_len, search_offset,
         utf_validated ? PCRE2_NO_UTF_CHECK : 0,
-        md);
+        md, &scan);
 
     if (rc < 1) {
         // NOMATCH (or benign PCRE2 error): trailing piece is the rest of

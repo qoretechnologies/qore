@@ -178,8 +178,151 @@ int64 q_get_regex_utf_check_bytes() {
 }
 #endif
 
+uint32_t qore_pcre2_compile_options() {
+    static constinit QoreLazyValue<uint32_t> compile_options([]() -> uint32_t {
+        uint32_t jit = 0;
+        // the interpreter runs the matches without the JIT, or with a PCRE2 library that has none
+        if (!qore_pcre2_jit_enabled() || pcre2_config(PCRE2_CONFIG_JIT, &jit) < 0 || !jit) {
+            return PCRE2_USE_OFFSET_LIMIT;
+        }
+        return 0;
+    });
+    return compile_options.get();
+}
+
+//! Returns the offset of the last occurrence of \a cu or \a cu2 in [\a from, \a length) of \a subject
+/** @return the offset, or PCRE2_UNSET if neither is there
+*/
+static PCRE2_SIZE qore_pcre2_last_code_unit(PCRE2_SPTR8 subject, PCRE2_SIZE from, PCRE2_SIZE length, uint8_t cu,
+        uint8_t cu2) {
+#ifdef HAVE_MEMRCHR
+    // glibc's memrchr() reads many bytes at a time; the other case is looked for only after the last code unit
+    const void* p = memrchr(subject + from, cu, length - from);
+    PCRE2_SIZE last = p ? static_cast<PCRE2_SIZE>(static_cast<PCRE2_SPTR8>(p) - subject) : PCRE2_UNSET;
+    if (cu2 != cu) {
+        PCRE2_SIZE after = last == PCRE2_UNSET ? from : last + 1;
+        p = memrchr(subject + after, cu2, length - after);
+        if (p) {
+            last = static_cast<PCRE2_SIZE>(static_cast<PCRE2_SPTR8>(p) - subject);
+        }
+    }
+    return last;
+#else
+    for (PCRE2_SIZE i = length; i > from;) {
+        --i;
+        if (subject[i] == cu || subject[i] == cu2) {
+            return i;
+        }
+    }
+    return PCRE2_UNSET;
+#endif
+}
+
+//! Runs a match with PCRE2's interpreter, which looks for the pattern's required code unit itself only on a subject
+//! shorter than qore_pcre2_req_cu_cliff after the start offset (see QorePcre2SubjectScan)
+/** On a longer subject, the match fails at once if the required code unit (in either case, if it is a letter: the
+    pattern does not tell whether it is caseless) is not in the subject after the start offset, and otherwise does not
+    start after its last occurrence (an offset limit, if the pattern was compiled with @ref PCRE2_USE_OFFSET_LIMIT): a
+    match at such a start would need the code unit after it, as PCRE2's interpreter finds on a shorter subject.
+    Neither changes the result of a match (the attempts that are not made cannot match, and a backtracking verb such
+    as (*COMMIT) in them could only fail the match too), only the time that it takes (qore#8508).
+
+    @param mc the match context, or nullptr for PCRE2's defaults
+*/
+static __attribute__((noinline)) int qore_pcre2_interpreter_match(const pcre2_code* code, PCRE2_SPTR8 subject,
+        PCRE2_SIZE length, PCRE2_SIZE startoffset, uint32_t options, pcre2_match_data* md, pcre2_match_context* mc,
+        QorePcre2SubjectScan* scan) {
+    options |= PCRE2_NO_JIT;
+    if (startoffset >= length || length - startoffset < qore_pcre2_req_cu_cliff
+            || (options & (PCRE2_ANCHORED | PCRE2_PARTIAL_SOFT | PCRE2_PARTIAL_HARD))) {
+        return pcre2_match(code, subject, length, startoffset, options, md, mc);
+    }
+    uint32_t all_options = 0, last_type = 0, last_cu = 0;
+    if (pcre2_pattern_info(code, PCRE2_INFO_ALLOPTIONS, &all_options)
+            || (all_options & PCRE2_ANCHORED)
+            || pcre2_pattern_info(code, PCRE2_INFO_LASTCODETYPE, &last_type) || last_type != 1
+            || pcre2_pattern_info(code, PCRE2_INFO_LASTCODEUNIT, &last_cu) || last_cu > 0xff
+            // the other case of a code unit above 127 is a Unicode one only in this mode, which Qore does not use
+            || (last_cu > 127 && (all_options & PCRE2_UCP) && !(all_options & PCRE2_UTF))) {
+        return pcre2_match(code, subject, length, startoffset, options, md, mc);
+    }
+    uint8_t cu = static_cast<uint8_t>(last_cu);
+    // the other case of an ASCII letter, which PCRE2's default character tables give a caseless pattern
+    uint8_t cu2 = (cu >= 'a' && cu <= 'z') || (cu >= 'A' && cu <= 'Z') ? cu ^ 0x20 : cu;
+
+    PCRE2_SIZE last;
+    if (scan && scan->code == code && scan->subject == subject && scan->length == length
+            && startoffset >= scan->from) {
+        last = scan->last;
+        if (last != PCRE2_UNSET && last < startoffset) {
+            last = PCRE2_UNSET;
+        }
+    } else {
+        last = qore_pcre2_last_code_unit(subject, startoffset, length, cu, cu2);
+        if (scan) {
+            scan->code = code;
+            scan->subject = subject;
+            scan->length = length;
+            scan->from = startoffset;
+            scan->last = last;
+        }
+    }
+    if (last == PCRE2_UNSET) {
+        // no match can start at or after the start offset; a subject that is not valid UTF-8 still gives PCRE2's
+        // error, which PCRE2 gives before it matches: with a match limit of 0, it then stops at its first step (one
+        // attempt of the pattern could take time quadratic in the size of the subject itself, as /\w+\w+@/)
+        if (!(options & PCRE2_NO_UTF_CHECK) && mc) {
+            uint32_t match_limit = 0;
+            pcre2_config(PCRE2_CONFIG_MATCHLIMIT, &match_limit);
+            pcre2_set_match_limit(mc, 0);
+            int rc = pcre2_match(code, subject, length, startoffset, options | PCRE2_ANCHORED, md, mc);
+            pcre2_set_match_limit(mc, match_limit);
+            return qore_pcre2_invalid_utf_error(rc) ? rc : PCRE2_ERROR_NOMATCH;
+        }
+        if (!(options & PCRE2_NO_UTF_CHECK)) {
+            // without a match context; a match at the start offset would be the match
+            return pcre2_match(code, subject, length, startoffset, options | PCRE2_ANCHORED, md, mc);
+        }
+        return PCRE2_ERROR_NOMATCH;
+    }
+    // the interpreter finds the code unit itself for the starts from which the rest of the subject is shorter
+    if (!mc || !(all_options & PCRE2_USE_OFFSET_LIMIT) || length - last <= qore_pcre2_req_cu_cliff) {
+        return pcre2_match(code, subject, length, startoffset, options, md, mc);
+    }
+    pcre2_set_offset_limit(mc, last);
+    int rc = pcre2_match(code, subject, length, startoffset, options, md, mc);
+    pcre2_set_offset_limit(mc, PCRE2_UNSET);
+    return rc;
+}
+
+//! The matches of qore_pcre2_match() other than one with the JIT on a subject shorter than qore_pcre2_req_cu_cliff
+//! after the start offset: out of line, so that qore_pcre2_match() stays small enough to be inlined
+static __attribute__((noinline)) int qore_pcre2_match_other(const pcre2_code* code, PCRE2_SPTR8 subject,
+        PCRE2_SIZE length, PCRE2_SIZE startoffset, uint32_t options, pcre2_match_data* md,
+        QorePcre2SubjectScan* scan) {
+    bool large = startoffset < length && length - startoffset >= qore_pcre2_req_cu_cliff;
+    if (!qore_pcre2_jit_enabled()) {
+        // Also covers patterns with JIT code attached by an embedding application; the thread's match context carries
+        // the offset limit of a match on a large subject
+        return qore_pcre2_interpreter_match(code, subject, length, startoffset, options, md,
+            large ? qore_pcre2_thread_match_context() : nullptr, scan);
+    }
+    pcre2_match_context* mc = qore_pcre2_thread_match_context();
+    // a pattern without JIT code (one that the JIT could not compile, or that was compiled without it) is matched by
+    // the interpreter
+    size_t jit_size = 0;
+    if (!pcre2_pattern_info(code, PCRE2_INFO_JITSIZE, &jit_size) && !jit_size) {
+        return qore_pcre2_interpreter_match(code, subject, length, startoffset, options, md, mc, scan);
+    }
+    int rc = pcre2_match(code, subject, length, startoffset, options, md, mc);
+    if (rc == PCRE2_ERROR_JIT_STACKLIMIT) {
+        rc = qore_pcre2_interpreter_match(code, subject, length, startoffset, options, md, mc, scan);
+    }
+    return rc;
+}
+
 int qore_pcre2_match(const pcre2_code* code, PCRE2_SPTR8 subject, PCRE2_SIZE length,
-        PCRE2_SIZE startoffset, uint32_t options, pcre2_match_data* md) {
+        PCRE2_SIZE startoffset, uint32_t options, pcre2_match_data* md, QorePcre2SubjectScan* scan) {
 #ifdef DEBUG
     // Qore compiles every pattern with PCRE2_UTF; without PCRE2_NO_UTF_CHECK, PCRE2 checks the subject from the start
     // offset to its end
@@ -187,17 +330,15 @@ int qore_pcre2_match(const pcre2_code* code, PCRE2_SPTR8 subject, PCRE2_SIZE len
         regex_utf_check_bytes += static_cast<int64>(length - startoffset);
     }
 #endif
-    if (!qore_pcre2_jit_enabled()) {
-        // Also covers patterns with JIT code attached by an embedding application. No JIT
-        // stack or thread-local match context is needed for the interpreter.
-        return pcre2_match(code, subject, length, startoffset, options | PCRE2_NO_JIT, md, nullptr);
+    if (!qore_pcre2_jit_enabled() || (startoffset < length && length - startoffset >= qore_pcre2_req_cu_cliff)) {
+        return qore_pcre2_match_other(code, subject, length, startoffset, options, md, scan);
     }
-    int rc = pcre2_match(code, subject, length, startoffset, options, md, qore_pcre2_thread_match_context());
+    pcre2_match_context* mc = qore_pcre2_thread_match_context();
+    int rc = pcre2_match(code, subject, length, startoffset, options, md, mc);
     if (rc == PCRE2_ERROR_JIT_STACKLIMIT) {
         // the pattern needs more backtracking stack than qore_pcre2_jit_stack_max_size; the
         // interpreter uses heap frames bounded by PCRE2's heap limit instead, so retry with it
-        rc = pcre2_match(code, subject, length, startoffset, options | PCRE2_NO_JIT, md,
-            qore_pcre2_thread_match_context());
+        rc = qore_pcre2_interpreter_match(code, subject, length, startoffset, options, md, mc, scan);
     }
     return rc;
 }
