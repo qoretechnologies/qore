@@ -36,6 +36,11 @@ class DataFrameCsvFloatPrecisionTest inherits QUnit::Test {
             (-0.0, "-0.0"),
             (100.0, "100.0"),
             (9007199254740992.0, "9007199254740992.0"),
+            (1e4, "10000.0"),
+            # the fixed form is used when it is not longer than the exponent form, before ".0" is appended
+            (1.2345678901234568e20, "123456789012345683968.0"),
+            (1234500000.0, "1234500000.0"),
+            (1e16, "1e+16"),
             # large and small magnitudes: the exponent is used when it is shorter
             (1e300, "1e+300"),
             (-1e22, "-1e+22"),
@@ -125,12 +130,12 @@ class DataFrameCsvFloatPrecisionTest inherits QUnit::Test {
     }
 
     specialTest() {
-        string path = write(new DataFrame::DataFrame({"f": (1.5, @nan@, @inf@, -@inf@, NOTHING, -0.0)}));
-        assertEq(("1.5", "nan", "inf", "-inf", "\"\"", "-0.0"), lines(path));
+        string path = write(new DataFrame::DataFrame({"f": (1.5, @nan@, @inf@, -@inf@, NOTHING, -0.0, -@nan@)}));
+        assertEq(("1.5", "nan", "inf", "-inf", "\"\"", "-0.0", "-nan"), lines(path));
         DataFrame::DataFrame df = DataFrame::DataFrame::readCSV(path);
         assertEq(("float64",), df.dtypes());
         list<auto> l = df.getColumn("f");
-        assertEq(6, l.size());
+        assertEq(7, l.size());
         assertEq(1.5, l[0]);
         assertEq("float", l[1].type(), "NaN is a float");
         assertTrue(l[1] != l[1], "NaN is read back as NaN");
@@ -138,6 +143,10 @@ class DataFrameCsvFloatPrecisionTest inherits QUnit::Test {
         assertEq(-@inf@, l[3]);
         assertEq(NOTHING, l[4], "null");
         assertTrue(negativeZero(l[5]), "-0.0 is read back as -0.0");
+        assertTrue(l[6] != l[6], "-NaN is read back as NaN");
+        # the sign bit of a NaN is shown by its text (q_concat_float_g())
+        assertFalse(string(l[1]).substr(0, 1) == "-", "NaN is read back without its sign bit");
+        assertTrue(string(l[6]).substr(0, 1) == "-", "-NaN is read back with its sign bit");
 
         # a value below the smallest normal double is read as the nearest double, a value above the largest one is
         # not a float
