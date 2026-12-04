@@ -160,6 +160,51 @@ inline PrefixMatch strip_rel_libdir(const std::string& lib_file, const std::stri
     return PrefixMatch::Matched;
 }
 
+//! Recovers the relocated install prefix when the loader reports the canonical library directory
+//! behind a directory symlink alias (e.g. <prefix>/lib64 -> lib on Darwin or Linux): walks up
+//! bounded ancestor directories of canon_dir and verifies that realpath(<cand>/<rel_libdir>) == canon_dir.
+inline bool match_aliased_libdir(const std::string& canon_file, const std::string& rel_libdir,
+        std::string& out_prefix) {
+    size_t sep = canon_file.rfind('/');
+    if (sep == std::string::npos || sep == 0) {
+        return false;
+    }
+    std::string canon_dir = canon_file.substr(0, sep);
+    while (canon_dir.size() > 1 && canon_dir.back() == '/') {
+        canon_dir.pop_back();
+    }
+    std::string cur = canon_dir;
+    for (int depth = 0; depth < 4; ++depth) {
+        size_t parent_sep = cur.rfind('/');
+        if (parent_sep == std::string::npos) {
+            break;
+        }
+        std::string cand_prefix = parent_sep == 0 ? std::string() : cur.substr(0, parent_sep);
+        std::string cand_libdir;
+        cand_libdir.reserve(cand_prefix.size() + 1 + rel_libdir.size());
+        cand_libdir = cand_prefix;
+        cand_libdir.push_back('/');
+        cand_libdir.append(rel_libdir);
+
+        char resolved[PATH_MAX];
+        if (realpath(cand_libdir.c_str(), resolved)) {
+            std::string res_dir(resolved);
+            while (res_dir.size() > 1 && res_dir.back() == '/') {
+                res_dir.pop_back();
+            }
+            if (res_dir == canon_dir) {
+                out_prefix = std::move(cand_prefix);
+                return true;
+            }
+        }
+        if (parent_sep == 0) {
+            break;
+        }
+        cur = std::move(cand_prefix);
+    }
+    return false;
+}
+
 //! Resolves prefix-relative module directories from a loaded libqore shared library image.
 //! Exception-safe and atomic: prepares all strings before publishing any pointer; on any failure
 //! (including std::bad_alloc), leaves all target pointers unchanged at their configured defaults.
@@ -214,13 +259,19 @@ struct RelocatedInstallDirs {
             PrefixMatch match = PrefixMatch::NoMatch;
             char canon[PATH_MAX];
             if (realpath(raw_cstr, canon)) {
-                match = strip_rel_libdir(std::string(canon), rel_libdir, runtime_prefix);
+                std::string canon_str(canon);
+                match = strip_rel_libdir(canon_str, rel_libdir, runtime_prefix);
                 // A recognized build tree is a final rejection: never retry via an alias/symlink spelling.
                 if (match == PrefixMatch::BuildTree) {
                     return;
                 }
+                // Verify whether an ancestor prefix has a <rel_libdir> directory symlink whose realpath
+                // equals canon_dir (handles Darwin dladdr canonicalization and Linux directory aliases).
+                if (match == PrefixMatch::NoMatch && match_aliased_libdir(canon_str, rel_libdir, runtime_prefix)) {
+                    match = PrefixMatch::Matched;
+                }
             }
-            // Fall back to the pre-realpath path only for installed directory aliases (e.g. lib64 -> lib).
+            // Fall back to the pre-realpath path only for installed directory aliases not resolved above.
             if (match == PrefixMatch::NoMatch && raw_cstr[0] == '/') {
                 match = strip_rel_libdir(std::string(raw_cstr), rel_libdir, runtime_prefix);
             }

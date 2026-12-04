@@ -518,6 +518,114 @@ int main(int argc, char** argv) {
             self.assertEqual(configured_expected, got,
                              f"injected std::bad_alloc at alloc #{fail_at} partially published pointers: {got}")
 
+    def test_libdir_directory_symlink_alias(self):
+        """A relocated install whose libdir is a directory symlink (e.g. lib64 -> lib) must resolve even when the loader reports the canonical path (qore#8434)."""
+        if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
+            self.skipTest("Unix directory-alias probe is Linux/macOS-specific")
+        cxx = shutil.which("c++")
+        if not cxx:
+            self.skipTest("no C++ compiler found")
+
+        lib_ext = "20.dylib" if sys.platform == "darwin" else "so.20"
+        lib_name = f"libqore.{lib_ext}"
+
+        # Layout 1: physical ordinary/lib64/<lib_name>
+        ordinary = self.tmp / "ordinary"
+        (ordinary / "lib64").mkdir(parents=True)
+        # Layout 2: symlinked installed/lib64 -> lib, physical library in installed/lib/<lib_name>
+        installed = self.tmp / "installed"
+        (installed / "lib").mkdir(parents=True)
+        (installed / "lib64").symlink_to("lib")
+        # Layout 3: unrelated directory with no lib64 symlink (must stay at /configured)
+        unrelated = self.tmp / "unrelated"
+        (unrelated / "other").mkdir(parents=True)
+
+        dso_src = self.tmp / "alias_dso.cpp"
+        dso_src.write_text(r'''
+#include "qore/intern/qore_relocated_dirs.h"
+#include <cstdio>
+
+extern "C" void qore_probe_reloc(const char* override_path) {
+    const char* m = "/configured/lib64/qore-modules";
+    const char* mv = "/configured/lib64/qore-modules/3.0.0";
+    const char* u = "/configured/share/qore-modules/";
+    const char* uv = "/configured/share/qore-modules/3.0.0";
+    const char* p = "/configured";
+    qore_reloc_detail::RelocatedInstallDirs reloc(
+        "lib64",
+        "lib64/qore-modules",
+        "lib64/qore-modules/3.0.0",
+        "share/qore-modules/",
+        "share/qore-modules/3.0.0",
+        m, mv, u, uv, p,
+        reinterpret_cast<const void*>(&qore_probe_reloc),
+        override_path);
+    printf("%s\n%s\n%s\n%s\n%s\n", m, mv, u, uv, p);
+}
+''')
+        runner_src = self.tmp / "alias_runner.cpp"
+        runner_src.write_text(r'''
+#include <cstdio>
+#include <dlfcn.h>
+
+int main(int argc, char** argv) {
+    if (argc < 2) {
+        return 2;
+    }
+    void* h = dlopen(argv[1], RTLD_NOW);
+    if (!h) {
+        fprintf(stderr, "dlopen failed: %s\n", dlerror());
+        return 3;
+    }
+    auto fn = reinterpret_cast<void (*)(const char*)>(dlsym(h, "qore_probe_reloc"));
+    if (!fn) {
+        fprintf(stderr, "dlsym failed: %s\n", dlerror());
+        return 4;
+    }
+    fn(argc >= 3 ? argv[2] : nullptr);
+    dlclose(h);
+    return 0;
+}
+''')
+        runner = self.tmp / "alias_runner"
+        cmd_r = [cxx, "-std=c++20", str(runner_src), "-o", str(runner)]
+        if sys.platform.startswith("linux"):
+            cmd_r.append("-ldl")
+        res = subprocess.run(cmd_r, text=True, capture_output=True, timeout=30)
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+
+        for dst_lib in (ordinary / "lib64" / lib_name, installed / "lib" / lib_name, unrelated / "other" / lib_name):
+            cmd_d = [cxx, "-std=c++20", "-shared", "-fPIC", f"-I{ROOT / 'include'}", str(dso_src), "-o", str(dst_lib)]
+            if sys.platform.startswith("linux"):
+                cmd_d.append("-ldl")
+            res = subprocess.run(cmd_d, text=True, capture_output=True, timeout=30)
+            self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+
+        # 1. Physical ordinary/lib64 -> relocates to ordinary
+        out_ord = subprocess.check_output([str(runner), str(ordinary / "lib64" / lib_name)], text=True, timeout=30).splitlines()
+        self.assertEqual(str(ordinary), out_ord[4], f"physical lib64 failed: {out_ord}")
+
+        # 2. Loaded through installed/lib64 symlink -> relocates to installed
+        out_alias = subprocess.check_output([str(runner), str(installed / "lib64" / lib_name)], text=True, timeout=30).splitlines()
+        self.assertEqual(str(installed), out_alias[4], f"symlinked lib64 failed: {out_alias}")
+
+        # 3. Loaded with canonical installed/lib path (as Darwin dladdr reports for lib64 -> lib) -> relocates to installed
+        out_canon = subprocess.check_output(
+            [str(runner), str(installed / "lib" / lib_name), str(installed / "lib" / lib_name)],
+            text=True, timeout=30,
+        ).splitlines()
+        self.assertEqual([
+            f"{installed}/lib64/qore-modules",
+            f"{installed}/lib64/qore-modules/3.0.0",
+            f"{installed}/share/qore-modules/",
+            f"{installed}/share/qore-modules/3.0.0",
+            str(installed),
+        ], out_canon, f"canonicalized lib64 -> lib path failed to recover prefix: {out_canon}")
+
+        # 4. Unrelated directory with no lib64 alias -> keeps /configured
+        out_unrel = subprocess.check_output([str(runner), str(unrelated / "other" / lib_name)], text=True, timeout=30).splitlines()
+        self.assertEqual("/configured", out_unrel[4], f"unrelated dir unexpectedly relocated: {out_unrel}")
+
 
 if __name__ == "__main__":
     unittest.main()
