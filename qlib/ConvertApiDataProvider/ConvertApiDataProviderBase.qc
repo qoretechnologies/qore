@@ -670,8 +670,9 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
     }
 
     #! Checks if a request should be retried
-    /** Requests are retried after the transport errors of @ref isRetriableTransportError() and after an HTTP 429
-        response, after the delay that the server asks for (see @ref getRetryAfterWait()).  Both waits are made with
+    /** Requests are retried after the transport errors of @ref isRetriableTransportError() and after a throttling
+        response, HTTP 503 (with which ConvertAPI throttles) or HTTP 429, after the delay that the server asks for (see
+        @ref getRetryAfterWait()).  Both waits are made with
         \c DataProviderRetryUtil::waitTransportRetry(), whose unit is one second unless a process shortens it with
         \c DataProviderRetryUtil::setTransportRetryDelayUnit(), for example to test a retry without waiting
     */
@@ -684,8 +685,11 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
             DataProviderRetryUtil::waitTransportRetry(pow(2, retries));
             return True;
         }
-        # Retry on rate limit errors (HTTP 429): the server refused the request, so it can be sent again
-        if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == 429) {
+        # Retry on throttling responses: ConvertAPI throttles with HTTP 503 and a Retry-After header (see
+        # https://www.convertapi.com/docs/throttle-and-fallback), other services with HTTP 429.  The server refused the
+        # request, so it can be sent again, also a conversion (a POST request), which is not sent again after a
+        # transport error, as that does not show whether it was performed
+        if (ex.err == "REST-RESPONSE-ERROR" && (ex.arg.status_code == 503 || ex.arg.status_code == 429)) {
             *int wait_secs = ConvertApiDataProviderBase::getRetryAfterWait(ex.arg.headers."retry-after");
             if (!exists wait_secs) {
                 return False;
@@ -713,8 +717,8 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
         return method != "POST" && DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet);
     }
 
-    #! Returns how long to wait before a rate-limited request is sent again, in seconds
-    /** @param retry_after the value of the \c Retry-After header of the HTTP 429 response, if any
+    #! Returns how long to wait before a throttled request is sent again, in seconds
+    /** @param retry_after the value of the \c Retry-After header of the throttling response (HTTP 503 or 429), if any
 
         @return the delay in seconds that the header gives (at least 1), @ref DefaultRetryAfter if there is no
         header, or @ref NOTHING if the request is not to be sent again: the server asks for a longer wait than
