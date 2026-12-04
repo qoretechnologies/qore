@@ -366,6 +366,16 @@ public:
         size_reference_mode = v;
     }
 
+    //! The prefix of the QORE_IR_OPT_STATS lines of the LLVM lowering of a function
+    /** "IR-OPT-LLVM" for the code that compiles, and "IR-OPT-LLVM-REFERENCE" in the size reference mode
+        (setSizeReferenceMode()), whose code is only measured and then discarded: a function with a reduction that the
+        JIT measures on a lowering in that mode is lowered twice in one compile, and the second lowering's lines must
+        not be read as those of the code that compiles (qore#8143)
+    */
+    const char* llvmStatsPrefix() const {
+        return size_reference_mode ? "IR-OPT-LLVM-REFERENCE" : "IR-OPT-LLVM";
+    }
+
     //! The reductions of the size of the code that a lowering made (see setSizeReferenceMode())
     /** A lowering that made none made the code of the size reference mode.  The step events of a debugger are made
         smaller by a number of instructions in the bounds that they record; the release of the locals and iterators
@@ -1237,9 +1247,9 @@ private:
         seq-table: emitTempReleaseSequence()), the reason that a function keeps the calls: gated, budget, init,
         other-reads, optnone, big-fn, slot (a slot that is no entry-block alloca of the function) or cancelled, and
         what the gating did (gated, removed, flagged, narrowed, frame-writes) or why it did not (gate-fail), and on a
-        line of its own (temp-exit-phi) whether it is the lowering of the size reference mode (reference), the most
-        edges into the exit of a call (fan-in), the PHI operand budget (phi-budget), the temporaries that it left to
-        the calls (cut) and the PHI operands of the inline releases (phi-inputs).
+        line of its own (temp-exit-phi) the most edges into the exit of a call (fan-in), the PHI operand budget
+        (phi-budget), the temporaries that it left to the calls (cut) and the PHI operands of the inline releases
+        (phi-inputs); in the size reference mode, with the prefix of that mode (llvmStatsPrefix()).
     */
     void inlineExitCleanupCalls(llvm::Module& module, llvm::Function* llvm_func);
 

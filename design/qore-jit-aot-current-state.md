@@ -1438,11 +1438,12 @@ it leaves as it was. The size
 reference mode, whose code the JIT's size budget is measured on, does not
 apply it, and the lowering records the reduction (`SizeReductions::table_exits`),
 so that the JIT's budget is checked on the inline form. `QORE_IR_OPT_STATS`
-prints whether the lowering is that of the size reference mode (`reference`),
-the most edges into an exit (`fan-in`), the budget, the temporaries that
+prints the most edges into an exit (`fan-in`), the budget, the temporaries that
 it left to the calls (`cut`) and the PHI operands of the inline releases
 (`phi-inputs`) on a `temp-exit-phi` line; `ir/ExitCleanupPhiInputs.qtest`
-checks them.
+checks them. The lines of a lowering in the size reference mode have the prefix
+`IR-OPT-LLVM-REFERENCE:` in the place of `IR-OPT-LLVM:` (see
+[the size the cost is measured on](jit-compile-cost-budget.md#the-size-the-cost-is-measured-on)).
 
 The release sequences of the statements and of the exception edges
 (`emitTempReleaseSequence()`, and the ordered error-return edges of

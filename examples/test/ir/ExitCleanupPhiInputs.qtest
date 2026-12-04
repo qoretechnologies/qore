@@ -31,6 +31,8 @@
     - that a function with few edges into its exits keeps all of its inline releases;
     - that every function keeps its inline releases within each budget;
     - that a value that is not a number is ignored;
+    - that the statistics of a function that the JIT lowers again in the size reference mode, whose code its size
+      budget is measured on, are labeled as those of that mode (IR-OPT-LLVM-REFERENCE);
     - that the JIT's size budget counts the PHI operands of the inline releases of the size reference mode: the
       nested closure call arguments (about 51000 LLVM instructions and 72000 PHI operands, 56000 over the budget of
       the exits) stay on the IR tier with the default budget, as they did before qore#8411 made them smaller, while
@@ -77,6 +79,7 @@ class ExitCleanupPhiInputsTest inherits QUnit::Test {
         addTestCase("every function keeps its inline releases within the budget", \bounded());
         addTestCase("a value that is not a number is ignored", \invalid());
         addTestCase("the JIT's size budget counts the PHI operands", \sizeBudget());
+        addTestCase("the statistics of the size reference lowering are labeled", \referenceLabel());
         addTestCase("execution modes match the interpreter", \modes());
         addTestCase("AOT executables match the interpreter", \aot());
         set_return_value(main());
@@ -123,44 +126,47 @@ class ExitCleanupPhiInputsTest inherits QUnit::Test {
     }
 
     #! the statistics of the functions of the fixture in \a out, by function name (with "_fast" for a fast entry):
-    #! jit: the lowering of the compile; ref: the lowering in the size reference mode, if any (no PHI operand budget)
+    #! jit: the lowering of the compile (IR-OPT-LLVM:); ref: the lowering in the size reference mode, if any
+    #! (IR-OPT-LLVM-REFERENCE:, no PHI operand budget)
     /** Each has fan_in, budget, cut and phi_inputs (temp-exit-phi), and split, inline and kept (temp-exit-cleanup,
-        the line before it).  A function lowered again (as a callee of a batch, or by the size reference lowering of
-        another compile) has the same statistics.
+        the line before it with the same prefix).  A function lowered again (as a callee of a batch, or by the size
+        reference lowering of another compile) has the same statistics.
     */
     private hash<string, hash<string, hash<auto>>> getStats(string out) {
         hash<string, hash<string, hash<auto>>> rv = {};
         *hash<auto> cleanup;
         foreach string line in (out.split("\n")) {
             # the functions of the fixture, not their outlined blocks (_obe_<n>)
-            *list<*string> m = line.regexExtract("^IR-OPT-LLVM: temp-exit-cleanup function=([A-Za-z_][A-Za-z0-9_]*)"
-                "@[0-9]+_[0-9]+(_fast)? .* inline=([0-9]+) split=([0-9]+) seq-inline=[0-9]+ seq-table=[0-9]+"
-                "(?: kept=([a-z-]+))?");
+            *list<*string> m = line.regexExtract("^IR-OPT-LLVM(-REFERENCE)?: temp-exit-cleanup "
+                "function=([A-Za-z_][A-Za-z0-9_]*)@[0-9]+_[0-9]+(_fast)? .* inline=([0-9]+) split=([0-9]+) "
+                "seq-inline=[0-9]+ seq-table=[0-9]+(?: kept=([a-z-]+))?");
             if (m) {
                 cleanup = {
-                    "name": m[0] + (m[1] ?? ""),
-                    "inline": m[2].toInt(),
-                    "split": m[3].toInt(),
-                    "kept": m[4],
+                    "name": m[1] + (m[2] ?? ""),
+                    "kind": m[0] ? "ref" : "jit",
+                    "inline": m[3].toInt(),
+                    "split": m[4].toInt(),
+                    "kept": m[5],
                 };
                 continue;
             }
-            m = line.regexExtract("^IR-OPT-LLVM: temp-exit-phi function=([A-Za-z_][A-Za-z0-9_]*)@[0-9]+_[0-9]+"
-                "(_fast)? reference=([01]) fan-in=([0-9]+) phi-budget=([0-9]+) cut=([0-9]+) phi-inputs=([0-9]+)$");
+            m = line.regexExtract("^IR-OPT-LLVM(-REFERENCE)?: temp-exit-phi function=([A-Za-z_][A-Za-z0-9_]*)"
+                "@[0-9]+_[0-9]+(_fast)? fan-in=([0-9]+) phi-budget=([0-9]+) cut=([0-9]+) phi-inputs=([0-9]+)$");
             if (!m) {
                 continue;
             }
-            string name = m[0] + (m[1] ?? "");
-            # the temp-exit-cleanup line of the same function is printed before it
+            string name = m[1] + (m[2] ?? "");
+            string kind = m[0] ? "ref" : "jit";
+            # the temp-exit-cleanup line of the same lowering of the function is printed before it
             assertEq(name, cleanup.name, "temp-exit-cleanup before temp-exit-phi");
-            hash<auto> st = cleanup - "name" + {
+            assertEq(kind, cleanup.kind, name + " temp-exit-cleanup of the same lowering");
+            hash<auto> st = cleanup - ("name", "kind") + {
                 "fan_in": m[3].toInt(),
                 "budget": m[4].toInt(),
                 "cut": m[5].toInt(),
                 "phi_inputs": m[6].toInt(),
             };
             remove cleanup;
-            string kind = m[2] == "1" ? "ref" : "jit";
             if (kind == "ref") {
                 # the size reference mode has no PHI operand budget
                 assertEq(0, st.budget, name + " reference budget");
@@ -330,10 +336,10 @@ class ExitCleanupPhiInputsTest inherits QUnit::Test {
     }
 
     sizeBudget() {
-        hash<string, hash<string, hash<auto>>> st = getRunStats("");
         # the size of each function of the fixture that the size reference mode lowered, with the budget of 1 LLVM
         # instruction: its instructions and the PHI operands of its inline releases
         hash<ExecModeHarness::ModeRunResult> r = runStats("");
+        hash<string, hash<string, hash<auto>>> st = getStats(r.stderr);
         hash<string, int> ref_sizes;
         foreach string line in (r.trace) {
             *list<*string> m = line.regexExtract("^\\[JIT\\] size reference lowering of '([A-Za-z_][A-Za-z0-9_]*)@"
@@ -368,6 +374,48 @@ class ExitCleanupPhiInputsTest inherits QUnit::Test {
         }
         foreach string name in (("ordinary", "objects")) {
             assertEq((), (select skipped, $1.find("'" + name + "@") >= 0), name + " compiled");
+        }
+    }
+
+    #! the lines of a lowering in the size reference mode have a prefix of their own (qore#8143)
+    /** The cut of the PHI operand budget is a reduction of the size of the code, so a compile of a function that it
+        cuts lowers the function again in the size reference mode, whose code the JIT's size budget is measured on and
+        which is then discarded: the IR-OPT-LLVM lines of the function are those of the code that compiles, and the
+        lines of the second lowering are IR-OPT-LLVM-REFERENCE lines.
+    */
+    referenceLabel() {
+        # the native compile of the nested method call arguments, with the default budgets
+        hash<ExecModeHarness::ModeRunResult> r = runResult((qore, "--exec-mode=jit", getFixture()),
+            "QORE_IR_OPT_STATS=1 ");
+        assertEq(0, r.rc, r.out);
+        assertEq(getExpected(), r.stdout, "output");
+        assertEq((), (select r.trace, $1 =~ /'method_args@/ && $1 =~ /skipped native compilation|failed to compile/),
+            "method_args compiled");
+        assertGt(0, (select r.trace, $1 =~ /^\[JIT\] size reference lowering of 'method_args@/).size(),
+            "method_args size reference lowering");
+        list<string> lines = r.stderr.split("\n");
+        foreach string prefix in (("IR-OPT-LLVM", "IR-OPT-LLVM-REFERENCE")) {
+            bool ref = prefix == "IR-OPT-LLVM-REFERENCE";
+            list<list<*string>> phi = map $1.regexExtract("^" + prefix + ": temp-exit-phi function=method_args@"
+                "[0-9]+_[0-9]+ .*phi-budget=([0-9]+) cut=([0-9]+) phi-inputs=([0-9]+)$"), lines,
+                $1.equalPartial(prefix + ": temp-exit-phi function=method_args@");
+            int frames = (select lines, $1.equalPartial(prefix + ": cleanup-frame function=method_args@")).size();
+            assertGt(0, phi.size(), prefix + " temp-exit-phi lines");
+            # each lowering prints one line of each
+            assertEq(phi.size(), frames, prefix + " cleanup-frame lines");
+            foreach list<*string> m in (phi) {
+                if (ref) {
+                    # the code before the cut: no PHI operand budget, all of the inline releases
+                    assertEq(0, m[0].toInt(), prefix + " phi-budget");
+                    assertEq(0, m[1].toInt(), prefix + " cut");
+                    assertGt(DefaultBudget, m[2].toInt(), prefix + " phi-inputs");
+                } else {
+                    # the code that compiles: cut to the budget
+                    assertEq(DefaultBudget, m[0].toInt(), prefix + " phi-budget");
+                    assertGt(0, m[1].toInt(), prefix + " cut");
+                    assertLe(DefaultBudget, m[2].toInt(), prefix + " phi-inputs");
+                }
+            }
         }
     }
 

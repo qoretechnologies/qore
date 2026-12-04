@@ -5255,7 +5255,7 @@ bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t
         ++size_reductions.table_exits;
     }
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        fprintf(stderr, "IR-OPT-LLVM: array-iterator-cleanup iterators=%zu exits=%zu\n",
+        fprintf(stderr, "%s: array-iterator-cleanup iterators=%zu exits=%zu\n", llvmStatsPrefix(),
             count, exits);
     }
     return true;
@@ -5614,7 +5614,7 @@ bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
         ++size_reductions.table_exits;
     }
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        fprintf(stderr, "IR-OPT-LLVM: array-exit-cleanup slots=%zu exit-edges=%zu function=%s\n",
+        fprintf(stderr, "%s: array-exit-cleanup slots=%zu exit-edges=%zu function=%s\n", llvmStatsPrefix(),
             count, exit_edges, llvm_func->getName().str().c_str());
     }
     return true;
@@ -6196,8 +6196,8 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
             (void)index;
             slot_uses += addr->getNumUses();
         }
-        fprintf(stderr, "IR-OPT-LLVM: cleanup-frame function=%s slots=%zu frame-users=%u slot-uses=%zu\n",
-            fn_name.c_str(), count, frame->getNumUses(), slot_uses);
+        fprintf(stderr, "%s: cleanup-frame function=%s slots=%zu frame-users=%u slot-uses=%zu\n",
+            llvmStatsPrefix(), fn_name.c_str(), count, frame->getNumUses(), slot_uses);
     }
     // erased once nothing is inserted before them anymore (the insertion point can be one of them)
     for (llvm::Value* slot : cleanup_frame_slots) {
@@ -8305,9 +8305,9 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
     if (calls.empty()) {
         // the exits release every temporary inline (split is the number of temporaries)
         if (!invoke_result_allocas.empty() && stats) {
-            fprintf(stderr, "IR-OPT-LLVM: temp-exit-cleanup function=%s temps=%zu calls=0 releases=0 table=0 "
+            fprintf(stderr, "%s: temp-exit-cleanup function=%s temps=%zu calls=0 releases=0 table=0 "
                 "gated=0 removed=0 flagged=0 narrowed=0 frame-writes=0 inline=0 split=%zu seq-inline=%zu "
-                "seq-table=%zu\n", llvm_func->getName().str().c_str(), invoke_result_allocas.size(),
+                "seq-table=%zu\n", llvmStatsPrefix(), llvm_func->getName().str().c_str(), invoke_result_allocas.size(),
                 invoke_result_allocas.size(), temp_release_inline_releases, temp_release_table_releases);
         }
         return;
@@ -8653,19 +8653,19 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
         // removed and flagged: the calls that gateExitCleanupCalls() removed and guarded; inline: the releases put
         // in the place of the calls; split: the temporaries (in registration order) released inline; seq-inline and
         // seq-table: the releases of the release sequences of the statements and exception edges, inline and by tables
-        fprintf(stderr, "IR-OPT-LLVM: temp-exit-cleanup function=%s temps=%zu calls=%zu releases=%zu table=%d "
+        fprintf(stderr, "%s: temp-exit-cleanup function=%s temps=%zu calls=%zu releases=%zu table=%d "
             "gated=%d removed=%zu flagged=%zu narrowed=%zu frame-writes=%zu inline=%zu split=%zu seq-inline=%zu "
             "seq-table=%zu%s%s%s%s\n",
-            llvm_func->getName().str().c_str(), invoke_result_allocas.size(), calls.size(), releases,
+            llvmStatsPrefix(), llvm_func->getName().str().c_str(), invoke_result_allocas.size(), calls.size(), releases,
             kept || !remaining.empty() ? 1 : 0, gating.gated ? 1 : 0, gating.removed, gating.flagged, gating.narrowed,
             gating.frame_writes, kept ? size_t(0) : inline_releases, kept ? size_t(0) : split,
             temp_release_inline_releases, temp_release_table_releases, kept ? " kept=" : "", kept ? kept : "",
             gating.fail ? " gate-fail=" : "", gating.fail ? gating.fail : "");
-        // reference: 1 in the size reference mode; fan-in: the most edges into the exit of a call (0 if the cap
-        // leaves no temporary inline); cut: the temporaries that the PHI operand budget left to the calls;
-        // phi-inputs: the PHI operands of the inline releases
-        fprintf(stderr, "IR-OPT-LLVM: temp-exit-phi function=%s reference=%d fan-in=%zu phi-budget=%zu cut=%zu "
-            "phi-inputs=%zu\n", llvm_func->getName().str().c_str(), size_reference_mode ? 1 : 0, max_fan_in,
+        // fan-in: the most edges into the exit of a call (0 if the cap leaves no temporary inline); cut: the
+        // temporaries that the PHI operand budget left to the calls; phi-inputs: the PHI operands of the inline
+        // releases
+        fprintf(stderr, "%s: temp-exit-phi function=%s fan-in=%zu phi-budget=%zu cut=%zu phi-inputs=%zu\n",
+            llvmStatsPrefix(), llvm_func->getName().str().c_str(), max_fan_in,
             phi_budget, cap_split - split, kept ? size_t(0) : phi_inputs);
     }
 }
@@ -9378,8 +9378,9 @@ size_t QoreIRToLLVM::removeEmptySlotReleases(llvm::Function* llvm_func) {
         for (char u : unsafe) {
             nunsafe += u;
         }
-        fprintf(stderr, "IR-OPT-LLVM: empty-slot-release function=%s releases=%zu removed=%zu slots=%zu unsafe=%zu\n",
-            llvm_func->getName().str().c_str(), releases.size(), removable.size(), slots.size(), nunsafe);
+        fprintf(stderr, "%s: empty-slot-release function=%s releases=%zu removed=%zu slots=%zu unsafe=%zu\n",
+            llvmStatsPrefix(), llvm_func->getName().str().c_str(), releases.size(), removable.size(), slots.size(),
+            nunsafe);
     }
     return removable.size();
 }
@@ -10393,10 +10394,10 @@ size_t QoreIRToLLVM::simplifyLocalSlots(llvm::Function* llvm_func) {
                 ++promotable;
             }
         }
-        fprintf(stderr, "IR-OPT-LLVM: slot-simplify function=%s slots=%zu stored-slots=%zu stores=%zu entry-stores=%zu "
+        fprintf(stderr, "%s: slot-simplify function=%s slots=%zu stored-slots=%zu stores=%zu entry-stores=%zu "
             "removed-loads=%zu removed-stores=%zu removed-calls=%zu over-budget=%zu blocks=%zu walked=%zu%s\n",
-            llvm_func->getName().str().c_str(), slots.size(), promotable, stores, entry_stores, removed_loads,
-            removed_stores, removed_calls, over_budget, blocks.size(),
+            llvmStatsPrefix(), llvm_func->getName().str().c_str(), slots.size(), promotable, stores, entry_stores,
+            removed_loads, removed_stores, removed_calls, over_budget, blocks.size(),
             SlotWalkPerBlock * blocks.size() + SlotWalkBudget - walk_budget, enabled ? "" : " disabled");
     }
     return removed;
@@ -24928,7 +24929,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         fprintf(stderr,
             "IR-OPT-%s-LOWERING: %s:"
             " fused-fresh-container-inits=%zu\n",
-            aot_mode ? "AOT" : "JIT", fn_name.c_str(),
+            aot_mode ? "AOT" : (size_reference_mode ? "JIT-REFERENCE" : "JIT"), fn_name.c_str(),
             fused_fresh_container_inits);
     }
     if (assigned_hash_guard_elisions
@@ -24936,7 +24937,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         fprintf(stderr,
             "IR-OPT-%s-LOWERING: %s:"
             " assigned-hash-guards-elided=%zu\n",
-            aot_mode ? "AOT" : "JIT", fn_name.c_str(),
+            aot_mode ? "AOT" : (size_reference_mode ? "JIT-REFERENCE" : "JIT"), fn_name.c_str(),
             assigned_hash_guard_elisions);
     }
 

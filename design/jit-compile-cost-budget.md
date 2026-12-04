@@ -123,6 +123,17 @@ budget without a second lowering if either of these holds:
 - its cost with the most instructions that the step events save, all added to its largest function, is within the
   limit. The cost is convex in a function's size, so that is the worst case.
 
+Otherwise the code is lowered a second time, in the size reference mode, into a module of its own that is only
+measured and then discarded. The second lowering is the lowering alone: it is not optimized or compiled, so it adds
+the time of a lowering to the compile, not that of a compile. The cut of the PHI operand budget of the exits (below)
+takes it: the closure and method call arguments of `ir/ExitCleanupPhiInputs.qtest` (450 and 150 nested calls) take
+about 0.1 s each for it, against more than 1 s for the native compile of the method's.
+
+`QORE_IR_OPT_STATS` prints the lines of the LLVM lowering of the second lowering with the prefix
+`IR-OPT-LLVM-REFERENCE:` (`IR-OPT-JIT-REFERENCE-LOWERING:` for the `IR-OPT-JIT-LOWERING:` lines;
+`QoreIRToLLVM::llvmStatsPrefix()`), so that the `IR-OPT-LLVM:` lines of a function in one compile are those of the
+code that compiles (`ir/ExitCleanupPhiInputs.qtest`, `ir/JITCleanupFrameCost.qtest`; qore#8143).
+
 The slot simplification below records the instructions that it removes exactly, for each function
 (`SizeReductions::slot_saved`). They are added to the size of each function before its cost is taken, so they do
 not force a second lowering by themselves: with only those reductions, the lowered module with them is the reference;
