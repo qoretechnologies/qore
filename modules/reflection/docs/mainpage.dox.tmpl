@@ -89,9 +89,9 @@
     must restrict no functional domain the target allows, allow every explicitly-allowed domain the target allows,
     and have no governing sandbox manager other than the target's own. Otherwise \c REFLECTION-ACCESS-ERROR is raised.
     A module reflecting into another user module also has full access when the application %Program its module call
-    chain runs for has it.  A library module (one found in the process-wide module path) is parsed with its own
-    options, without the restrictions or explicitly-allowed domains of the %Program that loads it (see
-    @ref module_parse_option_masks), so it may lack an explicitly-allowed domain that its application has; by the
+    chain runs for has it.  A library module (see @ref module_parse_option_masks for which user modules are library
+    modules) is parsed with its own options, without the restrictions or explicitly-allowed domains of the %Program
+    that loads it, so it may lack an explicitly-allowed domain that its application has; by the
     comparison above, code that restricts a functional domain that a library module's %Program allows, and that is
     neither that %Program nor one that created it, does not have full access to it.  Any other user module inherits
     the options of the %Program that loaded it first, subject to the module's parse option mask and to the rules of
