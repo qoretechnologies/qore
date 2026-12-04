@@ -1,0 +1,19 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# module of library-module-trust.qtest (qore#8287): a library module that uses the filesystem
+
+%modern
+
+module LmtFs {
+    version = "1.0";
+    desc = "a library module that uses the filesystem";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace LmtFs {
+    public string sub run(*string arg) {
+        return is_dir("/") ? "fs ran" : "fs failed";
+    }
+}
