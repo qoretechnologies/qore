@@ -40,8 +40,8 @@ static constexpr size_t CsvFloatBufSize = 32;
 /** A finite value is written as the text of std::to_chars() without a precision, the shortest text that reads back as
     the same double, so that readCSV() gives the value that was written (qore#8491), with ".0" appended to an integral
     value written without an exponent, so that a float column of integral values is read back as a float column; the
-    text with ".0" is then not the shortest one (ex: "10000.0" for 1e4, as std::to_chars() writes "10000", which is
-    shorter than "1e+04").
+    text with ".0" is then not the shortest one (ex: "10000.0" for 1e4, as std::to_chars() writes the fixed form
+    "10000", which is not longer than "1e+04").
     std::to_chars() does not depend on the locale (qore#8471).  NaN and the infinities are written as \c "nan",
     \c "-nan", \c "inf" and \c "-inf", as q_concat_float_g() writes them, which strtod() reads back.
 */
@@ -192,6 +192,11 @@ static bool tryParseFloat(const std::string& s, double& out) {
     }
     if ((err != 0 && (err != ERANGE || !std::isfinite(val))) || end != s.c_str() + s.size() || end == s.c_str()) {
         return false;
+    }
+    // the sign of a NaN is kept, as writeCSV() writes it ("-nan"): the strtod() of musl returns a NaN without its
+    // sign, while that of glibc and macOS keep it (qore#8491)
+    if (std::isnan(val) && s[0] == '-') {
+        val = std::copysign(val, -1.0);
     }
     out = val;
     return true;
