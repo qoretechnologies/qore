@@ -4273,6 +4273,56 @@ void QoreIRToLLVM::emitAssignedClosureLocalInstantiation(const LocalVar* root_lo
     }
 }
 
+//! Emits the mark of the object of an object parameter with a real reference on the fast entry (qore#8337)
+/** qore_rt_object_param_mark() is referenced weakly (unless the image is linked statically with libqore, where
+    the symbol is always present) and called only if present: an executable loaded eagerly (LD_BIND_NOW) by a
+    libqore without it must still load as far as the AOT runtime identity check, which refuses it with its message.
+    Without it the object is marked as before, with qore_rt_object_slot_replace().  The branch is in an internal
+    function of the module, so the prologues are not split.
+*/
+static llvm::FunctionCallee qore_llvm_get_object_param_mark(llvm::Module& module) {
+    auto& ctx = module.getContext();
+    auto* void_ty = llvm::Type::getVoidTy(ctx);
+    auto* i64_ty = llvm::Type::getInt64Ty(ctx);
+    auto* ptr_ty = llvm::PointerType::getUnqual(ctx);
+    auto* fn_ty = llvm::FunctionType::get(void_ty, {i64_ty, ptr_ty}, false);
+    const char* name = "qore_aot_object_param_mark";
+    if (auto* existing = module.getFunction(name)) {
+        return llvm::FunctionCallee(fn_ty, existing);
+    }
+    auto* f = llvm::Function::Create(fn_ty, llvm::GlobalValue::InternalLinkage, name, module);
+    f->setUWTableKind(llvm::UWTableKind::Default);
+    const bool static_link = qore_aot_compile_static_link();
+    auto* mark = llvm::cast<llvm::Function>(module.getOrInsertFunction("qore_rt_object_param_mark",
+        llvm::FunctionType::get(void_ty, {i64_ty}, false)).getCallee());
+    if (!static_link) {
+        mark->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
+    }
+    auto* entry = llvm::BasicBlock::Create(ctx, "entry", f);
+    auto* have_bb = llvm::BasicBlock::Create(ctx, "have", f);
+    auto* old_bb = llvm::BasicBlock::Create(ctx, "old", f);
+    auto* ret_bb = llvm::BasicBlock::Create(ctx, "ret", f);
+    llvm::IRBuilder<> b(entry);
+    auto* value = f->getArg(0);
+    auto* xsink = f->getArg(1);
+    if (static_link) {
+        b.CreateBr(have_bb);
+    } else {
+        b.CreateCondBr(b.CreateIsNotNull(mark), have_bb, old_bb);
+    }
+    b.SetInsertPoint(have_bb);
+    b.CreateCall(mark, {value});
+    b.CreateBr(ret_bb);
+    b.SetInsertPoint(old_bb);
+    auto replace = module.getOrInsertFunction("qore_rt_object_slot_replace",
+        llvm::FunctionType::get(void_ty, {i64_ty, i64_ty, ptr_ty}, false));
+    b.CreateCall(replace, {llvm::ConstantInt::get(i64_ty, VAL_NOTHING), value, xsink});
+    b.CreateBr(ret_bb);
+    b.SetInsertPoint(ret_bb);
+    b.CreateRetVoid();
+    return llvm::FunctionCallee(fn_ty, f);
+}
+
 void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* llvm_func) {
     llvm::BasicBlock* entry = &llvm_func->getEntryBlock();
     llvm::IRBuilder<> storage(entry, entry->begin());
@@ -4487,9 +4537,7 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
                         // (isRealReferenceAlloca())
                         fast_entry_object_param_keys.insert(key);
                         fast_entry_object_param_allocas.insert(alloca);
-                        auto mark_fn = module.getOrInsertFunction("qore_rt_object_param_mark",
-                            llvm::FunctionType::get(void_type, {i64_type}, false));
-                        init.CreateCall(mark_fn, {arg_val});
+                        init.CreateCall(qore_llvm_get_object_param_mark(module), {arg_val, xsink_arg});
                     }
                 }
                 local_allocas[key] = LocalCacheSlot(alloca);
@@ -4640,9 +4688,7 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
             fast_entry_param_allocas_by_local[param_key] = param_alloca;
             fast_entry_object_param_keys.insert(param_key);
             fast_entry_object_param_allocas.insert(param_alloca);
-            auto param_mark = module.getOrInsertFunction("qore_rt_object_param_mark",
-                llvm::FunctionType::get(void_type, {i64_type}, false));
-            init.CreateCall(param_mark, {param_arg});
+            init.CreateCall(qore_llvm_get_object_param_mark(module), {param_arg, xsink_arg});
         }
     }
 
